@@ -54,22 +54,22 @@ class EmuService : Service() {
             else 0
         )
 
-        val ok = NoobWarrior.nativeStartServer()
+        val ok = NoobWarrior.startServer()
         if (!ok) {
-            Log.e(TAG, "nativeStartServer failed; stopping service")
+            Log.e(TAG, "startServer failed; stopping service")
             stopSelf()
             return START_NOT_STICKY
         }
 
         // Refresh the notification with the actual port once the server is up.
-        val port = NoobWarrior.nativeHttpPort()
+        val port = NoobWarrior.httpPort()
         notificationManager().notify(NOTIFICATION_ID, buildNotification(port))
 
         return START_STICKY
     }
 
     override fun onDestroy() {
-        NoobWarrior.nativeStopServer()
+        NoobWarrior.stopServer()
         super.onDestroy()
     }
 

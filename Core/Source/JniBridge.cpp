@@ -56,7 +56,7 @@ namespace {
 
 extern "C" {
 JNIEXPORT jboolean JNICALL
-Java_org_noobwarrior_NoobWarrior_nativeInit(JNIEnv* env, jobject, jstring jDataDir) {
+Java_org_noobwarrior_NoobWarrior_init(JNIEnv* env, jobject, jstring jDataDir) {
     std::lock_guard<std::mutex> lock(gCoreMutex);
     if (gCore) return JNI_TRUE;
 
@@ -81,12 +81,12 @@ Java_org_noobwarrior_NoobWarrior_nativeInit(JNIEnv* env, jobject, jstring jDataD
 }
 
 JNIEXPORT void JNICALL
-Java_org_noobwarrior_NoobWarrior_nativeShutdown(JNIEnv*, jobject) {
+Java_org_noobwarrior_NoobWarrior_shutdown(JNIEnv*, jobject) {
     {
         std::lock_guard<std::mutex> lock(gServerMutex);
         if (gEventLoopRunning.load()) {
             __android_log_print(ANDROID_LOG_WARN, "noobwarrior",
-                "nativeShutdown called while server still running; stopping it first");
+                "shutdown called while server still running; stopping it first");
         }
     }
     std::lock_guard<std::mutex> lock(gCoreMutex);
@@ -94,14 +94,14 @@ Java_org_noobwarrior_NoobWarrior_nativeShutdown(JNIEnv*, jobject) {
 }
 
 JNIEXPORT jstring JNICALL
-Java_org_noobwarrior_NoobWarrior_nativePing(JNIEnv* env, jobject) {
+Java_org_noobwarrior_NoobWarrior_ping(JNIEnv* env, jobject) {
     std::lock_guard<std::mutex> lock(gCoreMutex);
     const char* msg = gCore ? "noobwarrior: Core alive" : "noobwarrior: Core not initialized";
     return env->NewStringUTF(msg);
 }
 
 JNIEXPORT jboolean JNICALL
-Java_org_noobwarrior_NoobWarrior_nativeStartServer(JNIEnv*, jobject) {
+Java_org_noobwarrior_NoobWarrior_startServer(JNIEnv*, jobject) {
     std::lock_guard<std::mutex> serverLock(gServerMutex);
     if (gEventLoopRunning.load()) return JNI_TRUE;
 
@@ -135,7 +135,7 @@ Java_org_noobwarrior_NoobWarrior_nativeStartServer(JNIEnv*, jobject) {
 }
 
 JNIEXPORT void JNICALL
-Java_org_noobwarrior_NoobWarrior_nativeStopServer(JNIEnv*, jobject) {
+Java_org_noobwarrior_NoobWarrior_stopServer(JNIEnv*, jobject) {
     std::lock_guard<std::mutex> serverLock(gServerMutex);
     if (!gEventLoopRunning.load()) return;
 
@@ -153,12 +153,12 @@ Java_org_noobwarrior_NoobWarrior_nativeStopServer(JNIEnv*, jobject) {
 }
 
 JNIEXPORT jboolean JNICALL
-Java_org_noobwarrior_NoobWarrior_nativeIsServerRunning(JNIEnv*, jobject) {
+Java_org_noobwarrior_NoobWarrior_isServerRunning(JNIEnv*, jobject) {
     return gEventLoopRunning.load() ? JNI_TRUE : JNI_FALSE;
 }
 
 JNIEXPORT jint JNICALL
-Java_org_noobwarrior_NoobWarrior_nativeHttpPort(JNIEnv*, jobject) {
+Java_org_noobwarrior_NoobWarrior_httpPort(JNIEnv*, jobject) {
     std::lock_guard<std::mutex> coreLock(gCoreMutex);
     if (!gCore) return 0;
     return gCore->GetRegistry()->GetKeyValue<int>("emu.http_port").value_or(8080);

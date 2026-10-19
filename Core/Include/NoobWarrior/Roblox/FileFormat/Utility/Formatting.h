@@ -32,7 +32,34 @@
 #include <string_view>
 #include <vector>
 
+#if !defined(__cpp_lib_to_chars)
+#include <locale>
+#include <sstream>
+#endif
+
 namespace NoobWarrior::Roblox::Tokens {
+template<typename T>
+inline bool FromCharsFloating(std::string_view text, T &value, const char *&end) {
+#if defined(__cpp_lib_to_chars)
+    const auto parsed = std::from_chars(text.data(), text.data() + text.size(), value);
+    end = parsed.ptr;
+    return parsed.ec == std::errc {};
+#else
+    std::istringstream stream {std::string(text)};
+    stream.imbue(std::locale::classic());
+    T parsed {};
+    stream >> parsed;
+    if (stream.fail()) {
+        end = text.data();
+        return false;
+    }
+    value = parsed;
+    end = stream.eof() ? text.data() + text.size()
+                       : text.data() + static_cast<size_t>(stream.tellg());
+    return true;
+#endif
+}
+
 // Roblox writes INF/NAN in a few numeric fields, which from_chars rejects, so those are handled
 // explicitly before falling back to the locale-independent parser.
 inline bool ParseFloat(std::string_view text, float &value) {
@@ -46,8 +73,8 @@ inline bool ParseFloat(std::string_view text, float &value) {
         value = NAN;
         return true;
     }
-    const auto parsed = std::from_chars(text.data(), text.data() + text.size(), value);
-    return parsed.ec == std::errc {} && parsed.ptr == text.data() + text.size();
+    const char *end = nullptr;
+    return FromCharsFloating(text, value, end) && end == text.data() + text.size();
 }
 
 inline bool ParseDouble(std::string_view text, double &value) {
@@ -57,8 +84,8 @@ inline bool ParseDouble(std::string_view text, double &value) {
         value = single;
         return true;
     }
-    const auto parsed = std::from_chars(text.data(), text.data() + text.size(), value);
-    return parsed.ec == std::errc {};
+    const char *end = nullptr;
+    return FromCharsFloating(text, value, end);
 }
 
 template<typename T>

@@ -5,7 +5,7 @@ plugins {
 
 android {
     namespace = "org.noobwarrior"
-    compileSdk = 36
+    compileSdk = 37
 
     defaultConfig {
         applicationId = "org.noobwarrior"
@@ -22,6 +22,10 @@ android {
                     "-DANDROID_STL=c++_shared"
                 )
             }
+        }
+
+        ndk {
+            abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64")
         }
     }
 

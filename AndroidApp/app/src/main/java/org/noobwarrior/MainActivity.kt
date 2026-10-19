@@ -1,5 +1,6 @@
 package org.noobwarrior
 
+import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.os.Bundle
 import android.view.SoundEffectConstants
@@ -192,9 +193,18 @@ fun MainUi() {
                 .padding(horizontal = 16.dp)
                 .verticalScroll(rememberScrollState())
         ) {
-            val port = NoobWarrior.nativeHttpPort()
-            val serverRunning = NoobWarrior.nativeIsServerRunning()
-            val serverStatus = if (serverRunning) "Running on localhost:$port" else "Server not running"
+            var port: Int
+            var serverRunning: Boolean
+            var serverStatus: String
+            try {
+                port = NoobWarrior.httpPort()
+                serverRunning = NoobWarrior.isServerRunning()
+                serverStatus = if (serverRunning) "Running on localhost:$port" else "Server not running"
+            } catch (e: UnsatisfiedLinkError) {
+                port = 0;
+                serverRunning = false;
+                serverStatus = "Could not call native library"
+            }
 
             Category(
                 name = "Play",
@@ -206,7 +216,7 @@ fun MainUi() {
                         iconContainerColor = cs.primaryContainer,
                         iconContentColor = cs.onPrimaryContainer,
                         onClick = {
-                            Toast.makeText(context, NoobWarrior.nativePing(), Toast.LENGTH_SHORT).show()
+                            Toast.makeText(context, NoobWarrior.ping(), Toast.LENGTH_SHORT).show()
                         }
                     ),
                     CategoryAction(
@@ -229,7 +239,11 @@ fun MainUi() {
                         description = "Create new content",
                         icon = painterResource(id = R.drawable.sdk_24px),
                         iconContainerColor = cs.tertiaryContainer,
-                        iconContentColor = cs.onTertiaryContainer
+                        iconContentColor = cs.onTertiaryContainer,
+                        onClick = {
+                            val intent = Intent(context, SdkActivity::class.java)
+                            context.startActivity(intent)
+                        }
                     )
                 )
             )
@@ -252,6 +266,20 @@ fun MainUi() {
                         icon = painterResource(id = R.drawable.extension_24px),
                         iconContainerColor = cs.tertiaryContainer,
                         iconContentColor = cs.onTertiaryContainer
+                    ),
+                    CategoryAction(
+                        name = "Files",
+                        description = "Browse noobWarrior's data in the Files app",
+                        icon = painterResource(id = R.drawable.storage_24px),
+                        iconContainerColor = cs.primaryContainer,
+                        iconContentColor = cs.onPrimaryContainer,
+                        onClick = {
+                            try {
+                                context.startActivity(UserDataDocumentsProvider.browseIntent(context))
+                            } catch (e: ActivityNotFoundException) {
+                                Toast.makeText(context, "No file manager available", Toast.LENGTH_SHORT).show()
+                            }
+                        }
                     ),
                     CategoryAction(
                         name = "Settings",

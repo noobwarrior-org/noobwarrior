@@ -27,6 +27,17 @@
                 android:value="Hosts a localhost HTTP server emulating Roblox backend endpoints" />
         </service>
 
+        <provider
+            android:name=".UserDataDocumentsProvider"
+            android:authorities="${applicationId}.documents"
+            android:exported="true"
+            android:grantUriPermissions="true"
+            android:permission="android.permission.MANAGE_DOCUMENTS">
+            <intent-filter>
+                <action android:name="android.content.action.DOCUMENTS_PROVIDER" />
+            </intent-filter>
+        </provider>
+
         <activity
             android:name=".MainActivity"
             android:exported="true"
@@ -40,7 +51,27 @@
         </activity>
         <activity
             android:name=".SettingsActivity"
-            android:exported="false" />
+            android:exported="false"></activity>
+        <activity
+            android:name=".SdkActivity"
+            android:exported="false"
+            android:label="@string/title_activity_sdk"
+            android:theme="@style/Theme.Test"
+            android:windowSoftInputMode="adjustResize" />
+        <activity
+            android:name=".DatabaseActivity"
+            android:exported="false"
+            android:theme="@style/Theme.Test"
+            android:windowSoftInputMode="adjustResize" />
+        <activity
+            android:name=".ItemEditorActivity"
+            android:exported="false"
+            android:theme="@style/Theme.Test"
+            android:windowSoftInputMode="adjustResize" />
+        <activity
+            android:name=".RobloxFileActivity"
+            android:exported="false"
+            android:theme="@style/Theme.Test" />
     </application>
 
 </manifest>

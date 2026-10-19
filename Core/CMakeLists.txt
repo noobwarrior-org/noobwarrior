@@ -444,7 +444,9 @@ if (ANDROID)
     # TODO: replace with an Android Keystore-backed keychain (OsKeychainAndroid.cpp).
     target_sources(NoobWarrior.Core PRIVATE
         Source/Keychain/OsKeychainGeneric.cpp
-        Source/JniBridge.cpp)
+        Source/JniBridge.cpp
+        Source/JniEmuDbBridge.cpp
+        Source/JniRobloxFileBridge.cpp)
 
     target_link_libraries(NoobWarrior.Core
         PRIVATE

@@ -1,12 +1,12 @@
 package org.noobwarrior
 
 object NoobWarrior {
-    external fun nativeInit(dataDir: String): Boolean
-    external fun nativeShutdown()
-    external fun nativePing(): String
+    external fun init(dataDir: String): Boolean
+    external fun shutdown()
+    external fun ping(): String
 
-    external fun nativeStartServer(): Boolean
-    external fun nativeStopServer()
-    external fun nativeIsServerRunning(): Boolean
-    external fun nativeHttpPort(): Int
+    external fun startServer(): Boolean
+    external fun stopServer()
+    external fun isServerRunning(): Boolean
+    external fun httpPort(): Int
 }
