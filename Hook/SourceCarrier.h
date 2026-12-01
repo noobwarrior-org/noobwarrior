@@ -33,7 +33,7 @@ namespace NoobHook::SourceCarrier {
 
 inline constexpr char kMagic[4] = { 'N', 'W', 'S', '1' };
 inline constexpr size_t kFooterSize = sizeof(uint32_t) + sizeof(kMagic);
-inline constexpr size_t kMaxSourceSize = 64u * 1024u * 1024u;
+inline constexpr size_t kMaxSourceSize = 16u * 1024u * 1024u;
 
 inline bool Append(std::string& bytecode, std::string_view source) {
     if (source.size() > kMaxSourceSize)

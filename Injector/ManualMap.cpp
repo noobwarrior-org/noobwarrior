@@ -1477,10 +1477,8 @@ uintptr_t ImageBackedManualMapDll(HANDLE hProcess, const std::vector<uint8_t>& d
     auto* dos = reinterpret_cast<IMAGE_DOS_HEADER*>(image.data());
     auto* nt = reinterpret_cast<IMAGE_NT_HEADERS64*>(image.data() + dos->e_lfanew);
     const auto tlsDirectory = nt->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_TLS];
-    if (tlsDirectory.VirtualAddress && tlsDirectory.Size) {
-        printf("[IBM] Payload has TLS callbacks; refusing to skip loader TLS initialization\n");
-        return 0;
-    }
+    if (tlsDirectory.VirtualAddress && tlsDirectory.Size)
+        printf("[IBM] Payload has a TLS directory; the payload initializes its own TLS slots\n");
     printf("[IBM] Expanded payload to 0x%zX bytes (entry RVA 0x%lX)\n",
            image.size(), static_cast<unsigned long>(nt->OptionalHeader.AddressOfEntryPoint));
 

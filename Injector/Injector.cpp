@@ -695,18 +695,28 @@ Args:
         // ---- Hyperion bypass path ----
         printf("Hyperion bypass required\n");
         const bool useEarlySuspendedBootstrap = UsesEarlyWspRedirect(era);
+        const bool textProbeEnabled = getenv("NOOBHOOK_TEXT_PROBE") != nullptr;
         DWORD creationFlags = useEarlySuspendedBootstrap ? CREATE_SUSPENDED : 0;
 
         if (useEarlySuspendedBootstrap && sideStr == L"client")
             QuarantineRobloxFlagCache();
 
-        if (!createTargetProcess(creationFlags)) {
+        const bool scriptPayloadEnv = useEarlySuspendedBootstrap && sideStr == L"client";
+        if (scriptPayloadEnv)
+            SetEnvironmentVariableW(L"NOOBHOOK_719_SCRIPT_ONLY", L"1");
+        const BOOL createdTarget = createTargetProcess(creationFlags);
+        if (scriptPayloadEnv)
+            SetEnvironmentVariableW(L"NOOBHOOK_719_SCRIPT_ONLY", nullptr);
+        if (!createdTarget) {
             printf("CreateProcessW failed: %lu (%s)\n", GetLastError(), LastErrorStr().c_str());
             return 7;
         }
         DWORD targetPid = GetProcessId(pi.hProcess);
         uintptr_t earlyBootstrapBase = 0;
         std::vector<uint8_t> earlyBootstrapData;
+        uintptr_t payloadBase = 0;
+        std::vector<uint8_t> payloadData;
+        bool payloadPatched = false;
         if (useEarlySuspendedBootstrap) {
             // Map only the loader-free WSP bridge before the first Player instruction. The view is
             // backed by the bootstrap DLL itself, and its entry point is intentionally not run.
@@ -745,6 +755,35 @@ Args:
             printf("%ls initial thread resumed; waiting for the first MSWSOCK provider table\n",
                    EraName(era));
 
+            if (era == RobloxEra::Era719 && sideStr == L"client" &&
+                getenv("NOOBHOOK_EARLY_PAYLOAD")) {
+                for (int i = 0; i < 2000; ++i) {
+                    if (GetRemoteModuleBase(pi.hProcess, L"RobloxPlayerBeta.dll"))
+                        break;
+                    Sleep(1);
+                }
+                payloadData = ReadDllFile(dllx64HyperionStr.c_str());
+                if (!payloadData.empty())
+                    payloadBase = ImageBackedManualMapDll(pi.hProcess, payloadData, true, nullptr);
+                printf("0.719 early payload map: 0x%llX\n",
+                       static_cast<unsigned long long>(payloadBase));
+                if (payloadBase) {
+                    const uintptr_t playerBaseNow =
+                        GetRemoteModuleBase(pi.hProcess, L"RobloxPlayerBeta.exe");
+                    const size_t patched = ApplyPointerPatchesFromHookInfo(
+                        pi.hProcess, payloadBase, payloadData, playerBaseNow, 5000);
+                    printf("0.719 early script patches: %zu\n", patched);
+                    payloadPatched = patched > 0;
+                }
+            }
+
+            {
+                const uintptr_t loaderBase =
+                    GetRemoteModuleBase(pi.hProcess, L"RobloxPlayerBeta.exe");
+                if (loaderBase && getenv("NOOBHOOK_LOADER_HOOK"))
+                    InstallEarlyLoaderJump(pi.hProcess, loaderBase);
+            }
+
             auto parsePort = [](const std::wstring& text, uint16_t fallback) {
                 if (text.empty())
                     return fallback;
@@ -755,9 +794,15 @@ Args:
             };
             const uint16_t emulatorHttpPort = parsePort(emuHttpStr, 8080);
             const uint16_t emulatorHttpsPort = parsePort(emuHttpsStr, 53640);
+            const uintptr_t earlyPlayerBase =
+                GetRemoteModuleBase(pi.hProcess, L"RobloxPlayerBeta.exe");
+            bool earlyTextProbed = false;
             size_t providerTablesPatched = 0;
             DWORD providerWaitMs = 0;
             for (; providerWaitMs < 5000; ++providerWaitMs) {
+                if (textProbeEnabled && !earlyTextProbed && earlyPlayerBase)
+                    earlyTextProbed = ProbeEarlyTextWriteOnce(pi.hProcess, earlyPlayerBase,
+                                                              0x1C81E80);
                 if (GetRemoteModuleBase(pi.hProcess, L"mswsock.dll")) {
                     providerTablesPatched = InstallEarlyWspRedirect(
                         pi.hProcess, earlyBootstrapBase, earlyBootstrapData,
@@ -784,6 +829,8 @@ Args:
                 printf("%ls WSP redirect installed after %lu ms (%zu table)\n",
                        EraName(era), providerWaitMs, providerTablesPatched);
             }
+            if (textProbeEnabled && earlyPlayerBase)
+                WaitForDecryptedText(pi.hProcess, earlyPlayerBase, 0x1C81E80, 8000);
         }
 
         // The 0.719 guard runs during the DLL's .byfron split. A speculative
@@ -854,20 +901,41 @@ Args:
         // full noobHook payload is intentionally omitted: its dependency loading and DllMain run
         // after the app has already connected, and add a much larger integrity-visible surface.
         if (UsesEarlyWspRedirect(era)) {
-            printf("%ls early WSP bootstrap active; full Hyperion hook payload skipped\n",
+            printf("%ls early WSP bootstrap active; installing script codec payload\n",
                    EraName(era));
             DWORD survivalWait = WAIT_TIMEOUT;
             const uintptr_t playerExeBase =
                 GetRemoteModuleBase(pi.hProcess, L"RobloxPlayerBeta.exe");
+
+            const char* payloadEnv = getenv("NOOBHOOK_719_PAYLOAD");
+            if ((!payloadEnv || strcmp(payloadEnv, "0") != 0) && !payloadBase) {                payloadData = ReadDllFile(dllx64HyperionStr.c_str());
+                if (!payloadData.empty())
+                    payloadBase = ImageBackedManualMapDll(pi.hProcess, payloadData, true, nullptr);
+                printf("0.719 payload map: 0x%llX\n",
+                       static_cast<unsigned long long>(payloadBase));
+                if (payloadBase) {
+                    const size_t patched = ApplyPointerPatchesFromHookInfo(
+                        pi.hProcess, payloadBase, payloadData, playerExeBase, 15000);
+                    printf("0.719 script codec pointer patches: %zu\n", patched);
+                    payloadPatched = patched > 0;
+                }
+            }
             bool reportedWaitingForFlags = false;
             bool reportedFlagsApplied = false;
             bool reportedFlagWriteFailure = false;
             const DWORD statTimes[] = {2000, 5000, 10000, 15000};
             size_t nextStat = 0;
             DWORD elapsed = 0;
+            DWORD nextVtablePoll = 2000;
             while (elapsed < 15000) {
                 const LegacyBytecodeFlagState flagState =
                     ReassertLegacyBytecodeFlags(pi.hProcess, playerExeBase, era);
+                if (textProbeEnabled && playerExeBase)
+                    PollEarlyText(pi.hProcess, playerExeBase, 0x1C81E80);
+                if (playerExeBase && elapsed >= nextVtablePoll && nextVtablePoll < 15000) {
+                    PollVtableRedirects(pi.hProcess, playerExeBase);
+                    nextVtablePoll += 5000;
+                }
                 if (flagState == LegacyBytecodeFlagState::WaitingForPlayerInitialization &&
                     !reportedWaitingForFlags) {
                     printf("%ls bytecode FastVariables not initialized yet; retrying\n",
@@ -896,10 +964,14 @@ Args:
                     ++nextStat;
                 }
             }
+
+            if (getenv("NOOBHOOK_LOADER_HOOK"))
+                VerifyLoaderJump(pi.hProcess, playerExeBase);            if (textProbeEnabled)
+                CheckEarlyTextMarker(pi.hProcess, playerExeBase);
+
             if (survivalWait == WAIT_OBJECT_0) {
                 DWORD exitCode = 0;
-                if (GetExitCodeProcess(pi.hProcess, &exitCode))
-                    printf("%ls process exited during observation: 0x%08lX\n",
+                if (GetExitCodeProcess(pi.hProcess, &exitCode))                    printf("%ls process exited during observation: 0x%08lX\n",
                            EraName(era), exitCode);
                 else
                     printf("%ls process exit observed; GetExitCodeProcess failed: %lu\n",

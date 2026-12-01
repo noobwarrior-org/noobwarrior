@@ -87,12 +87,34 @@ if (NOT xxhash_SOURCE_DIR OR NOT EXISTS "${xxhash_SOURCE_DIR}/xxhash.h")
     message(FATAL_ERROR "xxhash CPM fetch failed -- xxhash.h not at ${xxhash_SOURCE_DIR}")
 endif()
 
+CPMAddPackage(
+    NAME BLAKE3
+    GITHUB_REPOSITORY "BLAKE3-team/BLAKE3"
+    GIT_TAG "93a431c78a52d7ccf0f366f106467f5070e6075e"
+    DOWNLOAD_ONLY YES
+)
+add_library(noobhook_blake3 STATIC
+    ${BLAKE3_SOURCE_DIR}/c/blake3.c
+    ${BLAKE3_SOURCE_DIR}/c/blake3_dispatch.c
+    ${BLAKE3_SOURCE_DIR}/c/blake3_portable.c
+)
+target_include_directories(noobhook_blake3 PUBLIC ${BLAKE3_SOURCE_DIR}/c)
+target_compile_definitions(noobhook_blake3 PRIVATE
+    BLAKE3_NO_SSE2 BLAKE3_NO_SSE41 BLAKE3_NO_AVX2 BLAKE3_NO_AVX512)
+set_property(TARGET noobhook_blake3 PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+
+if (CMAKE_SIZEOF_VOID_P EQUAL 8 AND NOOBWARRIOR_LOCALRCC_LUAU_VERSION STREQUAL "0.719")
+    set(NOOBHOOK_CLIENT_SCRIPT_COMPILER ON)
+else()
+    set(NOOBHOOK_CLIENT_SCRIPT_COMPILER OFF)
+endif()
+
 set(SOURCES
     Hook.cpp
     Hook.h
     Ping.cpp
     Ping.h
- "Patch/RemoveTrustCheck.cpp"  "Patch/FixSettingsKeyMustBeDefined.cpp" "Patch/FixInsertObjects.cpp"  "Patch/RemoveTLSVerification.cpp" "Patch/Patch.cpp" "Patch/Patches.h" "Patch/BypassPlaceIdVerification.cpp" "Patch/RemoveSignatureCheck.cpp"   "Patch/ClusterNullDerefGuard.cpp" "Patch/CrashDiagnostics.cpp" "Patch/CsgHeapGuard.cpp" "Patch/UnionRenderUnlock.cpp" "Patch/TrampolineIntegrityBypass.cpp" "Patch/CarryScriptSource.cpp" "Patch/CompileReplicatedScripts.cpp" "LuauCompile/LuauCompile.h" "Patch/MsvcString.h" "SourceCarrier.h" "ScriptExecutor/ScriptExecutor.cpp" "ScriptExecutor/ScriptExecutor.h" "ntdll.h" "ntdll.cpp" "ScriptExecutor/Instance.cpp" "ScriptExecutor/Instance.h")
+ "Patch/RemoveTrustCheck.cpp"  "Patch/FixSettingsKeyMustBeDefined.cpp" "Patch/FixInsertObjects.cpp"  "Patch/RemoveTLSVerification.cpp" "Patch/Patch.cpp" "Patch/Patches.h" "Patch/BypassPlaceIdVerification.cpp" "Patch/RemoveSignatureCheck.cpp"   "Patch/ClusterNullDerefGuard.cpp" "Patch/CrashDiagnostics.cpp" "Patch/CsgHeapGuard.cpp" "Patch/UnionRenderUnlock.cpp" "Patch/TrampolineIntegrityBypass.cpp" "Patch/CarryScriptSource.cpp" "Patch/CompileReplicatedScripts.cpp" "Patch/CompileServerScripts719.cpp" "ClientScriptCompiler.cpp" "ClientScriptCompiler.h" "ScriptBytecodeWire.h" "LuauCompile/LuauCompile.h" "Patch/MsvcString.h" "SourceCarrier.h" "ScriptExecutor/ScriptExecutor.cpp" "ScriptExecutor/ScriptExecutor.h" "ntdll.h" "ntdll.cpp" "ScriptExecutor/Instance.cpp" "ScriptExecutor/Instance.h")
 
 # non-hyperion
 add_library(NoobWarrior.Hook SHARED ${SOURCES})
@@ -110,7 +132,10 @@ else()
     message(FATAL_ERROR "Unknown pointer size: ${CMAKE_SIZEOF_VOID_P}")
 endif()
 target_include_directories(NoobWarrior.Hook PRIVATE ${xxhash_SOURCE_DIR})
-target_link_libraries(NoobWarrior.Hook PRIVATE ws2_32 winhttp crypt32 minhook patterns version nlohmann_json Luau.Compiler libzstd_static)
+if (NOOBHOOK_CLIENT_SCRIPT_COMPILER)
+    target_compile_definitions(NoobWarrior.Hook PRIVATE NOOBHOOK_CLIENT_SCRIPT_COMPILER=1)
+endif()
+target_link_libraries(NoobWarrior.Hook PRIVATE ws2_32 winhttp crypt32 minhook patterns version nlohmann_json Luau.Compiler libzstd_static noobhook_blake3 dbghelp)
 target_compile_features(NoobWarrior.Hook PUBLIC cxx_std_23)
 
 target_link_libraries(NoobWarrior.Hook PRIVATE LIBCMT LIBCPMT)
@@ -142,13 +167,18 @@ if(CMAKE_SIZEOF_VOID_P EQUAL 8)
     )
 
     add_library(NoobWarrior.HookHyperion SHARED ${SOURCES})
+    target_sources(NoobWarrior.HookHyperion PRIVATE LoaderHook.asm)
     set_target_properties(NoobWarrior.HookHyperion PROPERTIES
         PREFIX ""
         OUTPUT_NAME "noobhook_x86-64_hyperion"
     )
     target_compile_definitions(NoobWarrior.HookHyperion PRIVATE NOOBHOOK_HYPERION)
+    target_compile_options(NoobWarrior.HookHyperion PRIVATE /Zc:threadSafeInit-)
+    if (NOOBHOOK_CLIENT_SCRIPT_COMPILER)
+        target_compile_definitions(NoobWarrior.HookHyperion PRIVATE NOOBHOOK_CLIENT_SCRIPT_COMPILER=1)
+    endif()
     target_include_directories(NoobWarrior.HookHyperion PRIVATE ${xxhash_SOURCE_DIR})
-    target_link_libraries(NoobWarrior.HookHyperion PRIVATE ws2_32 winhttp crypt32 minhook_hyperion patterns version nlohmann_json Luau.Compiler libzstd_static)
+    target_link_libraries(NoobWarrior.HookHyperion PRIVATE ws2_32 winhttp crypt32 minhook_hyperion patterns version nlohmann_json Luau.Compiler libzstd_static noobhook_blake3 dbghelp)
     target_compile_features(NoobWarrior.HookHyperion PUBLIC cxx_std_23)
 
     target_link_libraries(NoobWarrior.HookHyperion PRIVATE LIBCMT LIBCPMT)

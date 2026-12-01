@@ -11,6 +11,7 @@ return {
         Children = {
             page("engines", "Engines", "engines.md"),
             page("server_emulator", "Server emulator", "server-emulator.md"),
+            page("script_compilation", "Script replication", "script-compilation.md"),
             page("authentication", "Authentication", "authentication.md"),
             page("emudb", "EmuDb", "emudb.md"),
             page("plugins", "Plugins", "plugins.md"),

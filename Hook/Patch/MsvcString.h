@@ -51,6 +51,22 @@ inline bool Readable(const void* p, size_t n) {
     return true;
 }
 
+inline bool Writable(const void* p, size_t n) {
+    MEMORY_BASIC_INFORMATION mbi {};
+    auto at = reinterpret_cast<uintptr_t>(p);
+    const uintptr_t end = at + n;
+    if (!p || end < at)
+        return false;
+    while (at < end) {
+        if (!VirtualQuery(reinterpret_cast<const void*>(at), &mbi, sizeof(mbi)) ||
+            mbi.State != MEM_COMMIT ||
+            !(mbi.Protect & (PAGE_READWRITE | PAGE_WRITECOPY | PAGE_EXECUTE_READWRITE)))
+            return false;
+        at = reinterpret_cast<uintptr_t>(mbi.BaseAddress) + mbi.RegionSize;
+    }
+    return true;
+}
+
 inline bool View(const void* str, std::string_view& out) {
     if (!Readable(str, kObjectSize))
         return false;

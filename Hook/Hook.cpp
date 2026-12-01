@@ -915,6 +915,7 @@ BOOL APIENTRY DllMain(HINSTANCE hModule, DWORD reason, LPVOID lpReserved) {
         Patches::FixInsertObjects();
         Patches::InstallCarryScriptSource();
         Patches::InstallCompileReplicatedScripts();
+        Patches::InstallCompileServerScripts719();
 #if defined(_M_X64)
         Patches::InstallTrampolineIntegrityBypass();
 #endif
@@ -922,6 +923,10 @@ BOOL APIENTRY DllMain(HINSTANCE hModule, DWORD reason, LPVOID lpReserved) {
         DisableThreadLibraryCalls(hModule);
 
 #ifdef NOOBHOOK_HYPERION
+        if (GetEnvironmentVariableW(L"NOOBHOOK_719_SCRIPT_ONLY", nullptr, 0) > 0) {
+            Out("DllMain", "Script-only payload: external pointer patches active");
+            break;
+        }
         // Hyperion: run synchronously to avoid thread-creation detection
         Thread(hModule);
 #else

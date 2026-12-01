@@ -417,9 +417,28 @@ static std::string CompileHook(const std::string& source, int target, int option
     Log("compile", "Compile OK (bytecode=%zu bytes, version=%u)",
         bytecode.size(), static_cast<unsigned>(bytecodeVersion));
 
-    if (!NoobHook::SourceCarrier::Append(bytecode, source)) {
-        Log("compile", "Source too large to carry (%zu bytes)", source.size());
-        return std::string();
+    const size_t codeSize = bytecode.size();
+    char noCarryMatch[64] = {};
+    const bool carryBlocked =
+        GetEnvironmentVariableA("NOOBHOOK_NO_CARRY", nullptr, 0) > 0 ||
+        (GetEnvironmentVariableA("NOOBHOOK_NO_CARRY_MATCH", noCarryMatch, sizeof(noCarryMatch)) > 0 &&
+         source.find(noCarryMatch) != std::string::npos);
+    if (!carryBlocked) {
+        if (!NoobHook::SourceCarrier::Append(bytecode, source)) {
+            Log("compile", "Source too large to carry (%zu bytes)", source.size());
+            return std::string();
+        }
+    } else {
+        Log("compile", "Source carry disabled by NOOBHOOK_NO_CARRY%s%s", noCarryMatch[0] ? "/MATCH " : "",
+            noCarryMatch[0] ? noCarryMatch : "");
+    }
+
+    char corruptMatch[64] = {};
+    if (GetEnvironmentVariableA("NOOBHOOK_CORRUPT_MATCH", corruptMatch, sizeof(corruptMatch)) > 0 &&
+        source.find(corruptMatch) != std::string::npos) {
+        for (size_t i = 0; i < codeSize; ++i)
+            bytecode[i] = static_cast<char>(static_cast<unsigned char>(bytecode[i]) ^ 0xA5);
+        Log("compile", "Corrupted server bytecode (%zu bytes) for %s", codeSize, corruptMatch);
     }
 
     if (IsExactStudio719(identity)) {

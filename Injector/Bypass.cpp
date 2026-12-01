@@ -925,10 +925,35 @@ struct HookEnableInfo {
     void** originalFuncStorage;
 };
 
+struct PointerPatchInfo {
+    char     module[32];
+    uint32_t timeDateStamp;
+    uint32_t sizeOfImage;
+    uint32_t slotRva;
+    uint32_t expectedValueRva;
+    void*    detourFunc;
+};
+
+struct LoaderPatchInfo {
+    void*    trampoline;
+    uint32_t loaderRva;
+    uint32_t resumeRva;
+};
+
+struct VtableRedirectInfo {
+    uint32_t vtableRva;
+    uint32_t originalSlotRva;
+    void*    fakeVtable;
+};
+
 struct HookInfoBlock {
     uint64_t magic;
     HookEnableInfo table[16];
     int count;
+    PointerPatchInfo patches[8];
+    int patchCount;
+    LoaderPatchInfo loader;
+    VtableRedirectInfo vtable;
 };
 
 bool WaitForHookInfoReady(HANDLE hProcess, uintptr_t dllBase,
@@ -1999,6 +2024,588 @@ LegacyBytecodeFlagState ReassertLegacyBytecodeFlags(HANDLE hProcess,
         return LegacyBytecodeFlagState::WriteFailed;
     }
     return LegacyBytecodeFlagState::Applied;
+}
+
+size_t ArmHardwareBreakpoint(DWORD pid, uintptr_t address)
+{
+    size_t armed = 0;
+    HANDLE snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0);
+    if (snapshot == INVALID_HANDLE_VALUE)
+        return 0;
+
+    THREADENTRY32 entry = {};
+    entry.dwSize = sizeof(entry);
+    if (Thread32First(snapshot, &entry)) {
+        do {
+            if (entry.th32OwnerProcessID != pid)
+                continue;
+            HANDLE thread = OpenThread(THREAD_SUSPEND_RESUME | THREAD_GET_CONTEXT |
+                                       THREAD_SET_CONTEXT, FALSE, entry.th32ThreadID);
+            if (!thread)
+                continue;
+            if (SuspendThread(thread) == static_cast<DWORD>(-1)) {
+                CloseHandle(thread);
+                continue;
+            }
+            CONTEXT context = {};
+            context.ContextFlags = CONTEXT_DEBUG_REGISTERS | CONTEXT_CONTROL;
+            if (GetThreadContext(thread, &context)) {
+                context.Dr0 = address;
+                context.Dr6 = 0;
+                context.Dr7 = (context.Dr7 & ~0xF0000ULL) | 0x1ULL;
+                if (SetThreadContext(thread, &context))
+                    ++armed;
+            }
+            ResumeThread(thread);
+            CloseHandle(thread);
+        } while (Thread32Next(snapshot, &entry));
+    }
+    CloseHandle(snapshot);
+    static size_t lastArmed = static_cast<size_t>(-1);
+    if (armed != lastArmed) {
+        printf("HardwareBreakpoint: armed %zu thread(s) at 0x%llX\n", armed,
+               static_cast<unsigned long long>(address));
+        lastArmed = armed;
+    }
+    return armed;
+}
+
+static uintptr_t gEarlyMarkerAddress = 0;
+static uint8_t gEarlyMarkerOriginal = 0;
+
+bool ProbeEarlyTextWriteOnce(HANDLE hProcess, uintptr_t moduleBase, uintptr_t rva)
+{
+    static constexpr uint8_t kDecrypted[8] = { 0x44, 0x89, 0x4C, 0x24, 0x20, 0x4C, 0x89, 0x44 };
+    uint8_t observed[8] = {};
+    SIZE_T read = 0;
+    if (!ReadProcessMemory(hProcess, reinterpret_cast<const void*>(moduleBase + rva), observed,
+                           sizeof(observed), &read) ||
+        read != sizeof(observed))
+        return false;
+
+    if (memcmp(observed, kDecrypted, sizeof(observed)) != 0) {
+        static bool flipped = false;
+        if (!flipped) {
+            flipped = true;
+            const uint8_t probe = static_cast<uint8_t>(observed[0] ^ 0x01);
+            SIZE_T written = 0;
+            const NTSTATUS status = SysNtWriteVirtualMemory(
+                hProcess, reinterpret_cast<void*>(moduleBase + rva), &probe, sizeof(probe),
+                &written);
+            printf("CipherProbe: wrote 0x%02X over ciphertext 0x%02X (status=0x%08lX)\n",
+                   probe, observed[0], static_cast<unsigned long>(status));
+        }
+        return false;
+    }
+
+    printf("EarlyText: decrypted bytes seen; attempting write immediately\n");
+    SIZE_T written = 0;
+    const NTSTATUS writeStatus = SysNtWriteVirtualMemory(
+        hProcess, reinterpret_cast<void*>(moduleBase + rva), observed, sizeof(observed),
+        &written);
+    const uintptr_t page = 0x1000;
+    void* base = reinterpret_cast<void*>((moduleBase + rva) & ~(page - 1));
+    SIZE_T size = page;
+    ULONG oldProtect = 0;
+    const NTSTATUS protectStatus = SysNtProtectVirtualMemory(
+        hProcess, &base, &size, PAGE_EXECUTE_READWRITE, &oldProtect);
+    printf("EarlyText: at decryption write=0x%08lX protect=0x%08lX\n",
+           static_cast<unsigned long>(writeStatus),
+           static_cast<unsigned long>(protectStatus));
+    if (protectStatus >= 0) {
+        void* restoreBase = base;
+        SIZE_T restoreSize = page;
+        ULONG ignored = 0;
+        SysNtProtectVirtualMemory(hProcess, &restoreBase, &restoreSize, oldProtect, &ignored);
+    }
+    return true;
+}
+
+bool WaitForDecryptedText(HANDLE hProcess, uintptr_t moduleBase, uintptr_t rva, DWORD timeoutMs)
+{
+    static constexpr uint8_t kDecrypted[8] = { 0x44, 0x89, 0x4C, 0x24, 0x20, 0x4C, 0x89, 0x44 };
+    const DWORD start = GetTickCount();
+    uint8_t observed[8] = {};
+    for (;;) {
+        SIZE_T read = 0;
+        if (ReadProcessMemory(hProcess, reinterpret_cast<const void*>(moduleBase + rva), observed,
+                              sizeof(observed), &read) &&
+            read == sizeof(observed) && memcmp(observed, kDecrypted, sizeof(observed)) == 0)
+            break;
+        if (GetTickCount() - start >= timeoutMs)
+            return false;
+        Sleep(1);
+    }
+
+    const DWORD elapsed = GetTickCount() - start;
+    SIZE_T written = 0;
+    const NTSTATUS writeStatus = SysNtWriteVirtualMemory(
+        hProcess, reinterpret_cast<void*>(moduleBase + rva), observed, sizeof(observed),
+        &written);
+    const uintptr_t page = 0x1000;
+    void* base = reinterpret_cast<void*>((moduleBase + rva) & ~(page - 1));
+    SIZE_T size = page;
+    ULONG oldProtect = 0;
+    const NTSTATUS protectStatus = SysNtProtectVirtualMemory(
+        hProcess, &base, &size, PAGE_EXECUTE_READWRITE, &oldProtect);
+    printf("DecryptWindow: decrypted after %lu ms; write=0x%08lX protect=0x%08lX\n",
+           static_cast<unsigned long>(elapsed), static_cast<unsigned long>(writeStatus),
+           static_cast<unsigned long>(protectStatus));
+    if (protectStatus >= 0) {
+        void* restoreBase = base;
+        SIZE_T restoreSize = page;
+        ULONG ignored = 0;
+        SysNtProtectVirtualMemory(hProcess, &restoreBase, &restoreSize, oldProtect, &ignored);
+    }
+    return true;
+}
+
+void PollEarlyText(HANDLE hProcess, uintptr_t moduleBase, uintptr_t rva)
+{
+    static uint8_t last[8] = {};
+    static uint32_t lastWrite = 0xFFFFFFFFu;
+    static uint32_t lastProtect = 0xFFFFFFFFu;
+    static DWORD lastAttempt = 0;
+    static DWORD started = 0;
+    if (!started)
+        started = GetTickCount();
+
+    uint8_t observed[8] = {};
+    SIZE_T read = 0;
+    if (!ReadProcessMemory(hProcess, reinterpret_cast<const void*>(moduleBase + rva), observed,
+                           sizeof(observed), &read) ||
+        read != sizeof(observed))
+        return;
+
+    if (memcmp(last, observed, sizeof(last)) != 0) {
+        MEMORY_BASIC_INFORMATION mbi = {};
+        VirtualQueryEx(hProcess, reinterpret_cast<const void*>(moduleBase + rva), &mbi,
+                       sizeof(mbi));
+        printf("EarlyText: [%lu ms] base=0x%llX protect=0x%lX type=0x%lX bytes=%02X %02X %02X %02X %02X %02X %02X %02X\n",
+               GetTickCount() - started, static_cast<unsigned long long>(moduleBase),
+               static_cast<unsigned long>(mbi.Protect), static_cast<unsigned long>(mbi.Type),
+               observed[0], observed[1], observed[2], observed[3], observed[4], observed[5],
+               observed[6], observed[7]);
+        memcpy(last, observed, sizeof(last));
+    }
+
+    const DWORD now = GetTickCount();
+    if (lastAttempt != 0 && now - lastAttempt < 1000)
+        return;
+    lastAttempt = now;
+
+    SIZE_T written = 0;
+    const NTSTATUS writeStatus = SysNtWriteVirtualMemory(
+        hProcess, reinterpret_cast<void*>(moduleBase + rva), observed, sizeof(observed),
+        &written);
+    if (static_cast<uint32_t>(writeStatus) != lastWrite) {
+        printf("EarlyText: write = 0x%08lX (wrote=%zu)\n",
+               static_cast<unsigned long>(writeStatus), static_cast<size_t>(written));
+        lastWrite = static_cast<uint32_t>(writeStatus);
+    }
+
+    const uintptr_t page = 0x1000;
+    void* base = reinterpret_cast<void*>((moduleBase + rva) & ~(page - 1));
+    SIZE_T size = page;
+    ULONG oldProtect = 0;
+    const NTSTATUS protectStatus = SysNtProtectVirtualMemory(
+        hProcess, &base, &size, PAGE_EXECUTE_READWRITE, &oldProtect);
+    if (static_cast<uint32_t>(protectStatus) != lastProtect) {
+        printf("EarlyText: protect = 0x%08lX\n", static_cast<unsigned long>(protectStatus));
+        lastProtect = static_cast<uint32_t>(protectStatus);
+    }
+    if (protectStatus >= 0) {
+        void* restoreBase = base;
+        SIZE_T restoreSize = page;
+        ULONG ignored = 0;
+        SysNtProtectVirtualMemory(hProcess, &restoreBase, &restoreSize, oldProtect, &ignored);
+    }
+}
+
+void VerifyLoaderJump(HANDLE hProcess, uintptr_t moduleBase)
+{
+    static constexpr uint32_t kLoaderRva = 0x1C81E80;
+    static constexpr uint32_t kCaveRva = 0x4C142;
+    uint8_t loaderBytes[16] = {};
+    uint8_t caveBytes[16] = {};
+    SIZE_T read = 0;
+    ReadProcessMemory(hProcess, reinterpret_cast<const void*>(moduleBase + kLoaderRva),
+                      loaderBytes, sizeof(loaderBytes), &read);
+    ReadProcessMemory(hProcess, reinterpret_cast<const void*>(moduleBase + kCaveRva),
+                      caveBytes, sizeof(caveBytes), &read);
+    printf("LoaderVerify: entry = %02X %02X %02X %02X %02X %02X %02X %02X %02X %02X %02X %02X %02X %02X %02X\n",
+           loaderBytes[0], loaderBytes[1], loaderBytes[2], loaderBytes[3], loaderBytes[4],
+           loaderBytes[5], loaderBytes[6], loaderBytes[7], loaderBytes[8], loaderBytes[9],
+           loaderBytes[10], loaderBytes[11], loaderBytes[12], loaderBytes[13], loaderBytes[14]);
+    printf("LoaderVerify: cave  = %02X %02X %02X %02X %02X %02X %02X %02X %02X %02X %02X %02X\n",
+           caveBytes[0], caveBytes[1], caveBytes[2], caveBytes[3], caveBytes[4], caveBytes[5],
+           caveBytes[6], caveBytes[7], caveBytes[8], caveBytes[9], caveBytes[10], caveBytes[11]);
+}
+
+void CheckEarlyTextMarker(HANDLE hProcess, uintptr_t moduleBase)
+{
+    if (!gEarlyMarkerAddress) {
+        printf("EarlyText: no marker was written\n");
+        return;
+    }
+    uint8_t observed = 0;
+    SIZE_T read = 0;
+    ReadProcessMemory(hProcess, reinterpret_cast<const void*>(gEarlyMarkerAddress), &observed,
+                      sizeof(observed), &read);
+    const uint8_t expectedXor = static_cast<uint8_t>(gEarlyMarkerOriginal ^ 0xCC);
+    printf("EarlyText: marker now 0x%02X (cipher was 0x%02X, xor-expected 0x%02X) -- %s\n",
+           observed, gEarlyMarkerOriginal, expectedXor,
+           observed == expectedXor ? "XOR DECRYPTION CONFIRMED"
+                                   : (observed == 0xCC ? "decryption overwrote/restored page"
+                                                       : "unexpected"));
+
+    const uintptr_t page = 0x1000;
+    void* base = reinterpret_cast<void*>((moduleBase + 0x1C81E80) & ~(page - 1));
+    SIZE_T size = page;
+    ULONG oldProtect = 0;
+    const NTSTATUS status = SysNtProtectVirtualMemory(hProcess, &base, &size,
+                                                      PAGE_EXECUTE_READWRITE, &oldProtect);
+    printf("EarlyText: late NtProtect(RWX) = 0x%08lX\n", static_cast<unsigned long>(status));
+    if (status >= 0) {
+        void* restoreBase = base;
+        SIZE_T restoreSize = page;
+        ULONG ignored = 0;
+        SysNtProtectVirtualMemory(hProcess, &restoreBase, &restoreSize, oldProtect, &ignored);
+    }
+}
+
+bool ProbeRemoteExecutableWrite(HANDLE hProcess, uintptr_t moduleBase, uintptr_t rva){
+    SYSTEM_INFO systemInfo = {};
+    GetSystemInfo(&systemInfo);
+    const uintptr_t page = systemInfo.dwPageSize;
+    void* base = reinterpret_cast<void*>((moduleBase + rva) & ~(page - 1));
+    SIZE_T size = page * 2;
+    ULONG oldProtect = 0;
+    NTSTATUS status = SysNtProtectVirtualMemory(hProcess, &base, &size,
+                                                PAGE_EXECUTE_READWRITE, &oldProtect);
+    printf("TextWriteProbe: NtProtect(%p, 0x%zX) = 0x%08lX\n", base,
+           static_cast<size_t>(size), static_cast<unsigned long>(status));
+    if (status < 0) {
+        DWORD oldWin32 = 0;
+        const BOOL ok = VirtualProtectEx(hProcess, base, size,
+                                         PAGE_EXECUTE_READWRITE, &oldWin32);
+        printf("TextWriteProbe: VirtualProtectEx = %s (err=%lu, old=0x%lX)\n",
+               ok ? "ok" : "FAILED", ok ? 0ul : GetLastError(),
+               static_cast<unsigned long>(oldWin32));
+        if (!ok)
+            return false;
+    }
+
+    uint8_t firstByte = 0;
+    SIZE_T read = 0;
+    ReadProcessMemory(hProcess, reinterpret_cast<const void*>(moduleBase + rva),
+                      &firstByte, sizeof(firstByte), &read);
+    printf("TextWriteProbe: loader byte = 0x%02X (read=%zu)\n", firstByte,
+           static_cast<size_t>(read));
+
+    void* restoreBase = base;
+    SIZE_T restoreSize = page * 2;
+    ULONG ignored = 0;
+    const NTSTATUS restore = SysNtProtectVirtualMemory(hProcess, &restoreBase, &restoreSize,
+                                                       oldProtect, &ignored);
+    printf("TextWriteProbe: restore = 0x%08lX\n", static_cast<unsigned long>(restore));
+    return true;
+}
+
+static uintptr_t gLoaderSlotAddress = 0;
+
+bool InstallEarlyLoaderJump(HANDLE hProcess, uintptr_t moduleBase)
+{
+    static constexpr uint32_t kLoaderRva = 0x1C81E80;
+    static constexpr uint32_t kCaveRva = 0x4C142;
+    static constexpr uint8_t kPlaintext[15] = {
+        0x44, 0x89, 0x4C, 0x24, 0x20,
+        0x4C, 0x89, 0x44, 0x24, 0x18,
+        0x48, 0x89, 0x4C, 0x24, 0x08
+    };
+
+    uint8_t cipher[sizeof(kPlaintext)] = {};
+    SIZE_T read = 0;
+    for (int attempt = 0; attempt < 500; ++attempt) {
+        if (ReadProcessMemory(hProcess, reinterpret_cast<const void*>(moduleBase + kLoaderRva),
+                              cipher, sizeof(cipher), &read) && read == sizeof(cipher))
+            break;
+        Sleep(1);
+    }
+    if (read != sizeof(cipher)) {
+        printf("LoaderJump: cannot read loader ciphertext\n");
+        return false;
+    }
+    if (memcmp(cipher, kPlaintext, sizeof(cipher)) == 0) {
+        printf("LoaderJump: too late, loader page already decrypted\n");
+        return false;
+    }
+
+    void* slot = nullptr;
+    SIZE_T slotSize = 0x1000;
+    NTSTATUS status = SysNtAllocateVirtualMemory(hProcess, &slot, 0, &slotSize,
+                                                 MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
+    if (status < 0 || !slot) {
+        printf("LoaderJump: slot allocation failed 0x%08lX\n", static_cast<unsigned long>(status));
+        return false;
+    }
+    uint64_t zero = 0;
+    SIZE_T written = 0;
+    SysNtWriteVirtualMemory(hProcess, slot, &zero, sizeof(zero), &written);
+    gLoaderSlotAddress = reinterpret_cast<uintptr_t>(slot);
+
+    uint8_t stub[12] = { 0x48, 0xA1 };
+    const uint64_t slotAddress = gLoaderSlotAddress;
+    memcpy(stub + 2, &slotAddress, sizeof(slotAddress));
+    stub[10] = 0xFF;
+    stub[11] = 0xE0;
+    status = SysNtWriteVirtualMemory(hProcess,
+                                     reinterpret_cast<void*>(moduleBase + kCaveRva),
+                                     stub, sizeof(stub), &written);
+    printf("LoaderJump: cave 0x%zX stub write=0x%08lX wrote=%zu\n",
+           static_cast<size_t>(kCaveRva), static_cast<unsigned long>(status),
+           static_cast<size_t>(written));
+    if (status < 0 || written != sizeof(stub))
+        return false;
+
+    uint8_t desired[sizeof(kPlaintext)] = { 0xFF, 0x25, 0x00, 0x00, 0x00, 0x00 };
+    const uint64_t caveAddress = moduleBase + kCaveRva;
+    memcpy(desired + 6, &caveAddress, sizeof(caveAddress));
+    desired[14] = 0x90;
+
+    uint8_t patched[sizeof(kPlaintext)] = {};
+    for (size_t i = 0; i < sizeof(patched); ++i)
+        patched[i] = static_cast<uint8_t>(desired[i] ^ cipher[i] ^ kPlaintext[i]);
+
+    written = 0;
+    status = SysNtWriteVirtualMemory(hProcess,
+                                     reinterpret_cast<void*>(moduleBase + kLoaderRva),
+                                     patched, sizeof(patched), &written);
+    printf("LoaderJump: loader ciphertext write=0x%08lX wrote=%zu cave=0x%llX\n",
+           static_cast<unsigned long>(status), static_cast<size_t>(written),
+           static_cast<unsigned long long>(caveAddress));
+    return status >= 0 && written == sizeof(patched);
+}
+
+static VtableRedirectInfo gVtableRedirect {};
+
+size_t PollVtableRedirects(HANDLE hProcess, uintptr_t moduleBase)
+{
+    if (!gVtableRedirect.vtableRva || !gVtableRedirect.fakeVtable || !moduleBase)
+        return 0;
+
+    const uintptr_t needle = moduleBase + gVtableRedirect.vtableRva;
+    const uintptr_t fake = reinterpret_cast<uintptr_t>(gVtableRedirect.fakeVtable);
+    SYSTEM_INFO systemInfo = {};
+    GetSystemInfo(&systemInfo);
+    const uintptr_t maximum = reinterpret_cast<uintptr_t>(systemInfo.lpMaximumApplicationAddress);
+    uintptr_t cursor = 0x10000;
+    size_t patched = 0;
+    std::vector<uint8_t> buffer(0x10000);
+
+    while (cursor < maximum && patched < 512) {
+        MEMORY_BASIC_INFORMATION memory = {};
+        if (!VirtualQueryEx(hProcess, reinterpret_cast<const void*>(cursor), &memory,
+                            sizeof(memory)))
+            break;
+        const uintptr_t base = reinterpret_cast<uintptr_t>(memory.BaseAddress);
+        const size_t size = memory.RegionSize;
+        if (size == 0)
+            break;
+        if (memory.State == MEM_COMMIT && memory.Type == MEM_PRIVATE &&
+            (memory.Protect == PAGE_READWRITE || memory.Protect == PAGE_WRITECOPY)) {
+            for (size_t offset = 0; offset < size && patched < 512; offset += buffer.size()) {
+                const SIZE_T chunk = static_cast<SIZE_T>((std::min)(buffer.size(), size - offset));
+                SIZE_T got = 0;
+                if (!ReadProcessMemory(hProcess, reinterpret_cast<const void*>(base + offset),
+                                       buffer.data(), chunk, &got) || got < sizeof(uintptr_t))
+                    continue;
+                for (size_t i = 0; i + sizeof(uintptr_t) <= got; i += sizeof(uintptr_t)) {
+                    uintptr_t value = 0;
+                    memcpy(&value, buffer.data() + i, sizeof(value));
+                    if (value != needle)
+                        continue;
+                    if ((base + offset + i) & 0xF)
+                        continue;
+                    SIZE_T written = 0;
+                    if (SysNtWriteVirtualMemory(hProcess,
+                                                reinterpret_cast<void*>(base + offset + i),
+                                                &fake, sizeof(fake), &written) >= 0 &&
+                        written == sizeof(fake)) {
+                        ++patched;
+                        if (patched <= 8)
+                            printf("VtableRedirect: object vptr at 0x%llX -> fake 0x%llX\n",
+                                   static_cast<unsigned long long>(base + offset + i),
+                                   static_cast<unsigned long long>(fake));
+                    }
+                }
+            }
+        }
+        cursor = base + size;
+    }
+    if (patched)
+        printf("VtableRedirect: patched %zu object(s)\n", patched);
+    return patched;
+}
+
+size_t ApplyPointerPatchesFromHookInfo(HANDLE hProcess, uintptr_t dllBase,                                       const std::vector<uint8_t>& dllData,
+                                       uintptr_t moduleBase, DWORD timeoutMs)
+{
+    if (!dllBase || !moduleBase || dllData.size() < sizeof(IMAGE_DOS_HEADER))
+        return 0;
+
+    const auto* dos = reinterpret_cast<const IMAGE_DOS_HEADER*>(dllData.data());
+    if (dos->e_magic != IMAGE_DOS_SIGNATURE || dos->e_lfanew <= 0 ||
+        static_cast<size_t>(dos->e_lfanew) + sizeof(IMAGE_NT_HEADERS64) > dllData.size())
+        return 0;
+    const auto* nt = reinterpret_cast<const IMAGE_NT_HEADERS64*>(dllData.data() + dos->e_lfanew);
+    if (nt->Signature != IMAGE_NT_SIGNATURE || nt->OptionalHeader.Magic != IMAGE_NT_OPTIONAL_HDR64_MAGIC)
+        return 0;
+
+    uintptr_t hookInfoAddress = 0;
+    const auto* sections = IMAGE_FIRST_SECTION(nt);
+    for (WORD i = 0; i < nt->FileHeader.NumberOfSections; ++i) {
+        char name[9] = {};
+        memcpy(name, sections[i].Name, sizeof(sections[i].Name));
+        if (strcmp(name, ".hkinfo") == 0) {
+            hookInfoAddress = dllBase + sections[i].VirtualAddress;
+            break;
+        }
+    }
+    if (!hookInfoAddress) {
+        printf("PointerPatch: .hkinfo not found\n");
+        return 0;
+    }
+
+    IMAGE_DOS_HEADER remoteDos = {};
+    IMAGE_NT_HEADERS64 remoteNt = {};
+    if (!ReadProcessMemory(hProcess, reinterpret_cast<const void*>(moduleBase),
+                           &remoteDos, sizeof(remoteDos), nullptr) ||
+        remoteDos.e_magic != IMAGE_DOS_SIGNATURE || remoteDos.e_lfanew <= 0 ||
+        !ReadProcessMemory(hProcess,
+                           reinterpret_cast<const void*>(moduleBase + remoteDos.e_lfanew),
+                           &remoteNt, sizeof(remoteNt), nullptr) ||
+        remoteNt.Signature != IMAGE_NT_SIGNATURE) {
+        printf("PointerPatch: cannot read target PE headers\n");
+        return 0;
+    }
+
+    constexpr uint64_t kMagic = 0x4B4F4F484E4F4F42ULL;
+    HookInfoBlock info = {};
+    const ULONGLONG deadline = GetTickCount64() + timeoutMs;
+    for (;;) {
+        SIZE_T read = 0;
+        if (ReadProcessMemory(hProcess, reinterpret_cast<const void*>(hookInfoAddress),
+                              &info, sizeof(info), &read) && read == sizeof(info) &&
+            info.magic == kMagic && info.patchCount > 0 &&
+            info.patchCount <= static_cast<int>(_countof(info.patches)))
+            break;
+        if (WaitForSingleObject(hProcess, 0) == WAIT_OBJECT_0 || GetTickCount64() >= deadline) {
+            printf("PointerPatch: hook did not publish patches within %lu ms\n", timeoutMs);
+            return 0;
+        }
+        Sleep(20);
+    }
+
+    size_t applied = 0;
+    for (int i = 0; i < info.patchCount; ++i) {
+        const PointerPatchInfo& patch = info.patches[i];
+        if (patch.timeDateStamp != remoteNt.FileHeader.TimeDateStamp ||
+            patch.sizeOfImage != remoteNt.OptionalHeader.SizeOfImage) {
+            printf("PointerPatch[%d]: build fingerprint mismatch\n", i);
+            continue;
+        }
+        if (!patch.slotRva || !patch.expectedValueRva || !patch.detourFunc) {
+            printf("PointerPatch[%d]: incomplete record\n", i);
+            continue;
+        }
+
+        const uintptr_t slotAddress = moduleBase + patch.slotRva;
+        const uintptr_t expected = moduleBase + patch.expectedValueRva;
+        const uintptr_t detour = reinterpret_cast<uintptr_t>(patch.detourFunc);
+
+        uintptr_t current = 0;
+        for (;;) {
+            SIZE_T read = 0;
+            if (!ReadProcessMemory(hProcess, reinterpret_cast<const void*>(slotAddress),
+                                   &current, sizeof(current), &read) || read != sizeof(current))
+                break;
+            if (current == expected)
+                break;
+            if (current == detour) {
+                printf("PointerPatch[%d]: already installed at 0x%llX\n", i,
+                       static_cast<unsigned long long>(slotAddress));
+                ++applied;
+                break;
+            }
+            if (GetTickCount64() >= deadline) {
+                printf("PointerPatch[%d]: slot 0x%llX still 0x%llX (expected 0x%llX)\n", i,
+                       static_cast<unsigned long long>(slotAddress),
+                       static_cast<unsigned long long>(current),
+                       static_cast<unsigned long long>(expected));
+                break;
+            }
+            Sleep(20);
+        }
+        if (current != expected && current != detour)
+            continue;
+
+        SIZE_T written = 0;
+        NTSTATUS status = SysNtWriteVirtualMemory(hProcess, reinterpret_cast<void*>(slotAddress),
+                                                  &detour, sizeof(detour), &written);
+        if (status < 0 || written != sizeof(detour)) {
+            void* protectBase = reinterpret_cast<void*>(slotAddress);
+            SIZE_T protectSize = sizeof(uintptr_t);
+            ULONG oldProtect = 0;
+            status = SysNtProtectVirtualMemory(hProcess, &protectBase, &protectSize,
+                                               PAGE_READWRITE, &oldProtect);
+            if (status >= 0) {
+                written = 0;
+                status = SysNtWriteVirtualMemory(hProcess,
+                                                 reinterpret_cast<void*>(slotAddress),
+                                                 &detour, sizeof(detour), &written);
+                void* restoreBase = reinterpret_cast<void*>(slotAddress);
+                SIZE_T restoreSize = sizeof(uintptr_t);
+                ULONG ignored = 0;
+                SysNtProtectVirtualMemory(hProcess, &restoreBase, &restoreSize, oldProtect,
+                                          &ignored);
+            }
+        }
+
+        uintptr_t observed = 0;
+        SIZE_T observedBytes = 0;
+        const bool installed = status >= 0 && written == sizeof(detour) &&
+            ReadProcessMemory(hProcess, reinterpret_cast<const void*>(slotAddress),
+                              &observed, sizeof(observed), &observedBytes) &&
+            observedBytes == sizeof(observed) && observed == detour;
+
+        if (installed) {
+            printf("PointerPatch[%d]: 0x%llX -> detour 0x%llX OK\n", i,
+                   static_cast<unsigned long long>(slotAddress),
+                   static_cast<unsigned long long>(detour));
+            ++applied;
+        } else {
+            printf("PointerPatch[%d]: write failed (status=0x%08lX, wrote=%zu)\n", i,
+                   static_cast<unsigned long>(status), written);
+        }
+    }
+
+    gVtableRedirect = info.vtable;
+
+    if (info.loader.trampoline && gLoaderSlotAddress) {
+        uintptr_t handler = reinterpret_cast<uintptr_t>(info.loader.trampoline);
+        SIZE_T written = 0;
+        const NTSTATUS status = SysNtWriteVirtualMemory(
+            hProcess, reinterpret_cast<void*>(gLoaderSlotAddress), &handler, sizeof(handler),
+            &written);
+        printf("LoaderJump: slot 0x%llX -> trampoline 0x%llX write=0x%08lX wrote=%zu\n",
+               static_cast<unsigned long long>(gLoaderSlotAddress),
+               static_cast<unsigned long long>(handler),
+               static_cast<unsigned long>(status), static_cast<size_t>(written));
+        if (status >= 0 && written == sizeof(handler))
+            ++applied;
+    }
+    return applied;
 }
 
 void InstallHooksFromInjector(HANDLE hProcess, uintptr_t dllBase,

@@ -114,3 +114,34 @@ bool WaitForHookInfoReady(HANDLE hProcess, uintptr_t dllBase,
 void InstallHooksFromInjector(HANDLE hProcess, uintptr_t dllBase,
                               const std::vector<uint8_t>& dllData,
                               RobloxEra era);
+
+// Install the payload's data-pointer detours (script bytecode codecs) from a mapped hook image.
+size_t ApplyPointerPatchesFromHookInfo(HANDLE hProcess, uintptr_t dllBase,
+                                       const std::vector<uint8_t>& dllData,
+                                       uintptr_t moduleBase, DWORD timeoutMs);
+// Probe whether this injector can change an executable image page in the target.
+bool ProbeRemoteExecutableWrite(HANDLE hProcess, uintptr_t moduleBase, uintptr_t rva);
+
+// Set an execute hardware breakpoint on every thread of the target.
+size_t ArmHardwareBreakpoint(DWORD pid, uintptr_t address);
+
+// Poll the early Player image once for a decrypted .text page and report writability.
+bool ProbeEarlyTextWriteOnce(HANDLE hProcess, uintptr_t moduleBase, uintptr_t rva);
+
+// Verify whether a marker written during the early window survived Hyperion's lock-down.
+void CheckEarlyTextMarker(HANDLE hProcess, uintptr_t moduleBase);
+
+// Sample the early image repeatedly and report the write/protect state transitions.
+void PollEarlyText(HANDLE hProcess, uintptr_t moduleBase, uintptr_t rva);
+
+// Poll at 1 ms until the loader bytes are decrypted, then immediately test write/protect.
+bool WaitForDecryptedText(HANDLE hProcess, uintptr_t moduleBase, uintptr_t rva, DWORD timeoutMs);
+
+// Write the pre-decryption jump stub into the loader entry and its code cave.
+bool InstallEarlyLoaderJump(HANDLE hProcess, uintptr_t moduleBase);
+
+// Read back the loader entry and cave after decryption to confirm the patch stuck.
+void VerifyLoaderJump(HANDLE hProcess, uintptr_t moduleBase);
+
+// Redirect heap objects whose vptr equals the published vtable to the payload fake table.
+size_t PollVtableRedirects(HANDLE hProcess, uintptr_t moduleBase);

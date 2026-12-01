@@ -114,10 +114,35 @@ struct HookEnableInfo {
     void** originalFuncStorage;
 };
 
+struct PointerPatchInfo {
+    char module[32];
+    uint32_t timeDateStamp;
+    uint32_t sizeOfImage;
+    uint32_t slotRva;
+    uint32_t expectedValueRva;
+    void* detourFunc;
+};
+
+struct LoaderPatchInfo {
+    void* trampoline;
+    uint32_t loaderRva;
+    uint32_t resumeRva;
+};
+
+struct VtableRedirectInfo {
+    uint32_t vtableRva;
+    uint32_t originalSlotRva;
+    void* fakeVtable;
+};
+
 struct HookInfoBlock {
     uint64_t magic;
     HookEnableInfo table[16];
     int count;
+    PointerPatchInfo patches[8];
+    int patchCount;
+    LoaderPatchInfo loader;
+    VtableRedirectInfo vtable;
 };
 
 extern HookInfoBlock g_HookInfo;

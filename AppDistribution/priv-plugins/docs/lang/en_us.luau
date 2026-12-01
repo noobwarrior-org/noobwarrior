@@ -34,6 +34,7 @@ return {
     ["docs.internals.subsystems"] = "Subsystems",
     ["docs.internals.engines"] = "Engines",
     ["docs.internals.server_emulator"] = "Server emulator",
+    ["docs.internals.script_compilation"] = "Script replication",
     ["docs.internals.authentication"] = "Authentication",
     ["docs.internals.emudb"] = "EmuDb",
     ["docs.internals.plugins"] = "Plugins",
