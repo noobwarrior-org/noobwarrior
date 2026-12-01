@@ -32,4 +32,11 @@ void NoobHook::Patches::RemoveSignatureCheck() {
         uintptr_t* address = pattern.get(0).get<uintptr_t>(14);
         NoobHook::WriteMemory<uint8_t>(reinterpret_cast<uintptr_t>(address), { 0xC3 });
     }
+
+    auto corePatch = hook::pattern("8D 45 A4 50 53 E8 ? ? ? ? 84 C0 0F 84 ? ? ? ? 8B 0F 8B 41 04 85 C0 74 07");
+    if (corePatch.size() == 1) {
+        Out("RemoveSignatureCheck", "Found DataModelPatch signature check");
+        NoobHook::WriteMemory<uint8_t>(reinterpret_cast<uintptr_t>(corePatch.get_first<uint8_t>(12)),
+            { 0x90, 0x90, 0x90, 0x90, 0x90, 0x90 });
+    }
 }

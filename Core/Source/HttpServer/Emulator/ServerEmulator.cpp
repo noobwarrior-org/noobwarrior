@@ -171,6 +171,7 @@ ServerEmulator::ServerEmulator(Core *core) : HttpServer(core, "ServerEmulator"),
     mDataStorePersistenceHandler(this, mCore->GetEmuDbManager()),
     mClientVersionStudioHandler(this),
     mStudioPbeHandler(),
+    mTelemetryHandler(),
     mGuacBundlesStudioHandler(),
     mUserModerationHandler(),
     mVoiceChatHandler(this),
@@ -242,6 +243,9 @@ void ServerEmulator::SetupHandlers() {
     SetRequestHandler("/v2/client-version/WindowsPlayer", &mClientVersionStudioHandler);
     SetRequestHandler("/v2/client-version/WindowsPlayer/channel/:channel", &mClientVersionStudioHandler);
     SetRequestHandler("/studio/pbe", &mStudioPbeHandler);
+    SetRequestHandler("/client/pbe", &mTelemetryHandler);
+    SetRequestHandler("/v1.1/Counters/BatchIncrement", &mTelemetryHandler);
+    SetRequestHandler("/v1.0/SequenceStatistics/BatchAddToSequencesV2", &mTelemetryHandler);
     SetRequestHandler("/guac-v2/v1/bundles/studio", &mGuacBundlesStudioHandler);
     SetRequestHandler("/guac-v2/v1/bundles/app-policy", &mGuacBundlesStudioHandler);
     SetRequestHandler("/guac-v2/v1/bundles/intl-auth-compliance", &mGuacBundlesStudioHandler);

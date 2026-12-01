@@ -128,10 +128,78 @@ void WriteCrashDump(EXCEPTION_POINTERS* ep) {
 // RtlRaiseStatus(0xC0000374). So we catch the fatal code first-chance and write our OWN full-memory
 // dump, then CONTINUE_SEARCH to let crashpad/the OS terminate as usual. Scoped to always-fatal
 // noncontinuable codes so a benign throw-and-catch never triggers a 1+ GB dump.
+std::atomic<int> gCxxExceptionsLogged { 0 };
+
+void LogStackUrls(uintptr_t sp) {
+    if (gCxxExceptionsLogged.load() > 32)
+        return;
+    int found = 0;
+    for (uintptr_t at = sp; at < sp + 0x2000 && found < 8; at += sizeof(void*)) {
+        MEMORY_BASIC_INFORMATION mbi {};
+        if (!VirtualQuery(reinterpret_cast<void*>(at), &mbi, sizeof(mbi)) || mbi.State != MEM_COMMIT)
+            break;
+        const uintptr_t value = *reinterpret_cast<const uintptr_t*>(at);
+        if (!VirtualQuery(reinterpret_cast<void*>(value), &mbi, sizeof(mbi)) || mbi.State != MEM_COMMIT ||
+            (mbi.Protect & (PAGE_NOACCESS | PAGE_GUARD)) ||
+            reinterpret_cast<uintptr_t>(mbi.BaseAddress) + mbi.RegionSize < value + 8)
+            continue;
+        const char* text = reinterpret_cast<const char*>(value);
+        if (strncmp(text, "http", 4) != 0)
+            continue;
+        char copy[160] = {};
+        const size_t room = reinterpret_cast<uintptr_t>(mbi.BaseAddress) + mbi.RegionSize - value;
+        memcpy(copy, text, room < sizeof(copy) - 1 ? room : sizeof(copy) - 1);
+        Out("Crash", "  stack url: %s", copy);
+        ++found;
+    }
+}
+
+void LogCxxException(const EXCEPTION_RECORD* r) {
+    if (r->NumberParameters < 3 || gCxxExceptionsLogged.fetch_add(1) >= 32)
+        return;
+    const uintptr_t object = r->ExceptionInformation[1];
+    const uintptr_t throwInfo = r->ExceptionInformation[2];
+    const uintptr_t imageBase = r->NumberParameters >= 4 ? r->ExceptionInformation[3] : 0;
+    auto resolve = [imageBase](uint32_t value) -> uintptr_t {
+        return imageBase ? imageBase + value : value;
+    };
+    Out("Crash", "C++ exception thrown (object %p, throw info %p)", (void*)object, (void*)throwInfo);
+    bool isStdException = false;
+    __try {
+        const uintptr_t types = resolve(*reinterpret_cast<const uint32_t*>(throwInfo + 12));
+        const int32_t count = *reinterpret_cast<const int32_t*>(types);
+        for (int32_t i = 0; i < count && i < 8; ++i) {
+            const uintptr_t type = resolve(*reinterpret_cast<const uint32_t*>(types + 4 + 4 * i));
+            const uintptr_t descriptor = resolve(*reinterpret_cast<const uint32_t*>(type + 4));
+            const char* name = reinterpret_cast<const char*>(descriptor + 2 * sizeof(void*));
+            Out("Crash", "  type %s", name);
+            if (strcmp(name, ".?AVexception@std@@") == 0)
+                isStdException = true;
+        }
+        if (isStdException) {
+            const char* what = *reinterpret_cast<const char* const*>(object + sizeof(void*));
+            Out("Crash", "  what() = %s", what ? what : "(null)");
+        }
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        Out("Crash", "  (could not read throw info)");
+    }
+    void* frames[12] = { 0 };
+    const USHORT n = CaptureStackBackTrace(2, 12, frames, nullptr);
+    for (USHORT i = 0; i < n; i++)
+        LogAddr("thrown from", frames[i]);
+}
+
 LONG CALLBACK MyFatalDumpVeh(EXCEPTION_POINTERS* ep) {
     if (!ep || !ep->ExceptionRecord)
         return EXCEPTION_CONTINUE_SEARCH;
     DWORD code = ep->ExceptionRecord->ExceptionCode;
+    if (code == 0xE06D7363u)
+    {
+        LogCxxException(ep->ExceptionRecord);
+#if defined(_M_IX86)
+        LogStackUrls(ep->ContextRecord->Esp);
+#endif
+    }
     if (code == 0xC0000374u /*STATUS_HEAP_CORRUPTION*/ ||
         code == 0xC0000409u /*STATUS_STACK_BUFFER_OVERRUN (__fastfail)*/) {
         Out("Crash", "Fatal 0x%08X caught first-chance in VEH -> writing full-memory dump before crashpad", (unsigned)code);

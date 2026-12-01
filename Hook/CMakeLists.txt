@@ -76,6 +76,7 @@ CPMAddPackage(
         "ZSTD_BUILD_PROGRAMS OFF"
         "ZSTD_BUILD_TESTS OFF"
 )
+set_property(TARGET libzstd_static PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 
 CPMAddPackage(
     NAME xxhash
@@ -91,7 +92,7 @@ set(SOURCES
     Hook.h
     Ping.cpp
     Ping.h
- "Patch/RemoveTrustCheck.cpp"  "Patch/FixSettingsKeyMustBeDefined.cpp" "Patch/FixInsertObjects.cpp"  "Patch/RemoveTLSVerification.cpp" "Patch/Patch.cpp" "Patch/Patches.h" "Patch/BypassPlaceIdVerification.cpp" "Patch/RemoveSignatureCheck.cpp"   "Patch/ClusterNullDerefGuard.cpp" "Patch/CrashDiagnostics.cpp" "Patch/CsgHeapGuard.cpp" "Patch/UnionRenderUnlock.cpp" "Patch/TrampolineIntegrityBypass.cpp" "ScriptExecutor/ScriptExecutor.cpp" "ScriptExecutor/ScriptExecutor.h" "ntdll.h" "ntdll.cpp" "ScriptExecutor/Instance.cpp" "ScriptExecutor/Instance.h")
+ "Patch/RemoveTrustCheck.cpp"  "Patch/FixSettingsKeyMustBeDefined.cpp" "Patch/FixInsertObjects.cpp"  "Patch/RemoveTLSVerification.cpp" "Patch/Patch.cpp" "Patch/Patches.h" "Patch/BypassPlaceIdVerification.cpp" "Patch/RemoveSignatureCheck.cpp"   "Patch/ClusterNullDerefGuard.cpp" "Patch/CrashDiagnostics.cpp" "Patch/CsgHeapGuard.cpp" "Patch/UnionRenderUnlock.cpp" "Patch/TrampolineIntegrityBypass.cpp" "Patch/CarryScriptSource.cpp" "Patch/CompileReplicatedScripts.cpp" "LuauCompile/LuauCompile.h" "Patch/MsvcString.h" "SourceCarrier.h" "ScriptExecutor/ScriptExecutor.cpp" "ScriptExecutor/ScriptExecutor.h" "ntdll.h" "ntdll.cpp" "ScriptExecutor/Instance.cpp" "ScriptExecutor/Instance.h")
 
 # non-hyperion
 add_library(NoobWarrior.Hook SHARED ${SOURCES})
@@ -160,3 +161,4 @@ if(CMAKE_SIZEOF_VOID_P EQUAL 8)
 endif()
 
 add_subdirectory(LocalRcc)
+add_subdirectory(LuauCompile)

@@ -47,4 +47,6 @@ void InstallCsgHeapGuard();
 // take the new render branch (geom+0x1c) instead of the legacy null (geom+0x10) and actually display.
 void InstallUnionRenderUnlock();
 void InstallTrampolineIntegrityBypass();
+void InstallCarryScriptSource();
+void InstallCompileReplicatedScripts();
 }

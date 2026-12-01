@@ -913,6 +913,8 @@ BOOL APIENTRY DllMain(HINSTANCE hModule, DWORD reason, LPVOID lpReserved) {
         Patches::RemoveTLSVerification();
         Patches::FixSettingsKeyMustBeDefined();
         Patches::FixInsertObjects();
+        Patches::InstallCarryScriptSource();
+        Patches::InstallCompileReplicatedScripts();
 #if defined(_M_X64)
         Patches::InstallTrampolineIntegrityBypass();
 #endif

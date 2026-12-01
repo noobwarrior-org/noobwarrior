@@ -63,6 +63,7 @@
 
 #include "LocalRccShared.h"
 #include "VoiceChat719.h"
+#include "../SourceCarrier.h"
 
 using LocalRccShared::Log;
 using LocalRccShared::ScanAny;
@@ -415,6 +416,11 @@ static std::string CompileHook(const std::string& source, int target, int option
     }
     Log("compile", "Compile OK (bytecode=%zu bytes, version=%u)",
         bytecode.size(), static_cast<unsigned>(bytecodeVersion));
+
+    if (!NoobHook::SourceCarrier::Append(bytecode, source)) {
+        Log("compile", "Source too large to carry (%zu bytes)", source.size());
+        return std::string();
+    }
 
     if (IsExactStudio719(identity)) {
         const size_t unsignedSize = bytecode.size();

@@ -89,6 +89,7 @@
 #include "StudioLoginHandler.h"
 #include "ClientVersionStudioHandler.h"
 #include "StudioPbeHandler.h"
+#include "TelemetryHandler.h"
 #include "GuacBundlesStudioHandler.h"
 #include "UserModerationHandler.h"
 #include "VoiceChatHandler.h"
@@ -342,6 +343,7 @@ private:
     // canned StaticJsonHandler) so they can be made data-driven later.
     ClientVersionStudioHandler mClientVersionStudioHandler;
     StudioPbeHandler mStudioPbeHandler;
+    TelemetryHandler mTelemetryHandler;
     GuacBundlesStudioHandler mGuacBundlesStudioHandler;
     UserModerationHandler mUserModerationHandler;
     VoiceChatHandler mVoiceChatHandler;
