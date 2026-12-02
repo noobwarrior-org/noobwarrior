@@ -114,6 +114,25 @@ std::filesystem::path GetEngineDirectory(const Engine &engine);
 
 Returns the folder of the best match for `engine`, or an empty path if nothing matches.
 
+## ImportEngine
+```cpp
+std::optional<Engine> ImportEngine(const std::filesystem::path &source, std::string &error,
+    const std::function<void(double)> &progress = {});
+```
+
+Copies a Roblox folder into the `engines` folder and returns the installed `Engine`. `source` can be the folder or a file inside it, such as `RobloxStudioBeta.exe`. A supported build is stored under its known version hash, so the launcher can find it.
+
+It returns `std::nullopt` and sets `error` to a readable message when `source` holds no Roblox executable, is already in the `engines` folder, has the same side, version and architecture as an installed copy, or can't be copied. `progress` receives the fraction copied, from 0 to 1.
+
+It blocks until the copy finishes and is safe to call from a background thread. Unsupported builds are imported too; use `FindSupportedEngine()` from `Engine.h` to check first.
+
+## UninstallEngine
+```cpp
+bool UninstallEngine(const Engine &engine, std::string &error);
+```
+
+Deletes the folder `engine.Hash` names inside the `engines` folder. Returns `false` and sets `error` if the hash isn't a plain folder name, the folder doesn't exist, or it can't be deleted, for example because Roblox is running from it.
+
 ## LaunchEngine
 ```cpp
 EngineLaunchResponse LaunchEngine(EngineStartParameters params, const EngineLaunchProgressCallback &progressCallback = {});

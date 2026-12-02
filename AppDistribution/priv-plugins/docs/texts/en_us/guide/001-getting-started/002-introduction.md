@@ -14,7 +14,13 @@ noobWarrior doesn't come with any Roblox binaries or assets, and we can't give t
 
 Anything not on this list will probably crash when you try to load it.
 
-Each copy goes in its own folder inside the `engines` folder of your noobWarrior data directory, named after its version hash (for example `engines/version-acc4b74f79e743b9`). noobWarrior looks inside each folder for a Roblox executable it recognizes, so it works out by itself whether a copy is a Player, Studio or RCCService.
+To add a copy, open Settings and go to Roblox Installations. Drag the copy's folder onto the page, or drag the `RobloxPlayerBeta.exe`, `RobloxStudioBeta.exe` or `RCCService.exe` inside it. You can also click Add Folder and pick it. noobWarrior reads the executable to work out whether it is a Player, Studio or RCCService and which version it is, then copies the whole folder into its own `engines` folder. The folder you dragged in is left alone.
+
+If the version isn't in the table above, noobWarrior warns you before copying it. You can still add it with Add Anyway, and it shows up in the list marked Unsupported.
+
+The page lists every copy you have added. Select one and click Remove to delete noobWarrior's copy of it, or Open Folder to see its files. Remove fails while Roblox is running from that folder, so close it first.
+
+You can also place copies by hand. Each one goes in its own folder inside the `engines` folder of your noobWarrior data directory, named after its version hash (for example `engines/version-acc4b74f79e743b9`). The launcher asks for supported versions by these names, so keep them exact.
 
 The data directory is `%LOCALAPPDATA%\noobWarrior` on Windows, `~/.local/share/noobWarrior` on Linux and `~/Library/Application Support/noobWarrior` on macOS. If you put an empty file named `NW_PORTABLE` next to the noobWarrior executable, it keeps its data in its own folder instead, which is handy for testing without touching your real data.
 

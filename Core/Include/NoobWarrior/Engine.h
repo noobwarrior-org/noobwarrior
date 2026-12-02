@@ -175,4 +175,16 @@ enum class WineUpdateState {
 };
 
 std::string GetEngineVersion(const Engine &engine);
+
+struct SupportedEngine {
+    EngineSide  Side;
+    const char *Version;
+    const char *Hash;
+};
+
+extern const SupportedEngine kSupportedEngines[];
+extern const size_t kSupportedEngineCount;
+
+const SupportedEngine *FindSupportedEngine(const Engine &engine);
+std::optional<Engine> InspectEngineDirectory(const std::filesystem::path &dir);
 }

@@ -11,7 +11,41 @@ Engines live in `<userdata>/engines/<folder>/`. `Core::GetInstalledEngines()` lo
 | `Architecture` | The PE header's machine type (`Pe::ReadMachine`). |
 | `Version` | The PE version resource (`Pe::ReadProductVersion`), such as `0.574.0.5740446`. |
 
-A folder without a recognized executable is skipped and logged.
+A folder without a recognized executable is skipped and logged. `InspectEngineDirectory()` is declared in `Engine.h`, so other code can check a folder the same way. It returns `std::nullopt` for a folder it can't read instead of throwing.
+
+# Supported builds
+`kSupportedEngines` in `Engine.cpp` lists the builds noobWarrior is tested with, giving each one's side, version and folder name:
+
+| Side | Version | Folder |
+| --- | --- | --- |
+| Client | `0.719.0.7191339` | `version-acc4b74f79e743b9` |
+| Studio | `0.719.0.7191339` | `version-547feaebd3b44131` |
+| Client | `0.574.0.5740446` | `version-08c4cfa3d43c47ef` |
+| Studio | `0.574.0.5740446` | `version-c2e4d104afaf449c` |
+| Client | `0.463.0.417004` | `version-5a54208fe8e24e87` |
+| Studio | `0.463.0.417004` | `version-ef266da340bc4058` |
+| Server | `0.463.0.417004` | `version-07b64feec0bd47c1` |
+
+`FindSupportedEngine()` returns the entry whose side and version match an engine, or `nullptr`. The folder name plays no part in the check, so a supported build in a folder with another name still counts as supported. Nothing refuses to launch an unsupported build; the settings page only warns about it. Keep this table in step with the README when support for a version is added or dropped.
+
+# Importing and removing
+`Core::ImportEngine()` copies a Roblox folder into `<userdata>/engines/`. It accepts the folder or any file inside it, and stops with an error message when:
+
+- the path is not a folder and not a file in one,
+- `InspectEngineDirectory()` finds no engine there,
+- the folder is already inside `engines/`, or
+- an installed engine already has the same side, version and architecture.
+
+It then picks the folder name. A supported build gets the name from `kSupportedEngines`. This matters because a request that carries a hash only considers folders with exactly that name (see below), and the launcher asks for supported builds by hash. An unsupported build keeps its source folder's name when that starts with `version-`; otherwise it is named after its side and version, such as `studio-0.600.0.123`. A `-2`, `-3` and so on is appended if the name is taken.
+
+Files are copied into `<userdata>/.engine-import/<name>/` and the finished folder is renamed into `engines/`. `GetInstalledEngines()` therefore never sees a partial copy. If a copy fails, the staging folder is deleted. The optional `progress` callback gets the fraction of bytes copied so far, from 0 to 1, after each file.
+
+`ImportEngine()` blocks and only touches the file system and the log, so it can run on a background thread. The settings page does exactly that and hands the result back to the UI thread.
+
+`Core::UninstallEngine()` deletes `engines/<Hash>/`. It refuses an empty hash, `.`, `..`, and any hash containing `/`, `\` or `:`, so a bad `Engine` can't delete anything outside `engines/`. Windows won't delete an executable that is running, so removal fails while Roblox is open from that folder.
+
+# The settings page
+Settings > Roblox Installations (`QtGui/Settings/InstallationPage.cpp`) is the UI for all of the above. It lists `GetInstalledEngines()` each time the page is opened, marks entries without a `FindSupportedEngine()` match as Unsupported, and accepts dropped folders or executables anywhere on the page. A dropped path is inspected on the UI thread first, so the unsupported warning appears before anything is copied. Imports run one at a time from a queue.
 
 # Picking an engine
 Callers describe the engine they want with an `Engine` struct, and `PickBestMatch()` chooses among the installed ones. If the request has a hash, only engines in a folder with that name are considered. Among engines on the same side, it takes the first match it finds in this order:

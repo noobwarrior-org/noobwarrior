@@ -220,6 +220,9 @@ public:
     // using the same matcher as GetEngineDirectory. Lets callers adopt the real installed version
     // instead of a requested one that may not exist as an installed build. std::nullopt if none match.
     std::optional<Engine> ResolveInstalledEngine(const Engine &want);
+    std::optional<Engine> ImportEngine(const std::filesystem::path &source, std::string &error,
+                                       const std::function<void(double)> &progress = {});
+    bool UninstallEngine(const Engine &engine, std::string &error);
 
     /* This searches your engine manifest file, finds engines from master servers you have added, and compiles a list of usable engines */
     void DiscoverEngines();

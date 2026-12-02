@@ -27,13 +27,13 @@
 
 #include <NoobWarrior/Engine.h>
 
-#include <QListWidget>
-#include <QStackedWidget>
 #include <QLabel>
-#include <QTreeView>
-#include <QStandardItemModel>
+#include <QProgressBar>
+#include <QPushButton>
+#include <QTreeWidget>
 
-#include <nlohmann/json.hpp>
+#include <deque>
+#include <vector>
 
 namespace NoobWarrior {
 class InstallationPage : public SettingsPage {
@@ -45,15 +45,30 @@ public:
     const QString GetTitle() override;
     const QString GetDescription() override;
     const QIcon GetIcon() override;
+protected:
+    void dragEnterEvent(QDragEnterEvent *event) override;
+    void dragLeaveEvent(QDragLeaveEvent *event) override;
+    void dropEvent(QDropEvent *event) override;
 private:
-    QHBoxLayout *HorizontalLayout;
-    QListWidget *ListWidget;
-    QStackedWidget *StackedWidget;
+    void QueueImport(const QString &path);
+    void StartNextImport();
+    void FinishImport(const std::optional<Engine> &engine, const QString &error);
+    void RemoveSelected();
+    void OpenSelectedFolder();
+    void UpdateHint();
+    void UpdateButtons();
 
-    QLabel *IndexMessageLabel;
-    QLabel *CannotConnectLabel;
+    QTreeWidget *mTree;
+    QLabel *mHintLabel;
+    QLabel *mProgressLabel;
+    QProgressBar *mProgressBar;
+    QPushButton *mAddButton;
+    QPushButton *mOpenButton;
+    QPushButton *mRemoveButton;
 
-    std::map<EngineSide, QTreeView*> EngineVersionViewMap;
-    std::map<EngineSide, QStandardItemModel*> EngineVersionModelMap;
+    std::vector<Engine> mEngines;
+    std::deque<QString> mPendingImports;
+    bool mImporting;
+    bool mDragging;
 };
 }

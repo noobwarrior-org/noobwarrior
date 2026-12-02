@@ -82,20 +82,40 @@ static void ReportEngineLaunchProgress(const EngineLaunchProgressCallback &callb
         callback({stage, progress, placeBytes});
 }
 
-static std::optional<Engine> InspectEngineDirectory(const std::filesystem::path &dir) {
+const SupportedEngine NoobWarrior::kSupportedEngines[] = {
+    { EngineSide::Client, "0.719.0.7191339", "version-acc4b74f79e743b9" },
+    { EngineSide::Studio, "0.719.0.7191339", "version-547feaebd3b44131" },
+    { EngineSide::Client, "0.574.0.5740446", "version-08c4cfa3d43c47ef" },
+    { EngineSide::Studio, "0.574.0.5740446", "version-c2e4d104afaf449c" },
+    { EngineSide::Client, "0.463.0.417004",  "version-5a54208fe8e24e87" },
+    { EngineSide::Studio, "0.463.0.417004",  "version-ef266da340bc4058" },
+    { EngineSide::Server, "0.463.0.417004",  "version-07b64feec0bd47c1" },
+};
+const size_t NoobWarrior::kSupportedEngineCount = std::size(kSupportedEngines);
+
+const SupportedEngine *NoobWarrior::FindSupportedEngine(const Engine &engine) {
+    for (const auto &supported : kSupportedEngines) {
+        if (supported.Side == engine.Side && engine.Version == supported.Version)
+            return &supported;
+    }
+    return nullptr;
+}
+
+std::optional<Engine> NoobWarrior::InspectEngineDirectory(const std::filesystem::path &dir) {
     static const std::unordered_map<std::string, EngineSide> exeToSide = {
         {"RobloxPlayerBeta.exe", EngineSide::Client},
         {"RCCService.exe",       EngineSide::Server},
         {"RobloxStudioBeta.exe", EngineSide::Studio},
     };
 
+    std::error_code ec;
     std::filesystem::path exe;
     EngineSide side {};
-    for (const auto &entry : std::filesystem::directory_iterator(dir)) {
-        auto it = exeToSide.find(entry.path().filename().string());
-        if (it != exeToSide.end()) {
-            exe = entry.path();
-            side = it->second;
+    for (std::filesystem::directory_iterator it(dir, ec), end; !ec && it != end; it.increment(ec)) {
+        auto found = exeToSide.find(it->path().filename().string());
+        if (found != exeToSide.end()) {
+            exe = it->path();
+            side = found->second;
             break;
         }
     }
@@ -213,6 +233,123 @@ std::filesystem::path Core::GetEngineDirectory(const Engine &engine) {
 
 std::optional<Engine> Core::ResolveInstalledEngine(const Engine &want) {
     return PickBestMatch(GetInstalledEngines(), want);
+}
+
+std::optional<Engine> Core::ImportEngine(const std::filesystem::path &input, std::string &error,
+                                         const std::function<void(double)> &progress) {
+    namespace fs = std::filesystem;
+    std::error_code ec;
+
+    fs::path source = input;
+    if (fs::is_regular_file(source, ec))
+        source = source.parent_path();
+    if (!fs::is_directory(source, ec)) {
+        error = "\"" + input.string() + "\" is not a folder.";
+        return std::nullopt;
+    }
+
+    auto detected = InspectEngineDirectory(source);
+    if (!detected) {
+        error = "No RobloxPlayerBeta.exe, RobloxStudioBeta.exe or RCCService.exe was found in \"" + source.string() + "\".";
+        return std::nullopt;
+    }
+
+    const fs::path enginesDir = GetUserDataDir() / NW_PATH_ENGINES;
+    fs::create_directories(enginesDir, ec);
+    if (fs::equivalent(source.parent_path(), enginesDir, ec)) {
+        error = "This build is already installed.";
+        return std::nullopt;
+    }
+
+    for (const auto &installed : GetInstalledEngines()) {
+        if (installed.Side == detected->Side && installed.Version == detected->Version
+                && installed.Architecture == detected->Architecture) {
+            error = EngineSideAsString(installed.Side) + " " + installed.Version + " is already installed as \"" + installed.Hash + "\".";
+            return std::nullopt;
+        }
+    }
+
+    std::string name;
+    if (auto supported = FindSupportedEngine(*detected))
+        name = supported->Hash;
+    else if (source.filename().string().starts_with("version-"))
+        name = source.filename().string();
+    else {
+        name = EngineSideAsString(detected->Side) + "-" + (detected->Version.empty() ? "unknown" : detected->Version);
+        std::transform(name.begin(), name.end(), name.begin(), [](unsigned char c) {
+            return std::isalnum(c) || c == '.' || c == '-' ? static_cast<char>(std::tolower(c)) : '_';
+        });
+    }
+    std::string uniqueName = name;
+    for (int i = 2; fs::exists(enginesDir / uniqueName, ec); i++)
+        uniqueName = name + "-" + std::to_string(i);
+
+    const fs::path staging = GetUserDataDir() / ".engine-import" / uniqueName;
+    fs::remove_all(staging, ec);
+
+    std::vector<fs::path> files;
+    uintmax_t totalBytes = 0;
+    for (fs::recursive_directory_iterator it(source, ec), end; !ec && it != end; it.increment(ec)) {
+        if (it->is_regular_file(ec)) {
+            files.push_back(it->path());
+            totalBytes += it->file_size(ec);
+        }
+    }
+    if (ec) {
+        error = "Could not read \"" + source.string() + "\": " + ec.message();
+        return std::nullopt;
+    }
+
+    uintmax_t copiedBytes = 0;
+    for (const auto &file : files) {
+        const fs::path target = staging / fs::relative(file, source, ec);
+        if (!ec) fs::create_directories(target.parent_path(), ec);
+        if (!ec) fs::copy_file(file, target, fs::copy_options::overwrite_existing, ec);
+        if (ec) {
+            error = "Could not copy \"" + file.string() + "\": " + ec.message();
+            fs::remove_all(staging, ec);
+            return std::nullopt;
+        }
+        copiedBytes += fs::file_size(file, ec);
+        if (progress && totalBytes > 0)
+            progress(static_cast<double>(copiedBytes) / static_cast<double>(totalBytes));
+    }
+
+    const fs::path destination = enginesDir / uniqueName;
+    fs::rename(staging, destination, ec);
+    if (ec) {
+        error = "Could not move the copied files into \"" + destination.string() + "\": " + ec.message();
+        fs::remove_all(staging, ec);
+        return std::nullopt;
+    }
+    fs::remove(staging.parent_path(), ec);
+
+    Out("Engine", "Imported \"{}\" as \"{}\"", source.string(), uniqueName);
+    detected->Hash = uniqueName;
+    detected->FilePath = destination / detected->FilePath.filename();
+    return detected;
+}
+
+bool Core::UninstallEngine(const Engine &engine, std::string &error) {
+    namespace fs = std::filesystem;
+    if (engine.Hash.empty() || engine.Hash == "." || engine.Hash == ".."
+            || engine.Hash.find_first_of("/\:") != std::string::npos) {
+        error = "Invalid engine folder name.";
+        return false;
+    }
+    std::error_code ec;
+    const fs::path dir = GetUserDataDir() / NW_PATH_ENGINES / engine.Hash;
+    if (!fs::is_directory(dir, ec)) {
+        error = "\"" + dir.string() + "\" does not exist.";
+        return false;
+    }
+    fs::remove_all(dir, ec);
+    if (ec) {
+        error = "Could not delete \"" + dir.string() + "\": " + ec.message() + ". Close any Roblox process using it and try again.";
+        return false;
+    }
+    Out("Engine", "Uninstalled \"{}\"", engine.Hash);
+    return true;
 }
 
 void Core::DiscoverEngines() {
