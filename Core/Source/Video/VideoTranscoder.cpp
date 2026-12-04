@@ -339,7 +339,10 @@ void VideoTranscoder::RequestPreparation(int64_t assetId, const std::string &blo
     if (blobHash.empty() || video.empty())
         return;
 
-    const std::filesystem::path cacheDir = GetSegmentCacheDir(blobHash, OptionsFromRegistry());
+    const Options options = OptionsFromRegistry();
+    const std::filesystem::path cacheDir = GetSegmentCacheDir(blobHash, options);
+    // Resolve on the event loop, so the worker never reads the registry.
+    ResolveTools();
 
     Segments unused;
     if (ReadExistingSegments(cacheDir, &unused))
@@ -351,7 +354,7 @@ void VideoTranscoder::RequestPreparation(int64_t assetId, const std::string &blo
             return;
         if (!mPreparing.insert(cacheDir.string()).second)
             return; // already queued or in flight
-        mPreparationQueue.push_back({assetId, cacheDir, std::move(video)});
+        mPreparationQueue.push_back({assetId, cacheDir, std::move(video), options});
     }
     mCore->Out("VideoTranscoder", "queued asset {} for background preparation", assetId);
     mPreparationCv.notify_one();
@@ -370,7 +373,7 @@ void VideoTranscoder::RunPreparationWorker() {
         }
 
         Segments segments;
-        const Response result = Segment(job.Video, OptionsFromRegistry(), job.CacheDir, &segments);
+        const Response result = Segment(job.Video, job.Settings, job.CacheDir, &segments);
         if (result == Response::Success)
             mCore->Out("VideoTranscoder", "asset {} is ready to stream", job.AssetId);
         else
@@ -465,6 +468,7 @@ VideoTranscoder::Options VideoTranscoder::OptionsFromRegistry() {
     options.AudioKbps      = static_cast<int>(reg->GetKeyValue<int64_t>("emu.video.audio_kbps").value_or(128));
     options.SegmentSeconds = static_cast<int>(reg->GetKeyValue<int64_t>("emu.video.segment_seconds").value_or(6));
     options.AllowRemux     = reg->GetKeyValue<bool>("emu.video.allow_remux").value_or(true);
+    options.AllowTranscode = reg->GetKeyValue<bool>("emu.video.transcode").value_or(true);
     return options;
 }
 
@@ -677,7 +681,7 @@ VideoTranscoder::Response VideoTranscoder::Segment(const std::vector<unsigned ch
     // emu.video.transcode only governs re-encoding; repackaging already-suitable streams is cheap and
     // always allowed. With it off, a video the engine could not have played is refused rather than
     // silently costing an encode.
-    if (!canCopy && !mCore->GetRegistry()->GetKeyValue<bool>("emu.video.transcode").value_or(true)) {
+    if (!canCopy && !options.AllowTranscode) {
         mCore->Out("VideoTranscoder", "{}/{} needs re-encoding but emu.video.transcode is off",
             probe.VideoCodec, probe.AudioCodec.empty() ? "none" : probe.AudioCodec);
         return Response::Disabled;

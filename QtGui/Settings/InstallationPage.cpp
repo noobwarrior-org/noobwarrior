@@ -186,9 +186,9 @@ void InstallationPage::UpdateHint() {
     if (mDragging)
         mHintLabel->setText("Release to add this build.");
     else if (mEngines.empty())
-        mHintLabel->setText("No Roblox builds are installed yet. Drag a Roblox folder, or the executable inside it, onto this page to add one.");
+        mHintLabel->setText("No Roblox builds are installed yet. Drag a Roblox folder, the executable inside it, or a Roblox Android APK onto this page to add one.");
     else
-        mHintLabel->setText("Drag a Roblox folder (or the executable inside it) onto this page to add another build.");
+        mHintLabel->setText("Drag a Roblox folder (or the executable inside it), or a Roblox Android APK, onto this page to add another build.");
 
     QFont font = mHintLabel->font();
     font.setBold(mDragging);
@@ -238,6 +238,12 @@ void InstallationPage::dropEvent(QDropEvent *event) {
 }
 
 void InstallationPage::QueueImport(const QString &path) {
+    if (QFileInfo(path).isFile() && path.endsWith(".apk", Qt::CaseInsensitive)) {
+        mPendingImports.push_back(path);
+        StartNextImport();
+        return;
+    }
+
     std::filesystem::path fsPath = path.toStdWString();
     std::filesystem::path dir = QFileInfo(path).isFile() ? fsPath.parent_path() : fsPath;
 
@@ -274,8 +280,12 @@ void InstallationPage::StartNextImport() {
     mImporting = true;
 
     std::filesystem::path source = path.toStdWString();
-    auto detected = InspectEngineDirectory(source);
-    mProgressLabel->setText(QString("Copying %1 from \"%2\"...").arg(detected ? DescribeEngine(*detected) : QString("build"), path));
+    if (path.endsWith(".apk", Qt::CaseInsensitive)) {
+        mProgressLabel->setText(QString("Extracting the Android client from \"%1\"...").arg(path));
+    } else {
+        auto detected = InspectEngineDirectory(source);
+        mProgressLabel->setText(QString("Copying %1 from \"%2\"...").arg(detected ? DescribeEngine(*detected) : QString("build"), path));
+    }
     mProgressLabel->setVisible(true);
     mProgressBar->setValue(0);
     mProgressBar->setVisible(true);

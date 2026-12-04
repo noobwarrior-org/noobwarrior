@@ -73,7 +73,9 @@ static std::vector<unsigned char> RetrieveThumbnail(EmuDbManager *dbm, std::stri
             startPlaceId.has_value() && startPlaceId.value() > 0 ? startPlaceId.value() : id);
     }
 
-    if (type.find("avatar") != std::string::npos || type.find("headshot") != std::string::npos || type.find("bust") != std::string::npos)
+    if (type.find("headshot") != std::string::npos || type.find("bust") != std::string::npos)
+        return dbm->RetrieveUserHeadshotData(id);
+    if (type.find("avatar") != std::string::npos)
         return dbm->RetrieveImageData(ItemType::User, id);
     if (type == "groupicon")
         return dbm->RetrieveImageData(ItemType::Group, id);

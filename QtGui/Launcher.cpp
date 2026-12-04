@@ -171,6 +171,10 @@ static void LaunchOfflineStudio(Launcher &launcher) {
         .PlaceId = std::nullopt
     });*/
 }
+static void LaunchApp(Launcher &launcher) {
+    SelectStudioVersionDialog dialog(nullptr, SelectStudioVersionDialog::Kind::App);
+    dialog.exec();
+}
 static void LaunchPlayer(Launcher &launcher) {
     gApp->LaunchEngine({
         .Engine = {
@@ -191,7 +195,8 @@ static const char* sCategoryNames[] = {
 
 static const void* sPlay[][4] = {
     {"Online", (void*)&ShowJoinServer, ":/images/silk/world.png", "Browse and join servers"},
-    {"Start Game Server", (void*)&ShowStartGame, ":/images/silk/controller.png", "Host a place for others to join"}
+    {"Start Game Server", (void*)&ShowStartGame, ":/images/silk/controller.png", "Host a place for others to join"},
+    {"Launch App", (void*)&LaunchApp, ":/images/silk/application.png", "Open the Roblox app"}
     // {"Launch Player", (void*)&LaunchPlayer, ":/images/silk/controller.png"} Launching player into desktop app is currently bugged, uncomment when this is more stable
 };
 

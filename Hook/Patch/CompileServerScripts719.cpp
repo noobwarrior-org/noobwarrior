@@ -1147,9 +1147,15 @@ extern "C" void* NoobDetourC(void* out, const void* input, void* a3, uintptr_t a
 }
 
 void* const kDetours[] = {
+#ifdef NOOBHOOK_HYPERION
     reinterpret_cast<void*>(&NoobCodecStubA),
     reinterpret_cast<void*>(&NoobCodecStubB),
     reinterpret_cast<void*>(&NoobCodecStubC),
+#else
+    reinterpret_cast<void*>(&NoobDetourA),
+    reinterpret_cast<void*>(&NoobDetourB),
+    reinterpret_cast<void*>(&NoobDetourC),
+#endif
 };
 
 bool IsPlayerBuild() {

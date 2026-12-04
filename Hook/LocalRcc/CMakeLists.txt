@@ -13,9 +13,10 @@ set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 # Use a separate build tree for each value because CPM can retain an already-populated
 # Luau source tree when this cache variable is changed in place.
 if (NOT NOOBWARRIOR_LOCALRCC_LUAU_VERSION STREQUAL "0.574" AND
-    NOT NOOBWARRIOR_LOCALRCC_LUAU_VERSION STREQUAL "0.719")
+    NOT NOOBWARRIOR_LOCALRCC_LUAU_VERSION STREQUAL "0.719" AND
+    NOT NOOBWARRIOR_LOCALRCC_LUAU_VERSION STREQUAL "0.749")
     message(FATAL_ERROR
-        "NOOBWARRIOR_LOCALRCC_LUAU_VERSION must be 0.574 or 0.719")
+        "NOOBWARRIOR_LOCALRCC_LUAU_VERSION must be 0.574, 0.719 or 0.749")
 endif()
 
 if (NOT TARGET Luau.Compiler OR
@@ -35,6 +36,9 @@ if (NOOBWARRIOR_LOCALRCC_LUAU_VERSION STREQUAL "0.574")
 elseif (NOOBWARRIOR_LOCALRCC_LUAU_VERSION STREQUAL "0.719")
     set(_noobwarrior_expected_luau_compiler_sha256
         "65C60F15EB7C782DCE563AAF86778716533DF8C03902FDA012E57EC9610657E6")
+elseif (NOOBWARRIOR_LOCALRCC_LUAU_VERSION STREQUAL "0.749")
+    set(_noobwarrior_expected_luau_compiler_sha256
+        "65C60F15EB7C782DCE563AAF86778716533DF8C03902FDA012E57EC9610657E6")
 endif()
 set(_noobwarrior_luau_compiler_source
     "${NOOBWARRIOR_LOCALRCC_LUAU_SOURCE_DIR}/Compiler/src/Compiler.cpp")
@@ -51,7 +55,7 @@ if (NOT _noobwarrior_actual_luau_compiler_sha256 STREQUAL
         _noobwarrior_expected_luau_compiler_sha256)
     message(FATAL_ERROR
         "LocalRcc: Luau source does not match requested tag "
-        "${NOOBWARRIOR_LOCALRCC_LUAU_VERSION}. Use a fresh build directory; "
+        "${NOOBWARRIOR_LOCALRCC_LUAU_TAG}. Use a fresh build directory; "
         "the current CPM source cache contains a different Luau revision.")
 endif()
 
@@ -97,8 +101,9 @@ target_compile_definitions(noobwarrior_blake3 PRIVATE
 set_property(TARGET noobwarrior_blake3 PROPERTY
     MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 
-if (NOOBWARRIOR_LOCALRCC_LUAU_VERSION STREQUAL "0.719")
-    # The WebRTC peer stays beside the exact 0.719 RemoteEvent and SDP codec
+if (NOOBWARRIOR_LOCALRCC_LUAU_VERSION STREQUAL "0.719" OR
+    NOOBWARRIOR_LOCALRCC_LUAU_VERSION STREQUAL "0.749")
+    # The WebRTC peer stays beside the exact 0.719/0.749 RemoteEvent and SDP codec
     # bridge in LocalRCC. Core owns shared networking policy, public TURN
     # reachability and credential issuance; the sidecar owns Studio-versioned
     # media negotiation and RTP forwarding. Keep it self-contained: Mbed TLS
@@ -185,19 +190,20 @@ endif()
 
 add_library(NoobWarrior.LocalRcc SHARED
     LocalRcc.cpp
+    VoiceCoreClient.cpp
+    VoiceRccGates.cpp
 )
-if (NOOBWARRIOR_LOCALRCC_LUAU_VERSION STREQUAL "0.719")
+if (NOOBWARRIOR_LOCALRCC_LUAU_VERSION STREQUAL "0.719" OR
+    NOOBWARRIOR_LOCALRCC_LUAU_VERSION STREQUAL "0.749")
     target_sources(NoobWarrior.LocalRcc PRIVATE
         VoiceChat719.cpp
+        VoiceEngine719.cpp
     )
 endif()
-if (NOOBWARRIOR_LOCALRCC_LUAU_VERSION STREQUAL "0.574")
-    set(_noobwarrior_localrcc_output_name
-        "noobhook_x86-64_localrcc_0574")
-else()
-    set(_noobwarrior_localrcc_output_name
-        "noobhook_x86-64_localrcc_0719")
-endif()
+string(REPLACE "." "" _noobwarrior_localrcc_suffix
+       "${NOOBWARRIOR_LOCALRCC_LUAU_VERSION}")
+set(_noobwarrior_localrcc_output_name
+    "noobhook_x86-64_localrcc_${_noobwarrior_localrcc_suffix}")
 set_target_properties(NoobWarrior.LocalRcc PROPERTIES
     PREFIX ""
     OUTPUT_NAME "${_noobwarrior_localrcc_output_name}"
@@ -213,13 +219,15 @@ target_link_libraries(NoobWarrior.LocalRcc PRIVATE
     Luau.Compiler
     libzstd_static
     noobwarrior_blake3
+    nlohmann_json
+    iphlpapi
+    winhttp
 )
-if (NOOBWARRIOR_LOCALRCC_LUAU_VERSION STREQUAL "0.719")
+if (NOOBWARRIOR_LOCALRCC_LUAU_VERSION STREQUAL "0.719" OR
+    NOOBWARRIOR_LOCALRCC_LUAU_VERSION STREQUAL "0.749")
+    add_subdirectory(${PROJECT_SOURCE_DIR}/VoiceSfu ${CMAKE_CURRENT_BINARY_DIR}/VoiceSfu)
     target_link_libraries(NoobWarrior.LocalRcc PRIVATE
-        LibDataChannel::LibDataChannelStatic
-        nlohmann_json
-        iphlpapi
-        winhttp
+        NoobWarrior.VoiceSfu
     )
     target_compile_definitions(NoobWarrior.LocalRcc PRIVATE
         NOOBWARRIOR_LOCALRCC_VOICE_WEBRTC=1

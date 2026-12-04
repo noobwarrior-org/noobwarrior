@@ -63,6 +63,7 @@ public:
         int  AudioKbps      {128};
         int  SegmentSeconds {6};    // target #EXTINF duration
         bool AllowRemux     {true}; // stream-copy H.264/AAC input instead of re-encoding it
+        bool AllowTranscode {true}; // emu.video.transcode
     };
 
     struct Probe {
@@ -148,6 +149,7 @@ private:
         int64_t                    AssetId {0};
         std::filesystem::path      CacheDir;
         std::vector<unsigned char> Video;
+        Options                    Settings; // read on the event loop
     };
     std::deque<PendingPreparation> mPreparationQueue;
     std::unordered_set<std::string> mPreparing;  // cache dirs queued or in flight

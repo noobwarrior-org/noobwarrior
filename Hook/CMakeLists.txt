@@ -7,11 +7,24 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(NOOBWARRIOR_LOCALRCC_LUAU_VERSION "0.719" CACHE STRING
     "Luau compiler version embedded in this LocalRcc sidecar")
 set_property(CACHE NOOBWARRIOR_LOCALRCC_LUAU_VERSION PROPERTY STRINGS
-    "0.574" "0.719")
+    "0.574" "0.719" "0.749")
 if (NOT NOOBWARRIOR_LOCALRCC_LUAU_VERSION STREQUAL "0.574" AND
-    NOT NOOBWARRIOR_LOCALRCC_LUAU_VERSION STREQUAL "0.719")
+    NOT NOOBWARRIOR_LOCALRCC_LUAU_VERSION STREQUAL "0.719" AND
+    NOT NOOBWARRIOR_LOCALRCC_LUAU_VERSION STREQUAL "0.749")
     message(FATAL_ERROR
-        "NOOBWARRIOR_LOCALRCC_LUAU_VERSION must be 0.574 or 0.719")
+        "NOOBWARRIOR_LOCALRCC_LUAU_VERSION must be 0.574, 0.719 or 0.749")
+endif()
+
+# Upstream Luau tags normally share the engine's release number, so the sidecar
+# downloads the tag named after the Studio it targets. 0.749 is the exception:
+# Luau has not tagged it, and every tag new enough to carry that number has
+# dropped BytecodeEncoder, the hook this sidecar needs to emit Roblox's permuted
+# wire opcodes. 0.719 keeps the hook and emits bytecode version 6, which stays
+# inside the accepted range (LBC_VERSION_MIN is still 3 upstream).
+if (NOOBWARRIOR_LOCALRCC_LUAU_VERSION STREQUAL "0.749")
+    set(NOOBWARRIOR_LOCALRCC_LUAU_TAG "0.719")
+else()
+    set(NOOBWARRIOR_LOCALRCC_LUAU_TAG "${NOOBWARRIOR_LOCALRCC_LUAU_VERSION}")
 endif()
 
 # original MinHook (used by legacy non-Hyperion build)
@@ -48,14 +61,11 @@ else()
 endif()
 
 set(CMAKE_POLICY_VERSION_MINIMUM 3.5 CACHE STRING "" FORCE)
-if (NOOBWARRIOR_LOCALRCC_LUAU_VERSION STREQUAL "0.574")
-    set(_noobwarrior_luau_package_name luau_tag_0574)
-else()
-    set(_noobwarrior_luau_package_name luau_tag_0719)
-endif()
+string(REPLACE "." "" _noobwarrior_luau_tag_suffix "${NOOBWARRIOR_LOCALRCC_LUAU_TAG}")
+set(_noobwarrior_luau_package_name luau_tag_${_noobwarrior_luau_tag_suffix})
 CPMAddPackage(
     NAME ${_noobwarrior_luau_package_name}
-    URL "https://github.com/luau-lang/luau/archive/refs/tags/${NOOBWARRIOR_LOCALRCC_LUAU_VERSION}.tar.gz"
+    URL "https://github.com/luau-lang/luau/archive/refs/tags/${NOOBWARRIOR_LOCALRCC_LUAU_TAG}.tar.gz"
     OPTIONS
         "LUAU_BUILD_CLI OFF"
         "LUAU_BUILD_TESTS OFF"

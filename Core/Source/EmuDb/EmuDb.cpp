@@ -2126,6 +2126,19 @@ SqlDb::Response EmuDb::SetUserCharacterBodyColor(int64_t userId, int bodyPart, i
 	}
 }
 
+std::vector<unsigned char> EmuDb::RetrieveUserHeadshotData(int64_t userId) {
+    Statement stmt = PrepareStatement("SELECT HeadshotThumbnailHash FROM User WHERE Id = ? AND HeadshotThumbnailHash IS NOT NULL;");
+    if (!stmt.Fail()) {
+        stmt.Bind(1, userId);
+        if (stmt.Step() == SQLITE_ROW) {
+            std::vector<unsigned char> img = DecodeImageBlob(stmt.GetStringFromColumnIndex(0));
+            if (!img.empty())
+                return img;
+        }
+    }
+    return {};
+}
+
 SqlDb::Response EmuDb::AttachHeadshotToUser(int64_t userId, const std::vector<unsigned char> &data) {
 	if (Fail()) return SqlDb::Response::DatabaseFailed;
 

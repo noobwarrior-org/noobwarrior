@@ -118,6 +118,7 @@ private:
         std::string              ContentType;   // forwarded request Content-Type
         std::string              Accept;        // forwarded request Accept (asset content negotiation)
         std::string              Range;
+        std::string              UserAgent;     // only set for clients the host must recognize
         std::string              ProxyChain;    // comma-separated emulator ids already traversed
         LocalFallback            Fallback;      // run on the event loop if every layer misses
         ResponseTransform        Transform;     // applied to a winning layer's body before replying

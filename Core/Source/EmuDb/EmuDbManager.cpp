@@ -500,6 +500,15 @@ std::vector<unsigned char> EmuDbManager::RetrieveImageData(ItemType type, int64_
     return {};
 }
 
+std::vector<unsigned char> EmuDbManager::RetrieveUserHeadshotData(int64_t userId) {
+    for (EmuDb* db : mMountedDatabases) {
+        std::vector<unsigned char> image = db->RetrieveUserHeadshotData(userId);
+        if (!image.empty())
+            return image;
+    }
+    return RetrieveImageData(ItemType::User, userId);
+}
+
 std::vector<unsigned char> EmuDbManager::RetrievePlaceThumbnailData(int64_t placeId) {
     // An overlay database can contain the place metadata without having backed up its carousel.
     // Continue through lower-priority mounts until one supplies the actual thumbnail bytes.

@@ -10,8 +10,10 @@ return {
         Fallback = "Subsystems",
         Children = {
             page("engines", "Engines", "engines.md"),
+            page("android_runtime", "Android runtime", "android-runtime.md"),
             page("server_emulator", "Server emulator", "server-emulator.md"),
             page("script_compilation", "Script replication", "script-compilation.md"),
+            page("voice_chat", "Voice chat", "voice-chat.md"),
             page("authentication", "Authentication", "authentication.md"),
             page("emudb", "EmuDb", "emudb.md"),
             page("plugins", "Plugins", "plugins.md"),

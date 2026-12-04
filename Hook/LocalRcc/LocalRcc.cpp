@@ -24,7 +24,7 @@
 //              noobWarrior Hook system. Loaded by noobhook.dll only when running inside
 //              RobloxStudioBeta.exe -- it patches Studio so that Player can connect to
 //              a Studio-hosted team test server.
-// Exact-version voice support lives in VoiceChat719.cpp.
+// Exact-version voice support lives in VoiceChat719.cpp (control plane) and the shared VoiceSfu library.
 //
 // Original work by 7ap & Epix (https://github.com/rsblox). Ported to MinHook +
 // Hooking.Patterns.
@@ -63,6 +63,7 @@
 
 #include "LocalRccShared.h"
 #include "VoiceChat719.h"
+#include "VoiceRccGates.h"
 #include "../SourceCarrier.h"
 
 using LocalRccShared::Log;
@@ -153,6 +154,8 @@ constexpr DWORD kStudio719TimeDateStamp = 0x0c6a7690;
 constexpr DWORD kStudio719SizeOfImage = 0x0ccff000;
 constexpr DWORD kStudio574TimeDateStamp = 0xc1b36571;
 constexpr DWORD kStudio574SizeOfImage = 0x06b42000;
+constexpr DWORD kStudio749TimeDateStamp = 0x130a679a;
+constexpr DWORD kStudio749SizeOfImage = 0x0e269000;
 
 struct StudioImageIdentity {
     uint8_t* base;
@@ -200,6 +203,12 @@ bool IsExactStudio574(const StudioImageIdentity& identity) {
         identity.sizeOfImage == kStudio574SizeOfImage;
 }
 
+bool IsExactStudio749(const StudioImageIdentity& identity) {
+    return identity.valid &&
+        identity.timeDateStamp == kStudio749TimeDateStamp &&
+        identity.sizeOfImage == kStudio749SizeOfImage;
+}
+
 bool IsStudio574CompileCaller(const StudioImageIdentity& identity,
                               const void* returnAddress) {
     if (!IsExactStudio574(identity) || !returnAddress)
@@ -237,11 +246,34 @@ std::uint8_t* LocalRccShared::GetExactStudio719ImageBase() {
     return IsExactStudio719(identity) ? identity.base : nullptr;
 }
 
+std::uint8_t* LocalRccShared::GetExactStudio749ImageBase() {
+    const StudioImageIdentity identity = GetStudioImageIdentity();
+    return IsExactStudio749(identity) ? identity.base : nullptr;
+}
+
 #if defined(NOOBWARRIOR_LOCALRCC_LEGACY_LUAU_ENCODER)
 constexpr uint8_t kExpectedBytecodeVersion = 3;
 #else
 constexpr uint8_t kExpectedBytecodeVersion = 6;
 #endif
+
+// Roblox permutes VM opcodes per build, and the multiplier is the whole of that
+// permutation. 0.574 and 0.719 both use 227. The multiplier for a new engine is
+// found by trying candidates against a real join, so it is overridable without a
+// rebuild; it must be odd to stay invertible modulo 256.
+static uint8_t OpcodeMultiplier() {
+    static const uint8_t value = [] {
+        char buf[16] = {0};
+        DWORD n = GetEnvironmentVariableA("NOOBHOOK_LOCALRCC_OPCODE_MUL", buf, sizeof(buf));
+        if (n == 0 || n >= sizeof(buf))
+            return uint8_t(227);
+        const int parsed = std::atoi(buf);
+        if (parsed <= 0 || parsed > 255 || (parsed & 1) == 0)
+            return uint8_t(227);
+        return static_cast<uint8_t>(parsed);
+    }();
+    return value;
+}
 static_assert(LBC_VERSION_TARGET == kExpectedBytecodeVersion,
     "Selected Luau tag does not emit the bytecode version expected by this LocalRcc backend");
 
@@ -363,13 +395,14 @@ static std::string CompileHook(const std::string& source, int target, int option
     class BytecodeEncoderClient : public Luau::BytecodeEncoder {
 #if defined(NOOBWARRIOR_LOCALRCC_LEGACY_LUAU_ENCODER)
         uint8_t encodeOp(uint8_t op) override {
-            return uint8_t(op * 227);
+            return uint8_t(op * OpcodeMultiplier());
         }
 #else
         void encode(uint32_t* data, size_t count) override {
+            const uint8_t multiplier = OpcodeMultiplier();
             for (size_t i = 0; i < count;) {
                 const uint8_t op = LUAU_INSN_OP(data[i]);
-                data[i] = uint8_t(op * 227) | (data[i] & ~0xffu);
+                data[i] = uint8_t(op * multiplier) | (data[i] & ~0xffu);
                 i += Luau::getOpLength(LuauOpcode(op));
             }
         }
@@ -396,8 +429,8 @@ static std::string CompileHook(const std::string& source, int target, int option
 #if !defined(NOOBWARRIOR_LOCALRCC_LEGACY_LUAU_ENCODER)
     static std::atomic<bool> reportedEncoding {false};
     if (!reportedEncoding.exchange(true, std::memory_order_relaxed))
-        Log("compile", "Encoding Player %s wire opcodes as op*227 (self-consistent build)",
-            NOOBWARRIOR_LOCALRCC_LUAU_VERSION);
+        Log("compile", "Encoding Player %s wire opcodes as op*%u (self-consistent build)",
+            NOOBWARRIOR_LOCALRCC_LUAU_VERSION, static_cast<unsigned>(OpcodeMultiplier()));
 #endif
     std::string bytecode = Luau::compile(source, opts, {}, &encoder);
     if (bytecode.empty() || bytecode[0] == '\0') {
@@ -441,7 +474,13 @@ static std::string CompileHook(const std::string& source, int target, int option
         Log("compile", "Corrupted server bytecode (%zu bytes) for %s", codeSize, corruptMatch);
     }
 
-    if (IsExactStudio719(identity)) {
+    bool appendTrailer = IsExactStudio719(identity);
+    {
+        char buf[8] = {};
+        if (GetEnvironmentVariableA("NOOBHOOK_LOCALRCC_TRAILER", buf, sizeof(buf)) > 0)
+            appendTrailer = buf[0] != '0';
+    }
+    if (appendTrailer) {
         const size_t unsignedSize = bytecode.size();
         if (!AppendLegacyLsbTrailer(bytecode))
             return std::string();
@@ -621,6 +660,7 @@ static bool InstallOfflineHooks() {
     gTrustCheck = reinterpret_cast<offline::trust_check_fn>(ScanAny("offline.trustCheck", {
         "48 89 5C 24 08 48 89 74 24 10 48 89 7C 24 18 55 41 56 41 57 48 8D AC 24 10 FF FF FF 48 81 EC F0 01 00 00 45",  // 0.574
         "48 89 5C 24 ? 48 89 74 24 ? 48 89 7C 24 ? 4C 89 64 24 ? 55 41 56 41 57 48 8D AC 24 ? ? ? ? 48 81 EC ? ? ? ? 45 0F B6 E1 45 0F B6 F8",  // 0.719
+        "48 89 5C 24 10 48 89 74 24 18 55 57 41 54 41 56 41 57 48 8D AC 24 F0 FE FF FF 48 81 EC 10 02 00 00 48 8B 05 ? ? ? ? 48 33 C4 48 89 85 00 01 00 00 45 0F B6 E1 45 0F B6 F8 44 0F B6 F2 48 8B F9",  // 0.749
     }));
     gNotTrusted = reinterpret_cast<offline::not_trusted_fn>(ScanAny("offline.httpReqNotTrusted", {
         "48 89 74 24 10 57 48 83 EC 40 48 8B FA 48 8B F1 E8",
@@ -769,6 +809,7 @@ static void RemoveTeamTestHooks() {
 #if defined(NOOBWARRIOR_LOCALRCC_VOICE_WEBRTC)
     VoiceChat719::RemoveHooks();
 #endif
+    VoiceRccGates::Remove();
 
     struct HookTarget {
         const char* label;
@@ -1102,6 +1143,7 @@ static bool ScanForAddresses() {
         "48 89 5C 24 08 48 89 74 24 18 48 89 54 24 10 55 57 41 54 41 56 41 57 48 8D 6C 24 D0 48 81 EC 30 01 00 00 45 8B F9 49 8B F0 48 8B FA 4C 8B F1 45 33 E4",  // 0.574
         "48 89 5C 24 08 48 89 54 24 10 55 56 57 41 54 41 55 41 56 41 57 48 8D 6C 24 ? 48 81 EC C0 00 00 00 45 8B F9 4D 8B F0 48 8B FA 48 8B F1 45 33 E4",       // 0.712
         "48 89 5C 24 08 48 89 54 24 10 55 56 57 41 54 41 55 41 56 41 57 48 8D 6C 24 ? 48 81 EC B0 00 00 00 45 8B F9 4D 8B F0 48 8B FA 48 8B F1 45 33 E4",       // modern fallback
+        "48 89 5C 24 08 48 89 54 24 10 55 56 57 41 54 41 55 41 56 41 57 48 8D 6C 24 E1 48 81 EC C0 00 00 00 45 8B F1 49 8B F0 48 8B DA 48 8B F9 45 33 E4",       // 0.749
     });
     if (!deserOuterAddr) return false;
     gDeserializeItemOuter = reinterpret_cast<types::deserialize_item_fn>(deserOuterAddr);
@@ -1110,6 +1152,7 @@ static bool ScanForAddresses() {
         "48 89 5C 24 08 48 89 54 24 10 55 56 57 41 56 41 57 48 8D 6C 24 C9 48 81 EC C0 00 00 00 4D 8B F0 48 8B F2 48 8B D1 33 DB",                              // 0.574
         "48 89 5C 24 ? 48 89 74 24 ? 48 89 54 24 ? 55 57 41 56 48 8B EC 48 83 EC 40 49 8B F8",                                                                              // adjacent 2023 builds
         "48 89 5C 24 08 48 89 54 24 10 55 56 57 41 54 41 55 41 56 41 57 48 8D 6C 24 ? 48 81 EC D0 00 00 00 45 8B F9 4D 8B F0 48 8B FA 48 8B F1 45 33 E4",       // 0.719 candidate
+        "48 89 5C 24 08 48 89 54 24 10 55 56 57 41 54 41 55 41 56 41 57 48 8D 6C 24 E1 48 81 EC E0 00 00 00 41 8B F9 4D 8B F8 4C 8B F2 4C 8B E1 33 F6",          // 0.749
     });
     if (!deserInnerAddr) return false;
     gDeserializeItemInner = reinterpret_cast<types::deserialize_item_fn>(deserInnerAddr);
@@ -1119,10 +1162,14 @@ static bool ScanForAddresses() {
     // events. The first compare is against
     // LogServiceEvents::event_RequestScriptExecutionSignal. Resolve its
     // RIP-relative pointer slot from that compare instead of baking in an RVA.
-    if (IsExactStudio719(GetStudioImageIdentity())) {
+    const StudioImageIdentity scanIdentity = GetStudioImageIdentity();
+    if (IsExactStudio719(scanIdentity) || IsExactStudio749(scanIdentity)) {
+        // Both builds keep this as LogService vtable slot 2 and place the first
+        // descriptor compare at the same offset; only one argument shuffle in
+        // the prologue differs, so the register there is wildcarded.
         auto* logServiceAddr = reinterpret_cast<uint8_t*>(ScanAny(
             "LogService.processRemoteEvent", {
-                "48 89 5C 24 18 4C 89 4C 24 20 48 89 4C 24 08 55 56 57 41 54 41 55 41 56 41 57 48 8B EC 48 83 EC 70 49 8B D9 4D 8B E8 4C 8B FA 45 33 E4 44 89 65 48 48 3B 15 ? ? ? ? 74 2E 48 3B 15 ? ? ? ? 74 25",
+                "48 89 5C 24 18 4C 89 4C 24 20 48 89 4C 24 08 55 56 57 41 54 41 55 41 56 41 57 48 8B EC 48 83 EC 70 49 8B ? 4D 8B E8 4C 8B FA 45 33 E4 44 89 65 48 48 3B 15 ? ? ? ? 74 2E 48 3B 15 ? ? ? ? 74 25",
             }));
         if (!logServiceAddr)
             return false;
@@ -1149,12 +1196,23 @@ static bool ScanForAddresses() {
     // ---- NetworkSchema::generateSchemaDefinitionPacket ---------------------
     // We patch the immediate at +4 (the `06` byte in `mov byte ptr [rsp+disp], 6`).
     // 2023 ends in `48 3B 15` (cmp r/m64, [rip+disp32]); 2022 ends in `48 8D 05` (lea).
+    // The immediate we rewrite is the `06` of `mov byte ptr [rsp+disp], 6`.
+    // Up to 0.719 that store is the fallthrough of a jump over the
+    // ProtectedStringBytecode store; 0.749 inverted the branch, so the `06`
+    // store trails its `2F` sibling and sits further into the match.
+    size_t schemaImmOffset = 4;
     void* schemaAddr = ScanAny("typeForProperty", {
         "C6 44 24 ? 06 EB ? 48 3B 15",  // 2023 (matches 0.574)
         "C6 44 24 ? 06 EB ? 48 8D 05",  // 2022
     });
+    if (!schemaAddr) {
+        schemaAddr = ScanAny("typeForProperty.inverted", {
+            "C6 44 24 ? 2F 75 05 C6 44 24 ? 06",  // 0.749
+        });
+        schemaImmOffset = 11;
+    }
     if (!schemaAddr) return false;
-    gTypeForPropertyImm = reinterpret_cast<uintptr_t>(schemaAddr) + 4;
+    gTypeForPropertyImm = reinterpret_cast<uintptr_t>(schemaAddr) + schemaImmOffset;
     Log("scan", "typeForProperty imm @ %p", (void*)gTypeForPropertyImm);
 
     return true;
@@ -1189,7 +1247,8 @@ static DWORD InitializeLocalRcc() {
     const StudioImageIdentity identity = GetStudioImageIdentity();
     if (identity.valid) {
         const char* exactLabel = IsExactStudio719(identity) ? " (exact 0.719.0.7191339)" :
-            (IsExactStudio574(identity) ? " (exact 0.574.0.5740446)" : "");
+            (IsExactStudio574(identity) ? " (exact 0.574.0.5740446)" :
+            (IsExactStudio749(identity) ? " (exact 0.749.0.7491426)" : ""));
         Log("main", "Studio image fingerprint: timestamp=0x%08lx size=0x%08lx%s",
             identity.timeDateStamp, identity.sizeOfImage,
             exactLabel);
@@ -1221,6 +1280,17 @@ static DWORD InitializeLocalRcc() {
         Log("main", "Luau 0.574 sidecar refuses an unknown Studio fingerprint");
         return ERROR_REVISION_MISMATCH;
     }
+    if (IsExactStudio749(identity) &&
+        std::strcmp(NOOBWARRIOR_LOCALRCC_LUAU_VERSION, "0.749") != 0) {
+        Log("main", "Studio 0.749 requires the Luau 0.749 sidecar (built with %s)",
+            NOOBWARRIOR_LOCALRCC_LUAU_VERSION);
+        return ERROR_REVISION_MISMATCH;
+    }
+    if (std::strcmp(NOOBWARRIOR_LOCALRCC_LUAU_VERSION, "0.749") == 0 &&
+        !IsExactStudio749(identity)) {
+        Log("main", "Luau 0.749 sidecar refuses an unknown Studio fingerprint");
+        return ERROR_REVISION_MISMATCH;
+    }
 
     if (!ResolveAllocate() || !ResolveDeallocate()) {
         Log("main", "rbxAllocate/rbxDeallocate not exported -- aborting (not Studio?)");
@@ -1248,14 +1318,14 @@ static DWORD InitializeLocalRcc() {
         PatchVerifyPreauthMac();
         PatchRecentlyConnectedWindow();
 
-        // Exact 0.719 Studio leaves the hidden VoiceChatService RCC gates false
-        // in its normal Team Test launch settings. This bridge fills those two
-        // settings from Core's per-universe policy before ConfigureWithoutRun
-        // consumes them. Other Studio fingerprints remain untouched.
+        // Team Test leaves VoiceChatService's RCC voice settings false, so
+        // Players never start voice. 0.719 and 0.749 also signal voice through here.
 #if defined(NOOBWARRIOR_LOCALRCC_VOICE_WEBRTC)
-        if (IsExactStudio719(identity))
+        if (IsExactStudio719(identity) || IsExactStudio749(identity))
             VoiceChat719::InstallHooks();
 #endif
+        if (IsExactStudio574(identity))
+            VoiceRccGates::Install(VoiceRccGates::Studio::V574);
     }
 
     // Studio-offline web-stack hooks are needed in BOTH modes -- they're what let

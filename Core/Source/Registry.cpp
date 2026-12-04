@@ -421,6 +421,12 @@ RegistryResponse Registry::Open() {
     SetKeyValueIfNotSet("emu.currency.daily_robux", 0);
     SetKeyValueIfNotSet("emu.currency.daily_tix", 0);
 
+    SetKeyValueIfNotSet("android.gles", false);
+    SetKeyComment("android.gles", "Render Android clients with OpenGL ES through ANGLE instead of Vulkan. Vulkan is used by default and OpenGL ES is used anyway when no Vulkan driver is available; turn this on if the game window stays black or renders incorrectly.");
+
+    SetKeyValueIfNotSet("client.max_fps", 0);
+    SetKeyComment("client.max_fps", "Frame rate limit served to every client through its settings (DFIntTaskSchedulerTargetFps), including old desktop builds that have no in-game frame rate option. 0 leaves each client's own limit alone and -1 removes the limit.");
+
     SetKeyValueIfNotSet("wine.exe", "wine");
     SetKeyValueIfNotSet("wine.prefix", "");
     return RegistryResponse::Success;

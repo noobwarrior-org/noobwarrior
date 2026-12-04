@@ -116,6 +116,20 @@ void GeneralPage::InitWidgets() {
     webLayout->addRow(new QLabel("Master Server"), mMasterWebStyle);
 
     Layout->addWidget(webBox);
+
+    auto clientBox = new QGroupBox("Clients");
+    auto clientLayout = new QFormLayout(clientBox);
+    clientBox->setLayout(clientLayout);
+
+    mMaxFps = new QComboBox;
+    mMaxFps->addItem("Client Default", 0);
+    for (int fps : {30, 60, 75, 120, 144, 165, 240, 360})
+        mMaxFps->addItem(QString("%1 FPS").arg(fps), fps);
+    mMaxFps->addItem("Unlimited", -1);
+    mMaxFps->setToolTip("Applies the next time a client starts. Also works on older clients that have no frame rate option of their own.");
+    clientLayout->addRow(new QLabel("Maximum Frame Rate"), mMaxFps);
+
+    Layout->addWidget(clientBox);
     Layout->addStretch();
 }
 
@@ -132,6 +146,13 @@ const QIcon GeneralPage::GetIcon() {
 }
 
 void GeneralPage::Deserialize(Registry* reg) {
+    int64_t maxFps = reg->GetKeyValue<int64_t>("client.max_fps").value_or(reg->GetKeyValue<int>("client.max_fps").value_or(0));
+    int maxFpsIndex = mMaxFps->findData(QVariant::fromValue((int)maxFps));
+    if (maxFpsIndex < 0) {
+        mMaxFps->addItem(QString("%1 FPS").arg(maxFps), (int)maxFps);
+        maxFpsIndex = mMaxFps->count() - 1;
+    }
+    mMaxFps->setCurrentIndex(maxFpsIndex);
     SelectOrAddUnavailable(mTheme, reg->GetKeyValue<std::string>("gui.theme").value_or(FluentTheme::kBaseName));
     SelectOrAddUnavailable(mEmuWebStyle, reg->GetKeyValue<std::string>("emu.web_style").value_or(""));
     SelectOrAddUnavailable(mMasterWebStyle, reg->GetKeyValue<std::string>("master.web_style").value_or(""));
@@ -148,6 +169,9 @@ QString GeneralPage::GetThemeBase(const std::string &themeId) {
 }
 
 void GeneralPage::Serialize(Registry* reg) {
+    const int maxFps = mMaxFps->currentData().toInt();
+    if (reg->GetKeyValue<int64_t>("client.max_fps").value_or(reg->GetKeyValue<int>("client.max_fps").value_or(0)) != maxFps)
+        reg->SetKeyValue<int>("client.max_fps", maxFps);
     SaveIfChanged(reg, "emu.web_style", mEmuWebStyle);
     SaveIfChanged(reg, "master.web_style", mMasterWebStyle);
 

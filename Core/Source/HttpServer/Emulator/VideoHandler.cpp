@@ -37,6 +37,7 @@
 
 #include <algorithm>
 #include <charconv>
+#include <cstring>
 #include <fstream>
 #include <system_error>
 #include <vector>
@@ -162,6 +163,11 @@ static std::string DecodeBase64(std::string_view encoded) {
         }
     }
     return out;
+}
+
+bool VideoHandler::ClientWantsWholeFile(evhttp_request *req) {
+    const char *agent = evhttp_find_header(evhttp_request_get_input_headers(req), "User-Agent");
+    return agent != nullptr && std::strstr(agent, "Android") != nullptr && std::strstr(agent, "RobloxApp/") != nullptr;
 }
 
 bool VideoHandler::AcrRequestsHls(const char *encoded) {

@@ -338,6 +338,65 @@ void VoiceChatHandler::StopTurnRelay() {
 #endif
 }
 
+std::optional<nlohmann::json> VoiceChatHandler::IssueTurnCredentials() {
+#if defined(NOOBWARRIOR_VOICE_TURN_RELAY)
+    if (!StartTurnRelay())
+        return std::nullopt;
+
+    Registry *registry = mEmulator && mEmulator->GetCore()
+        ? mEmulator->GetCore()->GetRegistry()
+        : nullptr;
+    const int ttlSeconds = std::clamp(
+        registry ? registry->GetKeyValue<int>(
+            "emu.voice_turn.credential_ttl_seconds").value_or(3600)
+            : 3600,
+        300, 86400);
+    const std::string username = "nw-" + AuthUtil::RandomHex(8);
+    const std::string password = AuthUtil::RandomHex(32);
+    if (username.size() <= 3 || password.empty())
+        return std::nullopt;
+
+    juice_server_credentials_t credentials {};
+    credentials.username = username.c_str();
+    credentials.password = password.c_str();
+    credentials.allocations_quota = 4;
+    const int credentialResult = juice_server_add_credentials(
+        mTurnRelay->Server, &credentials,
+        static_cast<unsigned long>(ttlSeconds) * 1000UL);
+    if (credentialResult != JUICE_ERR_SUCCESS) {
+        mCore->Out("VoiceTurnRelay",
+            "Could not add short-lived TURN credentials result={}",
+            credentialResult);
+        return std::nullopt;
+    }
+
+    const std::string publicTurnUri = "turn:" + mTurnRelay->AdvertisedHost +
+        ":" + std::to_string(mTurnRelay->Port) + "?transport=udp";
+    nlohmann::json turnUris = nlohmann::json::array({publicTurnUri});
+    if (mTurnRelay->BindHost != mTurnRelay->AdvertisedHost) {
+        // LAN clients can use this candidate when the router does not
+        // support NAT hairpinning. Internet clients fail it and use the
+        // public candidate above.
+        turnUris.push_back("turn:" + mTurnRelay->BindHost + ":" +
+            std::to_string(mTurnRelay->Port) + "?transport=udp");
+    }
+    nlohmann::json response = {
+        {"username", username},
+        {"password", password},
+        {"ttl", ttlSeconds},
+        {"uris", std::move(turnUris)},
+    };
+    mCore->Out("VoiceTurnRelay",
+        "Issued short-lived TURN auth advertisedUri={} lanFallback={} ttl={}s",
+        publicTurnUri,
+        mTurnRelay->BindHost != mTurnRelay->AdvertisedHost,
+        ttlSeconds);
+    return response;
+#else
+    return std::nullopt;
+#endif
+}
+
 void VoiceChatHandler::OnRequest(evhttp_request *req, void *userdata) {
     const std::string path = RequestPath(req);
     mCore->Out("VoiceChatHandler", "Requested {}", path);
@@ -372,66 +431,29 @@ void VoiceChatHandler::OnRequest(evhttp_request *req, void *userdata) {
             evhttp_send_error(req, HTTP_FORBIDDEN, nullptr);
             return;
         }
-        if (!StartTurnRelay()) {
+        const std::optional<nlohmann::json> credentials = IssueTurnCredentials();
+        if (!credentials) {
             evhttp_send_error(req, HTTP_SERVUNAVAIL, nullptr);
             return;
         }
-
-        Registry *registry = mEmulator && mEmulator->GetCore()
-            ? mEmulator->GetCore()->GetRegistry()
-            : nullptr;
-        const int ttlSeconds = std::clamp(
-            registry ? registry->GetKeyValue<int>(
-                "emu.voice_turn.credential_ttl_seconds").value_or(3600)
-                : 3600,
-            300, 86400);
-        const std::string username = "nw-" + AuthUtil::RandomHex(8);
-        const std::string password = AuthUtil::RandomHex(32);
-        if (username.size() <= 3 || password.empty()) {
-            evhttp_send_error(req, HTTP_INTERNAL, nullptr);
-            return;
-        }
-
-        juice_server_credentials_t credentials {};
-        credentials.username = username.c_str();
-        credentials.password = password.c_str();
-        credentials.allocations_quota = 4;
-        const int credentialResult = juice_server_add_credentials(
-            mTurnRelay->Server, &credentials,
-            static_cast<unsigned long>(ttlSeconds) * 1000UL);
-        if (credentialResult != JUICE_ERR_SUCCESS) {
-            mCore->Out("VoiceTurnRelay",
-                "Could not add short-lived TURN credentials result={}",
-                credentialResult);
-            evhttp_send_error(req, HTTP_INTERNAL, nullptr);
-            return;
-        }
-
-        const std::string publicTurnUri = "turn:" + mTurnRelay->AdvertisedHost +
-            ":" + std::to_string(mTurnRelay->Port) + "?transport=udp";
-        nlohmann::json turnUris = nlohmann::json::array({publicTurnUri});
-        if (mTurnRelay->BindHost != mTurnRelay->AdvertisedHost) {
-            // LAN clients can use this candidate when the router does not
-            // support NAT hairpinning. Internet clients fail it and use the
-            // public candidate above.
-            turnUris.push_back("turn:" + mTurnRelay->BindHost + ":" +
-                std::to_string(mTurnRelay->Port) + "?transport=udp");
-        }
-        const nlohmann::json response = {
-            {"username", username},
-            {"password", password},
-            {"ttl", ttlSeconds},
-            {"uris", std::move(turnUris)},
-        };
-        SendJson(req, response.dump());
-        mCore->Out("VoiceTurnRelay",
-            "Issued short-lived TURN auth advertisedUri={} lanFallback={} ttl={}s",
-            publicTurnUri,
-            mTurnRelay->BindHost != mTurnRelay->AdvertisedHost,
-            ttlSeconds);
+        SendJson(req, credentials->dump());
 #else
         evhttp_send_error(req, HTTP_SERVUNAVAIL, nullptr);
 #endif
+        return;
+    }
+
+    // Newer clients ping these to pick a region; credentials still come from the game server.
+    if (path.starts_with("/v4/turn/all-regions")) {
+        nlohmann::json servers = nlohmann::json::array();
+#if defined(NOOBWARRIOR_VOICE_TURN_RELAY)
+        if (mTurnRelay->Server) {
+            servers.push_back({{"dataCenterId", 1},
+                               {"dataCenterPop", "local"},
+                               {"uri", mTurnRelay->AdvertisedHost + ":" + std::to_string(mTurnRelay->Port)}});
+        }
+#endif
+        SendJson(req, nlohmann::json{{"data", {{"servers", servers}}}}.dump());
         return;
     }
 

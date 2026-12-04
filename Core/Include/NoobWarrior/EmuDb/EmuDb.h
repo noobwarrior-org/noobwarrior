@@ -522,6 +522,7 @@ public:
     SqlDb::Response AttachBodyShotToUser(int64_t userId, const std::vector<unsigned char> &data);
 
     std::vector<unsigned char> RetrieveImageData(NoobWarrior::ItemType itemType, int64_t id);
+    std::vector<unsigned char> RetrieveUserHeadshotData(int64_t userId);
 
     // Returns the first real 768x432 carousel thumbnail linked to a place, falling back to Roblox's
     // stored wide default render. Unlike RetrieveImageData(Asset, placeId), this never follows the

@@ -242,7 +242,7 @@ void AssetBatchHandler::HandleLocally(evhttp_request *req) {
         if (!resolutionMode.empty())
             location += "&assetResolutionMode=" + UriEncode(resolutionMode);
 
-        if (VideoHandler::AcrRequestsHls(contentRepList.c_str())) {
+        if (VideoHandler::AcrRequestsHls(contentRepList.c_str()) && !VideoHandler::ClientWantsWholeFile(req)) {
             const std::string playlist = VideoHandler::ResolvePlaylistPath(mEmu, *assetId, version);
             if (!playlist.empty()) {
                 location = "https://assetdelivery.roblox.com" + playlist;

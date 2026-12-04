@@ -48,6 +48,7 @@ option(NOOBWARRIOR_TARGET_TENFOOT "Add target noobWarrior Tenfoot" ON)
 # If you are on a Unix OS, these targets must be compiled using a cross-compiler that can build a Windows PE file.
 option(NOOBWARRIOR_TARGET_HOOK "Add target noobWarrior Hook" ON)
 option(NOOBWARRIOR_TARGET_INJECTOR "Add target noobWarrior Injector" ON)
+option(NOOBWARRIOR_TARGET_ANDROIDRUNTIME "Add target noobWarrior AndroidRuntime" ON)
 
 if (ANDROID)
     set(NOOBWARRIOR_LIBTYPE_STATIC OFF CACHE BOOL "" FORCE)
@@ -57,6 +58,7 @@ if (ANDROID)
     set(NOOBWARRIOR_TARGET_TENFOOT  OFF CACHE BOOL "" FORCE)
     set(NOOBWARRIOR_TARGET_HOOK     OFF CACHE BOOL "" FORCE)
     set(NOOBWARRIOR_TARGET_INJECTOR OFF CACHE BOOL "" FORCE)
+    set(NOOBWARRIOR_TARGET_ANDROIDRUNTIME OFF CACHE BOOL "" FORCE)
 endif()
 
 if (NOOBWARRIOR_TARGET_CORE)
@@ -95,4 +97,8 @@ endif()
 
 if (NOOBWARRIOR_TARGET_INJECTOR)
     add_subdirectory(Injector)
+endif()
+
+if (NOOBWARRIOR_TARGET_ANDROIDRUNTIME)
+    add_subdirectory(AndroidRuntime)
 endif()

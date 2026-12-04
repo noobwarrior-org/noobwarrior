@@ -44,6 +44,7 @@ private:
     QComboBox* mColorScheme;
     QComboBox* mEmuWebStyle;
     QComboBox* mMasterWebStyle;
+    QComboBox* mMaxFps;
 };
 }
 

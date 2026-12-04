@@ -38,6 +38,7 @@
 #include <charconv>
 #include <chrono>
 #include <ctime>
+#include <future>
 #include <mutex>
 #include <thread>
 
@@ -129,7 +130,7 @@ ServerEmulator::ServerEmulator(Core *core) : HttpServer(core, "ServerEmulator"),
     mAppBehaviorsHandler(),
     mAvatarRulesHandler(),
     mAvatarHandler(this),
-    mAppLaunchInfoHandler(),
+    mAppLaunchInfoHandler(this),
     mRolesHandler(),
     mLocalesHandler(),
     mGamesHandler(mCore->GetEmuDbManager()),
@@ -176,6 +177,8 @@ ServerEmulator::ServerEmulator(Core *core) : HttpServer(core, "ServerEmulator"),
     mUserModerationHandler(),
     mVoiceChatHandler(this),
     mSignalRCoreHandler(mCore->GetRegistry()),
+    mLegacySignalRHandler(this),
+    mVoiceCallHandler(this, &mLegacySignalRHandler, &mVoiceChatHandler),
     mInstanceId(CreateEmulatorInstanceId(this)),
     mEmulatorProxy(this),
     mAssetEnricher(mCore),
@@ -234,6 +237,10 @@ void ServerEmulator::SetupHandlers() {
     SetRequestHandler("/v2/settings-compressed/application/PCDesktopClient/:dictionary", &mClientSettingsV2DesktopHandler);
     SetRequestHandler("/v2/settings-compressed/application/PCDesktopClient/bucket/:bucket/:dictionary", &mClientSettingsV2DesktopHandler);
     SetRequestHandler("/v2/settings-compressed/application/PCDesktopClient.zst", &mClientSettingsV2DesktopHandler);
+    SetRequestHandler("/v2/settings/application/AndroidApp", &mClientSettingsV2AndroidHandler);
+    SetRequestHandler("/v2/settings/application/AndroidApp/bucket/:bucket", &mClientSettingsV2AndroidHandler);
+    SetRequestHandler("/v2/settings-compressed/application/AndroidApp/:dictionary", &mClientSettingsV2AndroidHandler);
+    SetRequestHandler("/v2/settings-compressed/application/AndroidApp/bucket/:bucket/:dictionary", &mClientSettingsV2AndroidHandler);
     SetRequestHandler("/v2/settings/application/PCStudioApp", &mClientSettingsV2StudioHandler);
     SetRequestHandler("/v2/settings/application/PCStudioApp/bucket/:bucket", &mClientSettingsV2StudioHandler);
     SetRequestHandler("/v2/settings/application/PCStudioAppCJV", &mClientSettingsV2StudioHandler);
@@ -244,6 +251,44 @@ void ServerEmulator::SetupHandlers() {
     SetRequestHandler("/v2/client-version/WindowsPlayer/channel/:channel", &mClientVersionStudioHandler);
     SetRequestHandler("/studio/pbe", &mStudioPbeHandler);
     SetRequestHandler("/client/pbe", &mTelemetryHandler);
+    // Fire-and-forget event sinks the modern app and Studio post to on startup.
+    // They only need a 2xx; a 404 here surfaces as an unhandled promise
+    // rejection in the app's Lua and can stall the page that triggered it.
+    SetRequestHandler("/mobile/pbe", &mTelemetryHandler);
+    SetRequestHandler("/timespent/pbe", &mTelemetryHandler);
+    SetRequestHandler("/attribution/v1/events/post-authentication", &mTelemetryHandler);
+    SetRequestHandler("/experience-signals-ingest/public/v1/events/single", &mTelemetryHandler);
+
+    // Account and policy lookups the app makes before it will render a page.
+    // noobWarrior has no opinion on any of them, so each answers with the
+    // emptiest body of the right shape rather than a 404.
+    SetRequestHandler("/v1/themes/User/:userId", &mAppStubHandler, (void *)R"({"themeType":"Dark"})");
+    SetRequestHandler("/v1/reminder", &mAppStubHandler, (void *)R"({})");
+    SetRequestHandler("/user-agreements/v1/agreements-resolution/Web", &mAppStubHandler, (void *)R"({"agreements":[]})");
+    SetRequestHandler("/maintenance-status/v1/alerts/alert-info", &mAppStubHandler, (void *)R"({"alerts":[]})");
+    SetRequestHandler("/product-experimentation-platform/v1/projects/1/values", &mAppStubHandler, (void *)R"({"values":[]})");
+    SetRequestHandler("/platform-chat-api/v1/metadata", &mAppStubHandler, (void *)R"({})");
+    SetRequestHandler("/platform-chat-api/v1/get-conversation-metadata", &mAppStubHandler, (void *)R"({})");
+    SetRequestHandler("/browser-tracker-api/device/initialize", &mAppStubHandler, (void *)R"({})");
+    SetRequestHandler("/user-blocking-api/v1/users/rcc/get-user-blocking-data", &mAppStubHandler,
+        (void *)R"({"data":{"blockedUsersListIsComplete":true,"blockedByUsersListIsComplete":true,"reciprocalUserData":[]}})");
+    for (const char *path : {"/access-management/v1/feature-access", "/access-management/v1/rcc-user-feature-access",
+                             "/access-management/v2/rcc-user-feature-evaluation"})
+        SetRequestHandler(path, &mAccessManagementHandler);
+    for (const char *path : {"/v1/avatar-inventory", "/v2/search/items/details", "/v1/catalog/items/details",
+                             "//v1/catalog/items/details", "/v1/catalog/sponsored-items"})
+        SetRequestHandler(path, &mCatalogHandler);
+    for (const char *path : {"/v1/users/:userId/friends", "/v1/users/:userId/friends/find", "/v1/users/:userId/friends/online",
+                             "/v1/users/:userId/friends/count", "/v1/user/friend-requests/count",
+                             "/v1/my/new-friend-requests/count", "/v1/presence/users"})
+        SetRequestHandler(path, &mFriendsHandler);
+    SetRequestHandler("/v1/users/:userId/currency", &mAppStubHandler, (void *)R"({"robux":0})");
+    SetRequestHandler("//v1/users/:userId/currency", &mAppStubHandler, (void *)R"({"robux":0})");
+    SetRequestHandler("/v1/catalog/metadata", &mAppStubHandler, (void *)R"({})");
+    SetRequestHandler("//v1/catalog/metadata", &mAppStubHandler, (void *)R"({})");
+    SetRequestHandler("/v2/stream-notifications/unread-count", &mAppStubHandler,
+        (void *)R"({"unreadNotifications":0,"statusMessage":null})");
+    SetRequestHandler("/v1/messages/unread/count", &mAppStubHandler, (void *)R"({"count":0})");
     SetRequestHandler("/v1.1/Counters/BatchIncrement", &mTelemetryHandler);
     SetRequestHandler("/v1.0/SequenceStatistics/BatchAddToSequencesV2", &mTelemetryHandler);
     SetRequestHandler("/guac-v2/v1/bundles/studio", &mGuacBundlesStudioHandler);
@@ -264,6 +309,8 @@ void ServerEmulator::SetupHandlers() {
     SetRequestHandler("/v1/settings/record-user-seen-avatar-video-upsell-modal", &mVoiceChatHandler);
     SetRequestHandler("/v1/settings/record-user-seen-upsell-modal", &mVoiceChatHandler);
     SetRequestHandler("/v2/rccsettings/universe", &mVoiceChatHandler);
+    SetRequestHandler("/v4/turn/all-regions", &mVoiceChatHandler);
+    SetRequestHandler("/v4/turn/all-regions/", &mVoiceChatHandler);
     SetRequestHandler("/v2/rccsettings/user", &mVoiceChatHandler);
     // LocalRCC uses this loopback-only endpoint to obtain short-lived credentials
     // for the TURN address advertised to joining Players.
@@ -274,6 +321,36 @@ void ServerEmulator::SetupHandlers() {
     SetRequestHandler("/userhub", &mSignalRCoreHandler);
     SetRequestHandler("/userhub/", &mSignalRCoreHandler);
     SetRequestHandler("/userhub/negotiate", &mSignalRCoreHandler);
+
+    SetRequestHandler("/signalr/negotiate", &mLegacySignalRHandler);
+    SetRequestHandler("/signalr/connect", &mLegacySignalRHandler);
+    SetRequestHandler("/signalr/reconnect", &mLegacySignalRHandler);
+    SetRequestHandler("/signalr/start", &mLegacySignalRHandler);
+    SetRequestHandler("/signalr/abort", &mLegacySignalRHandler);
+    SetRequestHandler("/signalr/ping", &mLegacySignalRHandler);
+    SetRequestHandler("/notifications/negotiate", &mLegacySignalRHandler);
+    SetRequestHandler("/notifications/connect", &mLegacySignalRHandler);
+    SetRequestHandler("/notifications/reconnect", &mLegacySignalRHandler);
+    SetRequestHandler("/notifications/start", &mLegacySignalRHandler);
+    SetRequestHandler("/notifications/abort", &mLegacySignalRHandler);
+    SetRequestHandler("/notifications/ping", &mLegacySignalRHandler);
+
+    SetRequestHandler("/v1/clientlog", &mVoiceCallHandler);
+    SetRequestHandler("/v1/turn/auth", &mVoiceCallHandler);
+    SetRequestHandler("/v1/calls/join", &mVoiceCallHandler);
+    SetRequestHandler("/v2/calls/join", &mVoiceCallHandler);
+    SetRequestHandler("/v1/calls/leave", &mVoiceCallHandler);
+    SetRequestHandler("/v1/calls/:channelId/users", &mVoiceCallHandler);
+    SetRequestHandler("/v1/calls/publish/start", &mVoiceCallHandler);
+    SetRequestHandler("/v1/calls/publish/trickle", &mVoiceCallHandler);
+    SetRequestHandler("/v1/calls/publish/pause", &mVoiceCallHandler);
+    SetRequestHandler("/v1/calls/publish/resume", &mVoiceCallHandler);
+    SetRequestHandler("/v3/calls/subscriptions/add/start", &mVoiceCallHandler);
+    SetRequestHandler("/v3/calls/subscriptions/add/complete", &mVoiceCallHandler);
+    SetRequestHandler("/v3/calls/subscriptions/remove/start", &mVoiceCallHandler);
+    SetRequestHandler("/v3/calls/subscriptions/remove/complete", &mVoiceCallHandler);
+    SetRequestHandler("/v3/calls/subscriptions/trickle", &mVoiceCallHandler);
+    SetRequestHandler("/v3/calls/subscriptions/close", &mVoiceCallHandler);
 
     SetRequestHandler("/Login/Negotiate.ashx", &mNegotiateHandler);
     SetRequestHandler("/login/negotiate.ashx", &mNegotiateHandler);
@@ -291,6 +368,8 @@ void ServerEmulator::SetupHandlers() {
     SetRequestHandler("/v1/authentication-ticket/redeem", &mAuthTicketRedeemHandler);
     SetRequestHandler("/v1/avatar-rules", &mAvatarRulesHandler);
     SetRequestHandler("/v1/avatar", &mAvatarHandler);
+    SetRequestHandler("/v2/avatar/avatar", &mAvatarHandler);
+    SetRequestHandler("//v2/avatar/avatar", &mAvatarHandler);
     SetRequestHandler("/v1/users/authenticated/app-launch-info", &mAppLaunchInfoHandler);
     SetRequestHandler("/v1/users/authenticated/roles", &mRolesHandler);
     SetRequestHandler("/v1/locales/user-localization-locus-supported-locales", &mLocalesHandler);
@@ -993,9 +1072,24 @@ void ServerEmulator::StopAnnouncer() {
     // Best-effort farewell so we drop off the master list promptly instead of
     // waiting for the master's stale-server sweep.
     if (mAnnouncedToMaster) {
-        SendMasterPing("Goodbye");
+        SendMasterPing("Goodbye", ReadMasterAnnounce());
         mAnnouncedToMaster = false;
     }
+}
+
+ServerEmulator::MasterAnnounce ServerEmulator::ReadMasterAnnounce() {
+    MasterAnnounce settings;
+    Registry* reg = mCore->GetRegistry();
+    if (reg == nullptr)
+        return settings;
+    settings.Enabled = reg->GetKeyValue<bool>("emu.master.announce").value_or(false);
+    settings.Url = reg->GetKeyValue<std::string>("emu.auth.master").value_or("");
+    settings.Port = static_cast<uint16_t>(reg->GetKeyValue<int>("emu.https_port").value_or(53640));
+    settings.Name = reg->GetKeyValue<std::string>("emu.branding.title").value_or("noobWarrior Server Emulator");
+    // Some masters only list servers from signed-in hosts.
+    if (Account *account = mCore->GetMasterKeychain()->FindAccountByUrl(settings.Url); account != nullptr)
+        settings.Cookie = ".LOGINSESSION=" + account->Token;
+    return settings;
 }
 
 void ServerEmulator::AnnouncerLoop() {
@@ -1008,15 +1102,17 @@ void ServerEmulator::AnnouncerLoop() {
                 return;
         }
 
-        Registry* reg = mCore->GetRegistry();
-        if (reg == nullptr)
+        // The registry is Lua, so read it on the event loop. Reading it here crashed the app.
+        auto promise = std::make_shared<std::promise<MasterAnnounce>>();
+        std::future<MasterAnnounce> future = promise->get_future();
+        mCore->RunOnEventLoop([this, promise] { promise->set_value(ReadMasterAnnounce()); });
+        if (future.wait_for(std::chrono::seconds(2)) != std::future_status::ready)
             continue;
-        bool enabled = reg->GetKeyValue<bool>("emu.master.announce").value_or(false);
-        std::string url = reg->GetKeyValue<std::string>("emu.auth.master").value_or("");
-        if (!enabled || url.empty()) {
+        const MasterAnnounce settings = future.get();
+        if (!settings.Enabled || settings.Url.empty()) {
             // If announcing was just turned off while we were live, say Goodbye once.
             if (mAnnouncedToMaster) {
-                SendMasterPing("Goodbye");
+                SendMasterPing("Goodbye", settings);
                 mAnnouncedToMaster = false;
             }
             continue;
@@ -1024,34 +1120,28 @@ void ServerEmulator::AnnouncerLoop() {
 
         bool hasServers = !GetRunningGameServers().empty();
         if (hasServers) {
-            SendMasterPing(mAnnouncedToMaster ? "Heartbeat" : "Hello");
+            SendMasterPing(mAnnouncedToMaster ? "Heartbeat" : "Hello", settings);
             mAnnouncedToMaster = true;
         } else if (mAnnouncedToMaster) {
-            SendMasterPing("Goodbye");
+            SendMasterPing("Goodbye", settings);
             mAnnouncedToMaster = false;
         }
     }
 }
 
-void ServerEmulator::SendMasterPing(const std::string &event) {
-    Registry* reg = mCore->GetRegistry();
-    if (reg == nullptr)
-        return;
-    std::string url = reg->GetKeyValue<std::string>("emu.auth.master").value_or("");
+void ServerEmulator::SendMasterPing(const std::string &event, const MasterAnnounce &settings) {
+    std::string url = settings.Url;
     if (url.empty())
         return;
     if (url.back() == '/')
         url.pop_back();
 
-    uint16_t port = static_cast<uint16_t>(reg->GetKeyValue<int>("emu.https_port").value_or(53640));
-    std::string name = reg->GetKeyValue<std::string>("emu.branding.title").value_or("noobWarrior Server Emulator");
-
     auto servers = GetRunningGameServers();
 
     json body;
     body["Event"] = event;
-    body["Port"] = port;
-    body["Name"] = name;
+    body["Port"] = settings.Port;
+    body["Name"] = settings.Name;
     body["Version"] = NOOBWARRIOR_VERSION;
     body["ServerCount"] = static_cast<int>(servers.size());
     // Surface the first server's placeId so the master can show a "Game" column.
@@ -1069,11 +1159,9 @@ void ServerEmulator::SendMasterPing(const std::string &event) {
     }
     body["Servers"] = std::move(serverArr);
 
-    // The announce identifies this host to the master. A master may require an account before it
-    // will list a server, so send whatever session we hold for that master.
     cpr::Header headers {{"Content-Type", "application/json"}};
-    if (Account *account = mCore->GetMasterKeychain()->FindAccountByUrl(url); account != nullptr)
-        headers["Cookie"] = ".LOGINSESSION=" + account->Token;
+    if (!settings.Cookie.empty())
+        headers["Cookie"] = settings.Cookie;
 
     // Synchronous on purpose: this already runs on the announcer thread, never the event loop, and
     // StopAnnouncer's farewell ping must land before the process exits.

@@ -1,0 +1,15 @@
+1 ICON "noobwarrior_alien.ico"
+
+1 VERSIONINFO
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "040904E4"
+        BEGIN
+            VALUE "CompanyName", "Hattozo"
+            VALUE "LegalCopyright", "Hattozo"
+            VALUE "FileDescription", "noobWarrior Android Runtime"
+            VALUE "ProductName", "noobWarrior Android Runtime"
+        END
+    END
+END

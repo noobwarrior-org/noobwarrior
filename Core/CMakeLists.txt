@@ -214,7 +214,61 @@ if (WIN32)
             APPEND PROPERTY COMPILE_OPTIONS
             "-include" "${noobwarrior_voice_juice_compat_header}")
     endif()
+
+    # libSRTP shares these cache switches with libzip, and its -Werror trips on MinGW.
+    list(PREPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_LIST_DIR}/CMake")
+    set(_noobwarrior_srtp_switches
+        ENABLE_OPENSSL=ON ENABLE_MBEDTLS=OFF ENABLE_NSS=OFF ENABLE_WARNINGS_AS_ERRORS=OFF)
+    foreach(_noobwarrior_switch IN LISTS _noobwarrior_srtp_switches)
+        string(REPLACE "=" ";" _noobwarrior_switch "${_noobwarrior_switch}")
+        list(GET _noobwarrior_switch 0 _noobwarrior_name)
+        list(GET _noobwarrior_switch 1 _noobwarrior_value)
+        if (DEFINED CACHE{${_noobwarrior_name}})
+            set(_noobwarrior_saved_${_noobwarrior_name} "$CACHE{${_noobwarrior_name}}")
+        else()
+            unset(_noobwarrior_saved_${_noobwarrior_name})
+        endif()
+        set(${_noobwarrior_name} ${_noobwarrior_value} CACHE BOOL "" FORCE)
+    endforeach()
+    CPMAddPackage(
+        NAME noobwarrior_libdatachannel
+        GITHUB_REPOSITORY "paullouisageneau/libdatachannel"
+        GIT_TAG "297244ec812b2afe65fb52d01a2d0e2e0f1dd4f1"
+        GIT_SUBMODULES_RECURSE YES
+        EXCLUDE_FROM_ALL YES
+        OPTIONS
+            "BUILD_SHARED_LIBS OFF"
+            "BUILD_SHARED_DEPS_LIBS OFF"
+            "USE_GNUTLS OFF"
+            "USE_MBEDTLS OFF"
+            "USE_NICE OFF"
+            "PREFER_SYSTEM_LIB OFF"
+            "USE_SYSTEM_JUICE ON"
+            "USE_SYSTEM_SRTP OFF"
+            "USE_SYSTEM_USRSCTP OFF"
+            "USE_SYSTEM_PLOG OFF"
+            "USE_SYSTEM_JSON OFF"
+            "NO_WEBSOCKET ON"
+            "NO_MEDIA OFF"
+            "NO_EXAMPLES ON"
+            "NO_TESTS ON"
+            "WARNINGS_AS_ERRORS OFF"
+            "CAPI_STDCALL OFF"
+            "RTC_UPDATE_VERSION_HEADER OFF"
+    )
+    foreach(_noobwarrior_switch IN LISTS _noobwarrior_srtp_switches)
+        string(REGEX REPLACE "=.*" "" _noobwarrior_name "${_noobwarrior_switch}")
+        if (DEFINED _noobwarrior_saved_${_noobwarrior_name})
+            set(${_noobwarrior_name} "${_noobwarrior_saved_${_noobwarrior_name}}" CACHE BOOL "" FORCE)
+        else()
+            unset(${_noobwarrior_name} CACHE)
+        endif()
+    endforeach()
+    if (NOT TARGET LibDataChannel::LibDataChannelStatic)
+        message(FATAL_ERROR "Core: static libdatachannel target was not created")
+    endif()
 endif()
+add_subdirectory(${PROJECT_SOURCE_DIR}/VoiceSfu ${CMAKE_CURRENT_BINARY_DIR}/VoiceSfu)
 
 CPMAddPackage(
     URI "gh:libevent/libevent#a994a52"
@@ -321,6 +375,11 @@ target_sources(NoobWarrior.Core PRIVATE
     Source/HttpServer/Emulator/AssetBatchHandler.cpp
     Source/HttpServer/Emulator/AssetThumbnailJsonHandler.cpp
     Source/HttpServer/Emulator/ClientSettingsHandler.cpp
+    Source/HttpServer/Emulator/AccessManagementHandler.cpp
+    Source/HttpServer/Emulator/CatalogHandler.cpp
+    Source/HttpServer/Emulator/FriendsHandler.cpp
+    Source/HttpServer/Emulator/AppStubHandler.cpp
+    Source/HttpServer/Emulator/ClientSettingsV2AndroidHandler.cpp
     Source/HttpServer/Emulator/ClientSettingsV2StudioHandler.cpp
     Source/HttpServer/Emulator/ClientSettingsV2DesktopHandler.cpp
     Source/HttpServer/Emulator/StudioEditHandler.cpp
@@ -368,6 +427,8 @@ target_sources(NoobWarrior.Core PRIVATE
     Source/HttpServer/Emulator/UserModerationHandler.cpp
     Source/HttpServer/Emulator/VoiceChatHandler.cpp
     Source/HttpServer/Emulator/SignalRCoreHandler.cpp
+    Source/HttpServer/Emulator/LegacySignalRHandler.cpp
+    Source/HttpServer/Emulator/VoiceCallHandler.cpp
     Source/HttpServer/Emulator/UniversalAppConfigStudioHandler.cpp
     Source/HttpServer/Emulator/MySettingsJsonHandler.cpp
     Source/HttpServer/Emulator/AuthenticatedUserHandler.cpp
@@ -426,9 +487,11 @@ target_link_libraries(NoobWarrior.Core PUBLIC
 if (WIN32)
     target_link_libraries(NoobWarrior.Core PRIVATE
         noobwarrior_voice_juice
+        NoobWarrior.VoiceSfu
         iphlpapi)
     target_compile_definitions(NoobWarrior.Core PRIVATE
-        NOOBWARRIOR_VOICE_TURN_RELAY=1)
+        NOOBWARRIOR_VOICE_TURN_RELAY=1
+        NOOBWARRIOR_VOICE_SFU=1)
 endif()
 target_compile_features(NoobWarrior.Core PUBLIC cxx_std_23)
 

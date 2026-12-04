@@ -24,7 +24,12 @@ target_sources(NoobWarrior.UnitTest PRIVATE
     PRNTTest.cpp
     PROPTest.cpp
     StudioServerPlaceCacheTest.cpp
+    VoiceSfuSdpTest.cpp
 )
-target_link_libraries(NoobWarrior.UnitTest PUBLIC NoobWarrior.Core GTest::gtest)
+if (TARGET NoobWarrior.VoiceSfu)
+    target_sources(NoobWarrior.UnitTest PRIVATE VoiceSfuTest.cpp)
+    target_link_libraries(NoobWarrior.UnitTest PUBLIC NoobWarrior.VoiceSfu)
+endif()
+target_link_libraries(NoobWarrior.UnitTest PUBLIC NoobWarrior.Core NoobWarrior.VoiceSfu.Sdp GTest::gtest)
 target_include_directories(NoobWarrior.UnitTest PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_compile_features(NoobWarrior.UnitTest PUBLIC cxx_std_23)

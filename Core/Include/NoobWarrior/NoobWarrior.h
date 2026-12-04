@@ -290,6 +290,8 @@ protected:
                          std::string_view studioFingerprint = {});
     std::filesystem::path FindEngineExecutable(const std::filesystem::path &engineDir);
     EngineLaunchResponse LaunchProcessThroughInjector(EngineArchitecture arch, const std::filesystem::path &filePath, EngineStartParameters params);
+    EngineLaunchResponse LaunchAndroidEngine(const std::filesystem::path &engineDir, const std::filesystem::path &library,
+                                             const EngineStartParameters &params);
     void AutocreateCert();
 private:
     Response                        mInitResponse;

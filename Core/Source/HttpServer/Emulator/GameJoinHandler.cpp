@@ -46,6 +46,15 @@ GameJoinHandler::GameJoinHandler(ServerEmulator* emu) : mEmu(emu) {
 }
 
 void GameJoinHandler::OnRequest(evhttp_request *req, void *userdata) {
+    // A launched Player has no cookie, and 0.574's SignalR client (which voice needs) won't
+    // connect until a .ROBLOSECURITY cookie exists.
+    const char *cookies = evhttp_find_header(evhttp_request_get_input_headers(req), "Cookie");
+    if (cookies == nullptr || std::string_view(cookies).find(".ROBLOSECURITY=") == std::string_view::npos) {
+        evhttp_add_header(evhttp_request_get_output_headers(req), "Set-Cookie",
+            ".ROBLOSECURITY=noobwarrior-local-session; Domain=.roblox.com; Path=/; "
+            "Max-Age=2592000; Secure; HttpOnly; SameSite=None");
+    }
+
     // When joining a remote host, the host's emulator authors the join script (only it knows the real
     // game server address/port/place). But the joining PLAYER's identity (name, id) lives only on
     // this client, so we overlay it onto the host's join script before handing it back. The player's

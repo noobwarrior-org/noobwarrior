@@ -23,6 +23,7 @@
 // Started on: 11/16/2025
 // Description: Returns a JSON object containing application settings (FFlags & DFFlags)
 #include <NoobWarrior/HttpServer/Emulator/ClientSettingsHandler.h>
+#include <NoobWarrior/HttpServer/Emulator/ClientFrameRate.h>
 #include <NoobWarrior/NoobWarrior.h>
 #include <event2/http.h>
 #include <nlohmann/json.hpp>
@@ -33,7 +34,7 @@
 using namespace NoobWarrior;
 
 namespace {
-nlohmann::json GetLocalDesktopSettings() {
+nlohmann::json GetLocalDesktopSettings(Core *core) {
     nlohmann::json settings = nlohmann::json::parse(PCDesktopClient_json);
     nlohmann::json& flags = settings["applicationSettings"];
     flags["FFlagDebugLocalRccServerConnection"] = "True";
@@ -52,6 +53,8 @@ nlohmann::json GetLocalDesktopSettings() {
     flags["DFFlagWriteTombstoneAfterDynamicFetch"] = "False";
     flags["FIntScheduledFlagFetchPeriodMinutes"] = "525600";
     flags["FIntScheduledFlagFetchPeriodFlexMinutes"] = "0";
+    flags["FFlagVoiceChatMultistreamSubscriptionsV3"] = "True";
+    ApplyFrameRateOverride(core, settings);
     return settings;
 }
 }
@@ -80,7 +83,7 @@ void ClientSettingsHandler::OnRequest(evhttp_request *req, void *userdata) {
             // serve no fflags so that it doesnt freeze and die (dont ask me why this happens)
             evbuffer_add_printf(reply, "%s", "{ \"applicationSettings\": {} }");
         } else {
-            const std::string body = GetLocalDesktopSettings().dump();
+            const std::string body = GetLocalDesktopSettings(mCore).dump();
             evbuffer_add(reply, body.data(), body.size());
         }
         evhttp_clear_headers(&get_params);

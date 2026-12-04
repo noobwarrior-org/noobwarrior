@@ -27,6 +27,9 @@
 #include <NoobWarrior/HttpServer/Base/Handler.h>
 
 #include <memory>
+#include <optional>
+
+#include <nlohmann/json.hpp>
 
 namespace NoobWarrior {
 class ServerEmulator;
@@ -38,6 +41,8 @@ public:
 
     bool StartTurnRelay();
     void StopTurnRelay();
+    // {username, password, ttl, uris} for the local TURN relay, or nullopt if it cannot run.
+    std::optional<nlohmann::json> IssueTurnCredentials();
     void OnRequest(evhttp_request *req, void *userdata) override;
 
 private:

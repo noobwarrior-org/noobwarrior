@@ -32,15 +32,16 @@
 
 using namespace NoobWarrior;
 
-SelectStudioVersionDialog::SelectStudioVersionDialog(QWidget *parent) : QDialog(parent) {
-    setWindowTitle("Select Studio Version");
+SelectStudioVersionDialog::SelectStudioVersionDialog(QWidget *parent, Kind kind) : QDialog(parent), mKind(kind) {
+    setWindowTitle(kind == Kind::App ? "Select App Version" : "Select Studio Version");
     InitWidgets();
 }
 
 void SelectStudioVersionDialog::InitWidgets() {
     mLayout = new QVBoxLayout(this);
 
-    mLabel = new QLabel("Choose the version of Studio that you would like to open.");
+    mLabel = new QLabel(mKind == Kind::App ? "Choose the version of the Roblox app that you would like to open."
+                                           : "Choose the version of Studio that you would like to open.");
     mLabel->setWordWrap(true);
     mLayout->addWidget(mLabel);
 
@@ -48,7 +49,9 @@ void SelectStudioVersionDialog::InitWidgets() {
     mListWidget->setAutoFillBackground(true);
 
     for (auto &engine : gApp->GetCore()->GetInstalledEngines()) {
-        if (engine.Side == EngineSide::Studio) {
+        const bool wanted = mKind == Kind::App ? engine.Os == EngineOs::Android && engine.Side == EngineSide::Client
+                                               : engine.Side == EngineSide::Studio;
+        if (wanted) {
             QString label = engine.Version.empty()
                 ? QString("Unknown version (%1)").arg(QString::fromStdString(engine.Hash))
                 : QString::fromStdString(engine.Version);
@@ -66,7 +69,7 @@ void SelectStudioVersionDialog::InitWidgets() {
             auto engine = item->data(Qt::UserRole).value<Engine>();
             gApp->LaunchEngine({
                 .Engine = engine,
-                .LaunchSide = EngineSide::Studio
+                .LaunchSide = mKind == Kind::App ? EngineSide::Client : EngineSide::Studio
             });
         } else {
             QMessageBox::critical(this, "Error", "You need to select a version!");

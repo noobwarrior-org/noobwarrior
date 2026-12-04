@@ -617,7 +617,7 @@ void AssetHandler::OnRequest(evhttp_request *req, void *userdata) {
      * served whole below, which the engine can still demux. If the asset is not here at all we also
      * fall through and the proxy/Roblox chain answers it -- a remote host issues its own redirect,
      * which reaches the client through the proxy unchanged. */
-    if (wantsHlsVideo) {
+    if (wantsHlsVideo && !VideoHandler::ClientWantsWholeFile(req)) {
         const std::string location = VideoHandler::ResolvePlaylistPath(mServerEmulator, id, ver);
         if (!location.empty()) {
             mCore->Out("AssetHandler", "  video asset {} -> {}", id, location);
@@ -671,7 +671,7 @@ void AssetHandler::OnRequest(evhttp_request *req, void *userdata) {
      * in the joiner's log and there is nothing to distinguish "the host sent a playlist we mishandled"
      * from "the host sent something else entirely". The body is passed through untouched. */
     EmulatorProxy::ResponseTransform videoProbe;
-    if (wantsHlsVideo) {
+    if (wantsHlsVideo && !VideoHandler::ClientWantsWholeFile(req)) {
         videoProbe = [id, core = mCore](std::vector<unsigned char> body) {
             const std::string head(reinterpret_cast<const char*>(body.data()),
                                    std::min<size_t>(body.size(), 7));

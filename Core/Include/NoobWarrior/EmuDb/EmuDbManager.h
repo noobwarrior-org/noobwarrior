@@ -161,6 +161,7 @@ public:
     // the highest-priority database, which yields a placeholder icon on a miss). Empty only when no
     // database is mounted.
     std::vector<unsigned char> RetrieveImageData(ItemType type, int64_t id);
+    std::vector<unsigned char> RetrieveUserHeadshotData(int64_t userId);
 
     // First available place-carousel image in mount-priority order. This deliberately does not use
     // the place asset's ImageId, which is the separate square game icon.

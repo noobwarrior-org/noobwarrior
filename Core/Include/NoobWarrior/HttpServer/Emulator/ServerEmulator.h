@@ -38,6 +38,11 @@
 #include "RunningGameServersHandler.h"
 #include "TeleportAuthorizeHandler.h"
 #include "ClientSettingsHandler.h"
+#include "AccessManagementHandler.h"
+#include "CatalogHandler.h"
+#include "FriendsHandler.h"
+#include "AppStubHandler.h"
+#include "ClientSettingsV2AndroidHandler.h"
 #include "ClientSettingsV2StudioHandler.h"
 #include "NegotiateHandler.h"
 #include "PlaceLauncherHandler.h"
@@ -94,6 +99,8 @@
 #include "UserModerationHandler.h"
 #include "VoiceChatHandler.h"
 #include "SignalRCoreHandler.h"
+#include "LegacySignalRHandler.h"
+#include "VoiceCallHandler.h"
 #include "OAuthAuthorizeHandler.h"
 #include "StudioOpenPlaceHandler.h"
 #include "AuthTicketRedeemHandler.h"
@@ -287,6 +294,11 @@ private:
     AssetThumbnailJsonHandler mAssetThumbnailJsonHandler;
     ClientSettingsHandler mClientSettingsHandler;
     ClientSettingsV2StudioHandler mClientSettingsV2StudioHandler;
+    ClientSettingsV2AndroidHandler mClientSettingsV2AndroidHandler;
+    AppStubHandler mAppStubHandler;
+    AccessManagementHandler mAccessManagementHandler;
+    CatalogHandler mCatalogHandler;
+    FriendsHandler mFriendsHandler;
     ClientSettingsV2DesktopHandler mClientSettingsV2DesktopHandler;
     NegotiateHandler mNegotiateHandler;
     PlaceLauncherHandler mPlaceLauncherHandler;
@@ -348,6 +360,8 @@ private:
     UserModerationHandler mUserModerationHandler;
     VoiceChatHandler mVoiceChatHandler;
     SignalRCoreHandler mSignalRCoreHandler;
+    LegacySignalRHandler mLegacySignalRHandler;
+    VoiceCallHandler mVoiceCallHandler;
 
     std::string mInstanceId;
 
@@ -405,7 +419,17 @@ private:
     void StartAnnouncer();
     void StopAnnouncer();
     void AnnouncerLoop();
-    void SendMasterPing(const std::string &event);
+
+    // Only the event-loop thread may read the registry and keychains.
+    struct MasterAnnounce {
+        bool Enabled {false};
+        std::string Url;
+        std::string Name;
+        std::string Cookie;
+        uint16_t Port {53640};
+    };
+    MasterAnnounce ReadMasterAnnounce();
+    void SendMasterPing(const std::string &event, const MasterAnnounce &settings);
 
     static constexpr int kAnnounceIntervalSecs = 10;
 

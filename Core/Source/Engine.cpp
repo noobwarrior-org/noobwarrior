@@ -51,6 +51,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <regex>
 #include <set>
 
 #if defined(_WIN32)
@@ -83,6 +84,7 @@ static void ReportEngineLaunchProgress(const EngineLaunchProgressCallback &callb
 }
 
 const SupportedEngine NoobWarrior::kSupportedEngines[] = {
+    { EngineSide::Studio, "0.749.0.7491426", "version-7f4fdf0456f844a4" },
     { EngineSide::Client, "0.719.0.7191339", "version-acc4b74f79e743b9" },
     { EngineSide::Studio, "0.719.0.7191339", "version-547feaebd3b44131" },
     { EngineSide::Client, "0.574.0.5740446", "version-08c4cfa3d43c47ef" },
@@ -102,6 +104,27 @@ const SupportedEngine *NoobWarrior::FindSupportedEngine(const Engine &engine) {
 }
 
 std::optional<Engine> NoobWarrior::InspectEngineDirectory(const std::filesystem::path &dir) {
+    {
+        std::error_code androidEc;
+        const std::filesystem::path library = dir / "libroblox.so";
+        const std::filesystem::path versionFile = dir / "android-version.txt";
+        if (std::filesystem::is_regular_file(library, androidEc) && std::filesystem::is_regular_file(versionFile, androidEc)) {
+            std::ifstream in(versionFile);
+            std::string version;
+            std::getline(in, version);
+            Engine engine {};
+            engine.Source       = EngineSource::Local;
+            engine.Os           = EngineOs::Android;
+            engine.Type         = EngineType::Roblox;
+            engine.Side         = EngineSide::Client;
+            engine.Hash         = dir.filename().string();
+            engine.FilePath     = library;
+            engine.Architecture = EngineArchitecture::x86_64;
+            engine.Version      = version;
+            return engine;
+        }
+    }
+
     static const std::unordered_map<std::string, EngineSide> exeToSide = {
         {"RobloxPlayerBeta.exe", EngineSide::Client},
         {"RCCService.exe",       EngineSide::Server},
@@ -235,10 +258,160 @@ std::optional<Engine> Core::ResolveInstalledEngine(const Engine &want) {
     return PickBestMatch(GetInstalledEngines(), want);
 }
 
+static std::string ReadApkVersionName(zip_t *apk) {
+    zip_stat_t st;
+    if (zip_stat(apk, "AndroidManifest.xml", 0, &st) != 0)
+        return {};
+    zip_file_t *file = zip_fopen(apk, "AndroidManifest.xml", 0);
+    if (file == nullptr)
+        return {};
+    std::vector<unsigned char> data(static_cast<size_t>(st.size));
+    zip_int64_t read = zip_fread(file, data.data(), data.size());
+    zip_fclose(file);
+    if (read <= 0)
+        return {};
+    data.resize(static_cast<size_t>(read));
+
+    // The binary manifest keeps versionName in its UTF-16 string pool. Roblox's app versions are
+    // shaped major.era.build with a three-digit era, which nothing else in the pool resembles.
+    static const std::regex kAppVersion(R"(^\d+\.\d{3}\.\d+$)");
+    std::string current;
+    auto flush = [&]() -> std::string {
+        std::string candidate;
+        if (std::regex_match(current, kAppVersion))
+            candidate = current;
+        current.clear();
+        return candidate;
+    };
+    for (size_t i = 0; i + 1 < data.size(); i += 2) {
+        unsigned char c = data[i];
+        if (data[i + 1] == 0 && (std::isdigit(c) || c == '.')) {
+            current += static_cast<char>(c);
+            continue;
+        }
+        if (std::string found = flush(); !found.empty())
+            return found;
+    }
+    return flush();
+}
+
+static bool ExtractAndroidApk(const std::filesystem::path &apkPath, const std::filesystem::path &staging,
+                              std::string &version, std::string &error,
+                              const std::function<void(double)> &progress) {
+    namespace fs = std::filesystem;
+    int zipError = 0;
+    zip_t *apk = zip_open(apkPath.string().c_str(), ZIP_RDONLY, &zipError);
+    if (apk == nullptr) {
+        error = "\"" + apkPath.string() + "\" could not be opened as an APK.";
+        return false;
+    }
+    version = ReadApkVersionName(apk);
+    if (version.empty()) {
+        zip_close(apk);
+        error = "Could not read the Roblox app version from \"" + apkPath.string() + "\".";
+        return false;
+    }
+
+    const std::string libPrefix = "lib/x86_64/";
+    const std::string assetPrefix = "assets/";
+    const fs::path assetRoot = staging / "root" / "data" / "app" / "com.roblox.client" / "assets";
+    std::vector<std::pair<zip_uint64_t, fs::path>> entries;
+    uint64_t totalBytes = 0;
+    bool hasLibrary = false;
+    const zip_int64_t count = zip_get_num_entries(apk, 0);
+    for (zip_int64_t i = 0; i < count; i++) {
+        zip_stat_t st;
+        if (zip_stat_index(apk, static_cast<zip_uint64_t>(i), 0, &st) != 0 || st.name == nullptr)
+            continue;
+        std::string name = st.name;
+        if (name.empty() || name.back() == '/' || name.find("..") != std::string::npos)
+            continue;
+        fs::path target;
+        if (name.starts_with(libPrefix) && name.find('/', libPrefix.size()) == std::string::npos) {
+            target = staging / name.substr(libPrefix.size());
+            hasLibrary |= name == libPrefix + "libroblox.so";
+        } else if (name.starts_with(assetPrefix)) {
+            target = assetRoot / fs::path(name.substr(assetPrefix.size()));
+        } else {
+            continue;
+        }
+        entries.emplace_back(static_cast<zip_uint64_t>(i), target);
+        totalBytes += st.size;
+    }
+    if (!hasLibrary) {
+        zip_close(apk);
+        error = "\"" + apkPath.string() + "\" has no x86_64 libroblox.so; an APK with x86_64 libraries is required.";
+        return false;
+    }
+
+    std::error_code ec;
+    uint64_t doneBytes = 0;
+    std::vector<char> buffer(1 << 16);
+    for (auto [index, target] : entries) {
+#if defined(_WIN32)
+        // Deep asset paths under a long profile directory pass MAX_PATH, which the extended-length
+        // form lifts without needing the process to be long-path aware.
+        target = fs::path(L"\\\\?\\" + fs::absolute(target, ec).make_preferred().wstring());
+#endif
+        fs::create_directories(target.parent_path(), ec);
+        zip_file_t *in = zip_fopen_index(apk, index, 0);
+        std::ofstream out(target, std::ios::binary);
+        if (in == nullptr || !out) {
+            if (in != nullptr)
+                zip_fclose(in);
+            zip_close(apk);
+            error = "Could not extract \"" + target.string() + "\".";
+            return false;
+        }
+        zip_int64_t n;
+        while ((n = zip_fread(in, buffer.data(), buffer.size())) > 0) {
+            out.write(buffer.data(), n);
+            doneBytes += static_cast<uint64_t>(n);
+        }
+        zip_fclose(in);
+        if (progress && totalBytes > 0)
+            progress(static_cast<double>(doneBytes) / static_cast<double>(totalBytes));
+    }
+    zip_close(apk);
+    std::ofstream(staging / "android-version.txt") << version << "\n";
+    return true;
+}
+
 std::optional<Engine> Core::ImportEngine(const std::filesystem::path &input, std::string &error,
                                          const std::function<void(double)> &progress) {
     namespace fs = std::filesystem;
     std::error_code ec;
+
+    if (fs::is_regular_file(input, ec) && input.extension() == ".apk") {
+        const fs::path enginesDir = GetUserDataDir() / NW_PATH_ENGINES;
+        fs::create_directories(enginesDir, ec);
+        const fs::path staging = GetUserDataDir() / ".engine-import" / "android";
+        fs::remove_all(staging, ec);
+        std::string version;
+        if (!ExtractAndroidApk(input, staging, version, error, progress)) {
+            fs::remove_all(staging, ec);
+            return std::nullopt;
+        }
+        for (const auto &installed : GetInstalledEngines()) {
+            if (installed.Os == EngineOs::Android && installed.Version == version) {
+                fs::remove_all(staging, ec);
+                error = "Android client " + version + " is already installed as \"" + installed.Hash + "\".";
+                return std::nullopt;
+            }
+        }
+        std::string uniqueName = "android-" + version;
+        for (int i = 2; fs::exists(enginesDir / uniqueName, ec); i++)
+            uniqueName = "android-" + version + "-" + std::to_string(i);
+        fs::rename(staging, enginesDir / uniqueName, ec);
+        if (ec) {
+            error = "Could not move the extracted APK into \"" + (enginesDir / uniqueName).string() + "\": " + ec.message();
+            fs::remove_all(staging, ec);
+            return std::nullopt;
+        }
+        fs::remove(staging.parent_path(), ec);
+        Out("Engine", "Imported Android client {} from \"{}\" as \"{}\"", version, input.string(), uniqueName);
+        return InspectEngineDirectory(enginesDir / uniqueName);
+    }
 
     fs::path source = input;
     if (fs::is_regular_file(source, ec))
@@ -821,6 +994,7 @@ std::filesystem::path Core::FindEngineExecutable(const std::filesystem::path &en
         "RobloxPlayerBeta.exe",
         "RCCService.exe",
         "RobloxStudioBeta.exe",
+        "libroblox.so",
     };
     for (const auto &entry : std::filesystem::directory_iterator(engineDir)) {
         if (knownExes.contains(entry.path().filename().string()))
@@ -832,6 +1006,66 @@ std::filesystem::path Core::FindEngineExecutable(const std::filesystem::path &en
 // Notes about getting Roblox working
 // FFlagDebugLocalRccServerConnection is required to be set in order to prevent Id 24 error
 // Edit 8/23/26: Thats such an old note!!!!!!!!!!!!
+EngineLaunchResponse Core::LaunchAndroidEngine(const std::filesystem::path &engineDir,
+                                               const std::filesystem::path &library,
+                                               const EngineStartParameters &params) {
+#if defined(_WIN32)
+    const std::filesystem::path runtime = GetInstallDataDir() / "noobwarrior-android.exe";
+    if (!std::filesystem::exists(runtime)) {
+        Out("LaunchEngine", "The Android runtime is missing (expected \"{}\")", runtime.string());
+        return EngineLaunchResponse::NoValidExecutable;
+    }
+
+    std::vector<std::pair<std::string, std::string>> vars;
+    vars.emplace_back("NW_EMU_HOST_SUFFIXES", "roblox.com,rbxcdn.com");
+    vars.emplace_back("NW_EMU_HTTP_PORT", std::to_string(mRegistry->GetKeyValue<int>("emu.http_port").value_or(8080)));
+    vars.emplace_back("NW_EMU_HTTPS_PORT", std::to_string(mRegistry->GetKeyValue<int>("emu.https_port").value_or(53640)));
+    vars.emplace_back("NW_EXTRA_CA", (GetUserDataDir() / NW_PATH_SSL / "cert.pem").string());
+    vars.emplace_back("NW_USERNAME", mRegistry->GetKeyValue<std::string>("user.name").value_or(""));
+    if (mRegistry->GetKeyValue<bool>("android.gles").value_or(false))
+        vars.emplace_back("NW_GLES", "1");
+    if (params.PlaceId.has_value())
+        vars.emplace_back("NW_PLACE_ID", std::to_string(*params.PlaceId));
+
+    std::string block;
+    if (LPCH current = GetEnvironmentStringsA()) {
+        for (LPCH entry = current; *entry; entry += strlen(entry) + 1) {
+            std::string_view text(entry);
+            bool overridden = false;
+            for (const auto &[name, value] : vars)
+                overridden |= text.size() > name.size() && text[name.size()] == '=' &&
+                              _strnicmp(text.data(), name.c_str(), name.size()) == 0;
+            if (!overridden)
+                block.append(text).push_back('\0');
+        }
+        FreeEnvironmentStringsA(current);
+    }
+    for (const auto &[name, value] : vars)
+        block.append(name).append("=").append(value).push_back('\0');
+    block.push_back('\0');
+
+    std::string commandLine = "\"" + runtime.string() + "\" \"" + library.string() + "\" \"" +
+                              (engineDir / "root").string() + "\"";
+    Out("LaunchEngine", "Launching Android client: {}", commandLine);
+    PROCESS_INFORMATION pi {};
+    STARTUPINFOA si {};
+    si.cb = sizeof(si);
+    const std::string workingDir = engineDir.string();
+    if (!CreateProcessA(nullptr, commandLine.data(), nullptr, nullptr, FALSE, DETACHED_PROCESS, block.data(), workingDir.c_str(),
+                        &si, &pi)) {
+        DWORD err = GetLastError();
+        Out("LaunchEngine", "Failed to start the Android runtime: {} ({})", err, LastErrorStr(err));
+        return EngineLaunchResponse::FailedToCreateProcess;
+    }
+    CloseHandle(pi.hProcess);
+    CloseHandle(pi.hThread);
+    return EngineLaunchResponse::Success;
+#else
+    Out("LaunchEngine", "Android clients can only be launched on Windows for now");
+    return EngineLaunchResponse::FailedToCreateProcess;
+#endif
+}
+
 EngineLaunchResponse Core::LaunchEngine(
     EngineStartParameters params,
     const EngineLaunchProgressCallback& progressCallback) {
@@ -876,6 +1110,9 @@ EngineLaunchResponse Core::LaunchEngine(
     if (exe.empty()) {
         return EngineLaunchResponse::NoValidExecutable;
     }
+
+    if (exe.filename() == "libroblox.so")
+        return LaunchAndroidEngine(engineDir, exe, params);
 
     if (params.Engine.Side == EngineSide::Server) {
         if (!WriteGameServerConfig(engineDir, params))

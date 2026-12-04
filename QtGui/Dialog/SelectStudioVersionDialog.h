@@ -33,9 +33,12 @@ namespace NoobWarrior {
 class SelectStudioVersionDialog : public QDialog {
     Q_OBJECT
 public:
-    SelectStudioVersionDialog(QWidget *parent = nullptr);
+    // App lists the Android clients, which open to the app's home screen.
+    enum class Kind { Studio, App };
+    SelectStudioVersionDialog(QWidget *parent = nullptr, Kind kind = Kind::Studio);
     void InitWidgets();
 private:
+    Kind mKind;
     QVBoxLayout *mLayout;
     QLabel* mLabel;
     QListWidget* mListWidget;

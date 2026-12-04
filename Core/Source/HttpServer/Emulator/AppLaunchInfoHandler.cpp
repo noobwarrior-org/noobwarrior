@@ -23,20 +23,31 @@
 // Started on: 6/6/2026
 // Description:
 #include <NoobWarrior/HttpServer/Emulator/AppLaunchInfoHandler.h>
+#include <NoobWarrior/HttpServer/Emulator/ServerEmulator.h>
+#include <NoobWarrior/NoobWarrior.h>
+#include <NoobWarrior/Registry.h>
 #include <nlohmann/json.hpp>
 
 using namespace NoobWarrior;
 
-AppLaunchInfoHandler::AppLaunchInfoHandler() {}
+AppLaunchInfoHandler::AppLaunchInfoHandler(ServerEmulator *emu) : mEmu(emu) {}
 
 void AppLaunchInfoHandler::OnRequest(evhttp_request *req, void *userdata) {
     nlohmann::json j;
     j["ageBracket"] = 0;
     j["countryCode"] = "US";
     j["isPremium"] = false;
-    j["id"] = 1;
-    j["name"] = "ROBLOX";
-    j["displayName"] = "ROBLOX";
+    Registry *registry = mEmu->GetCore()->GetRegistry();
+    j["id"] = registry->GetKeyValue<int64_t>("user.id").value_or(1);
+    j["name"] = registry->GetKeyValue<std::string>("user.name").value_or("Player");
+    j["displayName"] = registry->GetKeyValue<std::string>("user.display_name").value_or("Player");
+    if (registry->GetKeyValue<bool>("emu.auth.enabled").value_or(false)) {
+        if (auto user = mEmu->ResolveJoiningUser(req)) {
+            j["id"] = user->id;
+            j["name"] = user->name;
+            j["displayName"] = user->displayName;
+        }
+    }
 
     const std::string body = j.dump();
     evhttp_add_header(evhttp_request_get_output_headers(req), "Content-Type", "application/json");

@@ -27,6 +27,7 @@
 
 #include <NoobWarrior/HttpServer/Emulator/EmulatorProxy.h>
 #include <NoobWarrior/HttpServer/Emulator/ServerEmulator.h>
+#include <NoobWarrior/HttpServer/Emulator/VideoHandler.h>
 #include <NoobWarrior/NoobWarrior.h>
 #include <NoobWarrior/Log.h>
 
@@ -232,6 +233,8 @@ bool EmulatorProxy::TryProxy(evhttp_request *req, LocalFallback localFallback,
         r->Range = range;
     if (const char *ct = evhttp_find_header(inHeaders, "Content-Type"))
         r->ContentType = ct;
+    if (VideoHandler::ClientWantsWholeFile(req))
+        r->UserAgent = evhttp_find_header(inHeaders, "User-Agent");
 
     // Get told if the client disconnects before the forward finishes.
     if (r->Connection)
@@ -274,6 +277,7 @@ void EmulatorProxy::RunWorker() {
         if (!r->ContentType.empty()) baseHeaders["Content-Type"] = r->ContentType;
         if (!r->Range.empty())       baseHeaders["Range"]        = r->Range;
         session.SetBody(cpr::Body{r->Body});
+        session.SetUserAgent(cpr::UserAgent{r->UserAgent.empty() ? "Roblox/WinINet" : r->UserAgent});
 
         ProxyResult result;
         // Walk the stack top -> bottom. First 2xx wins; normally a non-2xx answer or an unreachable

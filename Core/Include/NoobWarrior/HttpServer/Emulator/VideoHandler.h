@@ -45,6 +45,8 @@ public:
     static std::string BuildUriPrefix(int64_t assetId, const std::string &hash);
 
     static bool AcrRequestsHls(const char *encoded);
+    // The Android client's HLS reader can't load our segments, so it gets the uploaded file instead.
+    static bool ClientWantsWholeFile(evhttp_request *req);
 private:
     void ServeFile(evhttp_request *req, const std::filesystem::path &path, const std::string &fileName,
                    const std::string &uriPrefix);
