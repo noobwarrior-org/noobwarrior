@@ -89,9 +89,14 @@ local function describeLocal(id)
     }
 end
 
-local function describeRemote(row)
+local function describeRemote(row, remoteNow)
     local identity = tostring(row.Identity)
     local uname = fed().ParseIdentity(identity) or identity
+    -- Their heartbeats go to their home master. A game listed here still says more, since we can join it.
+    local presence = friends.PresenceOf(nil, identity)
+    if presence.Type == 0 and type(remoteNow) == "table" and tonumber(remoteNow.Type) then
+        presence = remoteNow
+    end
     return {
         Name         = uname,
         DisplayName  = (not _G.MASTERSERVER_BLANK(row.DisplayName)) and tostring(row.DisplayName) or uname,
@@ -99,7 +104,7 @@ local function describeRemote(row)
         Handle       = identity,
         OnlineUserId = _G.MASTERSERVER_ONLINE_USER_ID(identity),
         Remote       = true,
-        Presence     = friends.PresenceOf(nil, identity),
+        Presence     = presence,
     }
 end
 
@@ -109,9 +114,16 @@ local function collect(localSql, state, userId)
         local person = describeLocal(row.Other)
         if person then out[#out + 1] = person end
     end
-    for _, row in ipairs(db():QueryTyped(
-        "SELECT Identity, DisplayName FROM RemoteFriendship WHERE UserId = ? AND State = ?;", userId, state) or {}) do
-        out[#out + 1] = describeRemote(row)
+    local remoteRows = db():QueryTyped(
+        "SELECT Identity, DisplayName FROM RemoteFriendship WHERE UserId = ? AND State = ?;", userId, state) or {}
+    local remoteNow = {}
+    if state == "friends" and #remoteRows > 0 then
+        local identities = {}
+        for i, row in ipairs(remoteRows) do identities[i] = tostring(row.Identity) end
+        remoteNow = fed().RemotePresence(userId, identities)
+    end
+    for _, row in ipairs(remoteRows) do
+        out[#out + 1] = describeRemote(row, remoteNow[tostring(row.Identity):lower()])
     end
     table.sort(out, function(a, b) return a.Handle:lower() < b.Handle:lower() end)
     return out

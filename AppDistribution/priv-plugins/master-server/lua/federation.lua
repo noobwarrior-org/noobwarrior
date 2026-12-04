@@ -253,12 +253,21 @@ function fed.AutoAddPeer(domain, baseUrl)
     db():QueryTyped("INSERT INTO Peer (Domain, BaseUrl, Name) VALUES (?, ?, ?);", domain, baseUrl, domain)
 end
 
-function fed.AutoAccept(fromIdentity, baseUrl)
+-- A sender waits on its own request, so it can't answer us fetching its key. It offers the key with the action
+-- instead, which we take only on first contact: the address we'd fetch the key from would come from the same
+-- sender then, so it's no weaker. A peer we already knew of keeps the usual fetch.
+function fed.AutoAccept(fromIdentity, baseUrl, offeredKey)
     if not fed.AutoEnabled() then
         return
     end
     local _, domain = fed.ParseIdentity(fromIdentity)
+    local firstContact = domain ~= nil and not peerKnown(domain)
     fed.AutoAddPeer(domain, baseUrl)
+    if firstContact and not blank(offeredKey) and tostring(offeredKey):match("^%x+$") and not fed.IsBanned(domain) then
+        db():QueryTyped(
+            "UPDATE Peer SET PublicKey = ? WHERE Domain = ? COLLATE NOCASE AND (PublicKey IS NULL OR PublicKey = '');",
+            tostring(offeredKey):lower(), domain)
+    end
 end
 
 function fed.GossipPeers()
@@ -280,6 +289,7 @@ end
 
 local function deliver(peerDomain, path, payload)
     payload.OriginBaseUrl = fed.SelfBaseUrl()
+    payload.PublicKey = _G.MASTERSERVER_PUBKEY
     local res, err = httpPost(fed.ResolveBaseUrl(peerDomain) .. path, payload)
     if not res then return false, "could not deliver to " .. peerDomain .. ": " .. tostring(err) end
     if res.Status and res.Status >= 400 then
@@ -574,6 +584,7 @@ function fed.SendFriendAction(fromUserId, toIdentity, kind)
         From = fromIdentity, To = toUser, Kind = kind, DisplayName = displayName,
         ActionId = actionId, Signature = fed.SignAction(actionId, fromIdentity, toDomain, body),
         OriginBaseUrl = fed.SelfBaseUrl(),
+        PublicKey = _G.MASTERSERVER_PUBKEY,
     })
     if not res then return nil, err end
     local reply = parseJson(res.Body)
@@ -591,6 +602,75 @@ function fed.ReceiveFriendAction(from, toUsername, kind, displayName, actionId, 
     if not ok then return nil, err end
     fed.MarkActionSeen(actionId, "friend")
     return _G.MASTERSERVER_FRIENDS.ApplyRemote(from, toUsername, kind, tostring(displayName or ""):sub(1, 100))
+end
+
+-- Presence of friends on other masters. Their heartbeats go to their home master, so we ask it, signed
+-- as the viewer. It answers only for its accounts that are friends with the viewer. Answers keep 30 seconds.
+
+local function presenceCanonical(handles)
+    local lowered = {}
+    for i, h in ipairs(handles) do lowered[i] = tostring(h):lower() end
+    return "presence\n" .. table.concat(lowered, "\n")
+end
+
+local remotePresence = {} -- "viewer|domain" -> { Time, ByName }
+
+-- Presence by lowercased name@domain, for the remote identities given.
+function fed.RemotePresence(viewerUserId, identities)
+    local m = core.GetMasterDatabase()
+    local viewer = m and firstRow(m:QueryTyped("SELECT Name FROM User WHERE Id = ?;", viewerUserId))
+    if not viewer then return {} end
+    local viewerIdentity = _G.MASTERSERVER_FULL_IDENTITY(viewer.Name)
+
+    local byDomain = {}
+    for _, identity in ipairs(identities) do
+        local name, domain = fed.ParseIdentity(identity)
+        if name and domain and not fed.IsLocalDomain(domain) and not fed.IsBanned(domain) then
+            domain = domain:lower()
+            byDomain[domain] = byDomain[domain] or {}
+            table.insert(byDomain[domain], name)
+        end
+    end
+
+    local out = {}
+    for domain, names in pairs(byDomain) do
+        local key = viewerIdentity:lower() .. "|" .. domain
+        local cached = remotePresence[key]
+        if not cached or os.time() - cached.Time > 30 then
+            local actionId = hash.GenerateToken()
+            local res = newClient(3):Post(fed.ResolveBaseUrl(domain) .. "/fed/v1/presence", json.stringify({
+                Viewer = viewerIdentity, Handles = names, ActionId = actionId,
+                Signature = fed.SignAction(actionId, viewerIdentity, domain, presenceCanonical(names)),
+                PublicKey = _G.MASTERSERVER_PUBKEY, OriginBaseUrl = fed.SelfBaseUrl(),
+            }), "application/json")
+            local reply = res and res.Ok and parseJson(res.Body)
+            cached = { Time = os.time(), ByName = (reply and type(reply.Presence) == "table") and reply.Presence or {} }
+            remotePresence[key] = cached
+        end
+        for name, now in pairs(cached.ByName) do
+            out[tostring(name):lower() .. "@" .. domain] = now
+        end
+    end
+    return out
+end
+
+function fed.AnswerPresence(viewer, handles, actionId, signature)
+    if not fed.ParseIdentity(viewer) then return nil, "malformed viewer identity" end
+    if type(handles) ~= "table" or #handles > 200 or blank(actionId) then return nil, "bad request" end
+    local ok, err = fed.VerifyRemoteAction(viewer, actionId, presenceCanonical(handles), signature)
+    if not ok then return nil, err end
+
+    local m = core.GetMasterDatabase()
+    local out = {}
+    for _, handle in ipairs(handles) do
+        local row = m and firstRow(m:QueryTyped("SELECT Id, Name FROM User WHERE Name = ? COLLATE NOCASE;", tostring(handle)))
+        if row and firstRow(db():QueryTyped(
+            "SELECT 1 FROM RemoteFriendship WHERE UserId = ? AND Identity = ? COLLATE NOCASE AND State = 'friends';",
+            row.Id, viewer)) then
+            out[tostring(row.Name):lower()] = _G.MASTERSERVER_FRIENDS.PresenceOf(row.Id, _G.MASTERSERVER_FULL_IDENTITY(row.Name))
+        end
+    end
+    return out
 end
 
 -- Server list aggregation

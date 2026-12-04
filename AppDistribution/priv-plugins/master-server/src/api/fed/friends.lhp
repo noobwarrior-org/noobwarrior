@@ -21,7 +21,7 @@ if not ok or type(body) ~= "table" then
 end
 
 local fed = _G.MASTERSERVER_FEDERATION
-fed.AutoAccept(body.From, body.OriginBaseUrl)
+fed.AutoAccept(body.From, body.OriginBaseUrl, body.PublicKey)
 local state, err = fed.ReceiveFriendAction(body.From, body.To, body.Kind, body.DisplayName, body.ActionId, body.Signature)
 if not state then
     http_response_code(400)

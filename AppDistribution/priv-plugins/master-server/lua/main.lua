@@ -362,6 +362,7 @@ local sitemap = {
     ["/v1/friends/remove"] = "/src/api/friends/remove.lhp",
     ["/v1/presence"] = "/src/api/presence.lhp",
     ["/fed/v1/friends"] = "/src/api/fed/friends.lhp",
+    ["/fed/v1/presence"] = "/src/api/fed/presence.lhp",
     ["/fed/v1/headshot"] = "/src/api/fed/headshot.lhp",
     ["/v1/forums/post"] = "/src/api/forums/post.lhp",
     ["/v1/feed/post"] = "/src/api/feed/post.lhp",

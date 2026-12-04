@@ -19,7 +19,7 @@ local action = {
     Content  = body.Content,
 }
 
-_G.MASTERSERVER_FEDERATION.AutoAccept(body.From, body.OriginBaseUrl)
+_G.MASTERSERVER_FEDERATION.AutoAccept(body.From, body.OriginBaseUrl, body.PublicKey)
 local okp, err = _G.MASTERSERVER_FEDERATION.ReceiveForumPost(body.From, action, body.ActionId, body.Signature)
 
 header("Content-Type: application/json")
