@@ -175,18 +175,6 @@ static void LaunchApp(Launcher &launcher) {
     SelectStudioVersionDialog dialog(nullptr, SelectStudioVersionDialog::Kind::App);
     dialog.exec();
 }
-static void LaunchPlayer(Launcher &launcher) {
-    gApp->LaunchEngine({
-        .Engine = {
-            .Architecture = EngineArchitecture::x86_64,
-            .Type = EngineType::Roblox,
-            .Side = EngineSide::Client,
-            .Hash = "version-acc4b74f79e743b9",
-            .Version = "0.719.0.7191339"
-        }
-    });
-}
-
 static const char* sCategoryNames[] = {
     "Play",
     "Developer Tools",
@@ -197,7 +185,6 @@ static const void* sPlay[][4] = {
     {"Online", (void*)&ShowJoinServer, ":/images/silk/world.png", "Browse and join servers"},
     {"Start Game Server", (void*)&ShowStartGame, ":/images/silk/controller.png", "Host a place for others to join"},
     {"Launch App", (void*)&LaunchApp, ":/images/silk/application.png", "Open the Roblox app"}
-    // {"Launch Player", (void*)&LaunchPlayer, ":/images/silk/controller.png"} Launching player into desktop app is currently bugged, uncomment when this is more stable
 };
 
 static const void* sTools[][4] = {

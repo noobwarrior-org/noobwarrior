@@ -18,10 +18,10 @@
  * <https://www.gnu.org/licenses/>.
  */
 // === noobWarrior ===
-// File: VoiceEngine719.h
+// File: VoiceEngine749.h
 // Started by: Hattozo
 // Started on: 12/1/2026
-// Description: Exact-Studio-0.719/0.749 VoiceChatService ABI: remote-event descriptors,
+// Description: Exact-Studio-0.749 VoiceChatService ABI: remote-event descriptors,
 //              Reflection::Variant marshalling, the SDP codec and Player identity.
 
 #pragma once
@@ -34,7 +34,7 @@
 #include <string_view>
 #include <vector>
 
-namespace VoiceEngine719 {
+namespace VoiceEngine749 {
 enum class Event : uint8_t {
     ClientVoiceCapability,
     ClientVoiceCapabilityWithConfig,

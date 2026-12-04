@@ -86,12 +86,12 @@ TEST(StudioServerPlaceCache, KeyIncludesEveryBootstrapFieldAndSchema) {
 
     const std::string base =
         NoobWarrior::ComputeStudioServerPlaceCacheKey(
-            "source-sha256", bootstrap, "version-719|0.719.0.7191339");
+            "source-sha256", bootstrap, "version-749|0.749.0.7491426");
     ASSERT_EQ(64u, base.size());
     auto expectChanged = [&](const NoobWarrior::StudioServerBootstrap &changed) {
         EXPECT_NE(base, NoobWarrior::ComputeStudioServerPlaceCacheKey(
                             "source-sha256", changed,
-                            "version-719|0.719.0.7191339"));
+                            "version-749|0.749.0.7491426"));
     };
 
     auto changed = bootstrap;
@@ -139,9 +139,9 @@ TEST(StudioServerPlaceCache, KeyIncludesEveryBootstrapFieldAndSchema) {
 
     EXPECT_NE(base, NoobWarrior::ComputeStudioServerPlaceCacheKey(
                         "other-source", bootstrap,
-                        "version-719|0.719.0.7191339"));
+                        "version-749|0.749.0.7491426"));
     EXPECT_NE(base, NoobWarrior::ComputeStudioServerPlaceCacheKey(
-                        "source-sha256", bootstrap, "version-719|0.719.0.7191339",
+                        "source-sha256", bootstrap, "version-749|0.749.0.7491426",
                         NoobWarrior::kStudioServerPlaceCacheSchema + 1));
     EXPECT_NE(base, NoobWarrior::ComputeStudioServerPlaceCacheKey(
                         "source-sha256", bootstrap,
@@ -271,14 +271,14 @@ TEST(StudioServerPlaceCache, PreparationSkipsLoaderOnWarmHit) {
     uint64_t bytes = 0;
     EXPECT_EQ(NoobWarrior::StudioServerPlacePreparationResponse::Built,
               NoobWarrior::PrepareStudioServerPlace(
-                  sourceHash, bootstrap, "studio-719", cache, launch,
+                  sourceHash, bootstrap, "studio-749", cache, launch,
                   loader, &bytes, &error)) << error;
     EXPECT_EQ(1, loads.load());
     ASSERT_GT(bytes, source.size());
 
     EXPECT_EQ(NoobWarrior::StudioServerPlacePreparationResponse::CacheHit,
               NoobWarrior::PrepareStudioServerPlace(
-                  sourceHash, bootstrap, "studio-719", cache, launch,
+                  sourceHash, bootstrap, "studio-749", cache, launch,
                   loader, &bytes, &error)) << error;
     EXPECT_EQ(1, loads.load());
 

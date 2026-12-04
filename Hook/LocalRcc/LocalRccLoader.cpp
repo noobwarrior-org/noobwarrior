@@ -31,8 +31,6 @@
 namespace {
 constexpr DWORD kStudio574TimeDateStamp = 0xc1b36571;
 constexpr DWORD kStudio574SizeOfImage = 0x06b42000;
-constexpr DWORD kStudio719TimeDateStamp = 0x0c6a7690;
-constexpr DWORD kStudio719SizeOfImage = 0x0ccff000;
 constexpr DWORD kStudio749TimeDateStamp = 0x130a679a;
 constexpr DWORD kStudio749SizeOfImage = 0x0e269000;
 
@@ -54,8 +52,6 @@ const wchar_t* SelectPayload() {
     const DWORD imageSize = nt->OptionalHeader.SizeOfImage;
     if (timestamp == kStudio574TimeDateStamp && imageSize == kStudio574SizeOfImage)
         return L"noobhook_x86-64_localrcc_0574.dll";
-    if (timestamp == kStudio719TimeDateStamp && imageSize == kStudio719SizeOfImage)
-        return L"noobhook_x86-64_localrcc_0719.dll";
     if (timestamp == kStudio749TimeDateStamp && imageSize == kStudio749SizeOfImage)
         return L"noobhook_x86-64_localrcc_0749.dll";
     return nullptr;

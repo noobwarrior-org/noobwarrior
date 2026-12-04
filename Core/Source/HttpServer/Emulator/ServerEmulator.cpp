@@ -297,7 +297,7 @@ void ServerEmulator::SetupHandlers() {
     SetRequestHandler("/v1/not-approved", &mUserModerationHandler);
     SetRequestHandler("/v2/not-approved", &mUserModerationHandler);
 
-    // Studio 0.719 uses the voice API both from AvatarChatService in edit mode and from
+    // Studio uses the voice API both from AvatarChatService in edit mode and from
     // the RCC-side VoiceChatService during a play session.
     SetRequestHandler("/v1/settings", &mVoiceChatHandler);
     SetRequestHandler("/v1/settings/user-opt-in", &mVoiceChatHandler);
@@ -316,7 +316,7 @@ void ServerEmulator::SetupHandlers() {
     // for the TURN address advertised to joining Players.
     SetRequestHandler("/emu/v1/voice/turn-auth", &mVoiceChatHandler);
 
-    // The 0.719 client connects directly to realtime-signalr.roblox.com/userhub over
+    // The client connects directly to realtime-signalr.roblox.com/userhub over
     // WebSocket. Keep both slash variants because the engine has emitted each form.
     SetRequestHandler("/userhub", &mSignalRCoreHandler);
     SetRequestHandler("/userhub/", &mSignalRCoreHandler);
@@ -383,7 +383,7 @@ void ServerEmulator::SetupHandlers() {
     SetRequestHandler("/v1/places/:placeId/universe", &mPlaceUniverseHandler);
 
     // MarketplaceService:GetProductInfo used the api.roblox.com query endpoint in older scripts.
-    // Studio 0.719's GetProductInfoV2 path requests the same response shape from economy.roblox.com.
+    // Studio's GetProductInfoV2 path requests the same response shape from economy.roblox.com.
     SetRequestHandler("/marketplace/productinfo", &mMarketplaceProductInfoHandler);
     SetRequestHandler("/marketplace/productInfo", &mMarketplaceProductInfoHandler);
     SetRequestHandler("/v2/assets/:assetId/details", &mMarketplaceProductInfoHandler);

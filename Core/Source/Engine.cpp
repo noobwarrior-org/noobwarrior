@@ -85,8 +85,6 @@ static void ReportEngineLaunchProgress(const EngineLaunchProgressCallback &callb
 
 const SupportedEngine NoobWarrior::kSupportedEngines[] = {
     { EngineSide::Studio, "0.749.0.7491426", "version-7f4fdf0456f844a4" },
-    { EngineSide::Client, "0.719.0.7191339", "version-acc4b74f79e743b9" },
-    { EngineSide::Studio, "0.719.0.7191339", "version-547feaebd3b44131" },
     { EngineSide::Client, "0.574.0.5740446", "version-08c4cfa3d43c47ef" },
     { EngineSide::Studio, "0.574.0.5740446", "version-c2e4d104afaf449c" },
     { EngineSide::Client, "0.463.0.417004",  "version-5a54208fe8e24e87" },
@@ -748,17 +746,9 @@ EngineLaunchResponse Core::LaunchProcessThroughInjector(EngineArchitecture arch,
     if (usesMergedEngineCa && !MergeEmulatorCertIntoEngineCaBundle(emuCert, filePath.parent_path()))
         return EngineLaunchResponse::Failed;
 
-    // Opening Player from the launcher and joining a server are distinct operations.
-    // Player 0.719 needs a dedicated direct-join argument set in the injector;
-    // launching without a join target intentionally opens the ordinary app UI.
-    // Keep the established --play path for 0.574 and the other earlier clients.
-    const bool hasJoinTarget = !params.Ip.empty() || params.Port.has_value() ||
-                               params.PlaceId.has_value();
+    // Keep the established --play path for 0.574 and the legacy argument set for 0.463.
     args.push_back("--scheme");
-    if (era == 719)
-        args.push_back(hasJoinTarget ? "app" : "home");
-    else
-        args.push_back(era == 463 ? "old" : "new");
+    args.push_back(era == 463 ? "old" : "new");
 
     std::string argsStr;
     for (int i = 0; i < args.size(); i++) {

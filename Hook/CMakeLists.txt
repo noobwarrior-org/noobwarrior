@@ -4,46 +4,33 @@ endif()
 set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
-set(NOOBWARRIOR_LOCALRCC_LUAU_VERSION "0.719" CACHE STRING
+set(NOOBWARRIOR_LOCALRCC_LUAU_VERSION "0.749" CACHE STRING
     "Luau compiler version embedded in this LocalRcc sidecar")
 set_property(CACHE NOOBWARRIOR_LOCALRCC_LUAU_VERSION PROPERTY STRINGS
-    "0.574" "0.719" "0.749")
+    "0.574" "0.749")
 if (NOT NOOBWARRIOR_LOCALRCC_LUAU_VERSION STREQUAL "0.574" AND
-    NOT NOOBWARRIOR_LOCALRCC_LUAU_VERSION STREQUAL "0.719" AND
     NOT NOOBWARRIOR_LOCALRCC_LUAU_VERSION STREQUAL "0.749")
     message(FATAL_ERROR
-        "NOOBWARRIOR_LOCALRCC_LUAU_VERSION must be 0.574, 0.719 or 0.749")
+        "NOOBWARRIOR_LOCALRCC_LUAU_VERSION must be 0.574 or 0.749")
 endif()
 
 # Upstream Luau tags normally share the engine's release number, so the sidecar
 # downloads the tag named after the Studio it targets. 0.749 is the exception:
 # Luau has not tagged it, and every tag new enough to carry that number has
 # dropped BytecodeEncoder, the hook this sidecar needs to emit Roblox's permuted
-# wire opcodes. 0.719 keeps the hook and emits bytecode version 6, which stays
-# inside the accepted range (LBC_VERSION_MIN is still 3 upstream).
+# wire opcodes. The pinned 0.719 upstream Luau tag keeps the hook and emits
+# bytecode version 6, which stays inside the accepted range (LBC_VERSION_MIN is
+# still 3 upstream). This is an upstream Luau release tag, not Roblox support.
 if (NOOBWARRIOR_LOCALRCC_LUAU_VERSION STREQUAL "0.749")
     set(NOOBWARRIOR_LOCALRCC_LUAU_TAG "0.719")
 else()
     set(NOOBWARRIOR_LOCALRCC_LUAU_TAG "${NOOBWARRIOR_LOCALRCC_LUAU_VERSION}")
 endif()
 
-# original MinHook (used by legacy non-Hyperion build)
 CPMAddPackage(
     URI "gh:TsudaKageyu/minhook#1e9ad1e"
     OPTIONS "BUILD_SHARED_LIBS OFF"
 )
-
-# Forked MinHook (syscall allocators, used by Hyperion build)
-add_library(minhook_hyperion STATIC
-    MinHookHyperion/src/buffer.c
-    MinHookHyperion/src/hook.c
-    MinHookHyperion/src/trampoline.c
-    MinHookHyperion/src/hde/hde32.c
-    MinHookHyperion/src/hde/hde64.c
-)
-target_include_directories(minhook_hyperion PUBLIC MinHookHyperion/include MinHookHyperion/src)
-set_property(TARGET minhook_hyperion PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
-set_property(TARGET minhook_hyperion PROPERTY C_STANDARD 99)
 
 CPMAddPackage(
     URI "gh:ThirteenAG/Hooking.Patterns#460a47b"
@@ -97,36 +84,13 @@ if (NOT xxhash_SOURCE_DIR OR NOT EXISTS "${xxhash_SOURCE_DIR}/xxhash.h")
     message(FATAL_ERROR "xxhash CPM fetch failed -- xxhash.h not at ${xxhash_SOURCE_DIR}")
 endif()
 
-CPMAddPackage(
-    NAME BLAKE3
-    GITHUB_REPOSITORY "BLAKE3-team/BLAKE3"
-    GIT_TAG "93a431c78a52d7ccf0f366f106467f5070e6075e"
-    DOWNLOAD_ONLY YES
-)
-add_library(noobhook_blake3 STATIC
-    ${BLAKE3_SOURCE_DIR}/c/blake3.c
-    ${BLAKE3_SOURCE_DIR}/c/blake3_dispatch.c
-    ${BLAKE3_SOURCE_DIR}/c/blake3_portable.c
-)
-target_include_directories(noobhook_blake3 PUBLIC ${BLAKE3_SOURCE_DIR}/c)
-target_compile_definitions(noobhook_blake3 PRIVATE
-    BLAKE3_NO_SSE2 BLAKE3_NO_SSE41 BLAKE3_NO_AVX2 BLAKE3_NO_AVX512)
-set_property(TARGET noobhook_blake3 PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
-
-if (CMAKE_SIZEOF_VOID_P EQUAL 8 AND NOOBWARRIOR_LOCALRCC_LUAU_VERSION STREQUAL "0.719")
-    set(NOOBHOOK_CLIENT_SCRIPT_COMPILER ON)
-else()
-    set(NOOBHOOK_CLIENT_SCRIPT_COMPILER OFF)
-endif()
-
 set(SOURCES
     Hook.cpp
     Hook.h
     Ping.cpp
     Ping.h
- "Patch/RemoveTrustCheck.cpp"  "Patch/FixSettingsKeyMustBeDefined.cpp" "Patch/FixInsertObjects.cpp"  "Patch/RemoveTLSVerification.cpp" "Patch/Patch.cpp" "Patch/Patches.h" "Patch/BypassPlaceIdVerification.cpp" "Patch/RemoveSignatureCheck.cpp"   "Patch/ClusterNullDerefGuard.cpp" "Patch/CrashDiagnostics.cpp" "Patch/CsgHeapGuard.cpp" "Patch/UnionRenderUnlock.cpp" "Patch/TrampolineIntegrityBypass.cpp" "Patch/CarryScriptSource.cpp" "Patch/CompileReplicatedScripts.cpp" "Patch/CompileServerScripts719.cpp" "ClientScriptCompiler.cpp" "ClientScriptCompiler.h" "ScriptBytecodeWire.h" "LuauCompile/LuauCompile.h" "Patch/MsvcString.h" "SourceCarrier.h" "ScriptExecutor/ScriptExecutor.cpp" "ScriptExecutor/ScriptExecutor.h" "ntdll.h" "ntdll.cpp" "ScriptExecutor/Instance.cpp" "ScriptExecutor/Instance.h")
+ "Patch/RemoveTrustCheck.cpp"  "Patch/FixSettingsKeyMustBeDefined.cpp" "Patch/FixInsertObjects.cpp"  "Patch/RemoveTLSVerification.cpp" "Patch/Patch.cpp" "Patch/Patches.h" "Patch/BypassPlaceIdVerification.cpp" "Patch/RemoveSignatureCheck.cpp"   "Patch/ClusterNullDerefGuard.cpp" "Patch/CrashDiagnostics.cpp" "Patch/CsgHeapGuard.cpp" "Patch/UnionRenderUnlock.cpp" "Patch/TrampolineIntegrityBypass.cpp" "Patch/CarryScriptSource.cpp" "Patch/CompileReplicatedScripts.cpp" "LuauCompile/LuauCompile.h" "Patch/MsvcString.h" "SourceCarrier.h" "ScriptExecutor/ScriptExecutor.cpp" "ScriptExecutor/ScriptExecutor.h" "ntdll.h" "ntdll.cpp" "ScriptExecutor/Instance.cpp" "ScriptExecutor/Instance.h")
 
-# non-hyperion
 add_library(NoobWarrior.Hook SHARED ${SOURCES})
 if(CMAKE_SIZEOF_VOID_P EQUAL 8)
     set_target_properties(NoobWarrior.Hook PROPERTIES
@@ -142,10 +106,7 @@ else()
     message(FATAL_ERROR "Unknown pointer size: ${CMAKE_SIZEOF_VOID_P}")
 endif()
 target_include_directories(NoobWarrior.Hook PRIVATE ${xxhash_SOURCE_DIR})
-if (NOOBHOOK_CLIENT_SCRIPT_COMPILER)
-    target_compile_definitions(NoobWarrior.Hook PRIVATE NOOBHOOK_CLIENT_SCRIPT_COMPILER=1)
-endif()
-target_link_libraries(NoobWarrior.Hook PRIVATE ws2_32 winhttp crypt32 minhook patterns version nlohmann_json Luau.Compiler libzstd_static noobhook_blake3 dbghelp)
+target_link_libraries(NoobWarrior.Hook PRIVATE ws2_32 winhttp crypt32 minhook patterns version nlohmann_json Luau.Compiler libzstd_static dbghelp)
 target_compile_features(NoobWarrior.Hook PUBLIC cxx_std_23)
 
 target_link_libraries(NoobWarrior.Hook PRIVATE LIBCMT LIBCPMT)
@@ -155,50 +116,6 @@ target_link_options(NoobWarrior.Hook PRIVATE
     /NODEFAULTLIB:LIBCMTD
 )
 set_property(TARGET NoobWarrior.Hook PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
-
-# hyperion
-if(CMAKE_SIZEOF_VOID_P EQUAL 8)
-    # Minimal loader-free bridge mapped before Player resolves its Winsock dispatch table.
-    enable_language(ASM_MASM)
-    # Keep the dependency-free assembly helper first in the clean Release image.
-    add_library(NoobWarrior.HookBootstrap SHARED EarlyRedirectVehThunk.asm EarlyRedirect.cpp)
-    set_target_properties(NoobWarrior.HookBootstrap PROPERTIES
-        PREFIX ""
-        OUTPUT_NAME "noobhook_x86-64_hyperion_bootstrap"
-    )
-    target_compile_options(NoobWarrior.HookBootstrap PRIVATE $<$<COMPILE_LANGUAGE:CXX>:/GS->)
-    target_link_options(NoobWarrior.HookBootstrap PRIVATE
-        /NODEFAULTLIB
-        /ENTRY:DllMain
-        /MANIFEST:NO
-        # Incremental linking creates an ILT thunk one byte before the assembly
-        # callback. That address is not a CFG target in the signed backing image.
-        /INCREMENTAL:NO
-    )
-
-    add_library(NoobWarrior.HookHyperion SHARED ${SOURCES})
-    target_sources(NoobWarrior.HookHyperion PRIVATE LoaderHook.asm)
-    set_target_properties(NoobWarrior.HookHyperion PROPERTIES
-        PREFIX ""
-        OUTPUT_NAME "noobhook_x86-64_hyperion"
-    )
-    target_compile_definitions(NoobWarrior.HookHyperion PRIVATE NOOBHOOK_HYPERION)
-    target_compile_options(NoobWarrior.HookHyperion PRIVATE /Zc:threadSafeInit-)
-    if (NOOBHOOK_CLIENT_SCRIPT_COMPILER)
-        target_compile_definitions(NoobWarrior.HookHyperion PRIVATE NOOBHOOK_CLIENT_SCRIPT_COMPILER=1)
-    endif()
-    target_include_directories(NoobWarrior.HookHyperion PRIVATE ${xxhash_SOURCE_DIR})
-    target_link_libraries(NoobWarrior.HookHyperion PRIVATE ws2_32 winhttp crypt32 minhook_hyperion patterns version nlohmann_json Luau.Compiler libzstd_static noobhook_blake3 dbghelp)
-    target_compile_features(NoobWarrior.HookHyperion PUBLIC cxx_std_23)
-
-    target_link_libraries(NoobWarrior.HookHyperion PRIVATE LIBCMT LIBCPMT)
-    target_link_options(NoobWarrior.HookHyperion PRIVATE
-        /NODEFAULTLIB:MSVCRTD
-        /NODEFAULTLIB:MSVCRT
-        /NODEFAULTLIB:LIBCMTD
-    )
-    set_property(TARGET NoobWarrior.HookHyperion PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
-endif()
 
 add_subdirectory(LocalRcc)
 add_subdirectory(LuauCompile)

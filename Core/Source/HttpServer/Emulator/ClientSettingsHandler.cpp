@@ -40,11 +40,6 @@ nlohmann::json GetLocalDesktopSettings(Core *core) {
     flags["FFlagDebugLocalRccServerConnection"] = "True";
     flags["FFlagRefactorPlayerConnect"] = "False";
     flags["FFlagLoadRawBytecodeWithHashKey"] = "False";
-    // Player 0.719 registers these as FInts (without the D prefix). Preserve the
-    // aliases for adjacent builds that used the older spelling.
-    flags["FIntLsbOptimizeMin"] = "0";
-    flags["FIntLsbOptimizeMax"] = "1";
-    flags["FIntLsbValidateMin"] = "256";
     flags["DFIntLsbOptimizeMin"] = "0";
     flags["DFIntLsbOptimizeMax"] = "1";
     flags["DFIntLsbValidateMin"] = "256";

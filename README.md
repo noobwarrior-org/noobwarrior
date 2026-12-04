@@ -9,11 +9,10 @@ The only official website for noobWarrior is at [https://noobwarrior.org](https:
 ## Download
 [The download is here!](https://github.com/noobwarrior-org/noobwarrior/releases/latest)
 
-Do note that if you want to access game and editor functionality, you will have to provide a copy of Roblox versions 0.719.0.7191339, 0.574.0.5740446, or 0.463.0.417004. We cannot provide them ourselves. Sorry.
+Do note that if you want to access game and editor functionality, you will have to provide a copy of Roblox Studio 0.749.0.7491426, or a copy of Roblox versions 0.574.0.5740446 or 0.463.0.417004. We cannot provide them ourselves. Sorry.
 
 ## Compatible Roblox versions
-- Roblox Player 0.719.0.7191339 (version-acc4b74f79e743b9) (2026M)
-- Roblox Studio 0.719.0.7191339 (version-547feaebd3b44131) (2026M)
+- Roblox Studio 0.749.0.7491426 (version-7f4fdf0456f844a4) (2026M)
 - Roblox Player 0.574.0.5740446 (version-08c4cfa3d43c47ef) (2023M)
 - Roblox Studio 0.574.0.5740446 (version-c2e4d104afaf449c) (2023M)
 - Roblox Player 0.463.0.417004 (version-5a54208fe8e24e87) (2021E)

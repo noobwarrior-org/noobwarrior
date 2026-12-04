@@ -49,5 +49,4 @@ void InstallUnionRenderUnlock();
 void InstallTrampolineIntegrityBypass();
 void InstallCarryScriptSource();
 void InstallCompileReplicatedScripts();
-void InstallCompileServerScripts719();
 }

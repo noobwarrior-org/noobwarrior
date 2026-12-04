@@ -704,7 +704,7 @@ VideoTranscoder::Response VideoTranscoder::Segment(const std::vector<unsigned ch
             /* Main/3.1, never High.
              *
              * MPEG-TS carries no container-level extradata, so MpegTsInputFormat builds the decoder's
-             * extradata by parsing the in-band SPS itself -- 0.719 carries the log strings
+             * extradata by parsing the in-band SPS itself -- the engine carries the log strings
              * "MpegTsInputFormat: Parsed SPS/PPS - {}x{}, extradata={} bytes" and
              * "MpegTsInputFormat: Failed to extract SPS dimensions" for exactly that. A hand-rolled
              * SPS reader that does not special-case profile_idc 100/110/122/244 misparses a High

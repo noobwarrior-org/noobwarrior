@@ -1,9 +1,6 @@
 set(SOURCES
     Injector.cpp
 )
-if(CMAKE_SIZEOF_VOID_P EQUAL 8)
-    set(SOURCES ${SOURCES} Bypass.cpp ManualMap.cpp Syscalls.cpp) # only required for 64 bit as this is for hyperion
-endif()
 add_executable(NoobWarrior.Injector WIN32 ${SOURCES})
 if(CMAKE_SIZEOF_VOID_P EQUAL 8)
     set_target_properties(NoobWarrior.Injector PROPERTIES

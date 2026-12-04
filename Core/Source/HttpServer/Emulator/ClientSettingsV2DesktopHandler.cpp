@@ -69,7 +69,7 @@ static void ApplyEra574VoiceFlags(nlohmann::json& settings) {
     }
 }
 
-// Only the plain endpoint, which 0.574 requests; 0.719 uses the compressed one.
+// Only the plain endpoint, which 0.574 requests.
 static nlohmann::json GetLocalDesktopSettings(Core* core, bool logVoiceTransport) {
     nlohmann::json settings = nlohmann::json::parse(PCDesktopClientV2_json);
     ApplyCustomFlags(core, settings);

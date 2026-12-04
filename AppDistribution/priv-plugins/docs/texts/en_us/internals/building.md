@@ -30,7 +30,7 @@ The build names differ from the target names:
 | `NoobWarrior.Hook` | `noobhook_x86-64` or `noobhook_x86` |
 | `NoobWarrior.Injector` | `noobhook_x86-64_injector` or `noobhook_x86_injector` |
 | `NoobWarrior.LocalRccLoader` | `noobhook_x86-64_localrcc` |
-| `NoobWarrior.LocalRcc` | `noobhook_x86-64_localrcc_0574` or `_0719` |
+| `NoobWarrior.LocalRcc` | `noobhook_x86-64_localrcc_0574` or `_0749` |
 
 ## Hook build
 Run these from a Visual Studio developer prompt (`vcvars64.bat`), with the main targets turned off:
@@ -44,7 +44,7 @@ cmake --build build-msvc-x64 --target NoobWarrior.Hook NoobWarrior.Injector Noob
 
 For 32-bit engines, do the same from `vcvars32.bat` into `build-msvc-x86`. LocalRcc is 64-bit only.
 
-`NoobWarrior.LocalRcc` is built once per Studio version. The `NOOBWARRIOR_LOCALRCC_LUAU_VERSION` option picks which, `0.719` by default, so building the `0.574` copy needs a second build folder configured with `-DNOOBWARRIOR_LOCALRCC_LUAU_VERSION=0.574`.
+`NoobWarrior.LocalRcc` is built once per Studio version. The `NOOBWARRIOR_LOCALRCC_LUAU_VERSION` option picks which, `0.749` by default, so building the `0.574` copy needs a second build folder configured with `-DNOOBWARRIOR_LOCALRCC_LUAU_VERSION=0.574`.
 
 Copy the DLLs and injectors next to `noobwarrior.exe` in `build/QtGui/`. The engine won't start from a build folder without them. The MSVC targets link the C runtime statically, so they don't need the Visual C++ redistributable.
 

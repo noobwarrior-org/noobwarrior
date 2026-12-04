@@ -102,7 +102,7 @@ CPMAddPackage(
 
 CPMAddPackage("gh:nlohmann/json#v3.11.3")
 
-# Studio 0.719's Player deliberately gathers relay candidates only. Core owns
+# Roblox's voice client deliberately gathers relay candidates only. Core owns
 # the lightweight TURN server, its public advertised address and short-lived
 # credentials; LocalRCC remains the version-specific WebRTC/RemoteEvent bridge.
 # The relay is currently Windows-only. libjuice is MPL-2.0.
@@ -125,7 +125,7 @@ if (WIN32)
     endif()
     find_package(Threads REQUIRED)
 
-    # Roblox's 0.719 TURN client starts a replacement allocation after a 438
+    # Roblox's TURN client starts a replacement allocation after a 438
     # stale-nonce response instead of retrying the existing allocation's
     # Refresh request. libjuice rotates its nonce key at the same ten-minute
     # cadence as allocations, so that replacement receives 437 Allocation

@@ -211,7 +211,7 @@ void GameJoinHandler::HandleLocally(evhttp_request *req) {
     if (chosen == nullptr) {
         // Teleport authorization may have just launched this place. Never fall back to a server for
         // another place while the destination Studio process is still starting; status 0 makes the
-        // 0.719 place-launcher retry until the matching process registers its Hello ping.
+        // place launcher retry until the matching process registers its Hello ping.
         sendWaiting();
         return;
     }

@@ -18,8 +18,8 @@
  * <https://www.gnu.org/licenses/>.
  */
 // === noobWarrior ===
-// File: VoiceChat719.cpp
-// Description: VoiceChatService control plane for exact Studio 0.719.
+// File: VoiceChat749.cpp
+// Description: VoiceChatService control plane for exact Studio 0.749.
 
 #include <windows.h>
 
@@ -35,15 +35,15 @@
 #include <NoobWarrior/VoiceSfu/Sfu.h>
 
 #include "LocalRccShared.h"
-#include "VoiceChat719.h"
+#include "VoiceChat749.h"
 #include "VoiceCoreClient.h"
-#include "VoiceEngine719.h"
+#include "VoiceEngine749.h"
 #include "VoiceRccGates.h"
 
 using LocalRccShared::Log;
 using LocalRccShared::ScanAny;
-using VoiceEngine719::Event;
-using VoiceEngine719::EventArguments;
+using VoiceEngine749::Event;
+using VoiceEngine749::EventArguments;
 namespace Sfu = NoobWarrior::VoiceSfu;
 
 namespace {
@@ -72,7 +72,7 @@ Participant NewParticipantLocked(uint64_t senderContext, int64_t knownUserId) {
     Participant participant;
     participant.SenderContext = senderContext;
     participant.ParticipantId = gNextSessionOrdinal++;
-    participant.UserId = knownUserId > 0 ? knownUserId : VoiceEngine719::ResolveUserId(senderContext);
+    participant.UserId = knownUserId > 0 ? knownUserId : VoiceEngine749::ResolveUserId(senderContext);
     if (participant.UserId <= 0) {
         participant.UserId = participant.ParticipantId;
         Log("voice", "Falling back to local userId=%lld senderContext=0x%llx",
@@ -121,7 +121,7 @@ Participant RotateParticipant(uint64_t senderContext) {
 bool SendSessionEvent(Event event, uint64_t senderContext, const std::string &sessionId) {
     EventArguments arguments;
     arguments.String(sessionId);
-    return VoiceEngine719::Send(gVoiceChatService.load(), event, arguments, senderContext);
+    return VoiceEngine749::Send(gVoiceChatService.load(), event, arguments, senderContext);
 }
 
 bool SendJoinedVoice(uint64_t senderContext, const Participant &participant, bool rejoining) {
@@ -129,7 +129,7 @@ bool SendJoinedVoice(uint64_t senderContext, const Participant &participant, boo
     EventArguments arguments;
     arguments.String("local-teamtest").Int64(participant.ParticipantId)
         .String(participant.SessionId).String("local-channel");
-    return VoiceEngine719::Send(gVoiceChatService.load(),
+    return VoiceEngine749::Send(gVoiceChatService.load(),
                                 rejoining ? Event::ReJoinedVoice : Event::JoinedVoice,
                                 arguments, senderContext);
 }
@@ -142,18 +142,18 @@ bool SendUserTurnAuth(uint64_t senderContext, const std::string &sessionId) {
     EventArguments arguments;
     arguments.String(sessionId).String(credentials->Username).String(credentials->Password)
         .Int(credentials->TtlSeconds).StringArray(credentials->Uris);
-    return VoiceEngine719::Send(gVoiceChatService.load(), Event::UserTurnAuth, arguments, senderContext);
+    return VoiceEngine749::Send(gVoiceChatService.load(), Event::UserTurnAuth, arguments, senderContext);
 }
 
 // The client UI reads this event, not the one-argument native relay.
 bool SendPlayerMuteStatus(uint64_t recipient, const Sfu::PublisherInfo &publisher) {
     EventArguments arguments;
     arguments.Int64(publisher.UserId).Bool(publisher.MuteState != 0).String(publisher.SessionId);
-    return VoiceEngine719::Send(gVoiceChatService.load(), Event::PlayerMuteStatusChanged,
+    return VoiceEngine749::Send(gVoiceChatService.load(), Event::PlayerMuteStatusChanged,
                                 arguments, recipient);
 }
 
-class Signaling719 final : public Sfu::Signaling {
+class Signaling749 final : public Sfu::Signaling {
 public:
     bool OnPublisherMediaStarted(const Sfu::PublisherInfo &publisher) override {
         return SendSessionEvent(Event::PublishingHandshakeCompleted, publisher.Key, publisher.SessionId);
@@ -179,14 +179,14 @@ public:
         EventArguments arguments;
         arguments.String(offer.Sdp).String(states.dump()).Bool(offer.IsNewConnection)
             .String(offer.SessionId).Int64(offer.EventTag);
-        return VoiceEngine719::Send(gVoiceChatService.load(), Event::SubscriptionHandshakeInitiated,
+        return VoiceEngine749::Send(gVoiceChatService.load(), Event::SubscriptionHandshakeInitiated,
                                     arguments, offer.Target);
     }
 
     bool OnSubscriptionAnswered(const Sfu::SubscriptionAnswered &answered) override {
         EventArguments arguments;
         arguments.String(answered.SessionId).Int64(answered.EventTag);
-        if (!VoiceEngine719::Send(gVoiceChatService.load(), Event::SubscriptionHandshakeCompleted,
+        if (!VoiceEngine749::Send(gVoiceChatService.load(), Event::SubscriptionHandshakeCompleted,
                                   arguments, answered.Target)) {
             return false;
         }
@@ -200,12 +200,12 @@ public:
 };
 
 Sfu::Sfu &GetSfu() {
-    static Signaling719 *signaling = new Signaling719();
+    static Signaling749 *signaling = new Signaling749();
     static Sfu::Sfu *sfu = new Sfu::Sfu(*signaling, [](const char *line) { Log("voice", "%s", line); });
     return *sfu;
 }
 
-void HandlePublishingHandshakeInitiated(const VoiceEngine719::ArgumentReader &arguments,
+void HandlePublishingHandshakeInitiated(const VoiceEngine749::ArgumentReader &arguments,
                                         uint64_t senderContext) {
     // (string compressedOffer, MuteState muteState, string sessionId)
     std::string envelope;
@@ -215,7 +215,7 @@ void HandlePublishingHandshakeInitiated(const VoiceEngine719::ArgumentReader &ar
         return;
     }
     const std::optional<std::string> offer =
-        VoiceEngine719::DecodeSdp(envelope, VoiceEngine719::SdpKind::PublishingOffer);
+        VoiceEngine749::DecodeSdp(envelope, VoiceEngine749::SdpKind::PublishingOffer);
     if (!offer)
         return;
 
@@ -230,17 +230,17 @@ void HandlePublishingHandshakeInitiated(const VoiceEngine719::ArgumentReader &ar
 
     GetSfu().AcceptPublisher(identity, *offer, [&](const std::string &answer) {
         const std::optional<std::string> encoded =
-            VoiceEngine719::EncodeSdp(answer, VoiceEngine719::SdpKind::PublishingAnswer);
+            VoiceEngine749::EncodeSdp(answer, VoiceEngine749::SdpKind::PublishingAnswer);
         if (!encoded)
             return false;
         EventArguments ack;
         ack.String(*encoded).String(sessionId);
-        return VoiceEngine719::Send(gVoiceChatService.load(), Event::PublishingHandshakeAcked, ack,
+        return VoiceEngine749::Send(gVoiceChatService.load(), Event::PublishingHandshakeAcked, ack,
                                     senderContext);
     });
 }
 
-void HandleRelayCandidatesGathered(const VoiceEngine719::ArgumentReader &arguments,
+void HandleRelayCandidatesGathered(const VoiceEngine749::ArgumentReader &arguments,
                                    uint64_t senderContext) {
     // (ControlPath path, string candidatesJson, bool isLast, string sessionId,
     //  string clientIp, int clientPort). Voice::ControlPath::Publish is 0, Subscription 1.
@@ -266,7 +266,7 @@ void HandleRelayCandidatesGathered(const VoiceEngine719::ArgumentReader &argumen
                                  senderContext, sessionId, candidates);
 }
 
-void HandleSubscriptionHandshakeAcked(const VoiceEngine719::ArgumentReader &arguments,
+void HandleSubscriptionHandshakeAcked(const VoiceEngine749::ArgumentReader &arguments,
                                       uint64_t senderContext) {
     // (int64 eventTag, string answer, string usersToMute, string sessionId)
     std::string answer;
@@ -277,9 +277,9 @@ void HandleSubscriptionHandshakeAcked(const VoiceEngine719::ArgumentReader &argu
         Log("voice", "Malformed SubscriptionHandshakeAcked (args=%zu)", arguments.Count());
         return;
     }
-    if (VoiceEngine719::IsSdpEnvelope(answer)) {
+    if (VoiceEngine749::IsSdpEnvelope(answer)) {
         std::optional<std::string> decoded =
-            VoiceEngine719::DecodeSdp(answer, VoiceEngine719::SdpKind::SubscriptionAnswer);
+            VoiceEngine749::DecodeSdp(answer, VoiceEngine749::SdpKind::SubscriptionAnswer);
         if (!decoded)
             return;
         answer = std::move(*decoded);
@@ -289,7 +289,7 @@ void HandleSubscriptionHandshakeAcked(const VoiceEngine719::ArgumentReader &argu
     GetSfu().ApplySubscriptionAnswer(senderContext, sessionId, arguments.Int64(0), answer);
 }
 
-void HandlePublishStateChange(const VoiceEngine719::ArgumentReader &arguments, uint64_t senderContext) {
+void HandlePublishStateChange(const VoiceEngine749::ArgumentReader &arguments, uint64_t senderContext) {
     // (MuteState muteState, string sessionId)
     std::string sessionId;
     if (arguments.Count() != 2 || !arguments.String(1, sessionId)) {
@@ -304,14 +304,14 @@ void HandlePublishStateChange(const VoiceEngine719::ArgumentReader &arguments, u
 
     EventArguments relay;
     relay.MuteState(muteState);
-    VoiceEngine719::Send(gVoiceChatService.load(), Event::PlayerMuteStateChangedServerToClient, relay,
-                         senderContext, VoiceEngine719::kTargetAllExceptSender);
+    VoiceEngine749::Send(gVoiceChatService.load(), Event::PlayerMuteStateChangedServerToClient, relay,
+                         senderContext, VoiceEngine749::kTargetAllExceptSender);
     for (const Sfu::PublisherInfo &recipient : GetSfu().Publishers())
         SendPlayerMuteStatus(recipient.Key, *updated);
     GetSfu().EnsureSubscriptions();
 }
 
-void LogSubscriptionFeedStarted(const VoiceEngine719::ArgumentReader &arguments) {
+void LogSubscriptionFeedStarted(const VoiceEngine749::ArgumentReader &arguments) {
     std::string sessionId;
     if (arguments.Count() == 2 && arguments.String(1, sessionId)) {
         Log("voice", "SubscriptionFeedStarted eventTag=%lld session=%s",
@@ -321,24 +321,24 @@ void LogSubscriptionFeedStarted(const VoiceEngine719::ArgumentReader &arguments)
 
 __int64 ProcessRemoteEventHook(uint8_t *voiceChatService, void *eventDescriptor, void *rawArguments,
                                uint64_t senderContext) {
-    const std::optional<Event> event = VoiceEngine719::ClassifyIncoming(eventDescriptor);
+    const std::optional<Event> event = VoiceEngine749::ClassifyIncoming(eventDescriptor);
     if (!event) {
         Log("voice", "processRemoteEvent unclassified descriptorRva=0x%llx senderContext=0x%llx",
-            static_cast<unsigned long long>(VoiceEngine719::Rva(eventDescriptor)),
+            static_cast<unsigned long long>(VoiceEngine749::Rva(eventDescriptor)),
             static_cast<unsigned long long>(senderContext));
         return gOrigProcessRemoteEvent(voiceChatService, eventDescriptor, rawArguments, senderContext);
     }
 
     gVoiceChatService.store(voiceChatService);
-    void *controlPlane = voiceChatService && LocalRccShared::GetExactStudio719ImageBase()
+    void *controlPlane = voiceChatService && LocalRccShared::GetExactStudio749ImageBase()
         ? *reinterpret_cast<void **>(voiceChatService + kVoiceChatServiceControlPlaneOffset)
         : nullptr;
     Log("voice", "processRemoteEvent received %s service=%p controlPlane=%p senderContext=0x%llx",
-        VoiceEngine719::EventName(*event), voiceChatService, controlPlane,
+        VoiceEngine749::EventName(*event), voiceChatService, controlPlane,
         static_cast<unsigned long long>(senderContext));
 
     // Reply before the inherited handler, which can consume senderContext's target state.
-    const VoiceEngine719::ArgumentReader arguments(rawArguments);
+    const VoiceEngine749::ArgumentReader arguments(rawArguments);
     switch (*event) {
     case Event::ClientVoiceCapability:
     case Event::ClientVoiceCapabilityWithConfig:
@@ -384,7 +384,7 @@ bool InstallHook(const char *label, void *target, Fn detour, Fn &original) {
     return true;
 }
 
-// 0.749's copy is VoiceChatService vtable slot 2, like 0.719's, but compiled too differently to share a pattern.
+// 0.749's copy is VoiceChatService vtable slot 2.
 constexpr uintptr_t kProcessRemoteEvent749Rva = 0x068dd960;
 
 bool InstallProcessRemoteEventHook() {
@@ -404,18 +404,17 @@ bool InstallProcessRemoteEventHook() {
 }
 }
 
-void VoiceChat719::InstallHooks() {
-    if (!VoiceEngine719::Initialize()) {
-        Log("main", "Voice bridge refuses a Studio image that is not exact 0.719 or 0.749");
+void VoiceChat749::InstallHooks() {
+    if (!VoiceEngine749::Initialize()) {
+        Log("main", "Voice bridge refuses a Studio image that is not exact 0.749");
         return;
     }
-    const bool is749 = LocalRccShared::GetExactStudio749ImageBase() != nullptr;
-    VoiceRccGates::Install(is749 ? VoiceRccGates::Studio::V749 : VoiceRccGates::Studio::V719);
+    VoiceRccGates::Install(VoiceRccGates::Studio::V749);
     if (!InstallProcessRemoteEventHook())
-        Log("main", "Could not install the %s voice control plane", VoiceEngine719::VersionName());
+        Log("main", "Could not install the %s voice control plane", VoiceEngine749::VersionName());
 }
 
-void VoiceChat719::RemoveHooks() {
+void VoiceChat749::RemoveHooks() {
     const std::pair<const char *, void *> hooks[] = {
         {"voice.processRemoteEvent", reinterpret_cast<void *>(gProcessRemoteEvent)},
     };

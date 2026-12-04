@@ -50,8 +50,7 @@
 "famfamfam (Mark James) silk icons (https://github.com/markjames/famfamfam-silk-icons), licensed under the Creative Commons Attribution 2.5 License (http://creativecommons.org/licenses/by/2.5/)\n" \
 "local_rcc (https://github.com/rsblox/local_rcc), licensed under the MIT License (https://opensource.org/license/mit/)\n" \
 "studio-offline (https://github.com/Roblox-Devs/studio-offline), licensed under the WTFPL license (https://github.com/Roblox-Devs/studio-offline/blob/main/LICENSE)\n" \
-"MinHook (https://github.com/tsudakageyu/minhook), licensed under the 2-clause BSD license (https://github.com/TsudaKageyu/minhook/blob/master/LICENSE.txt)\n" \
-"BLAKE3 (https://github.com/BLAKE3-team/BLAKE3), licensed under the CC0 1.0 (https://github.com/BLAKE3-team/BLAKE3/blob/master/LICENSE_CC0)\n"
+"MinHook (https://github.com/tsudakageyu/minhook), licensed under the 2-clause BSD license (https://github.com/TsudaKageyu/minhook/blob/master/LICENSE.txt)\n"
 
 #define NOOBWARRIOR_FREE_PTR(ptr) delete ptr; ptr = nullptr;
 #define NOOBWARRIOR_ARRAY_SIZE(arr) sizeof(arr) / sizeof(arr[0])

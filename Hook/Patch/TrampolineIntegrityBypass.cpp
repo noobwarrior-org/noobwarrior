@@ -21,7 +21,7 @@
 // File: TrampolineIntegrityBypass.cpp
 // Started by: Hattozo
 // Started on: 8/9/2026
-// Description:
+// Description: Turns the engine's integrity trampoline into a success return.
 #include "Patches.h"
 #include <windows.h>
 

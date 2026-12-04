@@ -1,12 +1,12 @@
 # Voice chat
-Voice works in three engine versions, and they signal in two different ways. In 0.719, and in the Android client hosted by Studio 0.749, the Player sends its voice handshake to the game server as `VoiceChatService` remote events, so the bridge has to live inside the server, which for a Team Test is Studio. In 0.574 the Player never involves the game server: it calls a voice web API itself and gets the results back as realtime notifications, so the emulator answers it.
+Voice works in two engine versions, and they signal in two different ways. In the Android client hosted by Studio 0.749, the Player sends its voice handshake to the game server as `VoiceChatService` remote events, so the bridge has to live inside the server, which for a Team Test is Studio. In 0.574 the Player never involves the game server: it calls a voice web API itself and gets the results back as realtime notifications, so the emulator answers it.
 
 Both versions send audio the same way, over WebRTC, through one shared selective forwarding unit.
 
-| | 0.719 | 0.574 |
+| | 0.749 | 0.574 |
 |---|---|---|
 | Who signals | Game server, through `VoiceChatService` remote events | Player, over HTTP |
-| Where noobWarrior answers | `Hook/LocalRcc/VoiceChat719.cpp`, inside Studio | `VoiceCallHandler` in Core |
+| Where noobWarrior answers | `Hook/LocalRcc/VoiceChat749.cpp`, inside Studio | `VoiceCallHandler` in Core |
 | Async replies | Remote events back to the Player | `UserNotificationHub` over classic SignalR |
 | Subscriptions | The server offers every other Player automatically | The Player asks for the feeds it wants |
 | SFU | `VoiceSfu`, automatic mode | `VoiceSfu`, client-driven mode |
@@ -24,16 +24,24 @@ Each participant has one publishing peer, which receives its microphone, and one
 
 Engine-specific delivery sits behind `VoiceSfu::Signaling`. The SFU calls it when a publisher connects or first sends media, when a subscription needs an offer (automatic mode only), and when a subscription answer is applied. Callbacks run on libdatachannel threads, never with the SFU's lock held.
 
-Peers are retired rather than freed while the SFU lives, since callbacks may still be running. The 0.719 bridge never destroys its SFU at all, because closing peers from a DLL destructor deadlocks on the Windows loader lock.
+Peers are retired rather than freed while the SFU lives, since callbacks may still be running. The 0.749 bridge never destroys its SFU at all, because closing peers from a DLL destructor deadlocks on the Windows loader lock.
 
 `Options::AutomaticSubscriptions` picks the topology. When it's on, a new publisher is offered to everyone and everyone is offered to it. When it's off, nothing happens until the caller asks through `AddSources` and `RemoveSources`, which return the offer instead of signaling it.
 
-# 0.719
-The bridge loads only into the exact 0.719 Studio and only for Team Test. It is split three ways:
+# 0.749
+The bridge loads only into the exact Studio 0.749 and only for Team Test, which hosts the Android client. It is split three ways:
 
-- `VoiceEngine719.cpp` is the engine ABI: remote-event descriptor addresses, the 80-byte `Reflection::Variant` layout, Studio's own SDP codec (offers and answers travel as `"pro"` plus a compressed protobuf), and reading the joining Player's UserId from the replicator.
+- `VoiceEngine749.cpp` is the engine ABI: remote-event descriptor addresses, the 80-byte `Reflection::Variant` layout, Studio's own SDP codec (offers and answers travel as `"pro"` plus a compressed protobuf), and reading the joining Player's UserId from the replicator.
 - `VoiceCoreClient.cpp` asks the host's Core for the universe's voice setting and for short-lived TURN credentials, falling back to a LAN address.
-- `VoiceChat719.cpp` installs three hooks and answers events.
+- `VoiceChat749.cpp` installs the hooks and answers events.
+
+The ABI table is pinned to the Studio fingerprint, and `VoiceEngine749::Initialize()` refuses any Studio image that is not exact 0.749. Every address was found by comparing the binaries:
+
+- Event descriptors come from each event's static initializer, which loads the event name and then the descriptor.
+- `processRemoteEvent` is slot 2 of `VoiceChatService`'s vtable. It is hooked by address at RVA `0x068dd960`.
+- The Variant types, SDP codec and storage helpers were matched through callers that reference the same strings.
+- The Player's UserId lives at `0x360` and its biased copy at `0x4a0`, with a bias of `0x3f01bd9c`. The remote Player pointer is at `0x5c80` and the sender context at `0x120`.
+- `ConfigureWithoutRun` matches a Studio 0.749 pattern and keeps the settings bytes at `0x110` and `0x111`. The run-mode gate is named by a fixed RVA.
 
 The hooks:
 
@@ -43,16 +51,9 @@ The hooks:
 
 Outgoing events are built with `EventArguments`, which places MSVC `std::string` values straight into Variant payloads and cleans them up when it goes out of scope.
 
-# 0.749
-The same bridge runs in Studio 0.749, which hosts Team Tests for the Android client. The events, their arguments and the 80-byte Variant are unchanged, so `VoiceEngine719.cpp` keeps one ABI table per build and picks it from the Studio fingerprint. Every address in the 0.749 table was found again by comparing the two binaries:
+`VoiceRccGates` keeps one profile per supported Studio, `V574` and `V749`; the bridge installs the `V749` profile before it hooks anything.
 
-- Event descriptors come from each event's static initializer, which loads the event name and then the descriptor.
-- `processRemoteEvent` is slot 2 of `VoiceChatService`'s vtable in both builds. It is hooked by address, because 0.749 compiled it too differently for the 0.719 pattern.
-- The Variant types, SDP codec and storage helpers were matched through callers that reference the same strings in both builds.
-- The Player's UserId moved to `0x360` and its biased copy to `0x4a0`, with a new bias of `0x3f01bd9c`. The remote Player pointer moved to `0x5c80` and the sender context to `0x120`.
-- `ConfigureWithoutRun` still matches the 0.719 pattern and keeps the settings bytes at `0x110` and `0x111`. Only the gate moved; the profile names it by address.
-
-Newer clients also ask `voice.roblox.com/v4/turn/all-regions/` for TURN servers to ping. `VoiceChatHandler` answers with the local relay. Credentials still come from the game server through `UserTurnAuth`.
+The 0.749 Android client also asks `voice.roblox.com/v4/turn/all-regions/` for TURN servers to ping. `VoiceChatHandler` answers with the local relay. Credentials still come from the game server through `UserTurnAuth`.
 
 The 0.749 game server also checks every pair of players with `/user-blocking-api/v1/users/rcc/get-user-blocking-data` before letting them use text or voice chat together. When the request fails it retries more than a hundred times a second, and each player sees the others as blocked. The emulator answers with complete, empty block lists. `AccessManagementHandler` grants the chat and age checks the server makes on the access-management API.
 

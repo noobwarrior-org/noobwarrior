@@ -104,8 +104,8 @@ void WriteCrashDump(EXCEPTION_POINTERS* ep) {
     mei.ExceptionPointers = ep;
     mei.ClientPointers = FALSE;
     // dbghelp forwards MiniDumpWriteDump to dbgcore on current Windows builds.
-    // Resolve it only when a crash actually needs a dump so the manually mapped
-    // Hyperion hook has no startup import on an otherwise-unloaded dbgcore.dll.
+    // Resolve it only when a crash actually needs a dump so the hook has no
+    // startup import on an otherwise-unloaded dbgcore.dll.
     HMODULE dbghelp = GetModuleHandleW(L"dbghelp.dll");
     if (!dbghelp)
         dbghelp = LoadLibraryW(L"dbghelp.dll");

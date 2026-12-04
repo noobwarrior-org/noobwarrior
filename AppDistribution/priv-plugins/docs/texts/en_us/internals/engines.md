@@ -7,7 +7,7 @@ Engines live in `<userdata>/engines/<folder>/`. `Core::GetInstalledEngines()` lo
 | Field | Where it comes from |
 | --- | --- |
 | `Side` | Which of the three executable names is in the folder. |
-| `Hash` | The folder's name. Users name it after the Roblox version hash, such as `version-acc4b74f79e743b9`. |
+| `Hash` | The folder's name. Users name it after the Roblox version hash, such as `version-7f4fdf0456f844a4`. |
 | `Architecture` | The PE header's machine type (`Pe::ReadMachine`). |
 | `Version` | The PE version resource (`Pe::ReadProductVersion`), such as `0.574.0.5740446`. |
 
@@ -18,8 +18,7 @@ A folder without a recognized executable is skipped and logged. `InspectEngineDi
 
 | Side | Version | Folder |
 | --- | --- | --- |
-| Client | `0.719.0.7191339` | `version-acc4b74f79e743b9` |
-| Studio | `0.719.0.7191339` | `version-547feaebd3b44131` |
+| Studio | `0.749.0.7491426` | `version-7f4fdf0456f844a4` |
 | Client | `0.574.0.5740446` | `version-08c4cfa3d43c47ef` |
 | Studio | `0.574.0.5740446` | `version-c2e4d104afaf449c` |
 | Client | `0.463.0.417004` | `version-5a54208fe8e24e87` |
@@ -86,9 +85,7 @@ The scheme exists because each era launches differently. It is picked from the e
 | Scheme | Used for | Command line |
 | --- | --- | --- |
 | `old` | Era 463 | `-a <Negotiate.ashx> -j <PlaceLauncher.ashx> -t <ticket>` |
-| `new` | Era 574 | `--play` with a `roblox://` deep link |
-| `app` | Era 719, joining a game | `--app` with the ticket and `PlaceLauncher.ashx` URL |
-| `home` | Era 719, no join target | `--app`, which opens the normal app screen |
+| `new` | Era 574 and later | `--play` with a `roblox://` deep link |
 
 RCCService always gets `-localtest gameserver.json`, and Studio hosting a team test gets `-task StartServer`.
 
@@ -105,8 +102,6 @@ The hook has an older mechanism too: when `NOOBHOOK_EMU_CERT` is set, it redirec
 3. Starts the engine suspended with `CreateProcessW`, so the environment is inherited.
 4. Loads the hook DLL into it with `CreateRemoteThread` calling `LoadLibraryW`.
 5. Resumes the engine.
-
-Era 719 Players need more work before the hook can load. That code is in `Injector/Bypass.cpp` and `Injector/ManualMap.cpp`, and it loads `noobhook_x86-64_hyperion.dll` instead of the normal hook.
 
 The injector writes its log to `noobhook_injector.log` next to itself.
 
@@ -130,4 +125,4 @@ Byte patches must run in `DllMain`, while the engine is still suspended. If they
 The hook tells the emulator about its process by posting to `/emu/v1/process-ping` (see `Hook/Ping.cpp`). It sends Hello when it loads, a heartbeat every 5 seconds, and Goodbye from hooked `ExitProcess` and `RtlExitUserProcess`. The emulator drops processes it hasn't heard from in 30 seconds. This is what `ServerEmulator:GetRunningInstances()` reports.
 
 ## Studio team tests
-When the hook finds it is inside Studio, it loads `noobhook_x86-64_localrcc.dll` from its own folder, which lets Studio's team test start a local game server. That DLL is a loader (`Hook/LocalRcc/LocalRccLoader.cpp`). It identifies the Studio build from its PE header's timestamp and image size, then loads `noobhook_x86-64_localrcc_0574.dll` or `noobhook_x86-64_localrcc_0719.dll`. Each of those is a separate build of `NoobWarrior.LocalRcc`, chosen with the `NOOBWARRIOR_LOCALRCC_LUAU_VERSION` CMake option (`0.574` or `0.719`). LocalRcc exists only for x64. The 0.719 copy also answers voice chat for Team Test; see [Voice chat](/internals/voice-chat).
+When the hook finds it is inside Studio, it loads `noobhook_x86-64_localrcc.dll` from its own folder, which lets Studio's team test start a local game server. That DLL is a loader (`Hook/LocalRcc/LocalRccLoader.cpp`). It identifies the Studio build from its PE header's timestamp and image size, then loads `noobhook_x86-64_localrcc_0574.dll` or `noobhook_x86-64_localrcc_0749.dll`. Each of those is a separate build of `NoobWarrior.LocalRcc`, chosen with the `NOOBWARRIOR_LOCALRCC_LUAU_VERSION` CMake option (`0.574` or `0.749`, default `0.749`). LocalRcc exists only for x64. The 0.749 copy also answers voice chat for Team Test; see [Voice chat](/internals/voice-chat).

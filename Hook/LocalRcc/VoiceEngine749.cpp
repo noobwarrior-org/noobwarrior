@@ -18,10 +18,10 @@
  * <https://www.gnu.org/licenses/>.
  */
 // === noobWarrior ===
-// File: VoiceEngine719.cpp
+// File: VoiceEngine749.cpp
 // Started by: Hattozo
 // Started on: 12/1/2026
-// Description: Exact-Studio-0.719/0.749 VoiceChatService ABI: remote-event descriptors,
+// Description: Exact-Studio-0.749 VoiceChatService ABI: remote-event descriptors,
 //              Reflection::Variant marshalling, the SDP codec and Player identity.
 
 #include <windows.h>
@@ -31,40 +31,39 @@
 #include <new>
 
 #include "LocalRccShared.h"
-#include "VoiceEngine719.h"
+#include "VoiceEngine749.h"
 
 using LocalRccShared::Log;
 
-namespace VoiceEngine719 {
+namespace VoiceEngine749 {
 namespace {
 struct EventDescriptor {
     Event Id;
     const char *Name;
-    uintptr_t Rva719;
-    uintptr_t Rva749;
+    uintptr_t Rva;
     bool Incoming;
 };
 
 constexpr EventDescriptor kEvents[] = {
-    {Event::ClientVoiceCapability, "VoiceChatClientVoiceCapability", 0x0c064050, 0x0d28ed80, true},
-    {Event::ClientVoiceCapabilityWithConfig, "VoiceChatClientVoiceCapabilityWithConfig", 0x0c0640e0, 0x0d28ee30, true},
-    {Event::ClientRetryJoinWithConfig, "ClientRetryJoinWithConfig", 0x0c063630, 0x0d28df10, true},
-    {Event::PublishStateChange, "PublishStateChange", 0x0c0637e0, 0x0d28e120, true},
-    {Event::UpdateTurnAuthInfoRequest, "UpdateTurnAuthInfoRequest", 0x0c063cf0, 0x0d28e800, true},
-    {Event::PublishingHandshakeInitiated, "PublishingHandshakeInitiated", 0x0c063a20, 0x0d28e490, true},
-    {Event::RelayCandidatesGathered, "RelayCandidatesGathered", 0x0c063fc0, 0x0d28ecd0, true},
-    {Event::SubscriptionHandshakeAcked, "SubscriptionHandshakeAcked", 0x0c064680, 0x0d28f510, true},
-    {Event::SubscriptionFeedStarted, "SubscriptionFeedStarted", 0x0c064a70, 0x0d28f9e0, true},
-    {Event::JoinedVoice, "JoinedVoice", 0x0c063870, 0x0d28e1d0, false},
-    {Event::ReJoinedVoice, "ReJoinedVoice", 0x0c063e10, 0x0d28e960, false},
-    {Event::UserTurnAuth, "UserTurnAuth", 0x0c063ea0, 0x0d28eac0, false},
-    {Event::PublishingHandshakeAcked, "PublishingHandshakeAcked", 0x0c063900, 0x0d28e330, false},
-    {Event::PublishingHandshakeCompleted, "PublishingHandshakeCompleted", 0x0c063990, 0x0d28e3e0, false},
-    {Event::SubscriptionInitialBatchEmpty, "VoiceChatSubscriptionInitialBatchEmpty", 0x0c0649e0, 0x0d28f930, false},
-    {Event::SubscriptionHandshakeInitiated, "SubscriptionHandshakeInitiated", 0x0c0645f0, 0x0d28f460, false},
-    {Event::SubscriptionHandshakeCompleted, "SubscriptionHandshakeCompleted", 0x0c064950, 0x0d28f880, false},
-    {Event::PlayerMuteStateChangedServerToClient, "VoiceChatPlayerMuteStateChangedServerToClient", 0x0c064200, 0x0d28ef90, false},
-    {Event::PlayerMuteStatusChanged, "VoiceChatplayerMuteStatusChangedEvent", 0x0c0636c0, 0x0d28dfc0, false},
+    {Event::ClientVoiceCapability, "VoiceChatClientVoiceCapability", 0x0d28ed80, true},
+    {Event::ClientVoiceCapabilityWithConfig, "VoiceChatClientVoiceCapabilityWithConfig", 0x0d28ee30, true},
+    {Event::ClientRetryJoinWithConfig, "ClientRetryJoinWithConfig", 0x0d28df10, true},
+    {Event::PublishStateChange, "PublishStateChange", 0x0d28e120, true},
+    {Event::UpdateTurnAuthInfoRequest, "UpdateTurnAuthInfoRequest", 0x0d28e800, true},
+    {Event::PublishingHandshakeInitiated, "PublishingHandshakeInitiated", 0x0d28e490, true},
+    {Event::RelayCandidatesGathered, "RelayCandidatesGathered", 0x0d28ecd0, true},
+    {Event::SubscriptionHandshakeAcked, "SubscriptionHandshakeAcked", 0x0d28f510, true},
+    {Event::SubscriptionFeedStarted, "SubscriptionFeedStarted", 0x0d28f9e0, true},
+    {Event::JoinedVoice, "JoinedVoice", 0x0d28e1d0, false},
+    {Event::ReJoinedVoice, "ReJoinedVoice", 0x0d28e960, false},
+    {Event::UserTurnAuth, "UserTurnAuth", 0x0d28eac0, false},
+    {Event::PublishingHandshakeAcked, "PublishingHandshakeAcked", 0x0d28e330, false},
+    {Event::PublishingHandshakeCompleted, "PublishingHandshakeCompleted", 0x0d28e3e0, false},
+    {Event::SubscriptionInitialBatchEmpty, "VoiceChatSubscriptionInitialBatchEmpty", 0x0d28f930, false},
+    {Event::SubscriptionHandshakeInitiated, "SubscriptionHandshakeInitiated", 0x0d28f460, false},
+    {Event::SubscriptionHandshakeCompleted, "SubscriptionHandshakeCompleted", 0x0d28f880, false},
+    {Event::PlayerMuteStateChangedServerToClient, "VoiceChatPlayerMuteStateChangedServerToClient", 0x0d28ef90, false},
+    {Event::PlayerMuteStatusChanged, "VoiceChatplayerMuteStatusChangedEvent", 0x0d28dfc0, false},
 };
 
 const EventDescriptor *Find(Event event) {
@@ -84,14 +83,6 @@ struct Abi {
     uint64_t UserIdBias;
 };
 
-constexpr Abi kAbi719 {
-    0x06091310, 0x060914e0, 0x06091520,
-    0x04416fe0, 0x06135e00, 0x06135ac0, 0x06137320, 0x061373f0, 0x06139920,
-    0x00964560, 0x00994e40, 0x006b8af0, 0x0096e2f0,
-    0x128, 0x4d00, 0x2d8, 0x408,
-    0x4dcebd99ULL,
-};
-
 constexpr Abi kAbi749 {
     0x07994830, 0x07994a10, 0x07994a70,
     0x068de310, 0x029918b0, 0x02991170, 0x02993b10, 0x02993ce0, 0x0299aa90,
@@ -103,7 +94,7 @@ constexpr Abi kAbi749 {
 const Abi *gAbi = nullptr;
 
 uintptr_t RvaOf(const EventDescriptor &descriptor) {
-    return gAbi == &kAbi749 ? descriptor.Rva749 : descriptor.Rva719;
+    return descriptor.Rva;
 }
 
 constexpr std::string_view kSdpEnvelopeMarker = "pro";
@@ -221,19 +212,13 @@ bool ReadValue(const void *address, T &out) {
 }
 
 bool Initialize() {
-    gImageBase = LocalRccShared::GetExactStudio719ImageBase();
-    gAbi = &kAbi719;
-    if (!gImageBase) {
-        gImageBase = LocalRccShared::GetExactStudio749ImageBase();
-        gAbi = &kAbi749;
-    }
-    if (!gImageBase)
-        gAbi = nullptr;
+    gImageBase = LocalRccShared::GetExactStudio749ImageBase();
+    gAbi = gImageBase ? &kAbi749 : nullptr;
     return gImageBase != nullptr;
 }
 
 const char *VersionName() {
-    return gAbi == &kAbi749 ? "0.749" : "0.719";
+    return "0.749";
 }
 
 std::uint8_t *ImageBase() {

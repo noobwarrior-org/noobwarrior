@@ -18,20 +18,12 @@
  * <https://www.gnu.org/licenses/>.
  */
 // === noobWarrior ===
-// File: ClientScriptCompiler.h
-// Started by: Hattozo
-// Started on: 11/30/2026
-// Description: Compiles replicated Luau source inside the 0.719 Player.
+// File: VoiceChat749.h
+// Description: Exact-Studio-0.749 voice bridge lifecycle.
+
 #pragma once
-#include <cstddef>
-#include <string>
-#include <string_view>
 
-namespace NoobHook::ClientScriptCompiler {
-
-bool Available();
-bool Compile(std::string_view source, std::string& bytecode, std::string& error);
-bool TakesSourceFooter(std::string_view decoded, std::string_view& source,
-                       size_t* bytecodeSize);
-
+namespace VoiceChat749 {
+void InstallHooks();
+void RemoveHooks();
 }

@@ -8,7 +8,7 @@ noobWarrior doesn't come with any Roblox binaries or assets, and we can't give t
 
 | Version | Era | Player | Studio | RCCService |
 | --- | --- | --- | --- | --- |
-| 0.719.0.7191339 | 2026M | `version-acc4b74f79e743b9` | `version-547feaebd3b44131` | |
+| 0.749.0.7491426 | 2026M | | `version-7f4fdf0456f844a4` | |
 | 0.574.0.5740446 | 2023M | `version-08c4cfa3d43c47ef` | `version-c2e4d104afaf449c` | |
 | 0.463.0.417004 | 2021E | `version-5a54208fe8e24e87` | `version-ef266da340bc4058` | `version-07b64feec0bd47c1` |
 
@@ -20,7 +20,7 @@ If the version isn't in the table above, noobWarrior warns you before copying it
 
 The page lists every copy you have added. Select one and click Remove to delete noobWarrior's copy of it, or Open Folder to see its files. Remove fails while Roblox is running from that folder, so close it first.
 
-You can also place copies by hand. Each one goes in its own folder inside the `engines` folder of your noobWarrior data directory, named after its version hash (for example `engines/version-acc4b74f79e743b9`). The launcher asks for supported versions by these names, so keep them exact.
+You can also place copies by hand. Each one goes in its own folder inside the `engines` folder of your noobWarrior data directory, named after its version hash (for example `engines/version-7f4fdf0456f844a4`). The launcher asks for supported versions by these names, so keep them exact.
 
 The data directory is `%LOCALAPPDATA%\noobWarrior` on Windows, `~/.local/share/noobWarrior` on Linux and `~/Library/Application Support/noobWarrior` on macOS. If you put an empty file named `NW_PORTABLE` next to the noobWarrior executable, it keeps its data in its own folder instead, which is handy for testing without touching your real data.
 

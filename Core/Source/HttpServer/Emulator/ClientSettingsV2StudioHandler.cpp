@@ -29,7 +29,6 @@
 #include <NoobWarrior/Log.h>
 
 #include "FFlagJson/PCStudioAppV2.json.inc.cpp"
-#include "FFlagJson/PCStudioAppV2_719.json.inc.cpp"
 #include "FFlagJson/PCStudioAppV2_749.json.inc.cpp"
 #include "FFlagJson/PCDesktopClientV2.dcz.inc.cpp"
 #include "FFlagJson/PCDesktopClientV2.json.inc.cpp"
@@ -77,8 +76,7 @@ static nlohmann::json GetStudioSettings(ServerEmulator* emu) {
         return legacy;
     }
     
-    const int generation = StudioEngineGeneration(version);
-    nlohmann::json settings = nlohmann::json::parse(generation >= 740 ? PCStudioAppV2_749_json : PCStudioAppV2_719_json);
+    nlohmann::json settings = nlohmann::json::parse(PCStudioAppV2_749_json);
 
     // const std::optional<nlohmann::json> archived = DecodeArchivedDesktopSettings(core);
     // nlohmann::json settings = archived.value_or(nlohmann::json::parse(PCDesktopClientV2_json));
@@ -100,8 +98,8 @@ static nlohmann::json GetStudioSettings(ServerEmulator* emu) {
         flags["DFLogBatchAssetApiLog"] = "7";
     }
 
-    emu->GetCore()->Out("ClientSettingsV2StudioHandler", "Serving Studio \"{}\" the {} snapshot ({} flags)", version,
-        generation >= 740 ? "live 12/03/2026" : "merged 04/29/2026 14:12:10", settings["applicationSettings"].size());
+    emu->GetCore()->Out("ClientSettingsV2StudioHandler", "Serving Studio \"{}\" the live 12/03/2026 snapshot ({} flags)",
+        version, settings["applicationSettings"].size());
     return settings;
 }
 

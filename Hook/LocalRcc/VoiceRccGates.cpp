@@ -57,18 +57,9 @@ struct Profile {
     uintptr_t GateRva; // used instead of GatePattern when set
 };
 
-constexpr Profile kStudio719 {
-    "0.719",
-    "48 89 5C 24 08 48 89 6C 24 10 56 57 41 54 41 56 41 57 48 83 EC 60 4C 8B FA 4C 8B F1 45 33 E4 44 89 A4 24 A0 00 00 00 E8 ? ? ? ? 48 8B D8",
-    1, 0x110, 0x111,
-    "49 8B 06 48 85 C0 74 09 80 B8 F1 01 00 00 00 75 09 E8 7A C4 2D FC 84 C0 75 04 B0 01 EB 17 48 8B CE E8 3A 1D B4 01 48 85 C0 74 0A 83 B8 A8 09 00 00 02 0F 94 C0",
-    0x110, 0x02592077, 0,
-};
-
-// Same ConfigureWithoutRun and settings layout as 0.719; the gate moved and no longer matches the pattern.
 constexpr Profile kStudio749 {
     "0.749",
-    kStudio719.ConfigurePattern,
+    "48 89 5C 24 08 48 89 6C 24 10 56 57 41 54 41 56 41 57 48 83 EC 60 4C 8B FA 4C 8B F1 45 33 E4 44 89 A4 24 A0 00 00 00 E8 ? ? ? ? 48 8B D8",
     1, 0x110, 0x111,
     nullptr,
     0, 0x0845728a, 0x068d71a0,
@@ -137,7 +128,7 @@ bool Hook(const char *label, void *target, Fn detour, Fn &original) {
 }
 
 bool VoiceRccGates::Install(Studio studio) {
-    gProfile = studio == Studio::V749 ? &kStudio749 : studio == Studio::V719 ? &kStudio719 : &kStudio574;
+    gProfile = studio == Studio::V749 ? &kStudio749 : &kStudio574;
 
     gConfigure = ScanAny("voice.configureWithoutRun", {gProfile->ConfigurePattern});
     if (!gConfigure || !Hook("voice.configureWithoutRun", gConfigure, &ConfigureHook, gOrigConfigure)) {

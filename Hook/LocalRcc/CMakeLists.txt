@@ -13,10 +13,9 @@ set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 # Use a separate build tree for each value because CPM can retain an already-populated
 # Luau source tree when this cache variable is changed in place.
 if (NOT NOOBWARRIOR_LOCALRCC_LUAU_VERSION STREQUAL "0.574" AND
-    NOT NOOBWARRIOR_LOCALRCC_LUAU_VERSION STREQUAL "0.719" AND
     NOT NOOBWARRIOR_LOCALRCC_LUAU_VERSION STREQUAL "0.749")
     message(FATAL_ERROR
-        "NOOBWARRIOR_LOCALRCC_LUAU_VERSION must be 0.574, 0.719 or 0.749")
+        "NOOBWARRIOR_LOCALRCC_LUAU_VERSION must be 0.574 or 0.749")
 endif()
 
 if (NOT TARGET Luau.Compiler OR
@@ -33,9 +32,6 @@ endif()
 if (NOOBWARRIOR_LOCALRCC_LUAU_VERSION STREQUAL "0.574")
     set(_noobwarrior_expected_luau_compiler_sha256
         "97844CC4BE411EEB4719FC62D6633331C9B8EF9A614986DB29F4002A28EC5EB7")
-elseif (NOOBWARRIOR_LOCALRCC_LUAU_VERSION STREQUAL "0.719")
-    set(_noobwarrior_expected_luau_compiler_sha256
-        "65C60F15EB7C782DCE563AAF86778716533DF8C03902FDA012E57EC9610657E6")
 elseif (NOOBWARRIOR_LOCALRCC_LUAU_VERSION STREQUAL "0.749")
     set(_noobwarrior_expected_luau_compiler_sha256
         "65C60F15EB7C782DCE563AAF86778716533DF8C03902FDA012E57EC9610657E6")
@@ -78,32 +74,8 @@ if (NOT xxhash_SOURCE_DIR OR NOT EXISTS "${xxhash_SOURCE_DIR}/xxhash.h")
     message(FATAL_ERROR "LocalRcc: xxhash CPM fetch failed -- xxhash.h not at ${xxhash_SOURCE_DIR}")
 endif()
 
-# Player 0.719 accepts the deterministic legacy (scheme 0) BLAKE3 trailer when
-# DFIntLsbOptimizeMin is served as zero. No client verifier patch is required.
-CPMAddPackage(
-    NAME BLAKE3
-    GITHUB_REPOSITORY "BLAKE3-team/BLAKE3"
-    GIT_TAG "93a431c78a52d7ccf0f366f106467f5070e6075e"
-    DOWNLOAD_ONLY YES
-)
-add_library(noobwarrior_blake3 STATIC
-    ${BLAKE3_SOURCE_DIR}/c/blake3.c
-    ${BLAKE3_SOURCE_DIR}/c/blake3_dispatch.c
-    ${BLAKE3_SOURCE_DIR}/c/blake3_portable.c
-)
-target_include_directories(noobwarrior_blake3 PUBLIC ${BLAKE3_SOURCE_DIR}/c)
-target_compile_definitions(noobwarrior_blake3 PRIVATE
-    BLAKE3_NO_SSE2
-    BLAKE3_NO_SSE41
-    BLAKE3_NO_AVX2
-    BLAKE3_NO_AVX512
-)
-set_property(TARGET noobwarrior_blake3 PROPERTY
-    MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
-
-if (NOOBWARRIOR_LOCALRCC_LUAU_VERSION STREQUAL "0.719" OR
-    NOOBWARRIOR_LOCALRCC_LUAU_VERSION STREQUAL "0.749")
-    # The WebRTC peer stays beside the exact 0.719/0.749 RemoteEvent and SDP codec
+if (NOOBWARRIOR_LOCALRCC_LUAU_VERSION STREQUAL "0.749")
+    # The WebRTC peer stays beside the exact 0.749 RemoteEvent and SDP codec
     # bridge in LocalRCC. Core owns shared networking policy, public TURN
     # reachability and credential issuance; the sidecar owns Studio-versioned
     # media negotiation and RTP forwarding. Keep it self-contained: Mbed TLS
@@ -193,11 +165,10 @@ add_library(NoobWarrior.LocalRcc SHARED
     VoiceCoreClient.cpp
     VoiceRccGates.cpp
 )
-if (NOOBWARRIOR_LOCALRCC_LUAU_VERSION STREQUAL "0.719" OR
-    NOOBWARRIOR_LOCALRCC_LUAU_VERSION STREQUAL "0.749")
+if (NOOBWARRIOR_LOCALRCC_LUAU_VERSION STREQUAL "0.749")
     target_sources(NoobWarrior.LocalRcc PRIVATE
-        VoiceChat719.cpp
-        VoiceEngine719.cpp
+        VoiceChat749.cpp
+        VoiceEngine749.cpp
     )
 endif()
 string(REPLACE "." "" _noobwarrior_localrcc_suffix
@@ -218,13 +189,11 @@ target_link_libraries(NoobWarrior.LocalRcc PRIVATE
     patterns
     Luau.Compiler
     libzstd_static
-    noobwarrior_blake3
     nlohmann_json
     iphlpapi
     winhttp
 )
-if (NOOBWARRIOR_LOCALRCC_LUAU_VERSION STREQUAL "0.719" OR
-    NOOBWARRIOR_LOCALRCC_LUAU_VERSION STREQUAL "0.749")
+if (NOOBWARRIOR_LOCALRCC_LUAU_VERSION STREQUAL "0.749")
     add_subdirectory(${PROJECT_SOURCE_DIR}/VoiceSfu ${CMAKE_CURRENT_BINARY_DIR}/VoiceSfu)
     target_link_libraries(NoobWarrior.LocalRcc PRIVATE
         NoobWarrior.VoiceSfu
@@ -259,7 +228,7 @@ set_property(TARGET NoobWarrior.LocalRcc PROPERTY
 
 # noobhook loads this stable entry point in Studio. The loader reads Studio's
 # exact PE fingerprint and then loads the sidecar with the matching Luau tag.
-# This keeps 0.574 and 0.719 payloads beside each other without an overwrite.
+# This keeps 0.574 and 0.749 payloads beside each other without an overwrite.
 add_library(NoobWarrior.LocalRccLoader SHARED
     LocalRccLoader.cpp
 )

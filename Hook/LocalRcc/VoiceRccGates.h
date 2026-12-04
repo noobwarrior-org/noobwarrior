@@ -27,7 +27,7 @@
 #pragma once
 
 namespace VoiceRccGates {
-enum class Studio { V574, V719, V749 };
+enum class Studio { V574, V749 };
 
 bool Install(Studio studio);
 void Remove();

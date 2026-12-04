@@ -29,6 +29,6 @@
 namespace LocalRccShared {
 void Log(const char* category, const char* format, ...);
 void* ScanAny(const char* label, std::initializer_list<const char*> patterns);
-std::uint8_t* GetExactStudio719ImageBase();
+
 std::uint8_t* GetExactStudio749ImageBase();
 }

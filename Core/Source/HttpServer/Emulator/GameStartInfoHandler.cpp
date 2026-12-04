@@ -98,7 +98,7 @@ void GameStartInfoHandler::OnRequest(evhttp_request *req, void *userdata) {
 
     // This is Roblox's v1.1 response shape. Only avatar type is currently configurable in EmuDb;
     // the remaining values are Roblox's legacy neutral defaults and deliberately stay present for
-    // the 0.719 parser even though newer clients ignore several of them.
+    // older parsers even though newer clients ignore several of them.
     nlohmann::json response;
     response["gameAvatarType"] = Roblox::UniverseAvatarTypeAsApiString(avatarType);
     response["allowCustomAnimations"] = "False";
