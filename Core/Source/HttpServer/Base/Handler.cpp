@@ -25,6 +25,7 @@
 #include <NoobWarrior/HttpServer/Base/Handler.h>
 
 #include <cstdlib>
+#include <cstring>
 #include <sstream>
 
 using namespace NoobWarrior;
@@ -34,6 +35,11 @@ static std::string DecodeFormComponent(const std::string &raw) {
     std::string out = decoded ? decoded : "";
     if (decoded) free(decoded);
     return out;
+}
+
+int Handler::ParseQuery(const char *uri, evkeyvalq *out) {
+    const char *query = uri != nullptr ? std::strchr(uri, '?') : nullptr;
+    return evhttp_parse_query_str(query != nullptr ? query + 1 : "", out);
 }
 
 std::map<std::string, std::string> Handler::GetPostFormParameters(evhttp_request *req) {

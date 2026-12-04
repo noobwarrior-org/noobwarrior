@@ -23,6 +23,7 @@
 // Started on: 6/6/2026
 // Description: Resolves a place id to the universe it belongs to (apis.roblox.com/universes/v1/places/{placeId}/universe).
 #include <NoobWarrior/HttpServer/Emulator/PlaceUniverseHandler.h>
+#include <NoobWarrior/HttpServer/Emulator/ServerEmulator.h>
 #include <NoobWarrior/HttpServer/Base/HttpServer.h>
 #include <NoobWarrior/NoobWarrior.h>
 
@@ -53,6 +54,9 @@ void PlaceUniverseHandler::OnRequest(evhttp_request *req, void *userdata) {
     // database has no mapping for this place we fall back to a 1:1 place==universe identity so the
     // engine can still proceed (the rest of the emulated flow keys off whatever we return here).
     std::optional<int64_t> universeId = mEmuDbManager->GetUniverseIdForPlace(placeId);
+    if (ServerEmulator::IsRemoteId(placeId) && mCore->GetServerEmulator() != nullptr)
+        if (const auto remote = mCore->GetServerEmulator()->FindRemoteGameByPlace(placeId))
+            universeId = remote->UniverseId;
     if (!universeId.has_value()) {
         mCore->Out("PlaceUniverseHandler", "No universe mapping for place {}; falling back to universeId={}", placeId, placeId);
         universeId = placeId;

@@ -15,7 +15,7 @@ end
 _SESSION.Token = nil
 _SESSION.User = nil
 
-local token = _COOKIE[".LOGINSESSION"]
+local token = _COOKIE[".ROBLOSECURITY"]
 local db = token and core.GetMasterDatabase() or nil
 if db ~= nil then
     local ttl = (tonumber(reg.GetKeyValue("emu.auth.session_ttl_days")) or 30) * 86400

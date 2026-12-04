@@ -7,7 +7,7 @@
 -- Started by: Hattozo
 -- Started on: 8/23/2026
 -- ////////////////////////////////////////////////////////////////////////////////
-local user = _G.MASTERSERVER_RESOLVE_SESSION_USER(_COOKIE[".LOGINSESSION"])
+local user = _G.MASTERSERVER_RESOLVE_SESSION_USER(_COOKIE[".ROBLOSECURITY"])
 if user == nil then
     http_response_code(401)
     die("You must be logged in to view your profile")

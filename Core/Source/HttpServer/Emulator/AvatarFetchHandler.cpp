@@ -44,7 +44,7 @@ std::optional<int64_t> ParseUserId(evhttp_request *req) {
     if (uri == nullptr)
         return std::nullopt;
     evkeyvalq params;
-    if (evhttp_parse_query(uri, &params) != 0)
+    if (Handler::ParseQuery(uri, &params) != 0)
         return std::nullopt;
     std::optional<int64_t> result;
     if (const char* v = evhttp_find_header(&params, "userId")) {
@@ -136,6 +136,14 @@ void AvatarFetchHandler::ServeFromLocalSources(evhttp_request *req) {
 void AvatarFetchHandler::ServeLocal(evhttp_request *req) {
     Core* core = mEmu->GetCore();
     std::optional<int64_t> userId = ParseUserId(req);
+
+    // Signed in to a primary server, the offline player wears that account's avatar.
+    if (!userId || *userId == core->GetRegistry()->GetKeyValue<int64_t>("user.id").value_or(1000)) {
+        if (std::optional<std::string> primary = mEmu->GetPrimaryAvatar()) {
+            SendJson(req, *primary);
+            return;
+        }
+    }
 
     // Guests (negative id) always get a plain black/white placeholder.
     if (userId && *userId < 0) {

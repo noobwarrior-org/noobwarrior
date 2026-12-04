@@ -38,9 +38,10 @@ void AppLaunchInfoHandler::OnRequest(evhttp_request *req, void *userdata) {
     j["countryCode"] = "US";
     j["isPremium"] = false;
     Registry *registry = mEmu->GetCore()->GetRegistry();
-    j["id"] = registry->GetKeyValue<int64_t>("user.id").value_or(1);
-    j["name"] = registry->GetKeyValue<std::string>("user.name").value_or("Player");
-    j["displayName"] = registry->GetKeyValue<std::string>("user.display_name").value_or("Player");
+    const AuthUtil::SessionUser player = AuthUtil::LocalPlayer(mEmu->GetCore());
+    j["id"] = player.id;
+    j["name"] = player.name;
+    j["displayName"] = player.displayName;
     if (registry->GetKeyValue<bool>("emu.auth.enabled").value_or(false)) {
         if (auto user = mEmu->ResolveJoiningUser(req)) {
             j["id"] = user->id;

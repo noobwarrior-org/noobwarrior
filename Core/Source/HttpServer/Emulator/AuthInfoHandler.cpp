@@ -47,6 +47,8 @@ void AuthInfoHandler::OnRequest(evhttp_request *req, void *userdata) {
     j["authType"]          = reg->GetKeyValue<std::string>("emu.auth.type").value_or("master");
     j["federatedLogin"]    = reg->GetKeyValue<bool>("emu.auth.federated_login").value_or(true);
     j["authMasterUrl"]     = reg->GetKeyValue<std::string>("emu.auth.master").value_or("");
+    j["httpsPort"]         = reg->GetKeyValue<int>("emu.https_port").value_or(53640);
+    j["instanceId"]        = mEmu->GetInstanceId();
     j["branding"]["title"]   = reg->GetKeyValue<std::string>("emu.branding.title").value_or("noobWarrior Server");
     j["branding"]["tagline"] = reg->GetKeyValue<std::string>("emu.branding.tagline").value_or("");
     j["branding"]["icon"]    = reg->GetKeyValue<std::string>("emu.branding.icon").value_or("");

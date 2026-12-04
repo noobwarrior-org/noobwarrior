@@ -27,7 +27,7 @@ if row == nil then
 end
 
 -- Signed-in viewer, if any: tells the client whether to offer Edit/Delete without a second request.
-local viewer = _G.MASTERSERVER_RESOLVE_SESSION_USER(_COOKIE[".LOGINSESSION"])
+local viewer = _G.MASTERSERVER_RESOLVE_SESSION_USER(_COOKIE[".ROBLOSECURITY"])
 
 local comments = {}
 local commentRows = _G.MASTERSERVER_DB:QueryTyped(

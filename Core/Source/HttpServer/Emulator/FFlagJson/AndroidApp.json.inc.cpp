@@ -25809,7 +25809,7 @@
     "FFlagEditProfileImageV2Enabled7": "True",
     "FFlagEditProfileFramesEnabled2": "True",
     "DFFlagEnableOpenShop": "True",
-    "FFlagLuaAppSduiEdpEnabled2": "True",
+    "FFlagLuaAppSduiEdpEnabled2": "False",
     "DFFlagCrashUploadToSentryAndroidEnabled": "False",
     "DFIntCrashUploadToSentryAndroidPercentage": "5",
     "FFlagEnableRecentlyPlayedWidgetOpenDeeplink": "True",

@@ -31,7 +31,7 @@ local function ok(itemType, message)
     die("")
 end
 
-local token = _COOKIE[".LOGINSESSION"]
+local token = _COOKIE[".ROBLOSECURITY"]
 if not token then
     http_response_code(401)
     die("You must be logged in")

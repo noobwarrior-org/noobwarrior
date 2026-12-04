@@ -1,0 +1,33 @@
+<?lua
+-- ////////////////////////////////////////////////////////////////////////////////
+-- noobWarrior
+-- Plugin: Master Server
+-- File: api/fed/friends.lhp
+-- Description: Public federation endpoint - another master's account asks one of ours to be friends,
+--              accepts, or removes them. Replies with the friendship's state from the sender's side.
+-- Started by: Hattozo
+-- Started on: 12/4/2026
+-- ////////////////////////////////////////////////////////////////////////////////
+header("Content-Type: application/json")
+if _SERVER.REQUEST_METHOD ~= "POST" then
+    http_response_code(405)
+    die(json.stringify({ Error = "Request method needs to be POST" }))
+end
+
+local ok, body = pcall(json.parse, _RAW_POST or "")
+if not ok or type(body) ~= "table" then
+    http_response_code(400)
+    die(json.stringify({ Error = "Malformed JSON" }))
+end
+
+local fed = _G.MASTERSERVER_FEDERATION
+fed.AutoAccept(body.From, body.OriginBaseUrl)
+local state, err = fed.ReceiveFriendAction(body.From, body.To, body.Kind, body.DisplayName, body.ActionId, body.Signature)
+if not state then
+    http_response_code(400)
+    die(json.stringify({ Error = tostring(err or "rejected") }))
+end
+
+http_response_code(200)
+die(json.stringify({ State = state }))
+?>

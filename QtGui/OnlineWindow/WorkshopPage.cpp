@@ -496,7 +496,7 @@ void WorkshopPage::Download() {
 
         cpr::Header header {};
         if (!token.empty())
-            header["Cookie"] = ".LOGINSESSION=" + token;
+            header["Cookie"] = ".ROBLOSECURITY=" + token;
 
         cpr::Response res;
         if (opened) {

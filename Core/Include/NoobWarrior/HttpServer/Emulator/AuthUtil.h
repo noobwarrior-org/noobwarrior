@@ -33,8 +33,11 @@
 #include <vector>
 
 namespace NoobWarrior {
+class Core;
 class EmuDb;
 class EmuDbManager;
+class MasterKeychain;
+struct Account;
 class Registry;
 
 namespace AuthUtil {
@@ -52,6 +55,15 @@ struct SessionUser {
     bool isFederated { false };
     int64_t rank { kUserRankGuest };
 };
+
+// The offline player (user.*), named after their account on emu.primary_server when one is set and
+// signed in. The id stays local, since the avatar and owned games are keyed on it.
+SessionUser LocalPlayer(Core *core);
+// primaryIsEmulator and primaryAccount stand in for what ServerEmulator learned about an emulator primary.
+SessionUser LocalPlayer(Registry *reg, MasterKeychain *keychain, bool primaryIsEmulator = false,
+                        const SessionUser *primaryAccount = nullptr);
+// A master account as a player: its username without the @domain, and the id the master gave it.
+SessionUser MasterAccountUser(const Account &account);
 
 // Hex helpers
 std::string ToHex(const unsigned char *bytes, size_t len);

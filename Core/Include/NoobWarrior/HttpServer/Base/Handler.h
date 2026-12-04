@@ -46,6 +46,8 @@ class Handler {
     friend class HttpServer;
 public:
     static std::map<std::string, std::string> GetPostFormParameters(evhttp_request *req);
+    // Parses only the query part. evhttp_parse_query rejects a whole URI with braces in it, and the Android app sends them.
+    static int ParseQuery(const char *uri, evkeyvalq *out);
     virtual ~Handler() = default;
 
     virtual void OnRequest(evhttp_request *req, void *userdata) = 0;

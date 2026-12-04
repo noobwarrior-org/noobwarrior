@@ -77,7 +77,7 @@ static std::string QueryParam(const char *uri, const char *key) {
     std::string out;
     if (uri == nullptr) return out;
     evkeyvalq query;
-    if (evhttp_parse_query(uri, &query) == 0) {
+    if (Handler::ParseQuery(uri, &query) == 0) {
         if (const char *val = evhttp_find_header(&query, key))
             out = val;
         evhttp_clear_headers(&query);
@@ -89,7 +89,7 @@ static bool HasQueryParam(const char *uri, const char *key) {
     if (uri == nullptr) return false;
     bool found = false;
     evkeyvalq query;
-    if (evhttp_parse_query(uri, &query) == 0) {
+    if (Handler::ParseQuery(uri, &query) == 0) {
         found = evhttp_find_header(&query, key) != nullptr;
         evhttp_clear_headers(&query);
     }

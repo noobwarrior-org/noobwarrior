@@ -21,7 +21,7 @@
 // File: SessionCheckHandler.h
 // Started by: Hattozo
 // Started on: 7/3/2026
-// Description: checks if a .LOGINSESSION token is valid or not
+// Description: checks if a .ROBLOSECURITY token is valid or not
 #pragma once
 #include <NoobWarrior/HttpServer/Base/Handler.h>
 

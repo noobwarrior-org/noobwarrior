@@ -1,0 +1,32 @@
+<?lua
+-- ////////////////////////////////////////////////////////////////////////////////
+-- noobWarrior
+-- Plugin: Master Server
+-- File: api/fed/headshot.lhp
+-- Description: Public federation endpoint - a local account's headshot, for emulators that show this
+--              master's accounts in the app. Only accounts with a stored headshot have one.
+--              GET ?handle=<name or name@domain>
+-- Started by: Hattozo
+-- Started on: 12/4/2026
+-- ////////////////////////////////////////////////////////////////////////////////
+local fed = _G.MASTERSERVER_FEDERATION
+local username, domain = fed.ParseIdentity(tostring(_GET["handle"] or ""))
+if not username then username = tostring(_GET["handle"] or "") end
+if domain and not fed.IsLocalDomain(domain) then
+    http_response_code(404)
+    die("Not an account on this server")
+end
+
+local m = core.GetMasterDatabase()
+local row = m and _G.MASTERSERVER_FIRST_ROW(m:QueryTyped("SELECT Id FROM User WHERE Name = ? COLLATE NOCASE;", username))
+local bytes = row and core.GetEmuDbManager():RetrieveUserHeadshotData(row.Id)
+if bytes == nil or #bytes == 0 then
+    http_response_code(404)
+    die("No headshot")
+end
+
+header("Content-Type: image/png")
+header("Cache-Control: max-age=300")
+http_response_code(200)
+die(bytes)
+?>

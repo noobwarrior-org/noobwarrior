@@ -266,7 +266,8 @@ static int WSAAPI MyWSAConnect(SOCKET s, const sockaddr* name, int namelen,
 static bool IsEmulatedHost(const char* host) {
     if (host == nullptr || *host == 0)
         return false;
-    static const char* kDomains[] = {"roblox.com", "rbxcdn.com", "robloxlabs.com", "rbxinfra.com"};
+    static const char* kDomains[] = {"roblox.com", "rbxcdn.com", "robloxlabs.com", "rbxinfra.com",
+                                    "noobwarrior.org"}; // scripts reach the emulator here; HttpService refuses roblox.com
     const size_t hostLength = strlen(host);
     for (const char* domain : kDomains) {
         const size_t domainLength = strlen(domain);
@@ -619,13 +620,6 @@ DWORD WINAPI Thread(LPVOID param) {
     Out("Main", "Process info: pid=%d side=%d version=%s port=%d placeId=%lld",
         gProcessInfo.Pid, (int)gProcessInfo.Side, gProcessInfo.Version ? gProcessInfo.Version : "",
         gProcessInfo.Port, (long long)gProcessInfo.PlaceId);
-    if (NoobHook::SendHello(gProcessInfo))
-        Out("Main", "Sent Hello ping to server emulator");
-    else
-        Out("Main", "Failed to send Hello ping (server emulator unreachable?)");
-
-    HANDLE hbThread = CreateThread(0, 0, HeartbeatThread, nullptr, 0, nullptr);
-    if (hbThread) CloseHandle(hbThread);
 
     Out("Main", "Initializing MinHook");
     InitializeCriticalSection(&gCaLock);
@@ -662,6 +656,26 @@ DWORD WINAPI Thread(LPVOID param) {
     Out("Main", "Enabling hooks in-process...");
     MH_EnableHook(MH_ALL_HOOKS);
     Out("Main", "All hooks enabled");
+
+    // The injector keeps the engine suspended until this is set (see Injector.cpp).
+    {
+        wchar_t readyName[64];
+        swprintf(readyName, 64, L"Local\\NoobHookReady-%lu", GetCurrentProcessId());
+        if (HANDLE ready = OpenEventW(EVENT_MODIFY_STATE, FALSE, readyName)) {
+            SetEvent(ready);
+            CloseHandle(ready);
+        }
+    }
+
+    // After the hooks, because the emulator can take a while to answer and the engine is
+    // running by then.
+    if (NoobHook::SendHello(gProcessInfo))
+        Out("Main", "Sent Hello ping to server emulator");
+    else
+        Out("Main", "Failed to send Hello ping (server emulator unreachable?)");
+
+    HANDLE hbThread = CreateThread(0, 0, HeartbeatThread, nullptr, 0, nullptr);
+    if (hbThread) CloseHandle(hbThread);
 
 #if defined(_WIN64)
     char exePath[MAX_PATH] = {0};

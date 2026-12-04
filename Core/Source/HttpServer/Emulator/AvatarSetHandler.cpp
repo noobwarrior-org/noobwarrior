@@ -60,7 +60,7 @@ void AvatarSetHandler::OnRequest(evhttp_request *req, void *userdata) {
     };
     
     const char* cookie = evhttp_find_header(evhttp_request_get_input_headers(req), "Cookie");
-    std::string token = AuthUtil::ExtractCookieValue(cookie, ".LOGINSESSION");
+    std::string token = AuthUtil::ExtractCookieValue(cookie, ".ROBLOSECURITY");
     Registry* reg = mEmu->GetCore()->GetRegistry();
     int64_t ttl = reg != nullptr ? reg->GetKeyValue<int64_t>("emu.auth.session_ttl_days").value_or(30) * 86400 : 0;
     EmuDb* master = mEmu->GetCore()->GetEmuDbManager()->GetMasterDatabase();

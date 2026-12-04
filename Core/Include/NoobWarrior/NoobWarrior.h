@@ -246,9 +246,14 @@ public:
      * The vector part contains start parameters for each server containing their respective IP addresses, ports, and what version of Roblox they use.
      * This response should be passed to LaunchEngine, which will promptly start the game.
      */
+    // Event-loop thread. Routes the emulator to a remote host for one join: replaces the proxy
+    // layers with this host and sends our avatar to it.
+    void EnterRemoteHost(const std::string &host, uint16_t port, const std::string &sessionToken,
+                         std::optional<int64_t> placeId);
+
     void ConnectToServerEmulator(const std::string &ip, uint16_t port, std::function<void(ServerEmulatorConnectFailReason, std::vector<EngineStartParameters>)> callback, const std::string &sessionToken = "");
 
-    /* Logs into a remote host emulator's website (POST /v1/login) and returns the .LOGINSESSION token
+    /* Logs into a remote host emulator's website (POST /v1/login) and returns the .ROBLOSECURITY token
      * from the Set-Cookie response, or std::nullopt on failure. Used before ConnectToServerEmulator
      * when the host has master authentication enabled, so the resulting token can be forwarded on join.
      * On success the session is cached in the Emu keychain (see CacheRemoteHostLogin). */
@@ -268,6 +273,13 @@ public:
      * <masterUrl>/fed/v1/users/<name>, and stores it as the active account in the Master keychain.
      * Returns true on success. This active identity is reused to join federated slave servers. */
     bool LoginToMaster(const std::string &masterUrl, const std::string &username, const std::string &password);
+
+    /* Signs in to the primary server at url, whichever kind it is: a master (LoginToMaster), an emulator with its
+     * own accounts (LoginToRemoteHost on its HTTPS port) or an emulator that trusts a master (that master).
+     * primaryUrl gets the address to keep as emu.primary_server: an emulator's HTTPS address, which its saved
+     * login is keyed on. On failure, error says why in words meant for the user. Blocks; call it off the event loop. */
+    bool LoginToPrimary(const std::string &url, const std::string &username, const std::string &password,
+                        std::string *error = nullptr, std::string *primaryUrl = nullptr);
 
     /* Signs out of the active master identity (Master keychain), keeping it cached for re-activation. */
     void LogoutFromMaster();

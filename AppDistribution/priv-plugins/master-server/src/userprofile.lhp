@@ -114,6 +114,20 @@ end
         <?lua end ?>
     </table>
 
+    <?lua
+    local handle = isRemote and identity or name
+    if _SESSION.User and tostring(_SESSION.User.Name):lower() ~= tostring(handle):lower() then
+        local b, back = _G.MASTERSERVER_FRIEND_BUTTON, _G.MASTERSERVER_PROFILE_URL(identity)
+        local controls = ({
+            none     = b("request", handle, "Add friend", back),
+            outgoing = "Friend request sent. " .. b("remove", handle, "Cancel request", back),
+            incoming = b("accept", handle, "Accept friend request", back) .. " " .. b("remove", handle, "Decline", back),
+            friends  = "You're friends. " .. b("remove", handle, "Unfriend", back),
+        })[_G.MASTERSERVER_FRIENDS.Status(_SESSION.User.Id, handle)]
+        echo("<p>" .. controls .. "</p>")
+    end
+    ?>
+
     <table style="width: 420px;">
         <tr>
             <th style="font-size: 16pt;">Posts</th>

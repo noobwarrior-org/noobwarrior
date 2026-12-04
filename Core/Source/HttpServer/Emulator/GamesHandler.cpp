@@ -23,10 +23,14 @@
 // Started on: 6/6/2026
 // Description:
 #include <NoobWarrior/HttpServer/Emulator/GamesHandler.h>
+#include <NoobWarrior/HttpServer/Emulator/OmniRecHandler.h>
+#include <NoobWarrior/HttpServer/Emulator/ServerEmulator.h>
+#include <NoobWarrior/NoobWarrior.h>
 #include <NoobWarrior/Roblox/Api/Universe.h>
 #include <nlohmann/json.hpp>
 
 #include <cstdlib>
+#include <cstring>
 #include <optional>
 #include <string>
 #include <vector>
@@ -37,12 +41,9 @@ GamesHandler::GamesHandler(EmuDbManager *dbm) : mEmuDbManager(dbm) {}
 
 // Builds the per-game object for /v1/games, drawing the universe's root place, name and creator
 // from the mounted databases and falling back to neutral defaults when the universe isn't stored.
-static nlohmann::json BuildGame(EmuDbManager *dbm, int64_t universeId) {
+static nlohmann::json BuildGame(EmuDbManager *dbm, Core *core, int64_t universeId, int64_t playing) {
     int64_t rootPlaceId = dbm->GetStartPlaceIdForUniverse(universeId).value_or(universeId);
     std::string name = dbm->GetItemName(ItemType::Universe, universeId).value_or("noobWarrior Place");
-
-    int64_t creatorId = dbm->GetCreatorUserId(ItemType::Universe, universeId).value_or(1);
-    std::string creatorName = dbm->GetItemName(ItemType::User, creatorId).value_or("Player");
 
     nlohmann::json game;
     game["id"] = universeId;
@@ -51,9 +52,10 @@ static nlohmann::json BuildGame(EmuDbManager *dbm, int64_t universeId) {
     game["description"] = "";
     game["sourceName"] = name;
     game["sourceDescription"] = "";
-    game["creator"]["id"] = creatorId;
-    game["creator"]["name"] = creatorName;
-    game["creator"]["type"] = "User";
+    const GameCreator creator = ResolveGameCreator(core, universeId);
+    game["creator"]["id"] = creator.Id;
+    game["creator"]["name"] = creator.Name;
+    game["creator"]["type"] = creator.Type;
     game["creator"]["isRNVAccount"] = false;
     game["creator"]["hasVerifiedBadge"] = false;
     game["price"] = nullptr;
@@ -61,7 +63,7 @@ static nlohmann::json BuildGame(EmuDbManager *dbm, int64_t universeId) {
     game["allowedGearCategories"] = nlohmann::json::array();
     game["isGenreEnforced"] = false;
     game["copyingAllowed"] = false;
-    game["playing"] = 1;
+    game["playing"] = playing;
     game["visits"] = 1;
     game["maxPlayers"] = 50;
     game["created"] = "2015-01-01T00:00:00Z";
@@ -88,7 +90,7 @@ void GamesHandler::OnRequest(evhttp_request *req, void *userdata) {
     std::vector<int64_t> universeIds;
     const char* uri = evhttp_request_get_uri(req);
     evkeyvalq headers;
-    if (uri != nullptr && evhttp_parse_query(uri, &headers) == 0) {
+    if (uri != nullptr && Handler::ParseQuery(uri, &headers) == 0) {
         if (const char* idsStr = evhttp_find_header(&headers, "universeIds")) {
             std::string ids = idsStr;
             size_t start = 0;
@@ -114,8 +116,35 @@ void GamesHandler::OnRequest(evhttp_request *req, void *userdata) {
         universeIds.push_back(1);
 
     nlohmann::json data = nlohmann::json::array();
-    for (int64_t universeId : universeIds)
-        data.push_back(BuildGame(mEmuDbManager, universeId));
+    if (userdata != nullptr && std::strcmp(static_cast<const char *>(userdata), "votes") == 0) {
+        for (int64_t universeId : universeIds)
+            data.push_back({{"id", universeId}, {"upVotes", 0}, {"downVotes", 0}});
+        const std::string body = nlohmann::json {{"data", std::move(data)}}.dump();
+        evhttp_add_header(evhttp_request_get_output_headers(req), "Content-Type", "application/json");
+        evbuffer *buf = evbuffer_new();
+        evbuffer_add(buf, body.data(), body.size());
+        evhttp_send_reply(req, HTTP_OK, nullptr, buf);
+        evbuffer_free(buf);
+        return;
+    }
+
+    ServerEmulator *emu = mCore != nullptr ? mCore->GetServerEmulator() : nullptr;
+    const std::map<int64_t, int64_t> players = CountPlayersByUniverse(mCore);
+    for (int64_t universeId : universeIds) {
+        nlohmann::json game = BuildGame(mEmuDbManager, mCore, universeId, players.contains(universeId) ? players.at(universeId) : 0);
+        if (const auto remote = emu && ServerEmulator::IsRemoteId(universeId) ? emu->FindRemoteGame(universeId) : std::nullopt) {
+            game["rootPlaceId"] = remote->RootPlaceId;
+            game["name"] = game["sourceName"] = remote->Name;
+            game["description"] = game["sourceDescription"] = "Hosted on " + remote->EmulatorName
+                + (remote->PeerDomain.empty() ? "" : " (" + remote->PeerDomain + ")");
+            game["creator"]["id"] = 0;
+            game["creator"]["name"] = remote->CreatorName;
+            game["creator"]["type"] = remote->CreatorType;
+            game["universeAvatarType"] = "PlayerChoice";
+            game["playing"] = remote->Players;
+        }
+        data.push_back(std::move(game));
+    }
 
     nlohmann::json j;
     j["data"] = std::move(data);

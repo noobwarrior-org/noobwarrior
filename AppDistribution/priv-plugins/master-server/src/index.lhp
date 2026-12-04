@@ -21,6 +21,41 @@ end
 <?lua
 echo("<h1>Hello, "..(_SESSION.User.DisplayName or _SESSION.User.Name).."!</h1>")
 echo("<h2>Your friends</h2>")
+do
+    local esc, f, me, button = _G.MASTERSERVER_HTML_ESCAPE, _G.MASTERSERVER_FRIENDS, _SESSION.User, _G.MASTERSERVER_FRIEND_BUTTON
+    local function person(p)
+        return string.format([[<a href="%s">%s</a> (@%s)]],
+            esc(_G.MASTERSERVER_PROFILE_URL(p.Identity)), esc(p.DisplayName), esc(p.Handle))
+    end
+    local function presence(p)
+        local now = p.Presence or {}
+        if now.Type == 2 then
+            return " is playing " .. esc((now.Game and now.Game.Name) or "a game") .. "."
+        elseif now.Type == 1 then
+            return " is online."
+        end
+        return ""
+    end
+    for _, p in ipairs(f.Incoming(me.Id)) do
+        echo("<p>" .. person(p) .. " wants to be your friend. " .. button("accept", p.Handle, "Accept") .. " "
+            .. button("remove", p.Handle, "Decline") .. "</p>")
+    end
+    local list = f.List(me.Id)
+    if #list == 0 then
+        echo([[<p class="server-list-empty">No friends yet. Add someone by their username below.</p>]])
+    end
+    for _, p in ipairs(list) do
+        echo("<p>" .. person(p) .. presence(p) .. " " .. button("remove", p.Handle, "Unfriend") .. "</p>")
+    end
+    for _, p in ipairs(f.Outgoing(me.Id)) do
+        echo("<p>Waiting for " .. person(p) .. " to accept. " .. button("remove", p.Handle, "Cancel request") .. "</p>")
+    end
+    echo([[<div class="msg-compose"><form action="/v1/friends/request" method="post">
+        <input type="text" name="username" placeholder="Username, or name@server for another server" required>
+        <input type="hidden" name="back" value="/">
+        <button type="submit" class="ws-button">Add friend</button>
+    </form></div>]])
+end
 echo("<h2>Your feed</h2>")
 echo([[
     <div class="msg-compose"><form action="/v1/feed/post" method="post">

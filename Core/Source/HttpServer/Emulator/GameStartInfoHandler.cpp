@@ -71,7 +71,7 @@ void GameStartInfoHandler::OnRequest(evhttp_request *req, void *userdata) {
     int64_t requestedId = 0;
     evkeyvalq query;
     const char *uri = evhttp_request_get_uri(req);
-    if (uri == nullptr || evhttp_parse_query(uri, &query) != 0) {
+    if (uri == nullptr || Handler::ParseQuery(uri, &query) != 0) {
         evhttp_send_error(req, 400, "Invalid query");
         return;
     }

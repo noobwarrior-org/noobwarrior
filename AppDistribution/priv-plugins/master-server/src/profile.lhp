@@ -7,7 +7,7 @@
 -- Started by: Hattozo
 -- Started on: 6/25/2026
 -- ////////////////////////////////////////////////////////////////////////////////
-local user = _G.MASTERSERVER_RESOLVE_SESSION_USER(_COOKIE[".LOGINSESSION"])
+local user = _G.MASTERSERVER_RESOLVE_SESSION_USER(_COOKIE[".ROBLOSECURITY"])
 if user ~= nil and user.Name ~= nil then
     header("Location: /@" .. user.Name)
 else

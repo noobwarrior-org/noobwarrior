@@ -1,0 +1,22 @@
+<?lua
+-- ////////////////////////////////////////////////////////////////////////////////
+-- noobWarrior
+-- Plugin: Master Server
+-- File: api/games.lhp
+-- Description: The whole game directory: this master's games plus every peer's. Games from a peer
+--              carry PeerDomain; fetch their icons with /fed/v1/game-icon?hash=..&domain=<PeerDomain>.
+-- Started by: Hattozo
+-- Started on: 12/3/2026
+-- ////////////////////////////////////////////////////////////////////////////////
+local fed = _G.MASTERSERVER_FEDERATION
+local list = fed.LocalGames()
+for _, g in ipairs(fed.AggregatePeerGames()) do
+    list[#list + 1] = g
+end
+header("Content-Type: application/json")
+http_response_code(200)
+if #list == 0 then
+    die("[]")
+end
+die(json.stringify(list))
+?>

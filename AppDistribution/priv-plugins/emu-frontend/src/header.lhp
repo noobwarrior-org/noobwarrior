@@ -7,7 +7,7 @@ end
 _SESSION.Token = nil
 _SESSION.User = nil
 
-local token = _COOKIE[".LOGINSESSION"]
+local token = _COOKIE[".ROBLOSECURITY"]
 if token then
     local user = core.ResolveSession(token)
     if user ~= nil then

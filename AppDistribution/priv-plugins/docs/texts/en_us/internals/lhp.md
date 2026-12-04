@@ -57,7 +57,7 @@ Any other error is logged with the file's URL and returns `RenderResponse::LuaEr
 | `_PARAMS` | Values captured by `:name` segments in the sitemap route. |
 | `_SERVER` | Request details such as `REQUEST_METHOD`, `HTTP_HOST`, `REMOTE_ADDR` and `QUERY_STRING`. |
 | `_SESSION` | Session data tied to the `NWSESSID` cookie. The session starts the first time the page touches it. |
-| `_USER` | The logged-in account, resolved from `.LOGINSESSION` with `core.ResolveSession`, or `nil`. |
+| `_USER` | The logged-in account, resolved from `.ROBLOSECURITY` with `core.ResolveSession`, or `nil`. |
 | `has_permission(name)` | `core.HasPermission` for `_USER`. |
 | `header()`, `http_response_code()`, `setcookie()`, `session_destroy()` | Change the response, in the style of their PHP namesakes. |
 

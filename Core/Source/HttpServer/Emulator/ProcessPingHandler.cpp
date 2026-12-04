@@ -62,6 +62,23 @@ void ProcessPingHandler::OnRequest(evhttp_request *req, void *userdata) {
     }
 
     std::string event = json.value("Event", "");
+
+    // Sent by the overlay plugin's server script, which knows its place but not its process.
+    if (event == "Players") {
+        if (!json.contains("PlaceId") || !json["PlaceId"].is_number_integer()
+            || !json.contains("Players") || !json["Players"].is_array()) {
+            evhttp_send_error(req, HTTP_BADREQUEST, "Missing PlaceId or Players");
+            return;
+        }
+        std::vector<int64_t> playerIds;
+        for (const nlohmann::json &id : json["Players"])
+            if (id.is_number_integer())
+                playerIds.push_back(id.get<int64_t>());
+        mEmu->ReportGameServerPlayers(json["PlaceId"].get<int64_t>(), playerIds);
+        evhttp_send_reply(req, HTTP_OK, nullptr, nullptr);
+        return;
+    }
+
     int pid = json.value("Pid", 0);
     if (pid <= 0) {
         evhttp_send_error(req, HTTP_BADREQUEST, "Missing or invalid Pid");

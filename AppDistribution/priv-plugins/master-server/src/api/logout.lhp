@@ -1,5 +1,5 @@
 <?lua
-local token = _COOKIE[".LOGINSESSION"]
+local token = _COOKIE[".ROBLOSECURITY"]
 
 if token then
     local masterDb = core.GetMasterDatabase()
@@ -9,7 +9,7 @@ if token then
     end
 end
 
-header("Set-Cookie: .LOGINSESSION=deleted; Path=/; Max-Age=0; HttpOnly; SameSite=Lax")
+header("Set-Cookie: .ROBLOSECURITY=deleted; Path=/; Max-Age=0; HttpOnly; SameSite=Lax")
 header("Location: /")
 http_response_code(302)
 die("")

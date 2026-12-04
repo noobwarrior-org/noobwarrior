@@ -22,9 +22,12 @@
 // Started by: Hattozo
 // Started on: 5/26/2026
 // Description:
+#include <cpr/cpr.h>
+
 #include <NoobWarrior/HttpServer/Emulator/GameJoinHandler.h>
 #include <NoobWarrior/HttpServer/Emulator/ServerEmulator.h>
 #include <NoobWarrior/HttpServer/Emulator/AuthUtil.h>
+#include <NoobWarrior/Keychain/MasterKeychain.h>
 #include <NoobWarrior/Log.h>
 #include <NoobWarrior/NoobWarrior.h>
 #include <NoobWarrior/Registry.h>
@@ -37,12 +40,211 @@
 #include <ws2tcpip.h>
 #endif
 
+#include <event2/buffer.h>
+
 #include <optional>
+#include <thread>
 
 using namespace NoobWarrior;
 
 GameJoinHandler::GameJoinHandler(ServerEmulator* emu) : mEmu(emu) {
 
+}
+
+namespace {
+void SendJoinStatus(evhttp_request *req, const std::string &attemptId, int status, const std::string &message) {
+    const nlohmann::json reply = {
+        {"jobId", attemptId},
+        {"status", status},
+        {"joinScriptUrl", nullptr},
+        {"authenticationUrl", "http://www.roblox.com/Login/Negotiate.ashx"},
+        {"authenticationTicket", nullptr},
+        {"message", message},
+        {"joinScript", nullptr},
+    };
+    const std::string body = reply.dump();
+    evhttp_add_header(evhttp_request_get_output_headers(req), "Content-Type", "application/json");
+    evbuffer *buf = evbuffer_new();
+    evbuffer_add(buf, body.data(), body.size());
+    evhttp_send_reply(req, 200, nullptr, buf);
+    evbuffer_free(buf);
+}
+
+// Worker thread. Works out what to send the host as .ROBLOSECURITY, the way the desktop join does:
+// nothing when the host has auth off, a voucher from our master when the host trusts a master,
+// otherwise a cached login for the host, otherwise a guest if the host allows guests.
+bool ResolveHostSession(Core *core, const std::string &host, uint16_t port, const std::string &masterUrl,
+                        const std::string &masterToken, const std::string &cachedHostToken,
+                        std::string &token, std::string &error) {
+    cpr::Response res = cpr::Get(cpr::Url{"https://" + host + ":" + std::to_string(port) + "/emu/v1/auth-info"},
+        cpr::Timeout{std::chrono::seconds(8)}, cpr::VerifySsl{false});
+    const nlohmann::json info = res.status_code == 200 ? nlohmann::json::parse(res.text, nullptr, false) : nlohmann::json();
+    if (!info.is_object()) {
+        error = "Couldn't reach the server hosting this game at " + host + ":" + std::to_string(port);
+        return false;
+    }
+    if (!info.value("authEnabled", false)) {
+        token.clear();
+        return true;
+    }
+    const bool allowGuests = info.value("allowGuests", false);
+    if (info.value("authType", std::string("master")) == "slave") {
+        if (!masterUrl.empty() && !masterToken.empty()) {
+            if (std::optional<std::string> voucher = core->MintJoinVoucher(masterUrl, masterToken,
+                    info.value("authMasterUrl", std::string()), &error)) {
+                token = *voucher;
+                return true;
+            }
+        }
+    } else if (!cachedHostToken.empty()) {
+        token = cachedHostToken;
+        return true;
+    }
+    if (allowGuests) {
+        token.clear();
+        return true;
+    }
+    if (error.empty())
+        error = "The server hosting this game requires an account. Sign in to your master server in the Online window.";
+    return false;
+}
+}
+
+bool GameJoinHandler::HandleRemoteJoin(evhttp_request *req) {
+    evbuffer *in = evhttp_request_get_input_buffer(req);
+    std::string raw(in != nullptr ? evbuffer_get_length(in) : 0, '\0');
+    if (!raw.empty())
+        evbuffer_copyout(in, raw.data(), raw.size());
+    nlohmann::json body = nlohmann::json::parse(raw, nullptr, false);
+    if (!body.is_object() || !body.contains("placeId") || !body["placeId"].is_number_integer())
+        return false;
+    const int64_t placeId = body["placeId"].get<int64_t>();
+    const std::string attemptId = body.value("gameJoinAttemptId", std::string("00000000-0000-0000-0000-000000000000"));
+
+    if (!ServerEmulator::IsRemoteId(placeId)) {
+        // Joining a local game after a remote one: stop routing to the old host.
+        if (!mRemoteJoins.empty()) {
+            mRemoteJoins.clear();
+            mEmu->ClearProxyLayers();
+        }
+        return false;
+    }
+
+    const std::optional<ServerEmulator::RemoteGame> remote = mEmu->FindRemoteGameByPlace(placeId);
+    if (!remote.has_value()) {
+        SendJoinStatus(req, attemptId, 22, "This game is no longer listed on the primary server.");
+        return true;
+    }
+
+    const auto now = std::chrono::steady_clock::now();
+    auto it = mRemoteJoins.find(placeId);
+    if (it != mRemoteJoins.end() && it->second.Status == RemoteJoin::State::Ready
+        && now - it->second.Started > std::chrono::minutes(10))
+        it = mRemoteJoins.erase(it);
+
+    if (it == mRemoteJoins.end()) {
+        RemoteJoin join;
+        join.Host = remote->EmulatorIp;
+        join.Port = remote->EmulatorPort;
+        join.Started = now;
+        mRemoteJoins[placeId] = join;
+
+        std::string masterUrl, masterToken;
+        if (Account *account = mCore->GetMasterKeychain()->GetActiveAccount(); account != nullptr) {
+            masterUrl = account->Url;
+            masterToken = account->Token;
+        }
+        const std::string cachedHostToken = mCore->GetCachedRemoteHostToken(join.Host, join.Port);
+        mCore->Out("GameJoinHandler", "Getting a session for {} on {}:{}", remote->Name, join.Host, join.Port);
+        std::thread([this, core = mCore, placeId, host = join.Host, port = join.Port, masterUrl, masterToken, cachedHostToken] {
+            std::string token, error;
+            const bool ok = ResolveHostSession(core, host, port, masterUrl, masterToken, cachedHostToken, token, error);
+            core->RunOnEventLoop([this, placeId, ok, token, error] {
+                auto pending = mRemoteJoins.find(placeId);
+                if (pending == mRemoteJoins.end())
+                    return;
+                pending->second.Status = ok ? RemoteJoin::State::Ready : RemoteJoin::State::Failed;
+                pending->second.Token = token;
+                pending->second.Error = error;
+            });
+        }).detach();
+        SendJoinStatus(req, attemptId, 0, "Connecting to " + remote->EmulatorName + "...");
+        return true;
+    }
+
+    RemoteJoin &join = it->second;
+    switch (join.Status) {
+    case RemoteJoin::State::Preparing:
+        SendJoinStatus(req, attemptId, 0, "Connecting to " + remote->EmulatorName + "...");
+        return true;
+    case RemoteJoin::State::Failed:
+        mCore->Out("GameJoinHandler", "Can't join {}: {}", remote->Name, join.Error);
+        SendJoinStatus(req, attemptId, 22, join.Error);
+        mRemoteJoins.erase(it);
+        return true;
+    case RemoteJoin::State::Ready:
+        break;
+    }
+
+    const std::vector<std::pair<std::string, uint16_t>> layers = mEmu->GetProxyLayers();
+    if (layers.size() != 1 || layers.front() != std::make_pair(join.Host, join.Port))
+        mCore->EnterRemoteHost(join.Host, join.Port, join.Token, remote->OriginRootPlaceId);
+
+    // The host knows the place by its own id.
+    body["placeId"] = remote->OriginRootPlaceId;
+    const std::string rewritten = body.dump();
+    evbuffer_drain(in, evbuffer_get_length(in));
+    evbuffer_add(in, rewritten.data(), rewritten.size());
+    return false;
+}
+
+bool GameJoinHandler::StartServerForJoiner(evhttp_request *req, int64_t placeId, std::string &refusal) {
+    Registry *reg = mCore->GetRegistry();
+    auto readInt = [reg](const std::string &key, int64_t fallback) {
+        if (std::optional<int64_t> wide = reg->GetKeyValue<int64_t>(key))
+            return *wide;
+        if (std::optional<int> narrow = reg->GetKeyValue<int>(key))
+            return static_cast<int64_t>(*narrow);
+        return fallback;
+    };
+
+    // Without auth nobody has an account, so everyone counts as a guest.
+    std::optional<AuthUtil::SessionUser> user;
+    if (reg->GetKeyValue<bool>("emu.auth.enabled").value_or(false))
+        user = mEmu->ResolveJoiningUser(req);
+    const int64_t rank = user.has_value() ? user->rank : kUserRankGuest;
+    if (!AuthUtil::HasPermission(reg, user.has_value() ? user->id : 0, rank, "remote_start_server")) {
+        refusal = "No server is running for this game, and your rank can't start one.";
+        return false;
+    }
+
+    const int64_t running = static_cast<int64_t>(mEmu->GetRunningGameServers().size()) + mEmu->CountStartingGameServers();
+    if (running >= readInt("emu.servers.max_running", 4)) {
+        refusal = "This server emulator is already running as many game servers as it allows.";
+        return false;
+    }
+
+    const char *peer = "";
+    uint16_t peerPort = 0;
+    if (evhttp_connection *conn = evhttp_request_get_connection(req))
+        evhttp_connection_get_peer(conn, &peer, &peerPort);
+    const std::string joiner = user.has_value() && !user->isGuest ? "user:" + std::to_string(user->id) : std::string("ip:") + peer;
+    const auto now = std::chrono::steady_clock::now();
+    if (auto last = mLastServerStart.find(joiner); last != mLastServerStart.end()
+        && now - last->second < std::chrono::seconds(readInt("emu.servers.start_cooldown", 30))) {
+        refusal = "You started a server too recently. Try again in a moment.";
+        return false;
+    }
+
+    // The server has to be an engine the client can play on.
+    const char *userAgent = evhttp_find_header(evhttp_request_get_input_headers(req), "User-Agent");
+    const int serverEra = userAgent != nullptr && std::string_view(userAgent).find("Android") != std::string_view::npos
+        ? 749 : 574;
+    if (!mEmu->EnsureGameServer(placeId, &refusal, serverEra, true))
+        return false;
+    mLastServerStart[joiner] = now;
+    mCore->Out("GameJoinHandler", "Started a server for place {} for {}", placeId, joiner);
+    return true;
 }
 
 void GameJoinHandler::OnRequest(evhttp_request *req, void *userdata) {
@@ -55,6 +257,9 @@ void GameJoinHandler::OnRequest(evhttp_request *req, void *userdata) {
             "Max-Age=2592000; Secure; HttpOnly; SameSite=None");
     }
 
+    if (HandleRemoteJoin(req))
+        return;
+
     // When joining a remote host, the host's emulator authors the join script (only it knows the real
     // game server address/port/place). But the joining PLAYER's identity (name, id) lives only on
     // this client, so we overlay it onto the host's join script before handing it back. The player's
@@ -64,7 +269,8 @@ void GameJoinHandler::OnRequest(evhttp_request *req, void *userdata) {
             nlohmann::json j = nlohmann::json::parse(body);
             // Never overwrite an identity the host already authenticated (a real ticket, not the "1"
             // placeholder). The host is authoritative there, whatever our local auth setting is.
-            std::string ticket = j.value("authenticationTicket", "");
+            std::string ticket = j.contains("authenticationTicket") && j["authenticationTicket"].is_string()
+                ? j["authenticationTicket"].get<std::string>() : "";
             bool hostAuthenticated = !ticket.empty() && ticket != "1";
             if (!hostAuthenticated && j.contains("joinScript") && j["joinScript"].is_object()) {
                 ApplyLocalIdentity(j["joinScript"]);
@@ -171,6 +377,16 @@ void GameJoinHandler::HandleLocally(evhttp_request *req) {
             evhttp_send_reply(req, 200, nullptr, deny);
             evbuffer_free(deny);
             return;
+        }
+
+        if (placeId > 0 && reg != nullptr && reg->GetKeyValue<bool>("emu.servers.on_demand").value_or(false)
+            && !mEmu->IsGameServerStarting(placeId)) {
+            std::string refusal;
+            if (!StartServerForJoiner(req, placeId, refusal)) {
+                mCore->Out("GameJoinHandler", "Not starting a server for place {}: {}", placeId, refusal);
+                SendJoinStatus(req, gameJoinAttemptId, 22, refusal);
+                return;
+            }
         }
 
         mCore->Out("GameJoinHandler", "No ready game server for placeId={}; returning waiting status", placeId);
@@ -340,15 +556,8 @@ void GameJoinHandler::HandleLocally(evhttp_request *req) {
 }
 
 void GameJoinHandler::ApplyLocalIdentity(nlohmann::json &joinScript) {
-    Registry* reg = mEmu->GetCore()->GetRegistry();
-    if (reg == nullptr)
-        return;
-
-    int64_t userId      = reg->GetKeyValue<int64_t>("user.id").value_or(1000);
-    std::string name    = reg->GetKeyValue<std::string>("user.name").value_or("Player");
-    std::string display = reg->GetKeyValue<std::string>("user.display_name").value_or(name);
-
-    StampIdentity(joinScript, userId, name, display);
+    const AuthUtil::SessionUser player = AuthUtil::LocalPlayer(mEmu->GetCore());
+    StampIdentity(joinScript, player.id, player.name, player.displayName);
 }
 
 void GameJoinHandler::StampIdentity(nlohmann::json &joinScript, int64_t userId, const std::string &name,

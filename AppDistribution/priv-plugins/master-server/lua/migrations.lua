@@ -135,6 +135,34 @@ CREATE TABLE IF NOT EXISTS ReceivedAction (
 DROP TABLE IF EXISTS ReceivedNonce;
 ]]
     },
+    {
+        -- (UserId, FriendId) is a request from UserId until FriendId accepts it.
+        version = "v9",
+        sql = [[
+CREATE TABLE IF NOT EXISTS Friendship (
+    UserId   INTEGER NOT NULL,
+    FriendId INTEGER NOT NULL,
+    Accepted INTEGER NOT NULL DEFAULT 0,
+    Created  INTEGER NOT NULL DEFAULT (unixepoch()),
+    PRIMARY KEY (UserId, FriendId)
+);
+CREATE INDEX IF NOT EXISTS idx_friendship_friend ON Friendship(FriendId);
+]]
+    },
+    {
+        -- Friends on other masters, by their full name@domain. State is 'outgoing', 'incoming' or 'friends'.
+        version = "v10",
+        sql = [[
+CREATE TABLE IF NOT EXISTS RemoteFriendship (
+    UserId      INTEGER NOT NULL,
+    Identity    TEXT    NOT NULL,
+    State       TEXT    NOT NULL,
+    DisplayName TEXT,
+    Created     INTEGER NOT NULL DEFAULT (unixepoch()),
+    PRIMARY KEY (UserId, Identity)
+);
+]]
+    },
 }
 
 local SCHEMA_MIGRATION = [[

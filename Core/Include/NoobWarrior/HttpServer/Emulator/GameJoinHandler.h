@@ -27,6 +27,10 @@
 
 #include <nlohmann/json_fwd.hpp>
 
+#include <chrono>
+#include <map>
+#include <string>
+
 namespace NoobWarrior {
 class ServerEmulator;
 class GameJoinHandler : public Handler {
@@ -45,6 +49,26 @@ private:
     // Stamps a concrete player identity (from a resolved account or guest) onto a join script.
     void StampIdentity(nlohmann::json &joinScript, int64_t userId, const std::string &name,
                        const std::string &displayName);
+
+    /* Joining a game from the primary server's directory. The first join-game poll for it starts
+     * getting a session for the host (its auth info, then a voucher from our master or a cached
+     * login) on a worker thread and answers "waiting". The client keeps polling, and once the
+     * session is ready the emulator is routed to the host and the poll is proxied there. */
+    struct RemoteJoin {
+        enum class State { Preparing, Ready, Failed } Status {State::Preparing};
+        std::string Host;
+        uint16_t Port {0};
+        std::string Token;
+        std::string Error;
+        std::chrono::steady_clock::time_point Started;
+    };
+    bool HandleRemoteJoin(evhttp_request *req);
+
+    // With emu.servers.on_demand on, starts a server for a joiner whose rank meets
+    // emu.permissions.remote_start_server. Returns false with a reason when it won't.
+    bool StartServerForJoiner(evhttp_request *req, int64_t placeId, std::string &refusal);
+    std::map<std::string, std::chrono::steady_clock::time_point> mLastServerStart; // by joiner
+    std::map<int64_t, RemoteJoin> mRemoteJoins; // by our id for the place; event-loop thread only
 
     ServerEmulator* mEmu;
 };

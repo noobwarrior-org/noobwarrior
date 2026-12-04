@@ -1,0 +1,32 @@
+<?lua
+-- ////////////////////////////////////////////////////////////////////////////////
+-- noobWarrior
+-- Plugin: Master Server
+-- File: api/friends/accept.lhp
+-- Description: Accepts a friend request.
+-- Started by: Hattozo
+-- Started on: 12/4/2026
+-- ////////////////////////////////////////////////////////////////////////////////
+if _SERVER.REQUEST_METHOD ~= "POST" then
+    http_response_code(405)
+    die("Request method needs to be POST")
+end
+
+local user = _G.MASTERSERVER_RESOLVE_SESSION_USER(_COOKIE[".ROBLOSECURITY"])
+if user == nil then
+    http_response_code(401)
+    die("You need to be signed in to manage friends.")
+end
+
+local ok, err = _G.MASTERSERVER_FRIENDS.Accept(user.Id, _POST["username"])
+if not ok then
+    http_response_code(400)
+    die(tostring(err))
+end
+
+local back = tostring(_POST["back"] or "/")
+if back:sub(1, 1) ~= "/" or back:sub(1, 2) == "//" then back = "/" end
+header("Location: " .. back)
+http_response_code(302)
+die("")
+?>

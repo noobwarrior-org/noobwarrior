@@ -23,6 +23,7 @@
 // Started on: 4/15/2026
 // Description:
 #include <NoobWarrior/HttpServer/Emulator/GameIconHandler.h>
+#include <NoobWarrior/HttpServer/Emulator/ServerEmulator.h>
 #include <NoobWarrior/NoobWarrior.h>
 
 #include <nlohmann/json.hpp>
@@ -38,7 +39,7 @@ static std::string GetQueryParam(const char* uri, const char* key) {
     std::string out;
     if (uri == nullptr) return out;
     evkeyvalq query;
-    if (evhttp_parse_query(uri, &query) == 0) {
+    if (Handler::ParseQuery(uri, &query) == 0) {
         if (const char* val = evhttp_find_header(&query, key))
             out = val;
         evhttp_clear_headers(&query);
@@ -124,7 +125,9 @@ void GameIconHandler::ServeIconImage(evhttp_request *req) {
             evhttp_send_error(req, 400, "Invalid universe id");
             return;
         }
-        std::vector<unsigned char> image = mEmuDbManager->RetrieveImageData(ItemType::Universe, universeId);
+        std::vector<unsigned char> image = ServerEmulator::IsRemoteId(universeId) && mCore->GetServerEmulator() != nullptr
+            ? mCore->GetServerEmulator()->GetRemoteGameIcon(universeId)
+            : mEmuDbManager->RetrieveImageData(ItemType::Universe, universeId);
         if (image.empty()) {
             evhttp_send_error(req, 404, "No icon");
             return;

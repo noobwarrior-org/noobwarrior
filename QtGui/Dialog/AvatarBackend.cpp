@@ -277,7 +277,7 @@ std::string RemoteAccountBackend::Describe() {
 bool RemoteAccountBackend::Load(AvatarData& out) {
     cpr::Response res = cpr::Get(
         cpr::Url{ mBaseUrl + "/emu/v1/avatar/mine" },
-        cpr::Header{ { "Cookie", ".LOGINSESSION=" + mSession } },
+        cpr::Header{ { "Cookie", ".ROBLOSECURITY=" + mSession } },
         cpr::Timeout{ std::chrono::milliseconds(8000) },
         cpr::VerifySsl{ false });
     if (res.error.code != cpr::ErrorCode::OK || res.status_code != 200)
@@ -365,7 +365,7 @@ bool RemoteAccountBackend::Save(const AvatarData& data) {
 
     cpr::Response res = cpr::Post(
         cpr::Url{ mBaseUrl + "/emu/v1/avatar/mine" },
-        cpr::Header{ { "Cookie", ".LOGINSESSION=" + mSession }, { "Content-Type", "application/json" } },
+        cpr::Header{ { "Cookie", ".ROBLOSECURITY=" + mSession }, { "Content-Type", "application/json" } },
         cpr::Body{ j.dump() },
         cpr::Timeout{ std::chrono::milliseconds(8000) },
         cpr::VerifySsl{ false });
@@ -382,7 +382,7 @@ AvatarCatalogPage RemoteAccountBackend::Catalog(int assetType, const std::string
     cpr::Response res = cpr::Get(
         cpr::Url{ mBaseUrl + "/emu/v1/avatar/catalog" },
         params,
-        cpr::Header{ { "Cookie", ".LOGINSESSION=" + mSession } },
+        cpr::Header{ { "Cookie", ".ROBLOSECURITY=" + mSession } },
         cpr::Timeout{ std::chrono::milliseconds(8000) },
         cpr::VerifySsl{ false });
     if (res.error.code != cpr::ErrorCode::OK || res.status_code != 200)
@@ -412,7 +412,7 @@ static std::vector<unsigned char> HttpFetchThumbnail(const std::string& baseUrl,
     cpr::Response res = cpr::Get(
         cpr::Url{ baseUrl + "/emu/v1/avatar/thumbnail" },
         params,
-        cpr::Header{ { "Cookie", ".LOGINSESSION=" + session } },
+        cpr::Header{ { "Cookie", ".ROBLOSECURITY=" + session } },
         cpr::Timeout{ std::chrono::milliseconds(8000) },
         cpr::VerifySsl{ false });
     if (res.error.code != cpr::ErrorCode::OK || res.status_code != 200)

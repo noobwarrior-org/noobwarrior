@@ -248,7 +248,7 @@ function http_base.AttachToServer(srv, params)
 
         local sitemap_entry, url_params = match_sitemap(params.Sitemap, uri_without_params)
         if sitemap_entry then
-            local current_user = core.ResolveSession(cookies_tbl[".LOGINSESSION"] or "")
+            local current_user = core.ResolveSession(cookies_tbl[".ROBLOSECURITY"] or "")
 
             if sitemap_entry.Permission ~= nil
                 and not core.HasPermission(current_user, sitemap_entry.Permission) then

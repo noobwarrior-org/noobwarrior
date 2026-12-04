@@ -161,6 +161,38 @@ function _G.MASTERSERVER_SWEEP_EMU_SERVERS()
     end
 end
 
+-- Game directory: games each emulator chose to publish, keyed like EMU_SERVERS. Emulators republish
+-- every minute. Icons are stored by sha256 and dropped once no listed game uses them.
+_G.EMU_GAMES = {}
+_G.EMU_GAME_ICONS = {}
+_G.MASTERSERVER_PRESENCE = {} -- user id -> { Seen, Game }, from /v1/presence
+
+local EMU_GAMES_TIMEOUT = 180
+
+function _G.MASTERSERVER_SWEEP_EMU_GAMES()
+    local now = os.time()
+    local used = {}
+    for key, node in pairs(_G.EMU_GAMES) do
+        if now - node.LastSeen > EMU_GAMES_TIMEOUT then
+            _G.EMU_GAMES[key] = nil
+        else
+            for _, game in ipairs(node.Games) do
+                if game.IconHash ~= "" then used[game.IconHash] = true end
+            end
+        end
+    end
+    for hash in pairs(_G.EMU_GAME_ICONS) do
+        if not used[hash] then _G.EMU_GAME_ICONS[hash] = nil end
+    end
+    return used
+end
+
+-- Whether an emulator with this session may announce, and the account it announces as.
+function _G.MASTERSERVER_ANNOUNCING_HOST(session)
+    local host = _G.MASTERSERVER_RESOLVE_SESSION_USER(session)
+    return host ~= nil or reg.GetKeyValue("master.auth.require_for_hosting") == false, host
+end
+
 _G.WORKSHOP_UPLOADS = {} -- in-progress upload sessions
 local WORKSHOP_UPLOAD_TIMEOUT = 600  -- seconds of inactivity before a session is swept
 
@@ -246,6 +278,15 @@ end
 _G.MASTERSERVER_PRIVKEY, _G.MASTERSERVER_PUBKEY = loadOrGenerateFederationKeypair()
 
 _G.MASTERSERVER_FEDERATION = require("plugin://master-server@noobwarrior.org/lua/federation.lua")
+_G.MASTERSERVER_FRIENDS = require("plugin://master-server@noobwarrior.org/lua/friends.lua")
+
+-- A one-button form for /v1/friends/<action>, returning to back afterwards.
+function _G.MASTERSERVER_FRIEND_BUTTON(action, username, label, back)
+    local esc = _G.MASTERSERVER_HTML_ESCAPE
+    return string.format(
+        [[<form action="/v1/friends/%s" method="post" style="display: inline;"><input type="hidden" name="username" value="%s"><input type="hidden" name="back" value="%s"><button type="submit" class="ws-button">%s</button></form>]],
+        action, esc(username), esc(back or "/"), esc(label))
+end
 
 function _G.MASTERSERVER_DELETE_WORKSHOP_SUBMISSION(id)
     local db = _G.MASTERSERVER_DB
@@ -311,7 +352,17 @@ local sitemap = {
     ["/v1/profile"] = "/src/api/profile.lhp",
     ["/v1/users/:username"] = "/src/api/user.lhp",
     ["/v1/emu-ping"] = "/src/api/emu-ping.lhp",
+    ["/v1/emu-games"] = "/src/api/emu-games.lhp",
+    ["/v1/emu-game-icon"] = "/src/api/emu-game-icon.lhp",
+    ["/v1/games"] = "/src/api/games.lhp",
     ["/v1/messages/send"] = "/src/api/messages/send.lhp",
+    ["/v1/friends"] = "/src/api/friends/list.lhp",
+    ["/v1/friends/request"] = "/src/api/friends/request.lhp",
+    ["/v1/friends/accept"] = "/src/api/friends/accept.lhp",
+    ["/v1/friends/remove"] = "/src/api/friends/remove.lhp",
+    ["/v1/presence"] = "/src/api/presence.lhp",
+    ["/fed/v1/friends"] = "/src/api/fed/friends.lhp",
+    ["/fed/v1/headshot"] = "/src/api/fed/headshot.lhp",
     ["/v1/forums/post"] = "/src/api/forums/post.lhp",
     ["/v1/feed/post"] = "/src/api/feed/post.lhp",
     ["/v1/settings/general"] = { Page = "/src/api/settings/general.lhp", Permission = "access.control_panel" },
@@ -346,6 +397,8 @@ local sitemap = {
     ["/fed/v1/asset"] = "/src/api/fed/asset.lhp",
     ["/fed/v1/inbox"] = "/src/api/fed/inbox.lhp",
     ["/fed/v1/servers"] = "/src/api/servers.lhp",
+    ["/fed/v1/games"] = "/src/api/fed/games.lhp",
+    ["/fed/v1/game-icon"] = "/src/api/fed/game_icon.lhp",
     ["/fed/v1/forums"] = "/src/api/fed/forums.lhp",
     ["/fed/v1/forum-post"] = "/src/api/fed/forum_post.lhp",
     ["/fed/v1/peers"] = "/src/api/fed/peers.lhp",

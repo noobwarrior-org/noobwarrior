@@ -44,6 +44,7 @@ These work like the [EmuDb](/api/luau/classes/EmuDb) methods of the same name, b
 | `GetAssetSummary(id)` | `AssetSummary?` |
 | `SearchAssetIds(assetType, keyword, limit, offset)` | `{ number }` |
 | `RetrieveImageData(itemType, id)` | `string` |
+| `RetrieveUserHeadshotData(userId)` | `string` |
 | `RetrieveAssetData(id, version)` | `(SqlResponse, string, string)` |
 
 # Example

@@ -28,6 +28,8 @@
 #include <NoobWarrior/Log.h>
 #include <NoobWarrior/NoobWarrior.h>
 #include <NoobWarrior/Registry.h>
+#include <event2/http.h>
+#include <event2/keyvalq_struct.h>
 #include <nlohmann/json.hpp>
 
 
@@ -56,8 +58,17 @@ std::map<std::string, std::string> GetPlayerLoginParameters(evhttp_request *req)
         evbuffer_copyout(input, body.data(), length);
 
     const nlohmann::json json = nlohmann::json::parse(body, nullptr, false);
-    if (json.is_discarded() || !json.is_object())
+    if (json.is_discarded() || !json.is_object()) {
+        // Core::LoginToRemoteHost signs in to a host with a form, not the app's JSON.
+        evkeyvalq form;
+        if (evhttp_parse_query_str(body.c_str(), &form) == 0) {
+            for (const char *key : {"username", "password"})
+                if (const char *value = evhttp_find_header(&form, key))
+                    params[key] = value;
+            evhttp_clear_headers(&form);
+        }
         return params;
+    }
 
     for (const char *key : {"cvalue", "username", "userName"}) {
         if (json.contains(key) && json[key].is_string()) {
@@ -79,12 +90,10 @@ void LoginHandler::OnRequest(evhttp_request *req, void *userdata) {
         && registry->GetKeyValue<bool>("emu.auth.enabled").value_or(false);
 
     if (!authEnabled) {
-        const int64_t userId = registry != nullptr
-            ? registry->GetKeyValue<int64_t>("user.id").value_or(1) : 1;
-        const std::string userName = registry != nullptr
-            ? registry->GetKeyValue<std::string>("user.name").value_or("Player") : "Player";
-        const std::string displayName = registry != nullptr
-            ? registry->GetKeyValue<std::string>("user.display_name").value_or(userName) : userName;
+        const AuthUtil::SessionUser player = AuthUtil::LocalPlayer(mEmu->GetCore());
+        const int64_t userId = player.id;
+        const std::string &userName = player.name;
+        const std::string &displayName = player.displayName;
 
         evhttp_add_header(evhttp_request_get_output_headers(req), "Set-Cookie",
             ".ROBLOSECURITY=noobwarrior-local-session; Domain=.roblox.com; Path=/; "

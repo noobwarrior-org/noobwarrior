@@ -44,7 +44,7 @@ void AssetThumbnailJsonHandler::OnRequest(evhttp_request *req, void *userdata) {
     mCore->Out("AssetThumbnailJsonHandler", "{}:{} requested asset thumbnail {}", peer_address, peer_port, uri);
 
     evkeyvalq headers;
-    if (evhttp_parse_query(uri, &headers) != 0) {
+    if (Handler::ParseQuery(uri, &headers) != 0) {
         evhttp_send_error(req, 500, "Failed to parse URL parameters");
         return;
     }

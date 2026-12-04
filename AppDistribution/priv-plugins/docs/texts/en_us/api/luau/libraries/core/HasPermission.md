@@ -21,7 +21,7 @@ A few rules come first:
 
 # Example
 ```luau
-local user = core.ResolveSession(_COOKIE[".LOGINSESSION"] or "")
+local user = core.ResolveSession(_COOKIE[".ROBLOSECURITY"] or "")
 if not core.HasPermission(user, "ugc.dev.games") then
     http_response_code(403)
     die("You can't upload games.")

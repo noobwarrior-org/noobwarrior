@@ -25,6 +25,7 @@
 #include <NoobWarrior/HttpServer/Emulator/UserProfilesHandler.h>
 
 #include <NoobWarrior/HttpServer/Emulator/ServerEmulator.h>
+#include <NoobWarrior/EmuDb/EmuDbManager.h>
 #include <NoobWarrior/NoobWarrior.h>
 #include <NoobWarrior/Registry.h>
 
@@ -34,6 +35,7 @@
 
 #include <charconv>
 #include <limits>
+#include <map>
 #include <optional>
 #include <string>
 #include <utility>
@@ -121,15 +123,19 @@ void UserProfilesHandler::OnRequest(evhttp_request* req, void* userdata) {
     }
 
     Registry* registry = mEmu->GetCore()->GetRegistry();
-    const int64_t localUserId = registry->GetKeyValue<int64_t>("user.id").value_or(1000);
-    const std::string localUsername =
-        registry->GetKeyValue<std::string>("user.name").value_or("Player");
-    const std::string localDisplayName =
-        registry->GetKeyValue<std::string>("user.display_name").value_or(localUsername);
+    const AuthUtil::SessionUser player = AuthUtil::LocalPlayer(mEmu->GetCore());
+    const int64_t localUserId = player.id;
+    const std::string &localUsername = player.name;
+    const std::string &localDisplayName = player.displayName;
 
     std::optional<AuthUtil::SessionUser> requestUser;
     if (registry->GetKeyValue<bool>("emu.auth.enabled").value_or(false))
         requestUser = mEmu->ResolveJoiningUser(req);
+
+    std::map<int64_t, ProfileIdentity> primaryFriends;
+    for (const ServerEmulator::PrimaryFriend &pal : mEmu->GetPrimaryFriends())
+        primaryFriends[pal.User.id] = ProfileIdentity{pal.User.name, pal.User.displayName};
+    EmuDbManager *dbm = mEmu->GetCore()->GetEmuDbManager();
 
     nlohmann::json response;
     response["profileDetails"] = nlohmann::json::array();
@@ -149,6 +155,11 @@ void UserProfilesHandler::OnRequest(evhttp_request* req, void* userdata) {
             };
         } else if (*parsedUserId == localUserId) {
             identity = ProfileIdentity{localUsername, localDisplayName};
+        } else if (const auto known = primaryFriends.find(*parsedUserId); known != primaryFriends.end()) {
+            identity = known->second;
+        } else if (const std::optional<std::string> stored = dbm != nullptr
+                       ? dbm->GetItemName(ItemType::User, *parsedUserId) : std::nullopt) {
+            identity = ProfileIdentity{*stored, *stored};
         }
         response["profileDetails"].push_back(MakeProfileDetail(userId, identity));
     }

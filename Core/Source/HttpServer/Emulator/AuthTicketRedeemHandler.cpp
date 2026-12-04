@@ -122,7 +122,7 @@ void AuthTicketRedeemHandler::ReplyWithUser(evhttp_request *req,
     }
 
     // The client redeems its launch ticket here to authenticate itself; remember the identity so the
-    // join reads it directly (the client's persisted .LOGINSESSION cookie can't be relied on).
+    // join reads it directly (the client's persisted .ROBLOSECURITY cookie can't be relied on).
     mEmu->SetCurrentLaunchUser(*resolved);
 
     nlohmann::json user;

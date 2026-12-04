@@ -6,7 +6,7 @@ The shared code is in `HttpServer/Emulator/AuthUtil.h` and `.cpp`: password hash
 # Accounts and sessions
 Accounts are rows in the master database's `User` table. Passwords are hashed with Argon2id and a random 16 byte salt, and `VerifyPassword` compares in constant time. The Luau `hash` library uses the same settings, so a plugin can check the same hashes.
 
-Logging in through `/v1/login` or `/emu/v1/login` creates a row in `LoginSession` and sets the `.LOGINSESSION` cookie to its token. `ResolveSessionUser()` turns a token back into a `SessionUser` (id, name, display name, rank, and whether the user is a guest or federated). It also updates the session's last-used time. A session unused for longer than `emu.auth.session_ttl_days` (30 by default) counts as expired, and `0` turns expiry off.
+Logging in through `/v1/login` or `/emu/v1/login` creates a row in `LoginSession` and sets the `.ROBLOSECURITY` cookie to its token. `ResolveSessionUser()` turns a token back into a `SessionUser` (id, name, display name, rank, and whether the user is a guest or federated). It also updates the session's last-used time. A session unused for longer than `emu.auth.session_ttl_days` (30 by default) counts as expired, and `0` turns expiry off.
 
 Sessions normally live in the master database. With `emu.auth.allow_accounts_from_all_mounted_databases` on, an account can come from any mounted database, and the session is created in the database that held it. Use the `EmuDbManager` overload of `ResolveSessionUser`, which finds the right database, anywhere that can happen. That setting lets anyone whose database you mount log in to your server, so it is off by default.
 
@@ -19,8 +19,8 @@ Each join is checked twice: once by the emulator when the client asks to join, a
 Modern clients ask `GameJoinHandler`, and 2021 clients ask `PlaceLauncherHandler` followed by `JoinScriptJsonHandler`. With authentication on, the handler finds the joiner with `ServerEmulator::ResolveJoiningUser()`, in this order:
 
 1. The identity from a launch ticket the local client just redeemed. A client launched from the desktop app has no cookie, so `LaunchEngine` gives it a ticket on its command line (see [Engines](/internals/engines)).
-2. A `.LOGINSESSION` cookie holding a federated voucher, which is verified with the master server.
-3. A `.LOGINSESSION` cookie holding an ordinary session.
+2. A `.ROBLOSECURITY` cookie holding a federated voucher, which is verified with the master server.
+3. A `.ROBLOSECURITY` cookie holding an ordinary session.
 
 If nobody is found, the joiner becomes a guest when `emu.auth.allow_guests` is on. Otherwise the join is refused with status `22`, which the client shows as an authentication error with code 400. The client doesn't display the server's message.
 
@@ -50,7 +50,7 @@ Servers can be run in two modes, set by `emu.auth.type`:
 
 A master server is the `master-server` plugin. Master servers can trust each other's users, which is called federation.
 
-A player from another master joins with a voucher instead of a session. Their home master mints it at `/v1/join/mint-voucher` for the target server's master, and it travels in the `.LOGINSESSION` cookie in this form:
+A player from another master joins with a voucher instead of a session. Their home master mints it at `/v1/join/mint-voucher` for the target server's master, and it travels in the `.ROBLOSECURITY` cookie in this form:
 
 ```
 fedvoucher.<identity>.<actionId>.<body>.<signature>

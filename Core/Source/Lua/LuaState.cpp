@@ -738,6 +738,9 @@ int LuaState::Open() {
     emuDbMgrType["RetrieveImageData"] = [bytesToString](EmuDbManager &mgr, ItemType type, int64_t id) -> std::string {
         return bytesToString(mgr.RetrieveImageData(type, id));
     };
+    emuDbMgrType["RetrieveUserHeadshotData"] = [bytesToString](EmuDbManager &mgr, int64_t userId) -> std::string {
+        return bytesToString(mgr.RetrieveUserHeadshotData(userId));
+    };
     emuDbMgrType["RetrieveAssetData"] = [bytesToString](EmuDbManager &mgr, int64_t id, int version) -> std::tuple<SqlDb::Response, std::string, std::string> {
         std::vector<unsigned char> data;
         std::string hash;

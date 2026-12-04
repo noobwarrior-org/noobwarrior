@@ -51,7 +51,7 @@ void JoinScriptJsonHandler::OnRequest(evhttp_request *req, void *userdata) {
     mCore->Out("JoinScriptJsonHandler", "{}:{} requested {}", peer_address, peer_port, uri);
 
     evkeyvalq headers;
-    if (evhttp_parse_query(uri, &headers) != 0) {
+    if (Handler::ParseQuery(uri, &headers) != 0) {
         evhttp_send_error(req, 500, "Failed to parse URL parameters");
         return;
     }
@@ -72,9 +72,10 @@ void JoinScriptJsonHandler::OnRequest(evhttp_request *req, void *userdata) {
     Registry *reg = mEmu->GetCore()->GetRegistry();
     bool authEnabled = reg != nullptr && reg->GetKeyValue<bool>("emu.auth.enabled").value_or(false);
 
-    int64_t identId = reg != nullptr ? reg->GetKeyValue<int64_t>("user.id").value_or(1000) : 1000;
-    std::string identName = reg != nullptr ? reg->GetKeyValue<std::string>("user.name").value_or("Player") : "Player";
-    std::string identDisplay = reg != nullptr ? reg->GetKeyValue<std::string>("user.display_name").value_or(identName) : identName;
+    const AuthUtil::SessionUser player = AuthUtil::LocalPlayer(mEmu->GetCore());
+    int64_t identId = player.id;
+    std::string identName = player.name;
+    std::string identDisplay = player.displayName;
     std::string clientTicket = "1";
 
     if (authEnabled) {

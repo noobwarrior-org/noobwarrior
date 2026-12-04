@@ -26,6 +26,7 @@
 //              Thumbnail types retain their Roblox meaning: GameThumbnail is a place carousel image,
 //              GameIcon is a universe icon, and asset/user/group thumbnails use their own item records.
 #include <NoobWarrior/HttpServer/Emulator/ThumbnailHandler.h>
+#include <NoobWarrior/HttpServer/Emulator/ServerEmulator.h>
 #include <NoobWarrior/NoobWarrior.h>
 
 #include <nlohmann/json.hpp>
@@ -43,7 +44,7 @@ static std::string GetQueryParam(const char* uri, const char* key) {
     std::string out;
     if (uri == nullptr) return out;
     evkeyvalq query;
-    if (evhttp_parse_query(uri, &query) == 0) {
+    if (Handler::ParseQuery(uri, &query) == 0) {
         if (const char* val = evhttp_find_header(&query, key))
             out = val;
         evhttp_clear_headers(&query);
@@ -170,7 +171,24 @@ void ThumbnailHandler::ServeImage(evhttp_request *req) {
         return;
     }
 
-    std::vector<unsigned char> image = RetrieveThumbnail(mEmuDbManager, GetQueryParam(uri, "type"), id);
+    std::vector<unsigned char> image;
+    if (ServerEmulator *emu = mCore->GetServerEmulator(); emu != nullptr && ServerEmulator::IsRemoteId(id)) {
+        // Remote games only have an icon, which also stands in for the place thumbnail.
+        const std::string type = NormalizeThumbnailType(GetQueryParam(uri, "type"));
+        if (type == "gameicon")
+            image = emu->GetRemoteGameIcon(id);
+        else if (type == "gamethumbnail")
+            if (const auto remote = emu->FindRemoteGameByPlace(id))
+                image = emu->GetRemoteGameIcon(remote->UniverseId);
+    }
+    if (ServerEmulator *emu = mCore->GetServerEmulator(); emu != nullptr && image.empty()) {
+        const std::string type = NormalizeThumbnailType(GetQueryParam(uri, "type"));
+        if (type.find("headshot") != std::string::npos || type.find("bust") != std::string::npos
+            || type.find("avatar") != std::string::npos)
+            image = emu->GetPrimaryHeadshot(id);
+    }
+    if (image.empty())
+        image = RetrieveThumbnail(mEmuDbManager, GetQueryParam(uri, "type"), id);
     if (image.empty()) {
         evhttp_send_error(req, 404, "No image");
         return;

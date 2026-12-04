@@ -51,6 +51,7 @@
 #include "MySettingsJsonHandler.h"
 #include "AuthenticatedUserHandler.h"
 #include "SessionCheckHandler.h"
+#include "GameDirectoryHandler.h"
 #include "AvatarSetHandler.h"
 #include "AvatarCatalogHandler.h"
 #include "AvatarThumbnailHandler.h"
@@ -85,6 +86,7 @@
 #include "ThumbnailHandler.h"
 #include "AssetPermissionsHandler.h"
 #include "OmniRecHandler.h"
+#include "OmniSearchHandler.h"
 #include "GamesListHandler.h"
 #include "GamesSortsHandler.h"
 #include "ClientSettingsV2DesktopHandler.h"
@@ -113,6 +115,7 @@
 #include <NoobWarrior/Video/VideoTranscoder.h>
 
 #include <atomic>
+#include <chrono>
 #include <condition_variable>
 #include <cstdint>
 #include <filesystem>
@@ -120,6 +123,7 @@
 #include <map>
 #include <mutex>
 #include <optional>
+#include <set>
 #include <string>
 #include <thread>
 #include <utility>
@@ -140,6 +144,9 @@ struct RunningInstance {
     std::optional<uint64_t> ProcessStartToken {std::nullopt};
     time_t FirstSeen {0};
     time_t LastSeen {0};
+    // Reported by the game server itself through the server-status plugin; unset until it does.
+    std::optional<std::vector<int64_t>> PlayerIds {std::nullopt};
+    time_t LastOccupied {0}; // last report with players in it, or the first report
 };
 
 class ServerEmulator : public HttpServer {
@@ -170,6 +177,86 @@ public:
     bool TouchInstance(int pid); // returns false if the PID isn't tracked
     std::vector<RunningInstance> GetRunningInstances() const;
     std::vector<RunningInstance> GetRunningGameServers() const; // Side == Server subset
+
+    /* Games from the primary server (emu.primary_server), a master or emulator whose games are shown
+     * beside our own games. Universe and place ids from different emulators collide, so each
+     * remote game gets ids of its own, hashed from where it lives and starting at kRemoteIdBase.
+     * The ids stay the same across restarts so the app's caches keep working. */
+    struct RemoteGame {
+        int64_t UniverseId {0};
+        int64_t RootPlaceId {0};
+        int64_t OriginUniverseId {0};
+        int64_t OriginRootPlaceId {0};
+        std::string Name;
+        std::string CreatorName;
+        std::string CreatorType;
+        std::string EmulatorName;
+        std::string EmulatorIp;
+        uint16_t EmulatorPort {0};
+        std::string PeerDomain;
+        std::string IconHash;
+        int64_t Updated {0};
+        int64_t Players {0};
+    };
+    /* Starts a game server for an installed place unless one is running or already starting.
+     * serverEra picks an engine the joining client can play on (463, 574 or 749); without it
+     * the engine of a running server or the launched Studio is preferred. Event-loop thread. */
+    bool EnsureGameServer(int64_t placeId, std::string *error, std::optional<int> serverEra = std::nullopt,
+                          bool onDemand = false);
+    bool IsGameServerStarting(int64_t placeId);
+    int64_t CountStartingGameServers();
+
+    /* A game server's player list, from the server-status plugin. A server started on demand that
+     * has been empty for emu.servers.idle_shutdown_secs is stopped here. Event-loop thread. */
+    void ReportGameServerPlayers(int64_t placeId, const std::vector<int64_t> &playerIds);
+
+    static constexpr int64_t kRemoteIdBase = int64_t{1} << 52;
+    static bool IsRemoteId(int64_t id) { return id >= kRemoteIdBase; }
+    std::vector<RemoteGame> GetRemoteGames() const;
+    std::optional<RemoteGame> FindRemoteGame(int64_t universeId) const;
+    std::optional<RemoteGame> FindRemoteGameByPlace(int64_t placeId) const;
+    std::vector<unsigned char> GetRemoteGameIcon(int64_t universeId) const;
+
+    /* The primary server can also be another emulator, which serves its own games at /emu/v1/directory
+     * in the shape of a master's /v1/games. Your name there comes from the saved login for that emulator
+     * (the Emu keychain), checked against its /emu/v1/session-check on every refresh. */
+    std::string GetGameDirectoryJson(); // event-loop thread
+    std::optional<std::vector<unsigned char>> GetGameDirectoryIcon(const std::string &hash); // event-loop thread
+    bool IsPrimaryEmulator() const;
+    std::optional<AuthUtil::SessionUser> GetPrimaryAccount() const;
+    /* Presence: 0 offline, 1 online, 2 in a game. For a game this emulator lists from its primary, PlaceId and
+     * UniverseId are our remote ids for it, so the app can join; otherwise they're 0 or this emulator's own. */
+    struct Presence {
+        int Type {0};
+        std::string Location;
+        int64_t PlaceId {0};
+        int64_t UniverseId {0};
+    };
+    // Your friends on the primary, as of the last refresh. Their ids are the primary's (a master's OnlineUserId).
+    struct PrimaryFriend {
+        AuthUtil::SessionUser User;
+        std::string Identity; // name@domain, for a master's accounts
+        Presence Now;
+    };
+    std::vector<PrimaryFriend> GetPrimaryFriends() const;
+    // Your primary account's /v1.1/avatar-fetch body, and stored headshots for you and your friends.
+    std::optional<std::string> GetPrimaryAvatar() const;
+    std::vector<unsigned char> GetPrimaryHeadshot(int64_t userId) const;
+    // Where this emulator's own players are: in one of its game servers, or wherever their last heartbeat said.
+    Presence GetHostPresence(int64_t userId); // event-loop thread
+    void RecordPresenceHeartbeat(int64_t userId, const std::string &game);
+    void RequestPrimaryRefresh();
+    // What /emu/v1/auth-info says about url, or std::nullopt when it isn't an emulator (or can't be reached). Blocks.
+    struct EmulatorProbe {
+        uint16_t HttpsPort {53640};
+        std::string Title;
+        std::string InstanceId;
+        bool AuthEnabled {false};
+        bool TrustsMaster {false};
+        std::string MasterUrl;
+    };
+    static std::optional<EmulatorProbe> ProbeEmulator(const std::string &url);
+    static std::string UrlHost(const std::string &url);
 
     // Random for each Core run. The server-list handshake uses this to recognize the same emulator
     // reached through its public address, while the proxy chain uses it to terminate routing loops.
@@ -254,12 +341,12 @@ public:
 
     // Identity from the most recent launch-ticket redemption. A launched client redeems its -t ticket
     // to authenticate, then joins; the local join reads this instead of the client's persistence-prone
-    // .LOGINSESSION cookie. Assumes one local launch at a time.
+    // .ROBLOSECURITY cookie. Assumes one local launch at a time.
     void SetCurrentLaunchUser(const AuthUtil::SessionUser &user);
     std::optional<AuthUtil::SessionUser> GetCurrentLaunchUser() const;
 
     // The identity joining this server: the just-launched local client's identity (from its redeemed
-    // launch ticket), else the joiner's forwarded .LOGINSESSION cookie (a remote proxied join). The
+    // launch ticket), else the joiner's forwarded .ROBLOSECURITY cookie (a remote proxied join). The
     // single source of truth for who is joining; nullopt when nobody is identified.
     std::optional<AuthUtil::SessionUser> ResolveJoiningUser(evhttp_request *req);
 
@@ -326,6 +413,7 @@ private:
     ThumbnailHandler mThumbnailHandler;
     AssetPermissionsHandler mAssetPermissionsHandler;
     OmniRecHandler mOmniRecHandler;
+    OmniSearchHandler mOmniSearchHandler;
     GamesSortsHandler mGamesSortsHandler;
     AvatarFetchHandler mAvatarFetchHandler;
     AvatarOverrideHandler mAvatarOverrideHandler;
@@ -335,6 +423,7 @@ private:
     MySettingsJsonHandler mMySettingsJsonHandler;
     AuthenticatedUserHandler mAuthenticatedUserHandler;
     SessionCheckHandler mSessionCheckHandler;
+    GameDirectoryHandler mGameDirectoryHandler;
     AvatarSetHandler mAvatarSetHandler;
     AvatarCatalogHandler mAvatarCatalogHandler;
     AvatarThumbnailHandler mAvatarThumbnailHandler;
@@ -427,16 +516,71 @@ private:
         std::string Name;
         std::string Cookie;
         uint16_t Port {53640};
+        std::string PrimaryUrl;
     };
     MasterAnnounce ReadMasterAnnounce();
     void SendMasterPing(const std::string &event, const MasterAnnounce &settings);
 
+    /* Game directory. Every mounted game except those in emu.master.unlisted_games is
+     * sent to the master every kDirectoryIntervalSecs, even with no server running. Icons go by hash,
+     * and only the ones the master reports missing are uploaded, so it never connects back to us.
+     * Player counts ride along, and a change in them publishes early. */
+    struct DirectoryGame {
+        int64_t UniverseId {0};
+        int64_t RootPlaceId {0};
+        std::string Name;
+        std::string CreatorName;
+        std::string CreatorType;
+        int64_t Updated {0};
+        std::string IconHash;
+        int64_t Players {0};
+        std::vector<int64_t> PlayerIds; // the offline player goes by their account id on emu.auth.master
+    };
+    struct GameDirectory {
+        std::vector<DirectoryGame> Games;
+        std::map<std::string, std::vector<unsigned char>> Icons;
+    };
+    GameDirectory ReadGameDirectory();
+    void SendGameDirectory(const MasterAnnounce &settings, const GameDirectory &directory);
+    void SendGameDirectoryGoodbye(const MasterAnnounce &settings);
+
     static constexpr int kAnnounceIntervalSecs = 10;
+    static constexpr int kDirectoryIntervalSecs = 60;
 
     std::thread mAnnouncerThread;
     std::atomic<bool> mAnnouncerRunning {false};
     std::condition_variable mAnnouncerCv;
     std::mutex mAnnouncerMutex;
     bool mAnnouncedToMaster {false};
+    bool mPublishedDirectory {false};
+    std::chrono::steady_clock::time_point mLastDirectoryPublish {};
+    std::set<int64_t> mPublishedUniverseIds;
+    std::map<int64_t, std::size_t> mPublishedPlayerCounts; // place id -> players, as of the last publish
+
+    struct PendingLaunch {
+        uint16_t Port {0};
+        std::chrono::steady_clock::time_point StartedAt;
+    };
+    std::mutex mPendingLaunchesMutex;
+    std::map<int64_t, PendingLaunch> mPendingLaunches;
+    std::set<uint16_t> mOnDemandPorts; // game ports of servers started on demand; under mPendingLaunchesMutex
+
+    void RefreshRemoteGames(const MasterAnnounce &settings);
+    static constexpr int kRemoteRefreshSecs = 30;
+    std::optional<std::chrono::steady_clock::time_point> mLastRemoteRefresh;
+    mutable std::mutex mRemoteGamesMutex;
+    std::vector<RemoteGame> mRemoteGames;
+    std::map<std::string, std::vector<unsigned char>> mRemoteGameIcons;
+    bool mPrimaryIsEmulator {false}; // under mRemoteGamesMutex
+    std::optional<AuthUtil::SessionUser> mPrimaryAccount; // under mRemoteGamesMutex
+    std::vector<PrimaryFriend> mPrimaryFriends; // under mRemoteGamesMutex
+    std::string mPrimaryAvatarJson; // under mRemoteGamesMutex
+    std::string mPrimaryAssetUrl; // under mRemoteGamesMutex; an asset id is appended
+    std::string mPrimaryHeadshotOwner; // under mRemoteGamesMutex; whose headshots mPrimaryHeadshots holds
+    std::map<int64_t, std::vector<unsigned char>> mPrimaryHeadshots; // under mRemoteGamesMutex; empty = none there
+    mutable std::mutex mPresenceMutex;
+    std::map<int64_t, std::pair<time_t, std::string>> mHeartbeats; // user id -> (when, game), under mPresenceMutex
+    std::atomic<bool> mPrimaryRefreshRequested {false};
+    std::map<std::string, std::vector<unsigned char>> mServedDirectoryIcons; // event-loop thread
 };
 }

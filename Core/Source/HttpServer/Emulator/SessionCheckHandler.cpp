@@ -35,7 +35,7 @@ SessionCheckHandler::SessionCheckHandler(ServerEmulator* emu) : mEmu(emu) {}
 
 void SessionCheckHandler::OnRequest(evhttp_request *req, void *userdata) {
     const char *cookie = evhttp_find_header(evhttp_request_get_input_headers(req), "Cookie");
-    std::string token = AuthUtil::ExtractCookieValue(cookie, ".LOGINSESSION");
+    std::string token = AuthUtil::ExtractCookieValue(cookie, ".ROBLOSECURITY");
 
     Registry *reg = mEmu->GetCore()->GetRegistry();
     int64_t ttlSeconds = reg != nullptr

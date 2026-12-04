@@ -21,7 +21,7 @@ local columns = "SELECT Id, Name, Description, Type, Filename, SizeBytes, Upload
 local where, args = {}, {}
 
 if viewType == "mine" then
-    local user = _G.MASTERSERVER_RESOLVE_SESSION_USER(_COOKIE[".LOGINSESSION"])
+    local user = _G.MASTERSERVER_RESOLVE_SESSION_USER(_COOKIE[".ROBLOSECURITY"])
     if user == nil then
         http_response_code(401)
         die("You must be logged in to list your own submissions")

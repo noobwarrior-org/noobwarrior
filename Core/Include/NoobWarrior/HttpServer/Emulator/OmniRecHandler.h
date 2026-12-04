@@ -25,7 +25,32 @@
 #pragma once
 #include <NoobWarrior/HttpServer/Base/Handler.h>
 
+#include <nlohmann/json.hpp>
+
+#include <cstdint>
+#include <map>
+#include <string>
+#include <vector>
+
 namespace NoobWarrior {
+class Core;
+
+// A game the app can show: the card it reads from contentMetadata or search results, and the
+// row it belongs in on the home feed (empty for this emulator's own games).
+struct AppGame {
+    nlohmann::json Card;
+    std::string Row;
+};
+std::vector<AppGame> ListAppGames(Core *core);
+
+struct GameCreator {
+    int64_t Id;
+    std::string Name;
+    std::string Type;
+};
+GameCreator ResolveGameCreator(Core *core, int64_t universeId);
+std::map<int64_t, int64_t> CountPlayersByUniverse(Core *core);
+
 class OmniRecHandler : public Handler {
 public:
     OmniRecHandler();

@@ -1009,6 +1009,42 @@ static void PatchConnectionRequestPassword() {
 }
 
 // -----------------------------------------------------------------------------
+// Patch: test-session RakNet timeout -> 30 seconds
+//
+// Studio starts every test session by calling a small function that sets the
+// server RakPeer's timeout to 0x7fffffff ms, so stopping at a breakpoint never
+// drops a player. Our game servers are test sessions, so a client that crashes or
+// loses its network stayed in the game for good: the player count never fell and
+// the idle shutdown never fired.
+//
+//   call <get RakPeer> ; movups xmm0,[..] ; lea r8,[rsp+20h] ; mov edx,7FFFFFFFh
+//   ... ; call [r9+1B8h]        ; RakPeer::SetTimeoutTime(ms, UNASSIGNED_SYSTEM_ADDRESS)
+//
+// Rewrite the immediate. The pattern matches exactly once in 0.574 and 0.749.
+// -----------------------------------------------------------------------------
+
+static void PatchDisconnectTimeout() {
+    constexpr uint32_t kTimeoutMs = 30000;
+    auto* anchor = reinterpret_cast<uint8_t*>(ScanAny("testSession.timeout", {
+        "E8 ? ? ? ? 0F 10 05 ? ? ? ? 4C 8D 44 24 20 BA FF FF FF 7F",
+    }));
+    if (!anchor) {
+        Log("timeout", "test-session timeout pattern not found, so crashed players will never time out");
+        return;
+    }
+    uint8_t* imm = anchor + 18;
+    DWORD oldProtect;
+    if (!VirtualProtect(imm, sizeof(kTimeoutMs), PAGE_EXECUTE_READWRITE, &oldProtect)) {
+        Log("timeout", "VirtualProtect failed @ %p", imm);
+        return;
+    }
+    std::memcpy(imm, &kTimeoutMs, sizeof(kTimeoutMs));
+    VirtualProtect(imm, sizeof(kTimeoutMs), oldProtect, &oldProtect);
+    FlushInstructionCache(GetCurrentProcess(), imm, sizeof(kTimeoutMs));
+    Log("timeout", "patched test-session RakNet timeout @ %p to %u ms", imm, kTimeoutMs);
+}
+
+// -----------------------------------------------------------------------------
 // Pattern scanning
 // -----------------------------------------------------------------------------
 
@@ -1223,6 +1259,7 @@ static DWORD InitializeLocalRcc() {
         PatchModernKeyExchange();
         PatchVerifyPreauthMac();
         PatchRecentlyConnectedWindow();
+        PatchDisconnectTimeout();
 
         // Team Test leaves VoiceChatService's RCC voice settings false, so
         // Players never start voice. 0.749 also signals voice through here.

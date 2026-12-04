@@ -44,7 +44,7 @@ static std::string GetQueryParam(const char* uri, const char* key) {
     std::string out;
     if (uri == nullptr) return out;
     evkeyvalq query;
-    if (evhttp_parse_query(uri, &query) == 0) {
+    if (Handler::ParseQuery(uri, &query) == 0) {
         if (const char* val = evhttp_find_header(&query, key))
             out = val;
         evhttp_clear_headers(&query);
@@ -89,9 +89,7 @@ void EmuDbGamesHandler::OnRequest(evhttp_request *req, void *userdata) {
 
     Registry* reg = mEmu->GetCore()->GetRegistry();
     int64_t selfUserId = reg != nullptr ? reg->GetKeyValue<int64_t>("user.id").value_or(1) : 1;
-    std::string selfUserName = reg != nullptr
-        ? reg->GetKeyValue<std::string>("user.name").value_or("Player")
-        : "Player";
+    std::string selfUserName = AuthUtil::LocalPlayer(mEmu->GetCore()).name;
 
     nlohmann::json games = nlohmann::json::array();
     size_t skipped = 0;

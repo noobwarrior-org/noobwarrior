@@ -18,7 +18,7 @@ for _, node in pairs(_G.EMU_SERVERS) do
             PlaceName  = _G.MASTERSERVER_RESOLVE_PLACE_NAME(s.PlaceId),
             GamePort   = s.Port,
             Version    = s.Version or node.Version,
-            Players    = 0,   -- player counts are not reported by the emulator yet
+            Players    = s.Players or 0,
             MaxPlayers = 0,
             FirstSeen  = s.FirstSeen,
             LastSeen   = s.LastSeen,

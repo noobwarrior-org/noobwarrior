@@ -1,0 +1,102 @@
+<?lua
+-- ////////////////////////////////////////////////////////////////////////////////
+-- noobWarrior
+-- Plugin: Master Server
+-- File: api/emu-games.lhp
+-- Description: An emulator publishes its games (all but emu.master.unlisted_games) with who is
+--              playing them. Replies with the icon hashes this master doesn't have yet, which the emulator
+--              then uploads to /v1/emu-game-icon.
+-- Started by: Hattozo
+-- Started on: 12/3/2026
+-- ////////////////////////////////////////////////////////////////////////////////
+if _SERVER.REQUEST_METHOD ~= "POST" then
+    http_response_code(405)
+    die("Request method needs to be POST")
+end
+
+local ok, body = pcall(json.parse, _RAW_POST)
+if not ok or type(body) ~= "table" then
+    http_response_code(400)
+    die("Malformed JSON")
+end
+
+local allowed, host = _G.MASTERSERVER_ANNOUNCING_HOST(_COOKIE[".ROBLOSECURITY"])
+if not allowed then
+    http_response_code(401)
+    die("This master server only lists games hosted by its own accounts.")
+end
+
+local port = tonumber(body.Port)
+if not port or port <= 0 or port > 65535 then
+    http_response_code(400)
+    die("Missing or invalid Port")
+end
+
+local ip = _SERVER.REMOTE_ADDR or ""
+local key = ip .. ":" .. tostring(port)
+
+if body.Event == "Goodbye" then
+    _G.EMU_GAMES[key] = nil
+    _G.MASTERSERVER_SWEEP_EMU_GAMES()
+    http_response_code(200)
+    die("")
+end
+
+local function text(v, limit)
+    return tostring(v or ""):sub(1, limit or 200)
+end
+
+local games = {}
+for _, g in ipairs(type(body.Games) == "table" and body.Games or {}) do
+    local universeId, rootPlaceId = tonumber(g.UniverseId), tonumber(g.RootPlaceId)
+    if universeId and rootPlaceId and #games < 500 then
+        local iconHash = text(g.IconHash, 64):lower()
+        local playerIds = {}
+        for _, id in ipairs(type(g.PlayerIds) == "table" and g.PlayerIds or {}) do
+            if tonumber(id) and #playerIds < 200 then playerIds[#playerIds + 1] = math.floor(tonumber(id)) end
+        end
+        if not iconHash:match("^%x+$") or #iconHash ~= 64 then iconHash = "" end
+        games[#games + 1] = {
+            UniverseId  = universeId,
+            RootPlaceId = rootPlaceId,
+            Name        = text(g.Name),
+            CreatorName = text(g.CreatorName),
+            CreatorType = g.CreatorType == "Group" and "Group" or "User",
+            Updated     = tonumber(g.Updated) or 0,
+            IconHash    = iconHash,
+            Players     = math.clamp(math.floor(tonumber(g.Players) or 0), 0, 100000),
+            PlayerIds   = playerIds,
+        }
+    end
+end
+
+local now = os.time()
+local existing = _G.EMU_GAMES[key]
+_G.EMU_GAMES[key] = {
+    Ip           = ip,
+    Port         = port,
+    Name         = text(body.Name),
+    Version      = text(body.Version, 64),
+    HostIdentity = host and _G.MASTERSERVER_FULL_IDENTITY(host.Name) or "",
+    HostName     = host and tostring(host.Name) or "",
+    FirstSeen    = existing and existing.FirstSeen or now,
+    LastSeen     = now,
+    Games        = games,
+}
+_G.MASTERSERVER_SWEEP_EMU_GAMES()
+
+local missing, asked = {}, {}
+for _, g in ipairs(games) do
+    if g.IconHash ~= "" and not _G.EMU_GAME_ICONS[g.IconHash] and not asked[g.IconHash] then
+        asked[g.IconHash] = true
+        missing[#missing + 1] = g.IconHash
+    end
+end
+
+header("Content-Type: application/json")
+http_response_code(200)
+if #missing == 0 then
+    die('{"MissingIcons":[]}')
+end
+die(json.stringify({ MissingIcons = missing }))
+?>

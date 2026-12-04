@@ -32,9 +32,10 @@ using namespace NoobWarrior;
 OAuthUserInfoHandler::OAuthUserInfoHandler(ServerEmulator* emu) : mEmu(emu) {}
 
 void OAuthUserInfoHandler::OnRequest(evhttp_request *req, void *userdata) {
-    auto name = mEmu->GetCore()->GetRegistry()->GetKeyValue<std::string>("user.name").value_or("Player");
-    auto displayname = mEmu->GetCore()->GetRegistry()->GetKeyValue<std::string>("user.display_name").value_or("Player");
-    auto id = mEmu->GetCore()->GetRegistry()->GetKeyValue<int64_t>("user.id").value_or(1);
+    const AuthUtil::SessionUser player = AuthUtil::LocalPlayer(mEmu->GetCore());
+    auto name = player.name;
+    auto displayname = player.displayName;
+    auto id = player.id;
 
     nlohmann::json j;
     j["sub"] = std::to_string(id);

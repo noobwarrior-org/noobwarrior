@@ -75,6 +75,7 @@ void RunningGameServersHandler::OnRequest(evhttp_request *req, void *userdata) {
         obj["Ip"] = (IsLoopbackOrEmpty(server.Ip) && !advertised.empty()) ? advertised : server.Ip;
         if (server.Port.has_value()) obj["Port"] = server.Port.value();
         if (server.PlaceId.has_value()) obj["PlaceId"] = server.PlaceId.value();
+        if (server.PlayerIds.has_value()) obj["Players"] = server.PlayerIds->size();
         obj["EngineType"] = EngineTypeAsString(EngineType::Roblox);
         obj["EngineVersion"] = server.Version;
         obj["FirstSeen"] = server.FirstSeen;

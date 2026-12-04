@@ -1,0 +1,25 @@
+<?lua
+-- ////////////////////////////////////////////////////////////////////////////////
+-- noobWarrior
+-- Plugin: Master Server
+-- File: api/friends/list.lhp
+-- Description: The signed-in account's friends and pending requests. Emulators that use this
+--              master as their primary server read the friends list from here.
+-- Started by: Hattozo
+-- Started on: 12/4/2026
+-- ////////////////////////////////////////////////////////////////////////////////
+local user = _G.MASTERSERVER_RESOLVE_SESSION_USER(_COOKIE[".ROBLOSECURITY"])
+if user == nil then
+    http_response_code(401)
+    die("You need to be signed in to see your friends.")
+end
+
+local f = _G.MASTERSERVER_FRIENDS
+header("Content-Type: application/json")
+http_response_code(200)
+die(json.stringify({
+    Friends  = f.List(user.Id),
+    Incoming = f.Incoming(user.Id),
+    Outgoing = f.Outgoing(user.Id),
+}))
+?>

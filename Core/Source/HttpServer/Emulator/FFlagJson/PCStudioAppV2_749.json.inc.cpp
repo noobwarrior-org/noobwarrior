@@ -27437,7 +27437,7 @@ static const char *PCStudioAppV2_749_json = R"***({
     "FFlagStudioStateMachineWaitTaskIndividually": "True",
     "FFlagAssistantExecLuauYieldHintInternal": "True",
     "FFlagAssistantLogStudioSessionId": "True",
-    "FIntStudioLoginPageRolloutPercent4": "50",
+    "FIntStudioLoginPageRolloutPercent4": "0",
     "DFFlagPlayerDeviceTrustEvaluation": "True",
     "FFlagEnablePlayerDeviceTrust": "True",
     "FFlagAmrGridAssetNameTwoLine": "True",

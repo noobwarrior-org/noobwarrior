@@ -315,13 +315,24 @@ Args:
         printf("CreateProcessW failed: %lu (%s)\n", GetLastError(), LastErrorStr().c_str());
         return 7;
     }
+    // The hook sets this once its network hooks are on. Resuming before that lets the engine's first
+    // requests reach the real Roblox, and a rejected login there makes Studio delete its saved one.
+    const std::wstring readyName = std::format(L"Local\\NoobHookReady-{}", GetProcessId(pi.hProcess));
+    HANDLE hookReady = CreateEventW(nullptr, TRUE, FALSE, readyName.c_str());
     EngineLaunchResponse inject = Inject(GetProcessId(pi.hProcess), IsProcess64Bit(pi.hProcess) ? dllx64DirStr.c_str() : dllx86DirStr.c_str());
     if (inject != EngineLaunchResponse::Success) {
         printf("Failed to inject to target process: error %d\n", inject);
         TerminateProcess(pi.hProcess, 0xEEEEEEEE);
         WaitForSingleObject(pi.hProcess, 5000);
         CloseHandle(pi.hProcess); CloseHandle(pi.hThread);
+        if (hookReady != nullptr)
+            CloseHandle(hookReady);
         return static_cast<int>(inject);
+    }
+    if (hookReady != nullptr) {
+        if (WaitForSingleObject(hookReady, 10000) != WAIT_OBJECT_0)
+            printf("Hook didn't report its hooks ready within 10 seconds; resuming anyway\n");
+        CloseHandle(hookReady);
     }
     if (ResumeThread(pi.hThread) == -1) {
         printf("Can't resume thread of target process\n");

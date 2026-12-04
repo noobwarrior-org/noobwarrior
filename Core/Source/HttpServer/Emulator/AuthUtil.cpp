@@ -25,7 +25,10 @@
 #include <NoobWarrior/HttpServer/Emulator/AuthUtil.h>
 #include <NoobWarrior/EmuDb/EmuDb.h>
 #include <NoobWarrior/EmuDb/EmuDbManager.h>
+#include <NoobWarrior/Keychain/MasterKeychain.h>
+#include <NoobWarrior/HttpServer/Emulator/ServerEmulator.h>
 #include <NoobWarrior/Log.h>
+#include <NoobWarrior/NoobWarrior.h>
 #include <NoobWarrior/Registry.h>
 
 #include <openssl/crypto.h>
@@ -531,6 +534,49 @@ static SessionUser GuestFromNumber(int guestNumber) {
     guest.name = std::format("Guest {}", guestNumber);
     guest.displayName = std::format("Guest {}", guestNumber);
     return guest;
+}
+
+SessionUser LocalPlayer(Core *core) {
+    ServerEmulator *emu = core != nullptr ? core->GetServerEmulator() : nullptr;
+    const bool primaryIsEmulator = emu != nullptr && emu->IsPrimaryEmulator();
+    const std::optional<SessionUser> account = primaryIsEmulator ? emu->GetPrimaryAccount() : std::nullopt;
+    return LocalPlayer(core != nullptr ? core->GetRegistry() : nullptr, core != nullptr ? core->GetMasterKeychain() : nullptr,
+        primaryIsEmulator, account ? &*account : nullptr);
+}
+
+SessionUser LocalPlayer(Registry *reg, MasterKeychain *keychain, bool primaryIsEmulator, const SessionUser *primaryAccount) {
+    SessionUser player;
+    player.id = reg != nullptr ? reg->GetKeyValue<int64_t>("user.id").value_or(1) : 1;
+    player.name = reg != nullptr ? reg->GetKeyValue<std::string>("user.name").value_or("Player") : "Player";
+    player.displayName = reg != nullptr ? reg->GetKeyValue<std::string>("user.display_name").value_or(player.name) : player.name;
+
+    const std::string primary = reg != nullptr ? reg->GetKeyValue<std::string>("emu.primary_server").value_or("") : "";
+    if (primary.empty())
+        return player;
+    std::optional<SessionUser> signedIn;
+    if (primaryIsEmulator) {
+        if (primaryAccount != nullptr)
+            signedIn = *primaryAccount;
+    } else if (Account *account = keychain != nullptr ? keychain->FindAccountByUrl(primary) : nullptr) {
+        signedIn = MasterAccountUser(*account);
+    }
+    if (signedIn.has_value() && !signedIn->name.empty()) {
+        player.name = signedIn->name;
+        player.displayName = signedIn->displayName.empty() ? signedIn->name : signedIn->displayName;
+    }
+    return player;
+}
+
+SessionUser MasterAccountUser(const Account &account) {
+    SessionUser user;
+    user.id = account.Id;
+    // The keychain holds the full name@domain identity; a Roblox username can't carry the domain.
+    user.name = account.Name.substr(0, account.Name.rfind('@'));
+    if (user.name.empty())
+        user.name = account.Name;
+    user.displayName = account.DisplayName.empty() ? user.name : account.DisplayName;
+    user.isFederated = true;
+    return user;
 }
 
 SessionUser MakeGuestUser() {

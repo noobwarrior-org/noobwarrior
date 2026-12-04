@@ -13,7 +13,7 @@ if db == nil then
     die("No master database available")
 end
 
-local token = _COOKIE[".LOGINSESSION"]
+local token = _COOKIE[".ROBLOSECURITY"]
 if not token then
     http_response_code(401)
     die("You must be logged in to post")

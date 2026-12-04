@@ -25,10 +25,7 @@
 #pragma once
 #include <NoobWarrior/HttpServer/Base/Handler.h>
 
-#include <chrono>
 #include <cstdint>
-#include <map>
-#include <mutex>
 #include <string>
 
 namespace NoobWarrior {
@@ -40,17 +37,9 @@ public:
     void OnRequest(evhttp_request *req, void *userdata) override;
 
 private:
-    struct PendingLaunch {
-        uint16_t Port {0};
-        std::chrono::steady_clock::time_point StartedAt;
-    };
-
     void HandleLocally(evhttp_request *req);
-    bool EnsureDestinationServer(int64_t placeId, std::string *error);
     std::string CreateTeleportToken(int64_t userId, int64_t placeId);
 
     ServerEmulator *mEmu;
-    std::mutex mPendingLaunchesMutex;
-    std::map<int64_t, PendingLaunch> mPendingLaunches;
 };
 }

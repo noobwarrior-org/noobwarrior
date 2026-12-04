@@ -199,7 +199,7 @@ void ToolboxServiceHandler::HandleSearch(evhttp_request *req) {
     int limit = 30;
     const char* uri = evhttp_request_get_uri(req);
     evkeyvalq query;
-    if (uri != nullptr && evhttp_parse_query(uri, &query) == 0) {
+    if (uri != nullptr && Handler::ParseQuery(uri, &query) == 0) {
         if (const char* kw = evhttp_find_header(&query, "keyword"))
             keyword = kw;
         if (const char* lim = evhttp_find_header(&query, "limit")) {
@@ -241,7 +241,7 @@ void ToolboxServiceHandler::HandleSection(evhttp_request *req) {
     int limit = 20;
     const char* uri = evhttp_request_get_uri(req);
     evkeyvalq query;
-    if (uri != nullptr && evhttp_parse_query(uri, &query) == 0) {
+    if (uri != nullptr && Handler::ParseQuery(uri, &query) == 0) {
         if (const char* lim = evhttp_find_header(&query, "limit")) {
             int v = atoi(lim);
             if (v > 0) limit = v;
@@ -417,7 +417,7 @@ void ToolboxServiceHandler::HandleMarketplace(evhttp_request *req) {
     int limit = 20;
     const char* uri = evhttp_request_get_uri(req);
     evkeyvalq query;
-    if (uri != nullptr && evhttp_parse_query(uri, &query) == 0) {
+    if (uri != nullptr && Handler::ParseQuery(uri, &query) == 0) {
         if (const char* lim = evhttp_find_header(&query, "limit")) {
             int v = atoi(lim);
             if (v > 0) limit = v;

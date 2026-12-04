@@ -23,6 +23,8 @@
 // Started on: 6/6/2026
 // Description:
 #include <NoobWarrior/HttpServer/Emulator/PlaceDetailsHandler.h>
+#include <NoobWarrior/HttpServer/Emulator/ServerEmulator.h>
+#include <NoobWarrior/NoobWarrior.h>
 #include <nlohmann/json.hpp>
 
 #include <cstdlib>
@@ -84,6 +86,7 @@ void PlaceDetailsHandler::OnRequest(evhttp_request *req, void *userdata) {
     if (placeIds.empty())
         placeIds.push_back(1818);
 
+    ServerEmulator *emu = mCore != nullptr ? mCore->GetServerEmulator() : nullptr;
     nlohmann::json j = nlohmann::json::array();
     for (int64_t placeId : placeIds) {
         int64_t universeId = mEmuDbManager->GetUniverseIdForPlace(placeId).value_or(placeId);
@@ -92,6 +95,13 @@ void PlaceDetailsHandler::OnRequest(evhttp_request *req, void *userdata) {
 
         int64_t builderId = mEmuDbManager->GetCreatorUserId(ItemType::Asset, placeId).value_or(1);
         std::string builder = mEmuDbManager->GetItemName(ItemType::User, builderId).value_or("Player");
+        if (const auto remote = emu && ServerEmulator::IsRemoteId(placeId) ? emu->FindRemoteGameByPlace(placeId) : std::nullopt) {
+            universeId = remote->UniverseId;
+            rootPlaceId = remote->RootPlaceId;
+            name = remote->Name;
+            builderId = 0;
+            builder = remote->CreatorName;
+        }
 
         nlohmann::json place;
         place["placeId"] = placeId;

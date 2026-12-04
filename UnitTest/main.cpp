@@ -29,6 +29,7 @@
 #include <NoobWarrior/HttpServer/Emulator/AuthUtil.h>
 #include <NoobWarrior/HttpServer/Emulator/ServerEmulator.h>
 #include <NoobWarrior/Keychain/Keychain.h>
+#include <NoobWarrior/Keychain/MasterKeychain.h>
 #include <NoobWarrior/Plugin.h>
 #include <nlohmann/json.hpp>
 
@@ -706,6 +707,55 @@ TEST(Auth, FederatedTicketRoundTrip) {
     EXPECT_FALSE(AuthUtil::DecodeFederatedTicket(AuthUtil::EncodeGuestTicket(AuthUtil::MakeGuestUser())).has_value());
     EXPECT_FALSE(AuthUtil::DecodeFederatedTicket("deadbeef").has_value());
     EXPECT_FALSE(AuthUtil::DecodeFederatedTicket("fed:notanumber:aa:bb").has_value());
+}
+
+TEST(Auth, LocalPlayerTakesPrimaryAccountName) {
+    ASSERT_NE(sCore, nullptr);
+    Registry *reg = sCore->GetRegistry();
+    const std::string savedPrimary = reg->GetKeyValue<std::string>("emu.primary_server").value_or("");
+
+    MasterKeychain keychain(reg);
+    Account account {};
+    account.Id = 1000012345;
+    account.Name = "alice@peer2.test";
+    account.DisplayName = "Alice";
+    account.Url = "http://127.0.0.1:8100";
+    keychain.AddOrUpdateAccount(account);
+
+    reg->SetKeyValue<std::string>("emu.primary_server", "");
+    const AuthUtil::SessionUser offline = AuthUtil::LocalPlayer(reg, &keychain);
+    EXPECT_EQ(offline.name, reg->GetKeyValue<std::string>("user.name").value_or("Player"));
+
+    reg->SetKeyValue<std::string>("emu.primary_server", "http://127.0.0.1:8100/");
+    const AuthUtil::SessionUser online = AuthUtil::LocalPlayer(reg, &keychain);
+    EXPECT_EQ(online.name, "alice");
+    EXPECT_EQ(online.displayName, "Alice");
+    EXPECT_EQ(online.id, offline.id);
+
+    reg->SetKeyValue<std::string>("emu.primary_server", "http://127.0.0.1:9999");
+    EXPECT_EQ(AuthUtil::LocalPlayer(reg, &keychain).name, offline.name);
+
+    reg->SetKeyValue<std::string>("emu.primary_server", "http://127.0.0.1:8100");
+    AuthUtil::SessionUser bob;
+    bob.id = 7;
+    bob.name = "bob";
+    bob.displayName = "Bobby";
+    const AuthUtil::SessionUser onEmulator = AuthUtil::LocalPlayer(reg, &keychain, true, &bob);
+    EXPECT_EQ(onEmulator.name, "bob");
+    EXPECT_EQ(onEmulator.displayName, "Bobby");
+    EXPECT_EQ(onEmulator.id, offline.id);
+    // An emulator primary never falls back to a master account kept for the same address.
+    EXPECT_EQ(AuthUtil::LocalPlayer(reg, &keychain, true, nullptr).name, offline.name);
+
+    reg->SetKeyValue<std::string>("emu.primary_server", savedPrimary);
+}
+
+TEST(Auth, PrimaryUrlHost) {
+    EXPECT_EQ(ServerEmulator::UrlHost("https://example.com"), "example.com");
+    EXPECT_EQ(ServerEmulator::UrlHost("http://127.0.0.1:8097/"), "127.0.0.1");
+    EXPECT_EQ(ServerEmulator::UrlHost("http://user@host.test:80/path?q=1"), "host.test");
+    EXPECT_EQ(ServerEmulator::UrlHost("https://[::1]:53640"), "::1");
+    EXPECT_EQ(ServerEmulator::UrlHost("example.com:8080"), "example.com");
 }
 
 TEST(Auth, ResolveSessionUser) {

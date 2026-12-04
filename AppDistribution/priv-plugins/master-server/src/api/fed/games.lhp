@@ -1,0 +1,18 @@
+<?lua
+-- ////////////////////////////////////////////////////////////////////////////////
+-- noobWarrior
+-- Plugin: Master Server
+-- File: api/fed/games.lhp
+-- Description: Public federation endpoint - the games this master's own emulators publish. Peers
+--              merge it into theirs (fed.AggregatePeerGames), so it never includes peers' games.
+-- Started by: Hattozo
+-- Started on: 12/3/2026
+-- ////////////////////////////////////////////////////////////////////////////////
+local list = _G.MASTERSERVER_FEDERATION.LocalGames()
+header("Content-Type: application/json")
+http_response_code(200)
+if #list == 0 then
+    die("[]")
+end
+die(json.stringify(list))
+?>

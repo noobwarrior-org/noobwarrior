@@ -6,7 +6,7 @@ end
 
 header("Content-Type: application/json")
 
-local user = _G.MASTERSERVER_RESOLVE_SESSION_USER(_COOKIE[".LOGINSESSION"])
+local user = _G.MASTERSERVER_RESOLVE_SESSION_USER(_COOKIE[".ROBLOSECURITY"])
 if user == nil then
     if reg.GetKeyValue("master.auth.require_for_joining") == false then
         http_response_code(200)

@@ -36,7 +36,7 @@ EmuLogoutHandler::EmuLogoutHandler(ServerEmulator* emu) : mEmu(emu) {
 
 void EmuLogoutHandler::OnRequest(evhttp_request *req, void *userdata) {
     const char* cookieHeader = evhttp_find_header(evhttp_request_get_input_headers(req), "Cookie");
-    std::string token = AuthUtil::ExtractCookieValue(cookieHeader, ".LOGINSESSION");
+    std::string token = AuthUtil::ExtractCookieValue(cookieHeader, ".ROBLOSECURITY");
 
     if (!token.empty()) {
         EmuDb* masterDb = mEmu->GetCore()->GetEmuDbManager()->GetMasterDatabase();
@@ -52,7 +52,7 @@ void EmuLogoutHandler::OnRequest(evhttp_request *req, void *userdata) {
 
     // delete it
     evhttp_add_header(evhttp_request_get_output_headers(req), "Set-Cookie",
-                      ".LOGINSESSION=deleted; Path=/; Max-Age=0; HttpOnly; SameSite=Lax");
+                      ".ROBLOSECURITY=deleted; Path=/; Max-Age=0; HttpOnly; SameSite=Lax");
     evhttp_add_header(evhttp_request_get_output_headers(req), "Location", "/");
     evbuffer *reply = evbuffer_new();
     evhttp_send_reply(req, 302, "Found", reply);

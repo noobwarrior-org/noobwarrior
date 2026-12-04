@@ -30,6 +30,7 @@
 #include <string>
 #include <vector>
 #include <cstdint>
+#include <filesystem>
 
 #include <nlohmann/json.hpp>
 #include <curl/curl.h>
@@ -72,6 +73,9 @@ public:
     AuthResponse ReadFromKeychain();
     AuthResponse WriteToKeychain();
 
+    // Keeps the accounts in a plain JSON file instead of the OS credential store (internet.store_logins_in_file).
+    void UseFile(const std::filesystem::path &path);
+
     bool IsLoggedIn();
 
     AuthResponse AddAccountFromToken(const std::string &token, Account **acc = nullptr);
@@ -100,5 +104,6 @@ protected:
     std::vector<Account>    Accounts;
     Account*                ActiveAccount;
     Registry*                 mRegistry;
+    std::filesystem::path     mFile;
 };
 }

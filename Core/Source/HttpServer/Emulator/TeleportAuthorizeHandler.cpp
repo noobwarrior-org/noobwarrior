@@ -46,10 +46,6 @@
 using namespace NoobWarrior;
 
 namespace {
-constexpr uint16_t kFirstAutomaticGamePort = 53640;
-constexpr uint16_t kFirstEphemeralGamePort = 49152;
-constexpr std::chrono::seconds kPendingLaunchTimeout {120};
-
 void SendJson(evhttp_request *req, int status, const nlohmann::json &json) {
     evhttp_add_header(evhttp_request_get_output_headers(req), "Content-Type", "application/json");
     evbuffer *reply = evbuffer_new();
@@ -63,68 +59,6 @@ void SendJsonError(evhttp_request *req, int status, const std::string &message) 
     nlohmann::json errors = nlohmann::json::array();
     errors.push_back({{"message", message}});
     SendJson(req, status, {{"errors", std::move(errors)}});
-}
-
-bool CanHostGameServer(const Engine &engine) {
-    return engine.Side == EngineSide::Server ||
-        (engine.Side == EngineSide::Studio && ParseEraVersion(engine.Version) >= 574);
-}
-
-std::optional<Engine> SelectServerEngine(Core *core,
-                                         const std::vector<RunningInstance> &servers,
-                                         const std::pair<std::string, std::string> &launchedStudio) {
-    if (core == nullptr)
-        return std::nullopt;
-
-    const std::vector<Engine> installed = core->GetInstalledEngines();
-    auto findMatch = [&](const auto &predicate) -> std::optional<Engine> {
-        auto found = std::find_if(installed.begin(), installed.end(),
-            [&](const Engine &engine) { return CanHostGameServer(engine) && predicate(engine); });
-        return found == installed.end() ? std::nullopt : std::optional<Engine>(*found);
-    };
-
-    for (auto server = servers.rbegin(); server != servers.rend(); ++server) {
-        if (!server->Hash.empty()) {
-            if (auto match = findMatch([&](const Engine &engine) {
-                    return engine.Hash == server->Hash;
-                })) {
-                return match;
-            }
-        }
-    }
-    for (auto server = servers.rbegin(); server != servers.rend(); ++server) {
-        if (!server->Version.empty()) {
-            if (auto match = findMatch([&](const Engine &engine) {
-                    return engine.Version == server->Version;
-                })) {
-                return match;
-            }
-        }
-    }
-
-    if (!launchedStudio.second.empty()) {
-        if (auto match = findMatch([&](const Engine &engine) {
-                return engine.Hash == launchedStudio.second;
-            })) {
-            return match;
-        }
-    }
-    if (!launchedStudio.first.empty()) {
-        if (auto match = findMatch([&](const Engine &engine) {
-                return engine.Version == launchedStudio.first;
-            })) {
-            return match;
-        }
-    }
-
-    if (auto server = findMatch([](const Engine &engine) {
-            return engine.Side == EngineSide::Server;
-        })) {
-        return server;
-    }
-    return findMatch([](const Engine &engine) {
-        return engine.Side == EngineSide::Studio;
-    });
 }
 }
 
@@ -223,7 +157,7 @@ void TeleportAuthorizeHandler::HandleLocally(evhttp_request *req) {
     }
 
     std::string launchError;
-    if (!EnsureDestinationServer(placeId, &launchError)) {
+    if (mEmu == nullptr || !mEmu->EnsureGameServer(placeId, &launchError)) {
         SendJsonError(req, HTTP_INTERNAL, launchError);
         return;
     }
@@ -243,110 +177,6 @@ void TeleportAuthorizeHandler::HandleLocally(evhttp_request *req) {
     mCore->Out("TeleportAuthorizeHandler", "Authorized {} player(s) for place {}",
         userIds.size(), placeId);
     SendJson(req, HTTP_OK, {{"teleportTokens", std::move(teleportTokens)}});
-}
-
-bool TeleportAuthorizeHandler::EnsureDestinationServer(int64_t placeId, std::string *error) {
-    if (mEmu == nullptr || mEmu->GetCore() == nullptr) {
-        if (error != nullptr)
-            *error = "Server emulator is unavailable";
-        return false;
-    }
-
-    Core *core = mEmu->GetCore();
-    const std::vector<RunningInstance> servers = mEmu->GetRunningGameServers();
-    const bool alreadyRunning = std::any_of(servers.begin(), servers.end(),
-        [placeId](const RunningInstance &server) {
-            return server.PlaceId == placeId && server.Port.has_value() && *server.Port != 0;
-        });
-    if (alreadyRunning) {
-        std::lock_guard lock(mPendingLaunchesMutex);
-        mPendingLaunches.erase(placeId);
-        return true;
-    }
-
-    EmuDbManager *databases = core->GetEmuDbManager();
-    if (databases == nullptr ||
-        databases->GetFirstDbWhereItemExists(ItemType::Asset, placeId) == nullptr) {
-        if (error != nullptr)
-            *error = "Destination place is not installed";
-        return false;
-    }
-
-    const auto now = std::chrono::steady_clock::now();
-    uint16_t port = 0;
-    {
-        std::lock_guard lock(mPendingLaunchesMutex);
-        for (auto pending = mPendingLaunches.begin(); pending != mPendingLaunches.end();) {
-            if (now - pending->second.StartedAt >= kPendingLaunchTimeout)
-                pending = mPendingLaunches.erase(pending);
-            else
-                ++pending;
-        }
-
-        if (mPendingLaunches.contains(placeId))
-            return true;
-
-        std::set<uint16_t> usedPorts;
-        for (const RunningInstance &server : servers) {
-            if (server.Port.has_value() && *server.Port != 0)
-                usedPorts.insert(*server.Port);
-        }
-        for (const auto &[pendingPlaceId, pendingLaunch] : mPendingLaunches) {
-            (void)pendingPlaceId;
-            usedPorts.insert(pendingLaunch.Port);
-        }
-
-        auto selectPort = [&](uint32_t first, uint32_t last) {
-            for (uint32_t candidate = first; candidate <= last; ++candidate) {
-                const uint16_t candidatePort = static_cast<uint16_t>(candidate);
-                if (!usedPorts.contains(candidatePort)) {
-                    port = candidatePort;
-                    break;
-                }
-            }
-        };
-        selectPort(kFirstAutomaticGamePort, std::numeric_limits<uint16_t>::max());
-        if (port == 0)
-            selectPort(kFirstEphemeralGamePort, kFirstAutomaticGamePort - 1);
-        if (port == 0) {
-            if (error != nullptr)
-                *error = "No game server port is available";
-            return false;
-        }
-
-        mPendingLaunches[placeId] = {port, now};
-    }
-
-    const std::optional<Engine> engine =
-        SelectServerEngine(core, servers, mEmu->GetLaunchedStudioVersion());
-    if (!engine.has_value()) {
-        std::lock_guard lock(mPendingLaunchesMutex);
-        mPendingLaunches.erase(placeId);
-        if (error != nullptr)
-            *error = "No installed engine can host the destination place";
-        return false;
-    }
-
-    mCore->Out("TeleportAuthorizeHandler",
-        "No server is running for place {}; starting {} {} on port {}",
-        placeId, EngineSideAsString(engine->Side), engine->Version, port);
-    const EngineLaunchResponse launch = core->LaunchEngine({
-        .Engine = *engine,
-        .Port = port,
-        .PlaceId = placeId,
-        .LaunchSide = EngineSide::Server,
-    });
-    if (launch != EngineLaunchResponse::Success) {
-        std::lock_guard lock(mPendingLaunchesMutex);
-        mPendingLaunches.erase(placeId);
-        if (error != nullptr) {
-            *error = "Could not start the destination game server (error " +
-                std::to_string(static_cast<int>(launch)) + ")";
-        }
-        return false;
-    }
-
-    return true;
 }
 
 std::string TeleportAuthorizeHandler::CreateTeleportToken(int64_t userId, int64_t placeId) {

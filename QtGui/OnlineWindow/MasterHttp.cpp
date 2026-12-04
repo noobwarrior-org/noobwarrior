@@ -115,7 +115,7 @@ static cpr::Header SessionHeader(const QString &masterUrl, const char *accept) {
     cpr::Header header {{"Accept", accept}};
     std::string token = MasterHttp::SessionToken(masterUrl);
     if (!token.empty())
-        header["Cookie"] = ".LOGINSESSION=" + token;
+        header["Cookie"] = ".ROBLOSECURITY=" + token;
     return header;
 }
 

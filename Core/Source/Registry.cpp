@@ -163,7 +163,14 @@ RegistryResponse Registry::Open() {
     SetKeyComment("emu.auth.federated_login", "Slave mode only. If enabled, players logged in to any master server that is federated (and not defederated) with your master server may join. If disabled, only accounts on your own master server may join.");
 
     SetKeyValueIfNotSet("emu.master.announce", false);
-    SetKeyComment("emu.master.announce", "If enabled, this server emulator will announce itself to the master server at emu.auth.master whenever it has running game servers, so it appears in that master server's public server list. It stops announcing (and is removed from the list) once it has no running game servers.");
+    SetKeyComment("emu.master.announce", "If enabled, this server emulator will announce itself to the master server at emu.auth.master whenever it has running game servers, so it appears in that master server's public server list. It stops announcing (and is removed from the list) once it has no running game servers. It also publishes every mounted game to that master's game directory, whether or not a server is running. Games in emu.master.unlisted_games are left out.");
+    SetKeyComment("emu.master.unlisted_games", "Universe IDs to keep out of the master server's game directory, e.g. { 1818, 13058 }. Every other mounted game is published when emu.master.announce is enabled.");
+
+    SetKeyValueIfNotSet("internet.store_logins_in_file", false);
+    SetKeyComment("internet.store_logins_in_file", "If true, your saved logins go in the keychain folder next to your data instead of your system's credential store. That file isn't encrypted, so anyone who can read it can use your sessions.");
+
+    SetKeyValueIfNotSet("emu.primary_server", "");
+    SetKeyComment("emu.primary_server", "The address of the server whose games show up in the app beside your own, e.g. https://example.com. It can be a master server or another server emulator. Sign in to it under Settings > Accounts and the app shows your account there instead of your offline player. Leave it blank to show only your own games.");
     
     SetKeyValueIfNotSet("emu.auth.allow_registration", false);
     SetKeyComment("emu.auth.allow_registration", "If this is set to false, registrations for guests will be disabled and administrators must manually create accounts in a database.");
@@ -372,6 +379,18 @@ RegistryResponse Registry::Open() {
 
     SetKeyValueIfNotSet("emu.permissions.remote_start_server", 1);
     SetKeyComment("emu.permissions.remote_start_server", "What rank is able to remotely start game servers? Remotely starting game servers means being able to click \"Play\" on a game and having a server automatically launch for you if none exists.");
+
+    SetKeyValueIfNotSet("emu.servers.on_demand", false);
+    SetKeyComment("emu.servers.on_demand", "If enabled, joining a game that has no running server starts one, as long as the player's rank meets emu.permissions.remote_start_server. With auth off, everyone counts as a guest. Only games in your mounted databases can be started.");
+
+    SetKeyValueIfNotSet<int64_t>("emu.servers.max_running", 4);
+    SetKeyComment("emu.servers.max_running", "The most game servers that may run at once before players stop being able to start new ones.");
+
+    SetKeyValueIfNotSet<int64_t>("emu.servers.start_cooldown", 5);
+    SetKeyComment("emu.servers.start_cooldown", "How many seconds a player must wait after starting a server before they can start another.");
+
+    SetKeyValueIfNotSet<int64_t>("emu.servers.idle_shutdown_secs", 30);
+    SetKeyComment("emu.servers.idle_shutdown_secs", "How many seconds a game server started on demand may sit empty before it is stopped. 0 keeps them running. Servers you start yourself are never stopped.");
 
     SetKeyValueIfNotSet("emu.permissions.connect_to_server", 0);
     SetKeyComment("emu.permissions.connect_to_server", "What rank is able to connect to your server? By default, this is set to \"guest\" for convenience reasons.");

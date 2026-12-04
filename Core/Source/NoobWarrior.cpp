@@ -185,6 +185,9 @@ Core::Core(Init init) :
     mLuaState->set("emu_db_mgr", mEmuDbManager);
 
     if (mInit.EnableKeychain) {
+        if (GetRegistry() != nullptr && GetRegistry()->GetKeyValue<bool>("internet.store_logins_in_file").value_or(false))
+            for (Keychain *kc : std::initializer_list<Keychain *>{GetRbxKeychain(), GetMasterKeychain(), GetEmuKeychain()})
+                kc->UseFile(GetUserDataDir() / "keychain" / (kc->GetName() + ".json"));
         GetRbxKeychain()->ReadFromKeychain();
         GetMasterKeychain()->ReadFromKeychain();
         GetEmuKeychain()->ReadFromKeychain();
@@ -544,8 +547,8 @@ void Core::ConnectToServerEmulator(const std::string &ip, uint16_t port, std::fu
 
 std::optional<std::string> Core::LoginToRemoteHost(const std::string &ip, uint16_t port,
                                                    const std::string &username, const std::string &password) {
-    // The host's /v1/login sets a .LOGINSESSION cookie and 302-redirects on success. Don't follow the
-    // redirect; we only want the Set-Cookie token to forward on join.
+    // The host's /v1/login sets a .ROBLOSECURITY cookie on success. Don't follow any redirect; we only want
+    // the Set-Cookie token to forward on join.
     cpr::Response response = cpr::Post(
         cpr::Url{"https://" + ip + ":" + std::to_string(port) + "/v1/login"},
         cpr::Payload{{"username", username}, {"password", password}},
@@ -565,14 +568,15 @@ std::optional<std::string> Core::LoginToRemoteHost(const std::string &ip, uint16
     // cpr lower-cases header names in its case-insensitive map; Set-Cookie may appear once per cookie.
     auto range = response.header.equal_range("Set-Cookie");
     for (auto it = range.first; it != range.second; ++it) {
-        std::string token = AuthUtil::ExtractCookieValue(it->second.c_str(), ".LOGINSESSION");
-        if (!token.empty() && token != "deleted") {
+        std::string token = AuthUtil::ExtractCookieValue(it->second.c_str(), ".ROBLOSECURITY");
+        // A host with auth off hands every app the same placeholder, which is no login at all.
+        if (!token.empty() && token != "deleted" && token != "noobwarrior-local-session") {
             // Cache this master-auth login so a repeat connect to this host can skip the prompt.
             CacheRemoteHostLogin(ip, port, username, token);
             return token;
         }
     }
-    Out("LoginToRemoteHost", "Login to {}:{} returned no .LOGINSESSION cookie", ip, port);
+    Out("LoginToRemoteHost", "Login to {}:{} returned no .ROBLOSECURITY cookie", ip, port);
     return std::nullopt;
 }
 
@@ -624,7 +628,7 @@ bool Core::ValidateRemoteHostSession(const std::string &ip, uint16_t port, const
         return false;
     cpr::Response res = cpr::Get(
         cpr::Url{"https://" + ip + ":" + std::to_string(port) + "/emu/v1/session-check"},
-        cpr::Header{{"Cookie", ".LOGINSESSION=" + token}},
+        cpr::Header{{"Cookie", ".ROBLOSECURITY=" + token}},
         cpr::Timeout{std::chrono::milliseconds(5000)},
         cpr::VerifySsl{false});
     return res.error.code == cpr::ErrorCode::OK && res.status_code == 200;
@@ -655,14 +659,14 @@ bool Core::LoginToMaster(const std::string &masterUrl, const std::string &userna
     std::string token;
     auto range = login.header.equal_range("Set-Cookie");
     for (auto it = range.first; it != range.second; ++it) {
-        std::string t = AuthUtil::ExtractCookieValue(it->second.c_str(), ".LOGINSESSION");
+        std::string t = AuthUtil::ExtractCookieValue(it->second.c_str(), ".ROBLOSECURITY");
         if (!t.empty() && t != "deleted") {
             token = t;
             break;
         }
     }
     if (token.empty()) {
-        Out("LoginToMaster", "Login to {} returned no .LOGINSESSION cookie", base);
+        Out("LoginToMaster", "Login to {} returned no .ROBLOSECURITY cookie", base);
         return false;
     }
 
@@ -700,6 +704,37 @@ bool Core::LoginToMaster(const std::string &masterUrl, const std::string &userna
     return true;
 }
 
+bool Core::LoginToPrimary(const std::string &url, const std::string &username, const std::string &password,
+                          std::string *error, std::string *primaryUrl) {
+    auto fail = [error](std::string message) {
+        if (error != nullptr)
+            *error = std::move(message);
+        return false;
+    };
+    const std::optional<ServerEmulator::EmulatorProbe> emulator = ServerEmulator::ProbeEmulator(url);
+    if (!emulator) {
+        if (!LoginToMaster(url, username, password))
+            return fail("The primary server didn't accept that username and password, or it couldn't be reached.");
+    } else if (!emulator->AuthEnabled) {
+        return fail("The primary server doesn't use accounts, so there's nothing to sign in to. You'll play as your offline player.");
+    } else if (emulator->TrustsMaster) {
+        if (emulator->MasterUrl.empty())
+            return fail("The primary server signs players in through a master server, but it doesn't say which one.");
+        if (!LoginToMaster(emulator->MasterUrl, username, password))
+            return fail("The primary server signs players in through " + emulator->MasterUrl
+                + ", and that master server didn't accept that username and password.");
+    } else if (!LoginToRemoteHost(ServerEmulator::UrlHost(url), emulator->HttpsPort, username, password)) {
+        return fail("The primary server didn't accept that username and password.");
+    }
+    if (primaryUrl != nullptr)
+        *primaryUrl = emulator && !emulator->TrustsMaster
+            ? "https://" + ServerEmulator::UrlHost(url) + ":" + std::to_string(emulator->HttpsPort)
+            : StripTrailingSlash(url);
+    if (mServerEmulator != nullptr)
+        mServerEmulator->RequestPrimaryRefresh();
+    return true;
+}
+
 void Core::LogoutFromMaster() {
     MasterKeychain *kc = GetMasterKeychain();
     kc->SetActiveAccount(nullptr);
@@ -722,7 +757,7 @@ std::optional<std::string> Core::MintJoinVoucher(const std::string &masterUrl, c
 
     cpr::Response res = cpr::Post(
         cpr::Url{base + "/v1/join/mint-voucher"},
-        cpr::Header{{"Cookie", ".LOGINSESSION=" + sessionToken}},
+        cpr::Header{{"Cookie", ".ROBLOSECURITY=" + sessionToken}},
         cpr::Payload{{"target_url", targetMasterUrl}},
         cpr::Timeout{std::chrono::seconds(10)},
         cpr::VerifySsl{false});

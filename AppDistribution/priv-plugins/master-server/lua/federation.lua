@@ -553,6 +553,46 @@ function fed.ReceiveMessage(from, toUsername, body, actionId, signature)
     return true
 end
 
+-- Friends on other masters. The signed body names the action, the recipient and the sender's display
+-- name, so none of them can be swapped. The reply says what the friendship became for the sender.
+
+local function friendCanonical(kind, toUsername, displayName)
+    return table.concat({ "friend", tostring(kind), tostring(toUsername):lower(), tostring(displayName or "") }, "\n")
+end
+
+function fed.SendFriendAction(fromUserId, toIdentity, kind)
+    local toUser, toDomain = fed.ParseIdentity(toIdentity)
+    if not toUser then return nil, "malformed identity" end
+    local m = core.GetMasterDatabase()
+    local sender = m and firstRow(m:QueryTyped("SELECT Name, DisplayName FROM User WHERE Id = ?;", fromUserId))
+    if not sender then return nil, "no such sender" end
+    local fromIdentity = _G.MASTERSERVER_FULL_IDENTITY(sender.Name)
+    local displayName = tostring(sender.DisplayName or sender.Name)
+    local actionId = hash.GenerateToken()
+    local body = friendCanonical(kind, toUser, displayName)
+    local res, err = httpPost(fed.ResolveBaseUrl(toDomain) .. "/fed/v1/friends", {
+        From = fromIdentity, To = toUser, Kind = kind, DisplayName = displayName,
+        ActionId = actionId, Signature = fed.SignAction(actionId, fromIdentity, toDomain, body),
+        OriginBaseUrl = fed.SelfBaseUrl(),
+    })
+    if not res then return nil, err end
+    local reply = parseJson(res.Body)
+    if res.Status and res.Status >= 400 then
+        return nil, (reply and reply.Error) or ("remote rejected (HTTP " .. tostring(res.Status) .. ")")
+    end
+    return reply and reply.State or "outgoing"
+end
+
+function fed.ReceiveFriendAction(from, toUsername, kind, displayName, actionId, signature)
+    if not fed.ParseIdentity(from) then return nil, "malformed sender identity" end
+    if blank(actionId) or blank(toUsername) then return nil, "missing action id or recipient" end
+    if fed.ActionSeen(actionId) then return nil, "duplicate action" end
+    local ok, err = fed.VerifyRemoteAction(from, actionId, friendCanonical(kind, toUsername, displayName), signature)
+    if not ok then return nil, err end
+    fed.MarkActionSeen(actionId, "friend")
+    return _G.MASTERSERVER_FRIENDS.ApplyRemote(from, toUsername, kind, tostring(displayName or ""):sub(1, 100))
+end
+
 -- Server list aggregation
 
 local peerServersCache = { time = 0, list = {} }
@@ -569,6 +609,79 @@ function fed.AggregatePeerServers()
     end
     peerServersCache = { time = os.time(), list = list }
     return list
+end
+
+-- Game directory
+
+function fed.LocalGames()
+    _G.MASTERSERVER_SWEEP_EMU_GAMES()
+    local list = {}
+    for _, node in pairs(_G.EMU_GAMES) do
+        local emuName = (not blank(node.Name)) and node.Name or (tostring(node.Ip) .. ":" .. tostring(node.Port))
+        for _, g in ipairs(node.Games) do
+            list[#list + 1] = {
+                EmulatorIp   = node.Ip,
+                EmulatorPort = node.Port,
+                EmulatorName = emuName,
+                HostIdentity = node.HostIdentity,
+                HostName     = node.HostName,
+                UniverseId   = g.UniverseId,
+                RootPlaceId  = g.RootPlaceId,
+                Name         = g.Name,
+                CreatorName  = g.CreatorName,
+                CreatorType  = g.CreatorType,
+                Updated      = g.Updated,
+                IconHash     = g.IconHash,
+                Players      = g.Players or 0,
+                LastSeen     = node.LastSeen,
+            }
+        end
+    end
+    table.sort(list, function(a, b) return (a.Updated or 0) > (b.Updated or 0) end)
+    return list
+end
+
+local peerGamesCache = { time = 0, list = {} }
+
+function fed.AggregatePeerGames()
+    if os.time() - peerGamesCache.time < 30 then return peerGamesCache.list end
+    local list = {}
+    for _, peer in ipairs(fed.GetPeers()) do
+        if not fed.IsBanned(peer.Domain) then
+            local res = httpGet(rstrip(peer.BaseUrl) .. "/fed/v1/games", 5)
+            for _, g in ipairs(asList(res and parseJson(res.Body))) do
+                g.PeerDomain = peer.Domain
+                list[#list + 1] = g
+            end
+        end
+    end
+    peerGamesCache = { time = os.time(), list = list }
+    return list
+end
+
+local peerIconCache, peerIconCount = {}, 0
+
+-- A game icon from this master's directory, or from the peer whose directory lists it.
+function fed.GameIcon(iconHash, domain)
+    iconHash = tostring(iconHash or ""):lower()
+    if _G.EMU_GAME_ICONS[iconHash] then return _G.EMU_GAME_ICONS[iconHash] end
+    if peerIconCache[iconHash] then return peerIconCache[iconHash] end
+    domain = tostring(domain or "")
+    if blank(domain) or fed.IsLocalDomain(domain) or fed.IsBanned(domain) then return nil end
+
+    local listed = false
+    for _, g in ipairs(fed.AggregatePeerGames()) do
+        if g.PeerDomain == domain and g.IconHash == iconHash then listed = true break end
+    end
+    if not listed then return nil end
+
+    local res = httpGet(fed.ResolveBaseUrl(domain) .. "/fed/v1/game-icon?hash=" .. iconHash, 5)
+    if not res or (res.Status and res.Status >= 400) or blank(res.Body) then return nil end
+    if hash.Sha256(res.Body) ~= iconHash then return nil end
+    if peerIconCount >= 256 then peerIconCache, peerIconCount = {}, 0 end
+    peerIconCache[iconHash] = res.Body
+    peerIconCount = peerIconCount + 1
+    return res.Body
 end
 
 -- Forums

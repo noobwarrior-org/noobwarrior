@@ -27,6 +27,9 @@
 
 #include <cpr/cpr.h>
 
+#include <fstream>
+#include <iterator>
+
 using namespace NoobWarrior;
 
 nlohmann::json Keychain::AccStructToJson(Account &acc) {
@@ -68,13 +71,25 @@ bool Keychain::HasAccountExpired(Account &acc) {
     return true;
 }
 
+void Keychain::UseFile(const std::filesystem::path &path) {
+    mFile = path;
+}
+
 AuthResponse Keychain::ReadFromKeychain() {
-    OsKeychain::Error err;
-    std::string jsonStr = OsKeychain::GetPassword("org.noobwarrior", GetName(), "accounts", err);
-    if (err.Type == OsKeychain::ErrorType::NotFound)
-        return AuthResponse::Success;
-    if (err.Type != OsKeychain::ErrorType::NoError)
-        return AuthResponse::KeychainFailed;
+    std::string jsonStr;
+    if (!mFile.empty()) {
+        std::ifstream in(mFile, std::ios::binary);
+        if (!in)
+            return AuthResponse::Success;
+        jsonStr.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+    } else {
+        OsKeychain::Error err;
+        jsonStr = OsKeychain::GetPassword("org.noobwarrior", GetName(), "accounts", err);
+        if (err.Type == OsKeychain::ErrorType::NotFound)
+            return AuthResponse::Success;
+        if (err.Type != OsKeychain::ErrorType::NoError)
+            return AuthResponse::KeychainFailed;
+    }
     try {
         nlohmann::json accountsJson = nlohmann::json::parse(jsonStr);
         for (auto &accJson : accountsJson) {
@@ -110,6 +125,13 @@ AuthResponse Keychain::WriteToKeychain() {
         accountsJson.push_back(accJson);
     }
 
+    if (!mFile.empty()) {
+        std::error_code ec;
+        std::filesystem::create_directories(mFile.parent_path(), ec);
+        std::ofstream out(mFile, std::ios::binary | std::ios::trunc);
+        out << accountsJson.dump();
+        return out ? AuthResponse::Success : AuthResponse::KeychainFailed;
+    }
     OsKeychain::Error err;
     OsKeychain::SetPassword("org.noobwarrior", GetName(), "accounts", accountsJson.dump(), err);
     if (err.Type != OsKeychain::ErrorType::NoError)

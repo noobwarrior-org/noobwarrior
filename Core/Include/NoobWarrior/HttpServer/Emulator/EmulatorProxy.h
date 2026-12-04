@@ -70,7 +70,7 @@ public:
         TopOnly,
     };
 
-    // A remote emulator in the stack. SessionToken is the joiner's .LOGINSESSION on that host (empty
+    // A remote emulator in the stack. SessionToken is the joiner's .ROBLOSECURITY on that host (empty
     // when the host requires no auth); it is forwarded as a Cookie so the host can identify the joiner.
     struct Layer {
         std::string Host;
@@ -113,7 +113,7 @@ private:
 
         std::string              Method;       // "GET" / "POST" / "PUT"
         std::vector<std::string> Urls;         // one full https URL per layer, top-first
-        std::vector<std::string> Cookies;      // per-layer .LOGINSESSION token (parallel to Urls), "" if none
+        std::vector<std::string> Cookies;      // per-layer .ROBLOSECURITY token (parallel to Urls), "" if none
         std::string              Body;          // request body (non-GET)
         std::string              ContentType;   // forwarded request Content-Type
         std::string              Accept;        // forwarded request Accept (asset content negotiation)

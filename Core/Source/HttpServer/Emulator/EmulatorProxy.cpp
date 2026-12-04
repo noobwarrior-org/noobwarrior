@@ -290,7 +290,7 @@ void EmulatorProxy::RunWorker() {
             cpr::Header headers = baseHeaders;
             headers[ServerEmulator::kProxyChainHeader] = r->ProxyChain;
             if (i < r->Cookies.size() && !r->Cookies[i].empty())
-                headers["Cookie"] = ".LOGINSESSION=" + r->Cookies[i];
+                headers["Cookie"] = ".ROBLOSECURITY=" + r->Cookies[i];
             session.SetHeader(headers);
             session.SetUrl(cpr::Url{r->Urls[i]});
 

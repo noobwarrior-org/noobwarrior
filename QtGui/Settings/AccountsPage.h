@@ -25,6 +25,7 @@
 #pragma once
 #include "SettingsPage.h"
 
+#include <QComboBox>
 #include <QLabel>
 #include <QPushButton>
 #include <QStandardItemModel>
@@ -40,15 +41,24 @@ public:
     const QIcon GetIcon() override;
     
     void RefreshRobloxAccounts();
+    void Serialize(Registry* reg) override;
 protected:
     void InitWidgets();
+    QWidget* BuildPrimarySection();
     QWidget* BuildRobloxSection();
     QWidget* BuildMasterSection();
     QWidget* BuildEmuSection();
 
     void RefreshMasterAccounts();
     void RefreshEmuAccounts();
+    void RefreshPrimaryChoices();
+    void RefreshPrimaryStatus();
+    void SetPrimary(const QString &url);
 private:
+    QComboBox* mPrimaryChoice { nullptr };
+    QPushButton* mPrimarySignOut { nullptr };
+    QLabel* mPrimaryStatus { nullptr };
+
     QTreeView* mRbxView;
     QStandardItemModel* mRbxModel;
 

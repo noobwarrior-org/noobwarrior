@@ -1,0 +1,45 @@
+<?lua
+-- ////////////////////////////////////////////////////////////////////////////////
+-- noobWarrior
+-- Plugin: Master Server
+-- File: api/emu-game-icon.lhp
+-- Description: An emulator uploads a game icon the master asked for. POST ?hash=<sha256>&port=<port>
+--              with the image as the body. Only icons a game published by that emulator uses are kept.
+-- Started by: Hattozo
+-- Started on: 12/3/2026
+-- ////////////////////////////////////////////////////////////////////////////////
+if _SERVER.REQUEST_METHOD ~= "POST" then
+    http_response_code(405)
+    die("Request method needs to be POST")
+end
+
+if not _G.MASTERSERVER_ANNOUNCING_HOST(_COOKIE[".ROBLOSECURITY"]) then
+    http_response_code(401)
+    die("This master server only lists games hosted by its own accounts.")
+end
+
+local iconHash = tostring(_GET["hash"] or ""):lower()
+local node = _G.EMU_GAMES[(_SERVER.REMOTE_ADDR or "") .. ":" .. tostring(tonumber(_GET["port"]) or 0)]
+local wanted = false
+for _, g in ipairs(node and node.Games or {}) do
+    if g.IconHash == iconHash then wanted = true break end
+end
+if not wanted then
+    http_response_code(404)
+    die("No published game uses that icon")
+end
+
+local bytes = _RAW_POST or ""
+if #bytes == 0 or #bytes > 4 * 1024 * 1024 then
+    http_response_code(413)
+    die("Icon is empty or too large")
+end
+if hash.Sha256(bytes) ~= iconHash then
+    http_response_code(400)
+    die("Hash mismatch")
+end
+
+_G.EMU_GAME_ICONS[iconHash] = bytes
+http_response_code(200)
+die("")
+?>

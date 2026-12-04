@@ -414,6 +414,7 @@ target_sources(NoobWarrior.Core PRIVATE
     Source/HttpServer/Emulator/ThumbnailHandler.cpp
     Source/HttpServer/Emulator/AssetPermissionsHandler.cpp
     Source/HttpServer/Emulator/OmniRecHandler.cpp
+    Source/HttpServer/Emulator/OmniSearchHandler.cpp
     Source/HttpServer/Emulator/GamesListHandler.cpp
     Source/HttpServer/Emulator/GamesSortsHandler.cpp
     Source/HttpServer/Emulator/OAuthDiscoveryHandler.cpp
@@ -433,6 +434,7 @@ target_sources(NoobWarrior.Core PRIVATE
     Source/HttpServer/Emulator/MySettingsJsonHandler.cpp
     Source/HttpServer/Emulator/AuthenticatedUserHandler.cpp
     Source/HttpServer/Emulator/SessionCheckHandler.cpp
+    Source/HttpServer/Emulator/GameDirectoryHandler.cpp
     Source/HttpServer/Emulator/AvatarSetHandler.cpp
     Source/HttpServer/Emulator/AvatarCatalogHandler.cpp
     Source/HttpServer/Emulator/AvatarThumbnailHandler.cpp

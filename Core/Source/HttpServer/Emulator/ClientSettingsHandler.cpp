@@ -72,7 +72,7 @@ void ClientSettingsHandler::OnRequest(evhttp_request *req, void *userdata) {
     evhttp_add_header(evhttp_request_get_output_headers(req), "Content-Type", "application/json");
     evbuffer* reply = evbuffer_new();
 
-    if (evhttp_parse_query(uri, &get_params) == 0) {
+    if (Handler::ParseQuery(uri, &get_params) == 0) {
         const char* val = evhttp_find_header(&get_params, "applicationName");
         if (val != nullptr && strncmp(val, "PCStudioApp", 12) == 0) {
             // serve no fflags so that it doesnt freeze and die (dont ask me why this happens)

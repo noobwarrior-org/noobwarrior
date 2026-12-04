@@ -51,7 +51,7 @@ std::string GetQueryParam(const char *uri, const char *key) {
     if (uri == nullptr) return value;
 
     evkeyvalq query;
-    if (evhttp_parse_query(uri, &query) == 0) {
+    if (Handler::ParseQuery(uri, &query) == 0) {
         if (const char *found = evhttp_find_header(&query, key))
             value = found;
         evhttp_clear_headers(&query);

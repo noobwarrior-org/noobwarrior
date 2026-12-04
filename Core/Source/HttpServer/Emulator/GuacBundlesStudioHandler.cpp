@@ -48,9 +48,9 @@ void GuacBundlesStudioHandler::OnRequest(evhttp_request *req, void *userdata) {
 
     std::string json;
     if (path == "/guac-v2/v1/bundles/app-policy") {
-        // GUAC v2 bundle endpoints return the policy dictionary directly. The Player supplies
-        // built-in defaults for omitted keys, so an empty local policy is sufficient.
-        json = "{}";
+        // GUAC v2 bundle endpoints return the policy dictionary directly. A missing key reads as
+        // off, and the Android app only shows its search button with SearchBar on.
+        json = "{\"SearchBar\":true}";
     } else if (path == "/guac-v2/v1/bundles/intl-auth-compliance") {
         json = "{\"disableSignupCheckbox\":false}";
     } else {

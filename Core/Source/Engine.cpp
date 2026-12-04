@@ -1056,39 +1056,44 @@ EngineLaunchResponse Core::LaunchAndroidEngine(const std::filesystem::path &engi
 #endif
 }
 
+void Core::EnterRemoteHost(const std::string &host, uint16_t port, const std::string &sessionToken,
+                           std::optional<int64_t> placeId) {
+    mServerEmulator->ClearProxyLayers();
+    mServerEmulator->PushProxyLayer(host, port, sessionToken);
+    mServerEmulator->SetJoinedPlaceId(placeId);
+
+    // Federate this client's avatar to the host so its game server builds our character with
+    // our own look (the host otherwise only knows its own local appearance). Build the JSON
+    // here on the owning thread (registry/Lua aren't thread-safe), then POST it in the
+    // background so we don't block the launch on a network round-trip.
+    int64_t userId = GetRegistry()->GetKeyValue<int64_t>("user.id").value_or(1000);
+    nlohmann::json payload;
+    payload["userId"] = userId;
+    payload["avatarFetch"] = AvatarAppearance::BuildAvatarFetchJson(this);
+
+    std::thread([core = this, host, port, body = payload.dump()]() {
+        cpr::Response r = cpr::Post(
+            cpr::Url{"https://" + host + ":" + std::to_string(port) + "/emu/v1/avatar-override"},
+            cpr::Header{{"Content-Type", "application/json"}},
+            cpr::Body{body},
+            cpr::Timeout{std::chrono::seconds(10)},
+            cpr::VerifySsl{false}); // remote emulators use self-signed certs
+        if (r.error.code != cpr::ErrorCode::OK)
+            core->Out("LaunchEngine", "Avatar federation to {}:{} failed: {}", host, port, r.error.message);
+        else if (r.status_code >= 400)
+            core->Out("LaunchEngine", "Avatar federation to {}:{} got HTTP {}", host, port, (long)r.status_code);
+    }).detach();
+}
+
 EngineLaunchResponse Core::LaunchEngine(
     EngineStartParameters params,
     const EngineLaunchProgressCallback& progressCallback) {
     if (mServerEmulator != nullptr) {
-        mServerEmulator->ClearProxyLayers();
-        if (params.RemoteEmulatorHost.has_value() && params.RemoteEmulatorPort.has_value()) {
-            mServerEmulator->PushProxyLayer(*params.RemoteEmulatorHost, *params.RemoteEmulatorPort,
-                                            params.RemoteEmulatorSessionToken.value_or(""));
-            mServerEmulator->SetJoinedPlaceId(params.PlaceId);
-
-            // Federate this client's avatar to the host so its game server builds our character with
-            // our own look (the host otherwise only knows its own local appearance). Build the JSON
-            // here on the owning thread (registry/Lua aren't thread-safe), then POST it in the
-            // background so we don't block the launch on a network round-trip.
-            int64_t userId = GetRegistry()->GetKeyValue<int64_t>("user.id").value_or(1000);
-            nlohmann::json payload;
-            payload["userId"] = userId;
-            payload["avatarFetch"] = AvatarAppearance::BuildAvatarFetchJson(this);
-
-            std::thread([core = this, host = *params.RemoteEmulatorHost, port = *params.RemoteEmulatorPort,
-                         body = payload.dump()]() {
-                cpr::Response r = cpr::Post(
-                    cpr::Url{"https://" + host + ":" + std::to_string(port) + "/emu/v1/avatar-override"},
-                    cpr::Header{{"Content-Type", "application/json"}},
-                    cpr::Body{body},
-                    cpr::Timeout{std::chrono::seconds(10)},
-                    cpr::VerifySsl{false}); // remote emulators use self-signed certs
-                if (r.error.code != cpr::ErrorCode::OK)
-                    core->Out("LaunchEngine", "Avatar federation to {}:{} failed: {}", host, port, r.error.message);
-                else if (r.status_code >= 400)
-                    core->Out("LaunchEngine", "Avatar federation to {}:{} got HTTP {}", host, port, (long)r.status_code);
-            }).detach();
-        }
+        if (params.RemoteEmulatorHost.has_value() && params.RemoteEmulatorPort.has_value())
+            EnterRemoteHost(*params.RemoteEmulatorHost, *params.RemoteEmulatorPort,
+                            params.RemoteEmulatorSessionToken.value_or(""), params.PlaceId);
+        else
+            mServerEmulator->ClearProxyLayers();
     }
 
     if (!IsEngineInManifest(params.Engine))

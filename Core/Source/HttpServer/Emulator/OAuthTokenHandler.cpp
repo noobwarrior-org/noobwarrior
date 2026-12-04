@@ -54,9 +54,10 @@ OAuthTokenHandler::OAuthTokenHandler(ServerEmulator* emu) : mEmu(emu) {}
 
 void OAuthTokenHandler::OnRequest(evhttp_request *req, void *userdata) {
     auto* registry = mEmu->GetCore()->GetRegistry();
-    auto id = registry->GetKeyValue<int64_t>("user.id").value_or(1);
-    auto name = registry->GetKeyValue<std::string>("user.name").value_or("Player");
-    auto displayName = registry->GetKeyValue<std::string>("user.display_name").value_or("Player");
+    const AuthUtil::SessionUser player = AuthUtil::LocalPlayer(mEmu->GetCore());
+    auto id = player.id;
+    auto name = player.name;
+    auto displayName = player.displayName;
     const std::string sub = std::to_string(id);
 
     nlohmann::json accessPayload = {

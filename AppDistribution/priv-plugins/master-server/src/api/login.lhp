@@ -39,7 +39,7 @@ masterDb:QueryTyped(
 )
 masterDb:MarkDirty()
 
-local cookieVal = string.format(".LOGINSESSION=%s; Path=/; HttpOnly; SameSite=Lax", token)
+local cookieVal = string.format(".ROBLOSECURITY=%s; Path=/; HttpOnly; SameSite=Lax", token)
 if remember then
     cookieVal = cookieVal .. "; Max-Age=2592000"
 end

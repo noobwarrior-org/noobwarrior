@@ -136,7 +136,7 @@ void EmuLoginHandler::OnRequest(evhttp_request *req, void *userdata) {
             mCore->Out("EmuLoginHandler", "Reaped {} expired login session(s)", reaped);
     }
 
-    std::string cookie = std::format(".LOGINSESSION={}; Path=/; HttpOnly; SameSite=Lax", token);
+    std::string cookie = std::format(".ROBLOSECURITY={}; Path=/; HttpOnly; SameSite=Lax", token);
     if (rememberIt != params.end())
         cookie += "; Max-Age=2592000";
 

@@ -1,0 +1,30 @@
+<?lua
+-- ////////////////////////////////////////////////////////////////////////////////
+-- noobWarrior
+-- Plugin: Master Server
+-- File: api/presence.lhp
+-- Description: A signed-in emulator says its player is online, and names the game they're in when
+--              it knows. Friends see them as online for 90 seconds after the last one.
+-- Started by: Hattozo
+-- Started on: 12/4/2026
+-- ////////////////////////////////////////////////////////////////////////////////
+if _SERVER.REQUEST_METHOD ~= "POST" then
+    http_response_code(405)
+    die("Request method needs to be POST")
+end
+
+local user = _G.MASTERSERVER_RESOLVE_SESSION_USER(_COOKIE[".ROBLOSECURITY"])
+if user == nil then
+    http_response_code(401)
+    die("You need to be signed in.")
+end
+
+local ok, body = pcall(json.parse, _RAW_POST or "")
+local game = ok and type(body) == "table" and type(body.Game) == "table" and body.Game or nil
+_G.MASTERSERVER_PRESENCE[tonumber(user.Id)] = {
+    Seen = os.time(),
+    Game = game and tostring(game.Name or ""):sub(1, 200) or nil,
+}
+http_response_code(204)
+die("")
+?>
