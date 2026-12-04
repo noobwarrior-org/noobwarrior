@@ -111,6 +111,10 @@ void ProcessPingHandler::OnRequest(evhttp_request *req, void *userdata) {
         instance.Port = static_cast<uint16_t>(json["Port"].get<unsigned>());
     if (json.contains("PlaceId") && json["PlaceId"].is_number_integer())
         instance.PlaceId = json["PlaceId"].get<int64_t>();
+    if (instance.Side == EngineSide::Server && !instance.Hash.empty())
+        for (const Engine &engine : mCore->GetInstalledEngines())
+            if (engine.Hash == instance.Hash)
+                instance.StudioHosted = engine.Side == EngineSide::Studio;
 
     // Peer IP comes from the connection, not the body, so a process can't lie about it.
     evhttp_connection *conn = evhttp_request_get_connection(req);

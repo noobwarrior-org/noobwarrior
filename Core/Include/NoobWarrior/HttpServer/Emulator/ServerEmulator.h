@@ -147,6 +147,9 @@ struct RunningInstance {
     // Reported by the game server itself through the server-status plugin; unset until it does.
     std::optional<std::vector<int64_t>> PlayerIds {std::nullopt};
     time_t LastOccupied {0}; // last report with players in it, or the first report
+    // Hosted by Studio, whose place carries the overlay plugin's player reports. Its first report
+    // means the game is running; before that, the default player scripts may not exist yet.
+    bool StudioHosted {false};
 };
 
 class ServerEmulator : public HttpServer {

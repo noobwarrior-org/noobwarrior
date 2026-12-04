@@ -416,8 +416,15 @@ void GameJoinHandler::HandleLocally(evhttp_request *req) {
     std::string address = "127.0.0.1";
     uint16_t port = 53640;
     const RunningInstance* chosen = nullptr;
+    const time_t now = std::time(nullptr);
     for (const auto &s : servers) {
         if (!s.Port.has_value() || *s.Port == 0)
+            continue;
+        // Studio opens its port seconds before the game runs. A player let in that early never gets
+        // the default player scripts, so the camera and controls stay dead until they rejoin. Wait
+        // for the first player report, unless it never comes (the overlay plugin is off).
+        constexpr time_t kStudioStartupGrace = 45;
+        if (s.StudioHosted && !s.PlayerIds.has_value() && now - s.FirstSeen < kStudioStartupGrace)
             continue;
         if (placeId == 0 || (s.PlaceId.has_value() && *s.PlaceId == placeId)) {
             chosen = &s;
