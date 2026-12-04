@@ -121,7 +121,7 @@ if (WIN32)
 endif()
 target_include_directories(NoobWarrior.QtGui PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_compile_features(NoobWarrior.QtGui PUBLIC cxx_std_23)
-target_compile_definitions(NoobWarrior.QtGui PRIVATE POC_BUILD)
+# target_compile_definitions(NoobWarrior.QtGui PRIVATE POC_BUILD)
 
 if (NOT CMAKE_HOST_SYSTEM_NAME STREQUAL "Darwin")
     target_link_options(NoobWarrior.QtGui PRIVATE -static-libgcc -static-libstdc++)
