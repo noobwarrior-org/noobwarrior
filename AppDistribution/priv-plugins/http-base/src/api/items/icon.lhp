@@ -1,7 +1,7 @@
 <?lua
 -- ////////////////////////////////////////////////////////////////////////////////
 -- noobWarrior
--- Plugin: Server Emulator Frontend
+-- Plugin: HTTP Server Base
 -- File: api/items/icon.lhp
 -- Description:
 -- Started by: Hattozo

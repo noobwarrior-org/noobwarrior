@@ -414,24 +414,5 @@ void DatabaseDialog::RevertManager() {
 }
 
 void DatabaseDialog::SaveToRegistry() {
-    EmuDbManager* manager = gApp->GetCore()->GetEmuDbManager();
-
-    LuaState* lua = gApp->GetCore()->GetLuaState();
-    sol::table mountedTbl = lua->create_table();
-    int i = 1;
-    // Walk the mount order once so the order the user dragged into is preserved. Only what the user
-    // actually chose is written: a plugin's required databases are skipped entirely (the plugin
-    // re-mounts them every launch), and an optional one the user opted into is stored as the url it
-    // was declared with rather than the path of its staged copy.
-    for (auto* db : manager->GetMountedDatabases()) {
-        const EmuDbManager::MountInfo* info = manager->GetMountInfo(db);
-        if (info == nullptr || info->OwnerPluginId.empty()) {
-            mountedTbl[i++] = db->GetFilePath().string();
-            continue;
-        }
-        if (!info->Locked)
-            mountedTbl[i++] = info->SourceUrl;
-    }
-
-    gApp->GetCore()->GetRegistry()->SetKeyValue("databases.mounted", mountedTbl);
+    gApp->GetCore()->GetEmuDbManager()->SaveMountsToRegistry();
 }

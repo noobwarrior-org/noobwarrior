@@ -60,6 +60,9 @@
 
 #include <array>
 #include <charconv>
+#include <chrono>
+#include <fstream>
+#include <iterator>
 
 #include "NoobWarrior/Url.h"
 #include "files/global_env_metatable.lua.inc.cpp"
@@ -630,6 +633,8 @@ int LuaState::Open() {
         return bytesToString(db.GetIcon());
     };
     emuDbType["GetCompressionType"] = &EmuDb::GetCompressionType;
+    emuDbType["IsMutable"] = &EmuDb::IsMutable;
+    emuDbType["AllowsRuntimeWrites"] = &EmuDb::AllowsRuntimeWrites;
     emuDbType["SetMetaKeyValue"] = &EmuDb::SetMetaKeyValue;
     emuDbType["SetTitle"] = &EmuDb::SetTitle;
     emuDbType["SetDescription"] = &EmuDb::SetDescription;
@@ -746,6 +751,100 @@ int LuaState::Open() {
         std::string hash;
         SqlDb::Response res = mgr.RetrieveAssetData(id, version, &data, &hash);
         return {res, bytesToString(data), hash};
+    };
+    emuDbMgrType["GetMountInfo"] = [this](EmuDbManager &mgr, EmuDb *db) -> sol::object {
+        const EmuDbManager::MountInfo *info = mgr.GetMountInfo(db);
+        if (info == nullptr)
+            return sol::lua_nil;
+        return create_table_with("OwnerPluginId", info->OwnerPluginId, "SourceUrl", info->SourceUrl, "Locked", info->Locked);
+    };
+    emuDbMgrType["IsLocked"] = &EmuDbManager::IsLocked;
+    // Frees the database, so the caller's handle is dead afterwards.
+    emuDbMgrType["UnmountDatabase"] = [](EmuDbManager &mgr, EmuDb *db) -> bool {
+        if (db == nullptr || mgr.IsLocked(db) || !mgr.Unmount(db))
+            return false;
+        delete db;
+        return true;
+    };
+    emuDbMgrType["MoveDatabase"] = [](EmuDbManager &mgr, EmuDb *db, int newIndex) -> bool {
+        std::vector<EmuDb*> order = mgr.GetMountedDatabases();
+        auto it = std::find(order.begin(), order.end(), db);
+        if (it == order.end() || newIndex < 1 || newIndex > static_cast<int>(order.size()))
+            return false;
+        order.erase(it);
+        order.insert(order.begin() + (newIndex - 1), db);
+        mgr.SetMountOrder(order);
+        return true;
+    };
+    emuDbMgrType["GetAvailableDatabaseFiles"] = [this](EmuDbManager &mgr) -> sol::table {
+        sol::table files = create_table();
+        for (const std::filesystem::path &path : mgr.GetAvailableDatabaseFiles())
+            files.add(path.string());
+        return files;
+    };
+    // Only files GetAvailableDatabaseFiles() lists can be mounted, so a caller cannot open arbitrary paths.
+    emuDbMgrType["MountDatabaseFile"] = [](EmuDbManager &mgr, const std::string &path) -> bool {
+        for (const std::filesystem::path &available : mgr.GetAvailableDatabaseFiles()) {
+            if (available.string() == path)
+                return mgr.Mount(available, static_cast<unsigned int>(mgr.GetMountedDatabases().size())) == SqlDb::FailReason::None;
+        }
+        return false;
+    };
+    emuDbMgrType["GetOfferedDatabases"] = [this](EmuDbManager &) -> sol::table {
+        sol::table offered = create_table();
+        PluginManager *plugins = mCore->GetPluginManager();
+        for (const Plugin::DeclaredDatabase &declared : plugins->GetOfferedDatabases()) {
+            Plugin *owner = plugins->GetPluginFromIdentifier(declared.OwnerIdentifier);
+            offered.add(create_table_with("SourceUrl", declared.SourceUrl, "OwnerIdentifier", declared.OwnerIdentifier,
+                "OwnerTitle", owner != nullptr ? owner->GetProperties().Title : declared.OwnerIdentifier,
+                "Writable", declared.Writable));
+        }
+        return offered;
+    };
+    emuDbMgrType["MountOfferedDatabase"] = [this](EmuDbManager &mgr, const std::string &sourceUrl) -> bool {
+        return mCore->GetPluginManager()->MountDeclaredDatabase(sourceUrl, static_cast<unsigned int>(mgr.GetMountedDatabases().size()));
+    };
+    emuDbMgrType["SaveMountsToRegistry"] = &EmuDbManager::SaveMountsToRegistry;
+    // A snapshot through SQLite's backup API, so writes the server has made but not checkpointed are included.
+    emuDbMgrType["ExportDatabase"] = [](EmuDbManager &mgr, const std::string &path) -> std::string {
+        for (EmuDb *db : mgr.GetMountedDatabases()) {
+            if (db->GetFilePath().string() != path)
+                continue;
+            std::filesystem::path temp = std::filesystem::temp_directory_path()
+                / ("noobwarrior-export-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) + ".nwdb");
+            std::string data;
+            if (db->SaveAs(temp.string()) == SqlDb::Response::Success) {
+                std::ifstream in(temp, std::ios::binary);
+                data.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+            }
+            std::error_code ec;
+            std::filesystem::remove(temp, ec);
+            return data;
+        }
+        return "";
+    };
+    // Only mounted databases and files GetAvailableDatabaseFiles() lists are read.
+    emuDbMgrType["GetDatabaseIcon"] = [bytesToString](EmuDbManager &mgr, const std::string &path) -> std::string {
+        std::vector<unsigned char> icon;
+        bool known = false;
+        for (EmuDb *db : mgr.GetMountedDatabases()) {
+            if (db->GetFilePath().string() == path) {
+                icon = db->GetIcon();
+                known = true;
+                break;
+            }
+        }
+        if (!known) {
+            for (const std::filesystem::path &available : mgr.GetAvailableDatabaseFiles()) {
+                if (available.string() == path) {
+                    icon = EmuDb::ProbeIcon(available);
+                    break;
+                }
+            }
+        }
+        if (icon.empty())
+            icon = EmuDb::GetDefaultIconData();
+        return bytesToString(icon);
     };
 
     auto srvType = new_usertype<HttpServer>("HttpServer", sol::no_constructor);
@@ -1139,6 +1238,41 @@ int LuaState::Open() {
                                              "Owner", style.OwnerIdentifier, "OwnerTitle", ownerTitle, "Base", style.Base));
         }
         return styles;
+    });
+    coreLib.set_function("GetPlugins", [this](sol::this_state state) -> sol::table {
+        sol::state_view lua(state);
+        sol::table result = lua.create_table();
+        PluginManager *plugins = mCore->GetPluginManager();
+        for (const Plugin::Properties &props : plugins->GetAllPluginProperties()) {
+            sol::table authors = lua.create_table();
+            for (const std::string &author : props.Authors)
+                authors.add(author);
+            sol::table entry = lua.create_table_with("FileName", props.FilePath.filename().string(), "Identifier", props.Identifier,
+                "Title", props.Title, "Version", props.Version, "Description", props.Description,
+                "Privileged", props.IsPrivileged, "Mounted", plugins->IsPluginMounted(props.Identifier),
+                "HasIcon", !props.IconData.empty());
+            entry["Authors"] = authors;
+            result.add(entry);
+        }
+        return result;
+    });
+    coreLib.set_function("GetPluginIcon", [this, bytesToString](const std::string &fileName) -> std::string {
+        for (const Plugin::Properties &props : mCore->GetPluginManager()->GetAllPluginProperties()) {
+            if (props.FilePath.filename().string() == fileName)
+                return bytesToString(props.IconData);
+        }
+        return "";
+    });
+    // Takes effect on the next launch, like the desktop plugin list. Privileged plugins always load.
+    coreLib.set_function("SetPluginSelected", [this](const std::string &fileName, bool selected) -> bool {
+        PluginManager *plugins = mCore->GetPluginManager();
+        for (const Plugin::Properties &props : plugins->GetPluginProperties()) {
+            if (props.FilePath.filename().string() == fileName) {
+                plugins->SetPluginSelected(fileName, selected);
+                return true;
+            }
+        }
+        return false;
     });
     set("core", coreLib);
 

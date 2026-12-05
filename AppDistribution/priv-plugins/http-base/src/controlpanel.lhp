@@ -198,10 +198,10 @@ end
             else
                 local prefix = general.Prefix or "emu"
                 if _GET["err"] then
-                    echo('<p style="color: var(--nw-error);">' .. gesc(_GET["err"]) .. "</p>")
+                    echo('<p class="cp-flash cp-error">' .. gesc(_GET["err"]) .. "</p>")
                 end
                 if _GET["msg"] then
-                    echo("<p>" .. gesc(_GET["msg"]) .. "</p>")
+                    echo('<p class="cp-flash">' .. gesc(_GET["msg"]) .. "</p>")
                 end
 
                 local title = reg.GetKeyValue(prefix .. ".branding.title") or ""
@@ -209,29 +209,39 @@ end
                 local iconSet = tostring(reg.GetKeyValue(prefix .. ".branding.icon") or "") ~= ""
 
                 echo(string.format([[
-                    <form action="%s" method="post" enctype="multipart/form-data">
-                        <label for="branding-title">Name</label>
-                        <input type="text" id="branding-title" name="title" size="40" maxlength="100"
-                               placeholder="Server Emulator" value="%s" required>
-                        <br>
-                        <label for="branding-tagline">Tagline</label>
-                        <input type="text" id="branding-tagline" name="tagline" size="40" maxlength="200"
-                               placeholder="My noobWarrior server" value="%s">
-                        <br>
-                        <label for="branding-icon">Icon</label>
-                        <img src="%s" alt="" width="64" height="64" style="vertical-align: middle;">
-                        <input type="file" id="branding-icon" name="file" accept="image/*">
-                        <p>PNG, JPEG, GIF, BMP or WebP, up to 4 MB. A square image looks best.</p>
-                        %s
-                        <button type="submit">Save</button>
+                    <p class="cp-note">This category contains the first things you would think of when setting up a server, like a name and tagline.</p>
+                    <form class="cp-form" action="%s" method="post" enctype="multipart/form-data">
+                        <div class="cp-field">
+                            <label for="branding-title">Name</label>
+                            <input type="text" id="branding-title" name="title" maxlength="100" value="%s" required>
+                        </div>
+                        <div class="cp-field">
+                            <label for="branding-tagline">Tagline</label>
+                            <input type="text" id="branding-tagline" name="tagline" maxlength="200" value="%s">
+                            <p class="cp-note">A short line describing the server.</p>
+                        </div>
+                        <div class="cp-field">
+                            <label for="branding-icon">Icon</label>
+                            <div class="cp-icon-row">
+                                <img class="cp-icon-preview" src="%s?v=%d" alt="Current icon">
+                                <input type="file" id="branding-icon" name="file" accept="image/png,image/jpeg,image/gif,image/bmp,image/webp">
+                            </div>
+                            <p class="cp-note">PNG, JPEG, GIF, BMP or WebP, up to 4 MB. A square image looks best.</p>
+                            %s
+                        </div>
+                        <div class="cp-actions"><button type="submit">Save changes</button></div>
                     </form>
                 ]], gesc(general.SaveUrl), gesc(title), gesc(tagline),
-                    gesc(general.IconUrl or "/emu/icon"),
-                    iconSet and [[<label><input type="checkbox" name="removeIcon" value="1"> Remove the current icon</label><br>]] or ""))
+                    gesc(general.IconUrl or "/emu/icon"), os.time(),
+                    iconSet and [[<label class="cp-check"><input type="checkbox" name="removeIcon" value="1"> Remove the current icon</label>]] or ""))
             end
             ?>
         <?lua elseif _GET["category"] == "items" then ?>
             <?lua include("items.lhp") ?>
+        <?lua elseif _GET["category"] == "databases" then ?>
+            <?lua include("cp_databases.lhp") ?>
+        <?lua elseif _GET["category"] == "plugins" then ?>
+            <?lua include("cp_plugins.lhp") ?>
         <?lua elseif _GET["category"] == "forums" then ?>
             <!-- Forums -->
             <link rel="stylesheet" href="/css/forum-admin.css">

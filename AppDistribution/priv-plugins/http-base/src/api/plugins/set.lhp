@@ -1,0 +1,30 @@
+<?lua
+-- ////////////////////////////////////////////////////////////////////////////////
+-- noobWarrior
+-- Plugin: HTTP Server Base
+-- File: api/plugins/set.lhp
+-- Description: Enables or disables a user plugin for the next launch.
+-- Started by: Hattozo
+-- Started on: 12/5/2026
+-- ////////////////////////////////////////////////////////////////////////////////
+local function back(param, message)
+    local encoded = tostring(message):gsub("[^%w%-_%.~]", function(c)
+        return string.format("%%%02X", string.byte(c))
+    end)
+    header(string.format("Location: /control-panel?category=plugins&%s=%s", param, encoded))
+    http_response_code(302)
+    die("")
+end
+
+if _SERVER.REQUEST_METHOD ~= "POST" then
+    http_response_code(405)
+    die("Request method needs to be POST")
+end
+
+local enabled = _POST["enabled"] == "1"
+if not core.SetPluginSelected(_POST["file"] or "", enabled) then
+    back("err", "That plugin is not installed, or it is built in and always loads.")
+end
+reg.Save()
+back("msg", (enabled and "Plugin enabled" or "Plugin disabled") .. ". Restart noobWarrior to apply it.")
+?>

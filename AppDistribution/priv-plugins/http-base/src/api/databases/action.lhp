@@ -1,0 +1,87 @@
+<?lua
+-- ////////////////////////////////////////////////////////////////////////////////
+-- noobWarrior
+-- Plugin: HTTP Server Base
+-- File: api/databases/action.lhp
+-- Description: Mounts, unmounts and reorders databases for the control panel's Databases section.
+-- Started by: Hattozo
+-- Started on: 12/5/2026
+-- ////////////////////////////////////////////////////////////////////////////////
+local function back(param, message)
+    local encoded = tostring(message):gsub("[^%w%-_%.~]", function(c)
+        return string.format("%%%02X", string.byte(c))
+    end)
+    header(string.format("Location: /control-panel?category=databases&%s=%s", param, encoded))
+    http_response_code(302)
+    die("")
+end
+local function fail(message) back("err", message) end
+
+if _SERVER.REQUEST_METHOD ~= "POST" then
+    http_response_code(405)
+    die("Request method needs to be POST")
+end
+
+local dbm = core.GetEmuDbManager()
+if dbm == nil then
+    fail("The database manager is unavailable.")
+end
+
+local action = _POST["action"]
+local mounted = dbm:GetMountedDatabases()
+
+local function findMounted(path)
+    for i, db in ipairs(mounted) do
+        if db:GetFilePath() == path then
+            return db, i
+        end
+    end
+    return nil, nil
+end
+
+local function finish(message)
+    dbm:SaveMountsToRegistry()
+    reg.Save()
+    back("msg", message)
+end
+
+if action == "mount-file" then
+    if not dbm:MountDatabaseFile(_POST["path"] or "") then
+        fail("That database could not be mounted. It may be out of date, damaged, or no longer in the databases folder.")
+    end
+    finish("Database mounted.")
+elseif action == "mount-offered" then
+    if not dbm:MountOfferedDatabase(_POST["url"] or "") then
+        fail("That plugin database could not be mounted.")
+    end
+    finish("Database mounted.")
+end
+
+local db, index = findMounted(_POST["path"] or "")
+if db == nil then
+    fail("That database is no longer mounted.")
+end
+if index == 1 then
+    fail("The master database always stays first.")
+end
+
+if action == "unmount" then
+    local name = db:GetFileName()
+    if not dbm:UnmountDatabase(db) then
+        fail("A plugin requires that database, so it cannot be unmounted.")
+    end
+    finish(name .. " unmounted.")
+elseif action == "up" then
+    if index <= 2 or not dbm:MoveDatabase(db, index - 1) then
+        fail("That database cannot move further up.")
+    end
+    finish("Mount order saved.")
+elseif action == "down" then
+    if index >= #mounted or not dbm:MoveDatabase(db, index + 1) then
+        fail("That database cannot move further down.")
+    end
+    finish("Mount order saved.")
+end
+
+fail("Unknown action.")
+?>

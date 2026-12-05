@@ -29,6 +29,7 @@
 #include "NoobWarrior/EmuDb/ContentImages.h"
 #include <NoobWarrior/EmuDb/EmuDbManager.h>
 #include <NoobWarrior/EmuDb/EmuDb.h>
+#include <NoobWarrior/Lua/LuaState.h>
 #include <NoobWarrior/PluginManager.h>
 #include <NoobWarrior/Registry.h>
 #include <NoobWarrior/Url.h>
@@ -248,6 +249,37 @@ std::vector<EmuDb*> EmuDbManager::GetUserMountedDatabases() {
             databases.push_back(db);
     }
     return databases;
+}
+
+void EmuDbManager::SaveMountsToRegistry() {
+    sol::table mountedTbl = mCore->GetLuaState()->create_table();
+    int i = 1;
+    for (auto *db : mMountedDatabases) {
+        const MountInfo *info = GetMountInfo(db);
+        if (info == nullptr || info->OwnerPluginId.empty()) {
+            mountedTbl[i++] = db->GetFilePath().string();
+            continue;
+        }
+        if (!info->Locked)
+            mountedTbl[i++] = info->SourceUrl;
+    }
+    mCore->GetRegistry()->SetKeyValue("databases.mounted", mountedTbl);
+}
+
+std::vector<std::filesystem::path> EmuDbManager::GetAvailableDatabaseFiles() {
+    std::vector<std::filesystem::path> files;
+    for (const std::filesystem::path &dir : { mCore->GetInstallDataDir() / NW_PATH_DATABASES,
+                                              mCore->GetUserDataDir() / NW_PATH_DATABASES }) {
+        std::error_code ec;
+        for (const auto &entry : std::filesystem::directory_iterator(dir, ec)) {
+            if (!entry.is_regular_file(ec) || entry.path().extension() != ".nwdb")
+                continue;
+            if (GetDbFromFilePath(entry.path()) == nullptr
+                    && std::find(files.begin(), files.end(), entry.path()) == files.end())
+                files.push_back(entry.path());
+        }
+    }
+    return files;
 }
 
 EmuDb* EmuDbManager::GetDbFromSourceUrl(const std::string &sourceUrl) {

@@ -3,8 +3,83 @@
 -- noobWarrior
 -- Plugin: Master Server
 -- File: general.lhp
--- Description:
+-- Description: Saves the control panel's General section: the master server's name, tagline and icon.
 -- Started by: Hattozo
 -- Started on: 9/18/2026
 -- ////////////////////////////////////////////////////////////////////////////////
+local function back(param, message)
+    header(string.format("Location: /control-panel?category=general&%s=%s", param, _G.MASTERSERVER_URL_ENCODE(message)))
+    http_response_code(302)
+    die("")
+end
+local function fail(message) back("err", message) end
+local function ok(message) back("msg", message) end
 
+if _SERVER.REQUEST_METHOD ~= "POST" then
+    http_response_code(405)
+    die("Request method needs to be POST")
+end
+
+local ICON_DIR = "master"
+local MAX_ICON_BYTES = 4 * 1024 * 1024
+
+local title = _POST["title"]
+if title ~= nil then
+    title = title:gsub("^%s+", ""):gsub("%s+$", "")
+    if title == "" then
+        fail("The server needs a name.")
+    end
+    reg.SetKeyValue("master.branding.title", title)
+end
+
+local tagline = _POST["tagline"]
+if tagline ~= nil then
+    reg.SetKeyValue("master.branding.tagline", (tagline:gsub("^%s+", ""):gsub("%s+$", "")))
+end
+
+local messages = { "Saved." }
+local pluginData = core.GetPluginDataDir()
+
+if _POST["removeIcon"] then
+    reg.SetKeyValue("master.branding.icon", "")
+    messages[#messages + 1] = "Icon removed."
+end
+
+local file = _FILES["file"]
+if file and file.data and #file.data > 0 then
+    if #file.data > MAX_ICON_BYTES then
+        fail(string.format("That icon is %.1f MB; the limit is %d MB.",
+            #file.data / 1048576, MAX_ICON_BYTES / 1048576))
+    end
+
+    local iconType = _G.MASTERSERVER_ICON_TYPE(file.data)
+    if iconType == nil then
+        fail("That file is not an image this server recognizes (PNG, JPEG, GIF, BMP or WebP).")
+    end
+
+    if pluginData == nil then
+        fail("The plugin data directory is unavailable, so the icon could not be stored.")
+    end
+    if not pluginData:CreateDirectories(ICON_DIR) then
+        fail("Could not create the plugin data directory for the icon.")
+    end
+
+    local path = ICON_DIR .. "/icon." .. iconType.ext
+    if not pluginData:WriteFile(path, file.data) then
+        fail("Could not write the icon to the plugin data directory.")
+    end
+
+    for _, candidate in ipairs(_G.MASTERSERVER_ICON_TYPES) do
+        local stale = ICON_DIR .. "/icon." .. candidate.ext
+        if candidate.ext ~= iconType.ext and pluginData:EntryExists(stale) then
+            pluginData:DeleteEntry(stale)
+        end
+    end
+
+    reg.SetKeyValue("master.branding.icon", "data://" .. path)
+    messages[#messages + 1] = "Icon updated."
+end
+
+reg.Save()
+ok(table.concat(messages, " "))
+?>

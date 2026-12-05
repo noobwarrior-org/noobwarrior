@@ -41,8 +41,7 @@ if brandTitle == "" or brandTitle == "noobWarrior Master Server" then
     brandTitle = "noobWarrior"
     brandSubtitle = "Master Server"
 end
-local brandIcon = reg.GetKeyValue("master.branding.icon")
-siteLogo = { Icon = type(brandIcon) == "string" and brandIcon ~= "" and brandIcon or "/img/icon1024.png", Title = brandTitle, Subtitle = brandSubtitle }
+siteLogo = { Icon = "/master/icon", Title = brandTitle, Subtitle = brandSubtitle }
 siteStylesheets = { "/css/masterserver-main.css" }
 siteFooterProduct = "Master Server"
 

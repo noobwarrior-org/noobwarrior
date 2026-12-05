@@ -1,0 +1,36 @@
+<?lua
+-- ////////////////////////////////////////////////////////////////////////////////
+-- noobWarrior
+-- Plugin: HTTP Server Base
+-- File: api/databases/download.lhp
+-- Description: Sends a copy of a mounted database for the control panel's Databases section.
+-- Started by: Hattozo
+-- Started on: 12/5/2026
+-- ////////////////////////////////////////////////////////////////////////////////
+local dbm = core.GetEmuDbManager()
+local path = _GET["path"] or ""
+
+local fileName = nil
+for _, db in ipairs(dbm and dbm:GetMountedDatabases() or {}) do
+    if db:GetFilePath() == path then
+        fileName = db:GetFileName()
+        break
+    end
+end
+if fileName == nil then
+    http_response_code(404)
+    die("That database is not mounted.")
+end
+
+local bytes = dbm:ExportDatabase(path)
+if bytes == "" then
+    http_response_code(500)
+    die("The database could not be exported.")
+end
+
+fileName = fileName:gsub('[^%w%-_%. ]', "_")
+header("Content-Type: application/octet-stream")
+header(string.format('Content-Disposition: attachment; filename="%s"', fileName))
+header("Cache-Control: no-store")
+die(bytes)
+?>

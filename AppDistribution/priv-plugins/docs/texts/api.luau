@@ -33,8 +33,8 @@ return {
                 Children = {
                     library("core", {
                         "BuildAvatarFetchJson", "ConsoleAdded", "GetEmuDbManager", "GetInstallDataDir",
-                        "GetMasterDatabase", "GetPermissionRank", "GetPluginDataDir", "GetUserDataDir",
-                        "GetVersion", "HasPermission", "ResolveSession"
+                        "GetMasterDatabase", "GetPermissionRank", "GetPluginDataDir", "GetPluginIcon", "GetPlugins",
+                        "GetUserDataDir", "GetVersion", "HasPermission", "ResolveSession", "SetPluginSelected"
                     }),
                     library("crypto", { "GenerateEd25519", "Sign", "Verify" }),
                     library("hash", { "GenerateToken", "HashPassword", "Sha256", "VerifyPassword" }),

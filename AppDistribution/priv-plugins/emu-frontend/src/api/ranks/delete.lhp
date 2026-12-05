@@ -9,7 +9,7 @@
 -- ////////////////////////////////////////////////////////////////////////////////
 local function enc(s)
     return (tostring(s):gsub("[^%w%-_%.~]", function(c)
-        return string.format("%%%%%%02X", string.byte(c))
+        return string.format("%%%02X", string.byte(c))
     end))
 end
 local function back(param, message)

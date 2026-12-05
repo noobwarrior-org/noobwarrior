@@ -10,6 +10,9 @@ Functions for reaching noobWarrior's own systems: its folders, its databases and
 | [GetPluginDataDir](/api/luau/libraries/core/GetPluginDataDir) | Returns the file system for plugin data. |
 | [GetEmuDbManager](/api/luau/libraries/core/GetEmuDbManager) | Returns the object that holds every mounted database. |
 | [GetMasterDatabase](/api/luau/libraries/core/GetMasterDatabase) | Returns the master database. |
+| [GetPlugins](/api/luau/libraries/core/GetPlugins) | Lists every installed plugin. |
+| [GetPluginIcon](/api/luau/libraries/core/GetPluginIcon) | Returns an installed plugin's icon. |
+| [SetPluginSelected](/api/luau/libraries/core/SetPluginSelected) | Enables or disables a plugin for the next launch. |
 | [ResolveSession](/api/luau/libraries/core/ResolveSession) | Looks up the account behind a login session token. |
 | [HasPermission](/api/luau/libraries/core/HasPermission) | Checks whether an account's rank allows something. |
 | [GetPermissionRank](/api/luau/libraries/core/GetPermissionRank) | Returns the lowest rank that has a permission. |

@@ -9,7 +9,7 @@
 -- ////////////////////////////////////////////////////////////////////////////////
 local function enc(s)
     return (tostring(s):gsub("[^%w%-_%.~]", function(c)
-        return string.format("%%%%%%02X", string.byte(c))
+        return string.format("%%%02X", string.byte(c))
     end))
 end
 local function back(param, message)
@@ -31,7 +31,7 @@ local rank = tonumber(_POST["rank"])
 if permission == nil or permission:match("^%s*$") then
     fail("No permission given.")
 end
-if not permission:match("^[%a_][%w_]*(%.?[%w_]*)*$") or permission:find("%.%.") then
+if not permission:match("^[%a_][%w_.]*$") or permission:find("%.%.") or permission:find("%.$") then
     fail("That is not a valid permission name.")
 end
 if rank == nil or rank ~= math.floor(rank) or rank < 0 or rank > 255 then

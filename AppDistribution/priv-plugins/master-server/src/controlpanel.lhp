@@ -73,7 +73,7 @@ cpExtraSections = {
 cpGeneral = {
     Prefix = "master",
     SaveUrl = "/v1/settings/general",
-    IconUrl = "/emu/icon"
+    IconUrl = "/master/icon"
 }
 ?>
 

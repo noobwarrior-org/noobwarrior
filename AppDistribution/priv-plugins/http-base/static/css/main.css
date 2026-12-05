@@ -457,6 +457,221 @@ input:focus-visible {
     box-sizing: border-box;
 }
 
+.cp-flash {
+    margin: 0 0 1em;
+    padding: 0.5em 0.8em;
+    border: 1px solid var(--nw-success-border);
+    border-radius: 3px;
+    background-color: var(--nw-success-surface);
+    color: var(--nw-success-text);
+}
+
+.cp-flash.cp-error {
+    border-color: var(--nw-danger-surface-border);
+    background-color: var(--nw-danger-surface);
+    color: var(--nw-danger-text);
+}
+
+.cp-note {
+    color: var(--nw-text-muted);
+}
+
+.cp-form {
+    display: grid;
+    gap: 1em;
+    max-width: 34em;
+}
+
+.cp-field {
+    display: grid;
+    gap: 0.3em;
+}
+
+.cp-field > label:not(.cp-check) {
+    font-weight: bold;
+}
+
+.cp-field .cp-note {
+    margin: 0;
+    font-size: 0.9em;
+}
+
+.cp-icon-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 1em;
+}
+
+.cp-icon-preview {
+    width: 64px;
+    height: 64px;
+    object-fit: contain;
+    border: 1px solid var(--nw-border);
+    border-radius: 3px;
+    background-color: var(--nw-inset);
+}
+
+.cp-check {
+    display: flex;
+    align-items: center;
+    gap: 0.4em;
+}
+
+.cp-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5em;
+}
+
+.cp-actions form {
+    margin: 0;
+}
+
+.cp-table .cp-actions {
+    flex-wrap: nowrap;
+}
+
+.cp-table-wrap {
+    margin: 0.5em 0 1.5em;
+    overflow-x: auto;
+    border: 1px solid var(--nw-border);
+    border-radius: 3px;
+}
+
+.cp-table {
+    width: 100%;
+    border-collapse: collapse;
+}
+
+.cp-table th,
+.cp-table td {
+    padding: 0.45em 0.9em;
+    border-bottom: 1px solid var(--nw-border);
+    text-align: left;
+    vertical-align: middle;
+}
+
+.cp-table th {
+    background-color: var(--nw-surface);
+    font-weight: 600;
+    white-space: nowrap;
+}
+
+.cp-table tr:last-child td {
+    border-bottom: none;
+}
+
+.cp-table tbody tr:nth-child(even) {
+    background-color: var(--nw-inset);
+}
+
+.cp-table .cp-num {
+    width: 1%;
+    white-space: nowrap;
+    color: var(--nw-text-muted);
+}
+
+.cp-sub {
+    display: block;
+    color: var(--nw-text-muted);
+    font-size: 0.9em;
+    overflow-wrap: anywhere;
+}
+
+.cp-badge {
+    display: inline-block;
+    margin: 0.1em 0.3em 0.1em 0;
+    padding: 0 0.5em;
+    border: 1px solid var(--nw-border);
+    border-radius: 3px;
+    background-color: var(--nw-surface);
+    color: var(--nw-text-soft);
+    font-size: 0.85em;
+    white-space: nowrap;
+}
+
+.cp-badge.cp-on {
+    border-color: var(--nw-success-border);
+    background-color: var(--nw-success-surface);
+    color: var(--nw-success-text);
+}
+
+.cp-badge.cp-warn {
+    border-color: var(--nw-danger-surface-border);
+    background-color: var(--nw-danger-surface);
+    color: var(--nw-danger-text);
+}
+
+.cp-icon-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 2.2em;
+    height: 2.2em;
+    padding: 0;
+}
+
+.cp-icon {
+    display: block;
+    width: 16px;
+    height: 16px;
+    background-color: currentColor;
+    -webkit-mask: var(--cp-icon) center / contain no-repeat;
+    mask: var(--cp-icon) center / contain no-repeat;
+}
+
+.cp-icon-up { --cp-icon: url('/img/icons/up.svg'); }
+.cp-icon-down { --cp-icon: url('/img/icons/down.svg'); }
+.cp-icon-mount { --cp-icon: url('/img/icons/mount.svg'); }
+.cp-icon-unmount { --cp-icon: url('/img/icons/unmount.svg'); }
+.cp-icon-download { --cp-icon: url('/img/icons/download.svg'); }
+
+a.cp-icon-btn,
+a.cp-icon-btn:visited {
+    box-sizing: border-box;
+    border: 1px solid var(--nw-input-border);
+    border-radius: 3px;
+    background-color: var(--nw-surface);
+    color: var(--nw-text);
+}
+
+a.cp-icon-btn:hover {
+    background-color: var(--nw-hover);
+    color: var(--nw-text);
+}
+
+.cp-icon-btn:disabled {
+    opacity: 0.4;
+    cursor: default;
+}
+
+.cp-icon-btn:disabled:hover {
+    background-color: var(--nw-surface);
+}
+
+.cp-db {
+    display: flex;
+    align-items: center;
+    gap: 0.8em;
+}
+
+.cp-table .cp-db-icon {
+    flex: 0 0 auto;
+    width: 40px;
+    height: 40px;
+    max-width: none;
+    object-fit: contain;
+}
+
+.cp-table .cp-plugin-icon {
+    width: 40px;
+    height: 40px;
+    max-width: none;
+    object-fit: contain;
+    display: block;
+}
+
 @media (max-width: 760px) {
     .site-header,
     .site-nav,

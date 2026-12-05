@@ -236,7 +236,7 @@ end
 
 local scope = dbFilter and ("in " .. esc(dbFilterLabel))
     or string.format("across %d database%s", #databases, #databases == 1 and "" or "s")
-echo(string.format('<p class="ia-count">%d%s %s%s %s &mdash; page %d of %d</p>',
+echo(string.format('<p class="ia-count">%d%s %s%s %s - page %d of %d</p>',
     totalCount, whereSql ~= "" and " matching" or "",
     esc(itemType), totalCount == 1 and "" or "s", scope, page, totalPages))
 

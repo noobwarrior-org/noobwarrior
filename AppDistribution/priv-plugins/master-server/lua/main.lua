@@ -115,6 +115,23 @@ function _G.MASTERSERVER_HTML_ESCAPE(s)
     }))
 end
 
+_G.MASTERSERVER_ICON_TYPES = {
+    { ext = "png",  mime = "image/png",  test = function(b) return b:sub(1, 4) == "\137PNG" end },
+    { ext = "jpg",  mime = "image/jpeg", test = function(b) return b:sub(1, 3) == "\255\216\255" end },
+    { ext = "gif",  mime = "image/gif",  test = function(b) return b:sub(1, 4) == "GIF8" end },
+    { ext = "bmp",  mime = "image/bmp",  test = function(b) return b:sub(1, 2) == "BM" end },
+    { ext = "webp", mime = "image/webp", test = function(b) return b:sub(1, 4) == "RIFF" and b:sub(9, 12) == "WEBP" end },
+}
+
+function _G.MASTERSERVER_ICON_TYPE(bytes)
+    for _, candidate in ipairs(_G.MASTERSERVER_ICON_TYPES) do
+        if candidate.test(bytes) then
+            return candidate
+        end
+    end
+    return nil
+end
+
 function _G.MASTERSERVER_URL_ENCODE(s)
     return (tostring(s or ""):gsub("[^%w%-_%.~]", function(c)
         return string.format("%%%02X", string.byte(c))
@@ -334,6 +351,7 @@ local http_base = require("plugin://http-base@noobwarrior.org/lua/base.lua")
 local sitemap = {
     ["/"] = "/src/index.lhp",
     ["/css/theme.css"] = "/src/theme_css.lhp",
+    ["/master/icon"] = "/src/api/icon.lhp",
     ["/home"] = "/src/index.lhp",
     ["/servers"] = "/src/servers.lhp",
     ["/join"] = "/src/join.lhp",
@@ -372,6 +390,13 @@ local sitemap = {
     ["/v1/forums/post"] = "/src/api/forums/post.lhp",
     ["/v1/feed/post"] = "/src/api/feed/post.lhp",
     ["/v1/settings/general"] = { Page = "/src/api/settings/general.lhp", Permission = "access.control_panel" },
+    ["/v1/items/upload"] = { Page = "plugin://http-base@noobwarrior.org/src/api/items/upload.lhp", Permission = "items.write" },
+    ["/v1/items/icon"] = { Page = "plugin://http-base@noobwarrior.org/src/api/items/icon.lhp", Permission = "items.write" },
+    ["/v1/databases/action"] = { Page = "plugin://http-base@noobwarrior.org/src/api/databases/action.lhp", Permission = "items.write" },
+    ["/v1/databases/icon"] = { Page = "plugin://http-base@noobwarrior.org/src/api/databases/icon.lhp", Permission = "items.write" },
+    ["/v1/databases/download"] = { Page = "plugin://http-base@noobwarrior.org/src/api/databases/download.lhp", Permission = "control_panel.execute" },
+    ["/v1/plugins/set"] = { Page = "plugin://http-base@noobwarrior.org/src/api/plugins/set.lhp", Permission = "control_panel.execute" },
+    ["/v1/plugins/icon"] = { Page = "plugin://http-base@noobwarrior.org/src/api/plugins/icon.lhp", Permission = "items.write" },
     ["/v1/federation/add-peer"] = { Page = "/src/api/federation/add_peer.lhp", Permission = "federation.manage" },
     ["/v1/federation/set-auto"] = { Page = "/src/api/federation/set_auto.lhp", Permission = "federation.manage" },
     ["/v1/federation/ban-peer"] = { Page = "/src/api/federation/ban_peer.lhp", Permission = "federation.manage" },

@@ -1,0 +1,28 @@
+<?lua
+-- ////////////////////////////////////////////////////////////////////////////////
+-- noobWarrior
+-- Plugin: HTTP Server Base
+-- File: api/plugins/icon.lhp
+-- Description: Serves an installed plugin's icon for the control panel's Plugins section.
+-- Started by: Hattozo
+-- Started on: 12/5/2026
+-- ////////////////////////////////////////////////////////////////////////////////
+local bytes = core.GetPluginIcon(_GET["file"] or "")
+if bytes == "" then
+    http_response_code(404)
+    die("")
+end
+
+local mime = "image/png"
+if bytes:sub(1, 3) == "\255\216\255" then
+    mime = "image/jpeg"
+elseif bytes:sub(1, 4) == "GIF8" then
+    mime = "image/gif"
+elseif bytes:sub(1, 4) == "RIFF" and bytes:sub(9, 12) == "WEBP" then
+    mime = "image/webp"
+end
+
+header("Content-Type: " .. mime)
+header("Cache-Control: max-age=300")
+die(bytes)
+?>

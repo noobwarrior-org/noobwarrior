@@ -1,0 +1,81 @@
+<?lua
+-- ////////////////////////////////////////////////////////////////////////////////
+-- noobWarrior
+-- Plugin: HTTP Server Base
+-- File: cp_plugins.lhp
+-- Description: The control panel's Plugins section: every installed plugin, and enabling or disabling user plugins.
+-- Started by: Hattozo
+-- Started on: 12/5/2026
+-- ////////////////////////////////////////////////////////////////////////////////
+local function esc(v)
+    return (tostring(v or ""):gsub("[&<>\"']", {
+        ["&"] = "&amp;", ["<"] = "&lt;", [">"] = "&gt;", ["\""] = "&quot;", ["'"] = "&#39;"
+    }))
+end
+
+local function urlEncode(s)
+    return (tostring(s):gsub("[^%w%-_%.~]", function(c)
+        return string.format("%%%02X", string.byte(c))
+    end))
+end
+
+if _GET["err"] then
+    echo('<p class="cp-flash cp-error">' .. esc(_GET["err"]) .. "</p>")
+end
+if _GET["msg"] then
+    echo('<p class="cp-flash">' .. esc(_GET["msg"]) .. "</p>")
+end
+
+local selected = {}
+local selectedList = reg.GetKeyValue("plugins.selected")
+if type(selectedList) == "table" then
+    for _, fileName in ipairs(selectedList) do
+        selected[fileName] = true
+    end
+end
+
+local plugins = core.GetPlugins()
+table.sort(plugins, function(a, b)
+    if a.Privileged ~= b.Privileged then return a.Privileged end
+    return tostring(a.Title):lower() < tostring(b.Title):lower()
+end)
+
+echo([[<p class="cp-note">Manage your plugins here. Enabling or disabling plugins only takes effect the next time noobWarrior starts.
+You can't disable built-in plugins, because, well, they're crucial to the functionality of the program.</p>]])
+
+echo('<div class="cp-table-wrap"><table class="cp-table"><thead><tr><th></th><th>Plugin</th><th>Status</th><th></th></tr></thead><tbody>')
+for _, p in ipairs(plugins) do
+    local icon = p.HasIcon
+        and string.format('<img class="cp-plugin-icon" src="/v1/plugins/icon?file=%s" alt="">', urlEncode(p.FileName))
+        or ""
+
+    local byline = {}
+    if (p.Version or "") ~= "" then byline[#byline + 1] = esc(p.Version) end
+    if #p.Authors > 0 then
+        local authors = {}
+        for _, a in ipairs(p.Authors) do authors[#authors + 1] = esc(a) end
+        byline[#byline + 1] = "by " .. table.concat(authors, ", ")
+    end
+    byline[#byline + 1] = esc(p.Identifier)
+
+    local status, action = "", ""
+    if p.Privileged then
+        status = '<span class="cp-badge">Built-in</span>'
+    else
+        local wanted = selected[p.FileName] == true
+        status = wanted and '<span class="cp-badge cp-on">Enabled</span>' or '<span class="cp-badge">Disabled</span>'
+        if wanted ~= p.Mounted then
+            status = status .. ' <span class="cp-badge cp-warn">Restart needed</span>'
+        end
+        action = not has_permission("control_panel.execute") and "" or string.format([[<form action="/v1/plugins/set" method="post">
+            <input type="hidden" name="file" value="%s"><input type="hidden" name="enabled" value="%s">
+            <button type="submit">%s</button></form>]],
+            esc(p.FileName), wanted and "0" or "1", wanted and "Disable" or "Enable")
+    end
+
+    local description = (p.Description or "") ~= "" and ("<p>" .. esc(p.Description) .. "</p>") or ""
+    echo(string.format('<tr><td class="cp-num">%s</td><td><b>%s</b><span class="cp-sub">%s</span>%s</td><td>%s</td><td>%s</td></tr>',
+        icon, esc(p.Title), table.concat(byline, " &middot; "), description, status, action))
+end
+echo("</tbody></table></div>")
+?>

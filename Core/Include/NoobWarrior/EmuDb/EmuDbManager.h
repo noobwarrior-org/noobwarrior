@@ -71,6 +71,13 @@ public:
     // The subset DatabaseDialog may write back to databases.mounted.
     std::vector<EmuDb*> GetUserMountedDatabases();
 
+    // Writes the current mount order to databases.mounted. Required plugin databases are left out
+    // and an opted-in plugin database is stored by its declared url.
+    void SaveMountsToRegistry();
+
+    // .nwdb files in the install and user databases folders that are not mounted.
+    std::vector<std::filesystem::path> GetAvailableDatabaseFiles();
+
     // Finds a mount by the URL it was declared with; a plugin entry's staged copy may live
     // anywhere, so it cannot be de-duplicated by path.
     EmuDb* GetDbFromSourceUrl(const std::string &sourceUrl);

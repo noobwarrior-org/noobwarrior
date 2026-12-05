@@ -395,10 +395,14 @@ std::vector<std::filesystem::path> PluginManager::GetPrivilegedPluginPaths() {
 
 std::vector<std::filesystem::path> PluginManager::GetPluginPaths() {
     auto installEntries = GetEntriesInDir(mCore->GetInstallDataDir() / NW_PATH_PLUGINS);
-    auto userEntries = GetEntriesInDir(mCore->GetUserDataDir() / NW_PATH_PLUGINS);
     std::vector<std::filesystem::path> paths;
     paths.insert(paths.end(), installEntries.begin(), installEntries.end());
-    paths.insert(paths.end(), userEntries.begin(), userEntries.end());
+    // In portable mode the user data dir is the install dir, so its plugins are already listed.
+    std::error_code ec;
+    if (!std::filesystem::equivalent(mCore->GetInstallDataDir(), mCore->GetUserDataDir(), ec)) {
+        auto userEntries = GetEntriesInDir(mCore->GetUserDataDir() / NW_PATH_PLUGINS);
+        paths.insert(paths.end(), userEntries.begin(), userEntries.end());
+    }
     return paths;
 }
 

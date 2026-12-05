@@ -78,6 +78,8 @@ These describe the database itself. They appear in noobWarrior's database list.
 | `GetIcon(): string` | `SetIcon(image: string)` | The icon image's bytes. |
 | `GetMetaKeyValue(key: string): string` | `SetMetaKeyValue(key: string, value: string)` | Any other detail, by name. |
 | `GetCompressionType(): CompressionType` | | How asset data is compressed. See [CompressionType](/api/luau/enums/CompressionType). |
+| `IsMutable(): boolean` | | Whether the database's Mutable flag allows runtime writes. |
+| `AllowsRuntimeWrites(): boolean` | | Whether the emulator may write to it now: it is open read-write and Mutable is on. |
 
 # Items
 Every item has a type and an id. The type is an [ItemType](/api/luau/enums/ItemType) and picks the table the item lives in.

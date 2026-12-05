@@ -1,0 +1,34 @@
+<?lua
+-- ////////////////////////////////////////////////////////////////////////////////
+-- noobWarrior
+-- Plugin: Master Server
+-- File: api/icon.lhp
+-- Description: Serves master.branding.icon, either a data:// file or a path on this site.
+-- Started by: Hattozo
+-- Started on: 12/5/2026
+-- ////////////////////////////////////////////////////////////////////////////////
+local BLANK_PNG = "\137PNG\r\n\26\n\0\0\0\rIHDR\0\0\0\1\0\0\0\1\8\6\0\0\0\31\21\196\137\0\0\0\11IDATx\218c`\0\2\0\0\5\0\1\233\250\220\216\0\0\0\0IEND\174B`\130"
+
+local icon = tostring(reg.GetKeyValue("master.branding.icon") or "")
+
+header("Cache-Control: max-age=60")
+
+local dataPath = icon:match("^data://(.+)$")
+if dataPath and not dataPath:find("%.%.") then
+    local vfs = core.GetPluginDataDir()
+    local data = vfs and vfs:EntryExists(dataPath) and vfs:ReadFile(dataPath)
+    local bytes = data and buffer.tostring(data)
+    local iconType = bytes and _G.MASTERSERVER_ICON_TYPE(bytes)
+    if iconType then
+        header("Content-Type: " .. iconType.mime)
+        die(bytes)
+    end
+elseif icon:sub(1, 1) == "/" and icon:sub(1, 2) ~= "//" and icon ~= "/master/icon" then
+    header("Location: " .. icon)
+    http_response_code(302)
+    die("")
+end
+
+header("Content-Type: image/png")
+die(BLANK_PNG)
+?>

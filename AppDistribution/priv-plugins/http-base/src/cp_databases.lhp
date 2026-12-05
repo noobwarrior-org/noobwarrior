@@ -1,0 +1,138 @@
+<?lua
+-- ////////////////////////////////////////////////////////////////////////////////
+-- noobWarrior
+-- Plugin: HTTP Server Base
+-- File: cp_databases.lhp
+-- Description: The control panel's Databases section: mount order, unmounting, and mounting more.
+-- Started by: Hattozo
+-- Started on: 12/5/2026
+-- ////////////////////////////////////////////////////////////////////////////////
+local function esc(v)
+    return (tostring(v or ""):gsub("[&<>\"']", {
+        ["&"] = "&amp;", ["<"] = "&lt;", [">"] = "&gt;", ["\""] = "&quot;", ["'"] = "&#39;"
+    }))
+end
+
+local function encodeUri(s)
+    return (tostring(s):gsub("[^%w%-_%.~]", function(c)
+        return string.format("%%%02X", string.byte(c))
+    end))
+end
+
+local canDownload = has_permission("control_panel.execute")
+
+local function dbCell(path, title, sub)
+    return string.format('<div class="cp-db"><img class="cp-db-icon" src="/v1/databases/icon?path=%s" alt=""><div>%s<span class="cp-sub">%s</span></div></div>',
+        encodeUri(path), esc(title), sub)
+end
+
+local ICONS = { ["up"] = "up", ["down"] = "down", ["unmount"] = "unmount", ["mount-file"] = "mount", ["mount-offered"] = "mount" }
+
+local function button(action, fields, label, disabled)
+    local inputs = { string.format('<input type="hidden" name="action" value="%s">', esc(action)) }
+    for name, value in pairs(fields) do
+        inputs[#inputs + 1] = string.format('<input type="hidden" name="%s" value="%s">', esc(name), esc(value))
+    end
+    return string.format('<form action="/v1/databases/action" method="post">%s<button type="submit" class="cp-icon-btn" title="%s" aria-label="%s"%s><span class="cp-icon cp-icon-%s" aria-hidden="true"></span></button></form>',
+        table.concat(inputs), esc(label), esc(label), disabled and " disabled" or "", ICONS[action] or "")
+end
+
+if _GET["err"] then
+    echo('<p class="cp-flash cp-error">' .. esc(_GET["err"]) .. "</p>")
+end
+if _GET["msg"] then
+    echo('<p class="cp-flash">' .. esc(_GET["msg"]) .. "</p>")
+end
+
+local dbm = core.GetEmuDbManager()
+local mounted = dbm and dbm:GetMountedDatabases() or {}
+
+local pluginTitles = {}
+for _, p in ipairs(core.GetPlugins()) do
+    pluginTitles[p.Identifier] = p.Title
+end
+
+echo([[<p class="cp-note">Databases are files that contain Roblox items and other backend stuff inside of them.
+The first database in the list is the master database: it holds accounts, login sessions and forums. Please don't move it if you don't know what you're doing.</p>]])
+
+echo("<h3>Mounted</h3>")
+echo([[
+    <div class="cp-table-wrap">
+        <table class="cp-table">
+            <thead>
+                <tr>
+                    <th></th>
+                    <th>Database</th>
+                    <th>Source</th>
+                    <th>Access</th>
+                    <th>Assets</th>
+                    <th></th>
+                </tr>
+            </thead>
+            <tbody>
+]])
+for i, db in ipairs(mounted) do
+    local info = dbm:GetMountInfo(db) or {}
+    local title = db:GetTitle()
+    if title == nil or title == "" then title = db:GetFileName() end
+
+    local details = {}
+    if (db:GetAuthor() or "") ~= "" and db:GetAuthor() ~= "N/A" then details[#details + 1] = "by " .. esc(db:GetAuthor()) end
+    if (db:GetVersion() or "") ~= "" then details[#details + 1] = "version " .. esc(db:GetVersion()) end
+    details[#details + 1] = esc(db:GetFileName())
+
+    local source
+    if (info.OwnerPluginId or "") ~= "" then
+        source = esc(pluginTitles[info.OwnerPluginId] or info.OwnerPluginId)
+        if info.Locked then source = source .. ' <span class="cp-badge">Required</span>' end
+    else
+        source = "Manual"
+    end
+    if i == 1 then source = source .. ' <span class="cp-badge">Master</span>' end
+
+    local access = db:AllowsRuntimeWrites() and '<span class="cp-badge cp-on">Writable</span>'
+        or '<span class="cp-badge">Read-only</span>'
+
+    local countRows = db:Query("SELECT COUNT(*) AS c FROM Asset;")
+    local assets = (countRows and countRows[1] and tonumber(countRows[1].c)) or 0
+
+    local actions = {}
+    if i > 1 then
+        local path = { path = db:GetFilePath() }
+        actions[#actions + 1] = button("up", path, "Up", i == 2)
+        actions[#actions + 1] = button("down", path, "Down", i == #mounted)
+        actions[#actions + 1] = button("unmount", path, "Unmount", info.Locked)
+    end
+    if canDownload then
+        actions[#actions + 1] = string.format('<a class="cp-icon-btn" href="/v1/databases/download?path=%s" title="Download" aria-label="Download"><span class="cp-icon cp-icon-download" aria-hidden="true"></span></a>',
+            encodeUri(db:GetFilePath()))
+    end
+    actions = #actions > 0 and ('<div class="cp-actions">' .. table.concat(actions) .. "</div>") or ""
+
+    echo(string.format('<tr><td class="cp-num">%d</td><td>%s</td><td>%s</td><td>%s</td><td>%d</td><td>%s</td></tr>',
+        i, dbCell(db:GetFilePath(), title, table.concat(details, " &middot; ")), source, access, assets, actions))
+end
+echo("</tbody></table></div>")
+
+echo("<h3>Available</h3>")
+local files = dbm and dbm:GetAvailableDatabaseFiles() or {}
+local offered = dbm and dbm:GetOfferedDatabases() or {}
+if #files == 0 and #offered == 0 then
+    echo('<p class="cp-note">Every database in the databases folders is already mounted. Put a .nwdb file in the <code>databases</code> folder of the data directory to mount it here.</p>')
+else
+    echo('<div class="cp-table-wrap"><table class="cp-table"><thead><tr><th>Database</th><th>Source</th><th></th></tr></thead><tbody>')
+    for _, path in ipairs(files) do
+        local name = path:match("([^/\\]+)$") or path
+        echo(string.format('<tr><td>%s</td><td>Databases folder</td><td>%s</td></tr>',
+            dbCell(path, name, esc(path)), button("mount-file", { path = path }, "Mount")))
+    end
+    for _, entry in ipairs(offered) do
+        local name = entry.SourceUrl:match("([^/]+)$") or entry.SourceUrl
+        echo(string.format('<tr><td>%s</td><td>Offered by %s%s</td><td>%s</td></tr>',
+            dbCell("", name, esc(entry.SourceUrl)), esc(entry.OwnerTitle),
+            entry.Writable and ' <span class="cp-badge">Writable copy</span>' or "",
+            button("mount-offered", { url = entry.SourceUrl }, "Mount")))
+    end
+    echo("</tbody></table></div>")
+end
+?>

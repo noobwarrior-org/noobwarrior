@@ -47,8 +47,13 @@ local sitemap = {
     ["/v1/ranks/delete"] = { Page = "/src/api/ranks/delete.lhp", Permission = "control_panel.ranks" },
     ["/v1/ranks/set-permission"] = { Page = "/src/api/ranks/set_permission.lhp", Permission = "control_panel.ranks" },
 
-    ["/v1/items/upload"] = { Page = "/src/api/items/upload.lhp", Permission = "items.write" },
-    ["/v1/items/icon"] = { Page = "/src/api/items/icon.lhp", Permission = "items.write" },
+    ["/v1/items/upload"] = { Page = "plugin://http-base@noobwarrior.org/src/api/items/upload.lhp", Permission = "items.write" },
+    ["/v1/items/icon"] = { Page = "plugin://http-base@noobwarrior.org/src/api/items/icon.lhp", Permission = "items.write" },
+    ["/v1/databases/action"] = { Page = "plugin://http-base@noobwarrior.org/src/api/databases/action.lhp", Permission = "items.write" },
+    ["/v1/databases/icon"] = { Page = "plugin://http-base@noobwarrior.org/src/api/databases/icon.lhp", Permission = "items.write" },
+    ["/v1/databases/download"] = { Page = "plugin://http-base@noobwarrior.org/src/api/databases/download.lhp", Permission = "control_panel.execute" },
+    ["/v1/plugins/set"] = { Page = "plugin://http-base@noobwarrior.org/src/api/plugins/set.lhp", Permission = "control_panel.execute" },
+    ["/v1/plugins/icon"] = { Page = "plugin://http-base@noobwarrior.org/src/api/plugins/icon.lhp", Permission = "items.write" },
 
     ["/v1/forums/create-category"] = { Page = "/src/api/forums/create_category.lhp", Permission = "forums.structure" },
     ["/v1/forums/update-category"] = { Page = "/src/api/forums/update_category.lhp", Permission = "forums.structure" },
