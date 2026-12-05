@@ -18,6 +18,12 @@ if not has_permission("access.control_panel") then
     return
 end
 
+if _GET["category"] == nil then
+    header("Location: /control-panel?category=general")
+    http_response_code(302)
+    return
+end
+
 local category_permissions = {
     general       = "access.control_panel",
     items         = "items.write",
@@ -169,7 +175,7 @@ end
         <h1>
             <?lua
                 local category = _GET["category"]
-                echo(button_names[category])
+                echo(button_names[category] or "")
             ?>
         </h1>
         <?lua
@@ -419,9 +425,3 @@ end
     </div>
 </div>
 
-<?lua
-if _GET["category"] == nil then
-    header("Location: /control-panel?category=general")
-    http_response_code(302)
-end
-?>
