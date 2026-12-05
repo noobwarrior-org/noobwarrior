@@ -18,6 +18,11 @@ reg.SetKeyComment("master.https_port", "Port the master server HTTPS webserver b
 reg.SetKeyValueIfNotSet("master.web_style", "")
 reg.SetKeyComment("master.web_style", "Style for the master server website: \"\" for the default look, \"app\" to match gui.theme, or a plugin style id such as \"plugin/style\"")
 
+reg.SetKeyValueIfNotSet("master.web_background", "")
+reg.SetKeyComment("master.web_background", "Image shown behind the master server website, as a URL the browser can load (e.g. \"/img/bg.png\"). Leave \"\" for the plain look")
+reg.SetKeyValueIfNotSet("master.web_background_mode", "cover")
+reg.SetKeyComment("master.web_background_mode", "How master.web_background fills the window: \"cover\", \"contain\" or \"tile\"")
+
 reg.SetKeyValueIfNotSet("master.branding.title", "noobWarrior Master Server")
 reg.SetKeyValueIfNotSet("master.branding.icon", "/img/icon1024.png")
 reg.SetKeyValueIfNotSet("master.branding.tagline", "My noobWarrior server")

@@ -1,8 +1,9 @@
 .workshop-topbar {
-    margin: -8px -16px -8px -16px;
+    margin-top: 0.5em;
 }
 
 .workshop-banner {
+    border-radius: 3px;
     color: white;
     background-image: url("../img/workshop-banner.png");
     background-position: center right;
@@ -449,15 +450,23 @@
 /* Forum index / listing tables */
 .forum-index {
     width: 100%;
-    background-color: var(--nw-surface-strong);
     border-collapse: collapse;
     margin: 8px 0 16px;
+}
+
+.forum-index th {
+    background-color: var(--nw-surface);
+    font-weight: 600;
+}
+
+.forum-index tbody tr:nth-child(even) {
+    background-color: var(--nw-inset);
 }
 
 .forum-index th,
 .forum-index td {
     border: 1px solid var(--nw-border);
-    padding: 4px 8px;
+    padding: 0.45em 0.9em;
     text-align: left;
     vertical-align: middle;
 }

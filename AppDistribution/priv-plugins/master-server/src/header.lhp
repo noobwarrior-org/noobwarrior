@@ -8,9 +8,6 @@
 -- Started on: 6/25/2026
 -- ////////////////////////////////////////////////////////////////////////////////
 startRenderTime = os.clock()
-local function AddNavbarButton(url, name)
-   echo(string.format([[<li class="navbar-button"><a href="%s">%s</a></li>]], url, name, name))
-end
 
 _SESSION.Token = nil
 _SESSION.User = nil
@@ -37,46 +34,38 @@ if db ~= nil then
         db:QueryTyped("UPDATE LoginSession SET LastUsedTimestamp = unixepoch() WHERE Token = ?;", token)
     end
 end
+
+local brandTitle = tostring(reg.GetKeyValue("master.branding.title") or "")
+local brandSubtitle = nil
+if brandTitle == "" or brandTitle == "noobWarrior Master Server" then
+    brandTitle = "noobWarrior"
+    brandSubtitle = "Master Server"
+end
+local brandIcon = reg.GetKeyValue("master.branding.icon")
+siteLogo = { Icon = type(brandIcon) == "string" and brandIcon ~= "" and brandIcon or "/img/icon1024.png", Title = brandTitle, Subtitle = brandSubtitle }
+siteStylesheets = { "/css/masterserver-main.css" }
+siteFooterProduct = "Master Server"
+
+siteNavLeft = {
+    { "/", "Home" },
+    { "/servers", "Servers" },
+    { "/workshop", "Workshop" },
+    { "/catalog", "Catalog" },
+    { "/forums", "Forums" },
+    { "/groups", "Groups" },
+    { "/help", "Help" },
+}
+if _SESSION.User then
+    siteNavRight = {
+        { "/control-panel", "Control Panel" },
+        { "/messages", "Messages" },
+        { "/settings", "Settings" },
+        { "/@" .. (_SESSION.User.Name or ""), _SESSION.User.DisplayName or _SESSION.User.Name },
+        { "/v1/logout", "Logout" },
+    }
+else
+    siteNavRight = { { "/login", "Login" } }
+end
+
+include("plugin://http-base@noobwarrior.org/src/site_header.lhp")
 ?>
-<!DOCTYPE html>
-<html>
-    <head>
-        <?lua include("plugin://http-base@noobwarrior.org/src/shared.lhp") ?>
-        <link rel="stylesheet" href="/css/masterserver-main.css">
-        <link rel="stylesheet" href="/css/theme.css">
-        <title><?lua echo(pageTitle or "Untitled Page") ?></title>
-    </head>
-    <body>
-        <br>
-        <div class="main">
-            <div class="header">
-                <span style="float: left;"><img src="/img/icon1024.png" alt="noobWarrior logo" width="64" height="64">noobWarrior</span>
-                <span style="float: right;"><img src="/img/icon1024.png" alt="noobWarrior logo" width="64" height="64">noobWarrior</span>
-            </div>
-            <ul class="navbar">
-                <div class="navbar-left">
-                <?lua
-                    AddNavbarButton("/", "Home")
-                    AddNavbarButton("/servers", "Servers")
-                    AddNavbarButton("/workshop", "Workshop")
-                    AddNavbarButton("/catalog", "Catalog")
-                    AddNavbarButton("/forums", "Forums")
-                    AddNavbarButton("/groups", "Groups")
-                    AddNavbarButton("/help", "Help")
-                ?>
-                </div>
-                <div class="navbar-right">
-                <?lua
-                    if _SESSION.User then
-                        AddNavbarButton("/control-panel", "Control Panel")
-                        AddNavbarButton("/messages", "Messages")
-                        AddNavbarButton("/settings", "Settings")
-                        AddNavbarButton("/@" .. (_SESSION.User.Name or ""), _SESSION.User.DisplayName or _SESSION.User.Name)
-                        AddNavbarButton("/v1/logout", "Logout")
-                    else
-                        AddNavbarButton("/login", "Login")
-                    end
-                ?>
-                </div>
-            </ul>
-            <div class="content">

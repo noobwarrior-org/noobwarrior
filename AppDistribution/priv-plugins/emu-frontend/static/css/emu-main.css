@@ -1,16 +1,9 @@
-#emu-logo {
-    float: left;
-}
-
-#emu-logo img {
-    padding-right: 8px;
-    display: inline-block;
-}
-
 .asset-preview-card {
     max-width: 75%;
     margin: 0 auto;
-    background-color: var(--nw-hover);
+    background-color: var(--nw-surface);
+    border: 1px solid var(--nw-border);
+    border-radius: 3px;
     padding: 24px;
     display: flex;
     gap: 16px;

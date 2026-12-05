@@ -1,9 +1,1 @@
-            </div>
-            <div class="footer">
-                <p>Powered by <a href="https://noobwarrior.org">noobWarrior</a> Server Emulator</p>
-                <p>This page was rendered in <?lua echo(string.format("%.2fms", os.clock() - startRenderTime)) ?></p>
-                <?lua include("plugin://http-base@noobwarrior.org/src/style_picker.lhp") ?>
-            </div>
-        </div>
-    </body>
-</html>
+<?lua include("plugin://http-base@noobwarrior.org/src/site_footer.lhp") ?>

@@ -181,13 +181,50 @@ function web_theme.ResolveStyle(target, visitor_choice)
     return style
 end
 
+local BACKGROUND_MODES = {
+    cover = { size = "cover", repeat_ = "no-repeat", attachment = "fixed" },
+    contain = { size = "contain", repeat_ = "no-repeat", attachment = "fixed" },
+    tile = { size = "auto", repeat_ = "repeat", attachment = "scroll" },
+}
+
+-- Refuse anything that could break out of url("...").
+local function safe_css_url(value)
+    if type(value) ~= "string" or value == "" or #value > 2048 then
+        return nil
+    end
+    if value:find("[\"'\\<>%c%s]") or value:lower():find("^%s*javascript:") then
+        return nil
+    end
+    return value
+end
+
+function web_theme.BuildBackgroundBlock(target)
+    local raw = reg.GetKeyValue(target .. ".web_background")
+    local image = safe_css_url(raw)
+    if image == nil then
+        if type(raw) == "string" and raw ~= "" then
+            print(string.format("[web_theme] Ignoring %s.web_background: not a usable URL", target))
+        end
+        return nil
+    end
+    local mode = BACKGROUND_MODES[reg.GetKeyValue(target .. ".web_background_mode")] or BACKGROUND_MODES.cover
+    return string.format(
+        ":root {\n    --nw-page-image: url(\"%s\");\n    --nw-page-size: %s;\n    --nw-page-repeat: %s;\n    --nw-page-attachment: %s;\n    --nw-shell-width: 1264px;\n    --nw-shell-shadow: 0 0 24px var(--nw-shadow);\n}\n",
+        image, mode.size, mode.repeat_, mode.attachment)
+end
+
 function web_theme.BuildStylesheet(target, visitor_choice)
-    local style = web_theme.ResolveStyle(target, visitor_choice)
-    if style == nil then
-        return ""
+    local parts = {}
+    local background = web_theme.BuildBackgroundBlock(target)
+    if background then
+        table.insert(parts, background)
     end
 
-    local parts = {}
+    local style = web_theme.ResolveStyle(target, visitor_choice)
+    if style == nil then
+        return table.concat(parts, "\n")
+    end
+
     local scheme = only_scheme(style)
     if scheme then
         table.insert(parts, forced_scheme_block(style, scheme))

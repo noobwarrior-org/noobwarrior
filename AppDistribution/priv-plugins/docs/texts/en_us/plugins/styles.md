@@ -224,11 +224,11 @@ Every website color is one of these variables, defined in http-base's `main.css`
 
 | Variable | Used for |
 | --- | --- |
-| `--nw-backdrop-outer` | The edges of the page background gradient |
-| `--nw-backdrop-inner` | Between the edges and the center of the gradient |
-| `--nw-backdrop-center` | The center of the gradient |
-| `--nw-navbar` | The navigation bar |
-| `--nw-content` | The main content panel |
+| `--nw-backdrop-outer` | The page background, seen only around a narrowed column |
+| `--nw-backdrop-inner` | Unused. Defaults to `--nw-backdrop-outer`. |
+| `--nw-backdrop-center` | Unused. Defaults to `--nw-backdrop-outer`. |
+| `--nw-navbar` | The navigation band. Defaults to `--nw-content`. |
+| `--nw-content` | The page column: header, navigation, content and footer |
 | `--nw-surface` | Cards, sidebars and tabs |
 | `--nw-surface-raised` | Raised panels and buttons |
 | `--nw-surface-strong` | Tables, badges and secondary buttons |
@@ -240,8 +240,8 @@ Every website color is one of these variables, defined in http-base's `main.css`
 | `--nw-border` | Outlines |
 | `--nw-divider` | Light dividers |
 | `--nw-divider-strong` | Stronger lines and input outlines |
-| `--nw-input-border` | Login inputs |
-| `--nw-shadow` | The content panel's shadow |
+| `--nw-input-border` | Text boxes, menus and buttons |
+| `--nw-shadow` | The column shadow when the host sets a background |
 | `--nw-shadow-soft` | Toast shadows |
 | `--nw-text` | Main text |
 | `--nw-text-soft` | Descriptions and badge text |
@@ -251,7 +251,7 @@ Every website color is one of these variables, defined in http-base's `main.css`
 | `--nw-accent` | Accent buttons |
 | `--nw-accent-pressed` | Accent buttons when hovered |
 | `--nw-on-accent` | Text on accent, join and delete buttons |
-| `--nw-link` | Links. Defaults to `--nw-accent`. |
+| `--nw-link` | Links. Defaults to `--nw-text`. |
 | `--nw-link-hover` | Hovered links |
 | `--nw-highlight` | Highlighted names, such as comment authors |
 | `--nw-info` | Blue buttons and the current page in the item pager |
@@ -288,3 +288,18 @@ Problems with a style go to the log, and the plugin still loads. What happens to
 - The default style is used instead if the chosen style's plugin is no longer enabled, or its `base` isn't `"fluent"` or `"darcula"`.
 
 A style file has no time limit, so a loop that never ends hangs the app at startup. Plugin manifests have no time limit either.
+
+## Page backgrounds
+By default the column fills the window, so the page looks flat. The host can put an image behind it by setting `emu.web_background` or `master.web_background` to a URL the browser can load, such as `"/img/bg.png"`. `emu.web_background_mode` and `master.web_background_mode` take `"cover"` (the default), `"contain"` or `"tile"`. Once a background is set, the column narrows and gets a shadow so the image shows on both sides.
+
+These layout variables control it, and a style's stylesheet can set them too:
+
+| Variable | Used for |
+| --- | --- |
+| `--nw-page-image` | The background image, as a CSS `url()`. Defaults to `none`. |
+| `--nw-page-size` | `background-size` for the image |
+| `--nw-page-repeat` | `background-repeat` for the image |
+| `--nw-page-attachment` | `background-attachment` for the image |
+| `--nw-shell-width` | The column's maximum width. Defaults to `100%`; a background sets `1264px`. |
+| `--nw-shell-shadow` | The column's `box-shadow` |
+| `--nw-column-width` | The width of the text inside the column. Defaults to `1200px`. |

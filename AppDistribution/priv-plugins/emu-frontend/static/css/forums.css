@@ -9,17 +9,25 @@
 
 table {
     width: 100%;
-    background-color: var(--nw-surface-strong);
+    border-collapse: collapse;
 }
 
 table, th, td {
     border: 1px solid var(--nw-border);
-    border-collapse: collapse;
-    padding: 4px 8px;
+}
+
+th, td {
+    padding: 0.45em 0.9em;
 }
 
 th {
     text-align: left;
+    font-weight: 600;
+    background-color: var(--nw-surface);
+}
+
+tbody tr:nth-child(even) {
+    background-color: var(--nw-inset);
 }
 
 .forum-crumbs {
@@ -77,8 +85,9 @@ td.forum-thread-cell {
 .forum-form {
     margin-top: 16px;
     padding: 12px;
-    background-color: var(--nw-surface-raised);
+    background-color: var(--nw-surface);
     border: 1px solid var(--nw-border);
+    border-radius: 3px;
 }
 
 .forum-form input[type=text],

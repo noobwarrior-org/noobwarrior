@@ -1,0 +1,64 @@
+<?lua
+-- ////////////////////////////////////////////////////////////////////////////////
+-- noobWarrior
+-- Plugin: HTTP Server Base
+-- File: site_header.lhp
+-- Description: Shared header for the emu and master sites. Set siteLogo, siteNavLeft,
+--              siteNavRight and siteStylesheets before including it.
+-- Started by: Hattozo
+-- Started on: 12/5/2026
+-- ////////////////////////////////////////////////////////////////////////////////
+local function esc(value)
+    return (tostring(value):gsub("[&<>\"']", {
+        ["&"] = "&amp;", ["<"] = "&lt;", [">"] = "&gt;", ["\""] = "&quot;", ["'"] = "&#39;"
+    }))
+end
+
+local currentPath = (_SERVER and _SERVER.LHP_SELF) or "/"
+
+local function IsCurrent(href)
+    local path = href:match("^[^?#]*")
+    if path == "/" then
+        return currentPath == "/"
+    end
+    return currentPath == path or currentPath:sub(1, #path + 1) == path .. "/"
+end
+
+local function NavList(links)
+    echo("<ul>")
+    for _, link in ipairs(links or {}) do
+        echo(string.format('<li><a href="%s"%s>%s</a></li>', esc(link[1]), IsCurrent(link[1]) and ' aria-current="page"' or "", esc(link[2])))
+    end
+    echo("</ul>")
+end
+
+local logo = siteLogo or {}
+?>
+<!DOCTYPE html>
+<html>
+    <head>
+        <?lua include("plugin://http-base@noobwarrior.org/src/shared.lhp") ?>
+        <?lua for _, sheet in ipairs(siteStylesheets or {}) do echo(string.format('<link rel="stylesheet" href="%s">', esc(sheet))) end ?>
+        <link rel="stylesheet" href="/css/theme.css">
+        <title><?lua echo(esc(pageTitle or "Untitled Page")) ?></title>
+    </head>
+    <body>
+        <div class="shell">
+            <div class="shell-band">
+                <div class="site-header">
+                    <a class="site-logo" href="<?lua echo(esc(logo.Href or "/")) ?>">
+                        <img src="<?lua echo(esc(logo.Icon or "/img/icon1024.png")) ?>" alt="" width="64" height="64" onerror="this.hidden = true" onload="if (this.naturalWidth <= 1) this.hidden = true">
+                        <span class="site-logo-text">
+                            <span class="site-logo-title"><?lua echo(esc(logo.Title or "noobWarrior")) ?></span>
+                            <?lua if logo.Subtitle then ?><span class="site-logo-subtitle"><?lua echo(esc(logo.Subtitle)) ?></span><?lua end ?>
+                        </span>
+                    </a>
+                </div>
+            </div>
+            <div class="shell-band nav-band">
+                <nav class="site-nav">
+                    <?lua NavList(siteNavLeft) ?>
+                    <?lua NavList(siteNavRight) ?>
+                </nav>
+            </div>
+            <div class="content">

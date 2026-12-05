@@ -1,0 +1,21 @@
+<?lua
+-- ////////////////////////////////////////////////////////////////////////////////
+-- noobWarrior
+-- Plugin: HTTP Server Base
+-- File: site_footer.lhp
+-- Description: Closes site_header.lhp. Set siteFooterProduct before including it.
+-- Started by: Hattozo
+-- Started on: 12/5/2026
+-- ////////////////////////////////////////////////////////////////////////////////
+?>
+            </div>
+            <div class="footer-band">
+                <div class="footer">
+                    <p>Powered by <a href="https://noobwarrior.org">noobWarrior</a> <?lua echo(siteFooterProduct or "") ?></p>
+                    <p>This page was rendered in <?lua echo(string.format("%.2fms", os.clock() - (startRenderTime or os.clock()))) ?></p>
+                    <?lua include("plugin://http-base@noobwarrior.org/src/style_picker.lhp") ?>
+                </div>
+            </div>
+        </div>
+    </body>
+</html>

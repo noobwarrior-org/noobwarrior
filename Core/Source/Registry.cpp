@@ -44,6 +44,10 @@ RegistryResponse Registry::Open() {
     SetKeyComment("gui.color_scheme", "Whether the desktop app uses light or dark colors: \"system\", \"light\" or \"dark\"");
     SetKeyValueIfNotSet("emu.web_style", "");
     SetKeyComment("emu.web_style", "Style for the server emulator website: \"\" for the default look, \"app\" to match gui.theme, or a plugin style id such as \"plugin/style\"");
+    SetKeyValueIfNotSet("emu.web_background", "");
+    SetKeyComment("emu.web_background", "Image shown behind the server emulator website, as a URL the browser can load (e.g. \"/img/bg.png\"). Leave \"\" for the plain look");
+    SetKeyValueIfNotSet("emu.web_background_mode", "cover");
+    SetKeyComment("emu.web_background_mode", "How emu.web_background fills the window: \"cover\", \"contain\" or \"tile\"");
 
     sol::table master_servers_tbl = mLua->create_table();
     SetKeyValueIfNotSet("master_servers", master_servers_tbl);
