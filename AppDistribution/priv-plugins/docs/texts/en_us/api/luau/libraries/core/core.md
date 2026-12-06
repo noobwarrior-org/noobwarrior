@@ -13,6 +13,9 @@ Functions for reaching noobWarrior's own systems: its folders, its databases and
 | [GetPlugins](/api/luau/libraries/core/GetPlugins) | Lists every installed plugin. |
 | [GetPluginIcon](/api/luau/libraries/core/GetPluginIcon) | Returns an installed plugin's icon. |
 | [SetPluginSelected](/api/luau/libraries/core/SetPluginSelected) | Enables or disables a plugin for the next launch. |
+| [GetLogFiles](/api/luau/libraries/core/GetLogFiles) | Lists the log files, newest first. |
+| [ReadLogFile](/api/luau/libraries/core/ReadLogFile) | Reads part of a log file. |
+| [DeleteLogFile](/api/luau/libraries/core/DeleteLogFile) | Deletes an old log file. |
 | [ResolveSession](/api/luau/libraries/core/ResolveSession) | Looks up the account behind a login session token. |
 | [HasPermission](/api/luau/libraries/core/HasPermission) | Checks whether an account's rank allows something. |
 | [GetPermissionRank](/api/luau/libraries/core/GetPermissionRank) | Returns the lowest rank that has a permission. |

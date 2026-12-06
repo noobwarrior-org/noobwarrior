@@ -60,6 +60,7 @@
 
 #include <array>
 #include <charconv>
+#include <algorithm>
 #include <chrono>
 #include <fstream>
 #include <iterator>
@@ -1141,6 +1142,70 @@ int LuaState::Open() {
     });
     coreLib.set_function("GetInstallDataDir", [this]() -> VirtualFileSystem* {
         return mCore->GetInstallDataVfs();
+    });
+    // Log files are only ever addressed by bare name inside the logs folder.
+    auto resolveLogFile = [this](const std::string &name, std::filesystem::path &out) -> bool {
+        if (name.empty() || name.find_first_of("/\:") != std::string::npos || name.find("..") != std::string::npos)
+            return false;
+        std::filesystem::path file(name);
+        if (file.extension() != ".log")
+            return false;
+        out = mCore->GetLogPath().parent_path() / file;
+        std::error_code ec;
+        return std::filesystem::is_regular_file(out, ec);
+    };
+    coreLib.set_function("GetLogFiles", [this](sol::this_state state) -> sol::table {
+        sol::state_view lua(state);
+        sol::table result = lua.create_table();
+        const std::filesystem::path current = mCore->GetLogPath();
+        std::error_code ec;
+        std::vector<std::filesystem::directory_entry> files;
+        for (const auto &entry : std::filesystem::directory_iterator(current.parent_path(), ec)) {
+            if (entry.is_regular_file(ec) && entry.path().extension() == ".log")
+                files.push_back(entry);
+        }
+        std::sort(files.begin(), files.end(), [](const auto &a, const auto &b) {
+            std::error_code e;
+            return a.last_write_time(e) > b.last_write_time(e);
+        });
+        int i = 1;
+        for (const auto &entry : files) {
+            const auto written = entry.last_write_time(ec);
+            const auto system = std::chrono::time_point_cast<std::chrono::system_clock::duration>(
+                written - std::filesystem::file_time_type::clock::now() + std::chrono::system_clock::now());
+            sol::table row = lua.create_table();
+            row["Name"] = entry.path().filename().string();
+            row["Size"] = static_cast<int64_t>(entry.file_size(ec));
+            row["Modified"] = static_cast<int64_t>(std::chrono::duration_cast<std::chrono::seconds>(system.time_since_epoch()).count());
+            row["Current"] = std::filesystem::equivalent(entry.path(), current, ec);
+            result[i++] = row;
+        }
+        return result;
+    });
+    // A negative offset counts back from the end. Returns the text, the file's size and where the text starts.
+    coreLib.set_function("ReadLogFile", [resolveLogFile](sol::this_state state, const std::string &name, int64_t offset,
+                                                        int64_t length) -> std::tuple<sol::object, int64_t, int64_t> {
+        std::filesystem::path path;
+        if (!resolveLogFile(name, path))
+            return { sol::lua_nil, 0, 0 };
+        std::error_code ec;
+        const int64_t size = static_cast<int64_t>(std::filesystem::file_size(path, ec));
+        length = std::clamp<int64_t>(length, 0, 1024 * 1024);
+        int64_t start = offset < 0 ? std::max<int64_t>(0, size + offset) : std::min(offset, size);
+        length = std::min(length, size - start);
+        std::ifstream file(path, std::ios::binary);
+        std::string data(static_cast<size_t>(length), '\0');
+        file.seekg(start);
+        file.read(data.data(), length);
+        data.resize(static_cast<size_t>(file.gcount()));
+        return { sol::make_object(state, data), size, start };
+    });
+    coreLib.set_function("DeleteLogFile", [this, resolveLogFile](const std::string &name) -> bool {
+        std::filesystem::path path;
+        std::error_code ec;
+        if (!resolveLogFile(name, path) || std::filesystem::equivalent(path, mCore->GetLogPath(), ec))
+            return false;
+        return std::filesystem::remove(path, ec);
     });
     coreLib.set_function("GetUserDataDir", [this]() -> VirtualFileSystem* {
         return mCore->GetUserDataVfs();

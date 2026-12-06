@@ -1,0 +1,84 @@
+<?lua
+-- ////////////////////////////////////////////////////////////////////////////////
+-- noobWarrior
+-- Plugin: HTTP Server Base
+-- File: cp_logs.lhp
+-- Description: The control panel's Logs page: the current session's output and every earlier log file.
+-- Started by: Hattozo
+-- Started on: 12/5/2026
+-- ////////////////////////////////////////////////////////////////////////////////
+local function esc(v)
+    return (tostring(v or ""):gsub("[&<>\"']", {
+        ["&"] = "&amp;", ["<"] = "&lt;", [">"] = "&gt;", ["\""] = "&quot;", ["'"] = "&#39;"
+    }))
+end
+
+local function encodeUri(s)
+    return (tostring(s):gsub("[^%w%-_%.~]", function(c)
+        return string.format("%%%02X", string.byte(c))
+    end))
+end
+
+local function humanSize(bytes)
+    bytes = tonumber(bytes) or 0
+    if bytes < 1024 then return bytes .. " B" end
+    if bytes < 1024 * 1024 then return string.format("%.1f KB", bytes / 1024) end
+    return string.format("%.1f MB", bytes / 1024 / 1024)
+end
+
+if _GET["err"] then
+    echo('<p class="cp-flash cp-error">' .. esc(_GET["err"]) .. "</p>")
+end
+if _GET["msg"] then
+    echo('<p class="cp-flash">' .. esc(_GET["msg"]) .. "</p>")
+end
+
+local files = core.GetLogFiles()
+if #files == 0 then
+    echo('<p class="cp-empty">There are no log files yet.</p>')
+    return
+end
+
+local selected = files[1]
+for _, f in ipairs(files) do
+    if f.Name == _GET["file"] then selected = f end
+    if f.Current and _GET["file"] == nil then selected = f end
+end
+
+local options = {}
+for _, f in ipairs(files) do
+    options[#options + 1] = string.format('<option value="%s"%s>%s &middot; %s%s</option>', esc(f.Name),
+        f.Name == selected.Name and " selected" or "", os.date("%b %d, %Y %H:%M", f.Modified), humanSize(f.Size),
+        f.Current and " (this session)" or "")
+end
+
+echo(string.format([[<p class="cp-note">View <code>stdout</code> and <code>stderr</code> from the comfort of your web browser.</p>
+<form class="cp-inline-form cp-search" action="/control-panel" method="get" style="max-width: none;">
+    <input type="hidden" name="category" value="logs">
+    <select name="file" aria-label="Log file" onchange="this.form.submit()">%s</select>
+    <noscript><button type="submit">Open</button></noscript>
+    <a class="cp-link-btn" href="/v1/logs/download?file=%s">Download</a>
+    %s
+</form>]], table.concat(options), encodeUri(selected.Name),
+    selected.Current and "" or string.format([[<button type="submit" form="log-delete">Delete</button>]])))
+
+if not selected.Current then
+    echo(string.format([[<form id="log-delete" action="/v1/logs/delete" method="post" onsubmit="return confirm('Delete this log file?')"><input type="hidden" name="file" value="%s"></form>]], esc(selected.Name)))
+end
+
+echo(string.format([[<div class="cp-card cp-log-card">
+    <div class="cp-card-head cp-log-tools">
+        <input type="search" id="log-filter" placeholder="Filter lines" aria-label="Filter lines">
+        <label class="cp-check"><input type="checkbox" id="log-problems"> Problems only</label>
+        %s
+        <span id="log-status" class="cp-sub"></span>
+    </div>
+    <div class="cp-log-body">
+        <button type="button" id="log-earlier" class="cp-log-earlier" hidden>Load earlier lines</button>
+        <pre id="log-view" class="cp-log" data-file="%s" data-live="%s"></pre>
+    </div>
+</div>
+<script src="/js/log-viewer.js"></script>]],
+    selected.Current and '<label class="cp-check"><input type="checkbox" id="log-follow" checked> Follow new lines</label>' or "",
+    esc(selected.Name), selected.Current and "1" or "0"))
+?>

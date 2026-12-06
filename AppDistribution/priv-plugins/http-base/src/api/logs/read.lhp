@@ -1,0 +1,18 @@
+<?lua
+-- ////////////////////////////////////////////////////////////////////////////////
+-- noobWarrior
+-- Plugin: HTTP Server Base
+-- File: api/logs/read.lhp
+-- Description: Returns part of a log file as JSON, for the control panel's log viewer.
+-- Started by: Hattozo
+-- Started on: 12/5/2026
+-- ////////////////////////////////////////////////////////////////////////////////
+local data, size, start = core.ReadLogFile(_GET["file"] or "", tonumber(_GET["offset"]) or -262144, tonumber(_GET["length"]) or 262144)
+header("Content-Type: application/json")
+header("Cache-Control: no-store")
+if data == nil then
+    http_response_code(404)
+    die(json.stringify({ Error = "That log file doesn't exist." }))
+end
+die(json.stringify({ Data = data, Size = size, Start = start, End = start + #data }))
+?>

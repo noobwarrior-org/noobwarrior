@@ -919,6 +919,62 @@ a.cp-link-btn.cp-current {
     gap: 0.5em;
 }
 
+.cp-log-tools {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5em 1em;
+}
+
+.cp-log-tools input[type=search] {
+    flex: 1 1 14em;
+}
+
+.cp-log-tools .cp-sub {
+    margin-left: auto;
+}
+
+.cp-card > .cp-log-body {
+    padding: 0;
+    background-color: var(--nw-surface-sunken);
+}
+
+.cp-log-earlier {
+    display: block;
+    width: 100%;
+    border: none;
+    border-bottom: 1px solid var(--nw-border);
+    border-radius: 0;
+}
+
+.cp-log-earlier[hidden] {
+    display: none;
+}
+
+.cp-log {
+    margin: 0;
+    padding: 0.6em 0.9em;
+    height: 65vh;
+    overflow: auto;
+    font-size: 0.85em;
+    line-height: 1.45;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+}
+
+.cp-log-time {
+    color: var(--nw-text-faint);
+}
+
+.cp-log-cat {
+    color: var(--nw-highlight);
+}
+
+.cp-log-problem {
+    color: var(--nw-danger-text);
+    background-color: var(--nw-danger-surface);
+}
+
 .cp-toasts {
     position: fixed;
     right: 16px;

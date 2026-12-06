@@ -1,0 +1,29 @@
+<?lua
+-- ////////////////////////////////////////////////////////////////////////////////
+-- noobWarrior
+-- Plugin: HTTP Server Base
+-- File: api/logs/delete.lhp
+-- Description: Deletes an old log file. The current session's file can't be deleted.
+-- Started by: Hattozo
+-- Started on: 12/5/2026
+-- ////////////////////////////////////////////////////////////////////////////////
+local function enc(s)
+    return (tostring(s):gsub("[^%w%-_%.~]", function(c)
+        return string.format("%%%02X", string.byte(c))
+    end))
+end
+if _SERVER.REQUEST_METHOD ~= "POST" then
+    http_response_code(405)
+    die("Request method needs to be POST")
+end
+local name = _POST["file"] or ""
+local param, message
+if core.DeleteLogFile(name) then
+    param, message = "msg", "Deleted " .. name .. "."
+else
+    param, message = "err", "Couldn't delete that log. The current session's log can't be deleted."
+end
+header(string.format("Location: /control-panel?category=logs&%s=%s", param, enc(message)))
+http_response_code(302)
+die("")
+?>

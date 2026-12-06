@@ -32,9 +32,9 @@ return {
                 Fallback = "Libraries",
                 Children = {
                     library("core", {
-                        "BuildAvatarFetchJson", "ConsoleAdded", "GetEmuDbManager", "GetInstallDataDir",
-                        "GetMasterDatabase", "GetPermissionRank", "GetPluginDataDir", "GetPluginIcon", "GetPlugins",
-                        "GetUserDataDir", "GetVersion", "HasPermission", "ResolveSession", "SetPluginSelected"
+                        "BuildAvatarFetchJson", "ConsoleAdded", "DeleteLogFile", "GetEmuDbManager", "GetInstallDataDir",
+                        "GetLogFiles", "GetMasterDatabase", "GetPermissionRank", "GetPluginDataDir", "GetPluginIcon", "GetPlugins",
+                        "GetUserDataDir", "GetVersion", "HasPermission", "ReadLogFile", "ResolveSession", "SetPluginSelected"
                     }),
                     library("crypto", { "GenerateEd25519", "Sign", "Verify" }),
                     library("hash", { "GenerateToken", "HashPassword", "Sha256", "VerifyPassword" }),

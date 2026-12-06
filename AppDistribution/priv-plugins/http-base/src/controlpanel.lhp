@@ -37,7 +37,7 @@ local category_permissions = {
     taskscheduler = "items.write",
     filesystem    = "control_panel.execute",
     lua           = "control_panel.execute",
-    logs          = "ban",
+    logs          = "control_panel.execute",
     auditlog      = "ban",
     reports       = "ban",
     users         = "ban",
@@ -126,7 +126,8 @@ end
                             "email",
                             "taskscheduler",
                             "filesystem",
-                            "lua"
+                            "lua",
+                            "logs"
                         }
                     },
                     {
@@ -258,6 +259,8 @@ end
             <?lua include("cp_auditlog.lhp") ?>
         <?lua elseif _GET["category"] == "reports" then ?>
             <?lua include("cp_reports.lhp") ?>
+        <?lua elseif _GET["category"] == "logs" then ?>
+            <?lua include("cp_logs.lhp") ?>
         <?lua elseif _GET["category"] == "emergency" then ?>
             <?lua include("cp_emergency.lhp") ?>
         <?lua elseif _GET["category"] == "ranks" then ?>
