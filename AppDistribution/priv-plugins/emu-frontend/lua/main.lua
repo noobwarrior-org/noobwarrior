@@ -74,7 +74,7 @@ local sitemap = {
     ["/v1/forums/create-thread"] = { Page = "/src/api/forums/create_thread.lhp", Permission = "forums.post" },
     ["/v1/forums/reply"] = { Page = "/src/api/forums/reply.lhp", Permission = "forums.post" },
     ["/v1/forums/edit-post"] = { Page = "/src/api/forums/edit_post.lhp", Permission = "forums.post" },
-    ["/v1/forums/delete-post"] = { Page = "/src/api/forums/delete_post.lhp", Permission = "forums.post" }
+    ["/v1/forums/delete-post"] = { Page = "plugin://http-base@noobwarrior.org/src/api/forums/delete_post.lhp", Permission = "forums.post" }
 }
 
 http_base.AttachToServer(emu, {

@@ -31,7 +31,8 @@ if rows == nil or rows[1] == nil then
 end
 local row = rows[1]
 
-if row.AuthorId ~= user.Id and row.UploaderId ~= user.Id then
+local moderating = row.AuthorId ~= user.Id and row.UploaderId ~= user.Id
+if moderating and not has_permission("workshop.moderate") then
     http_response_code(403)
     die("You can only delete your own comments")
 end
@@ -42,6 +43,10 @@ if deleted == false then
     die("Failed to delete comment")
 end
 
+if moderating then
+    local author = _G.MASTERSERVER_RESOLVE_UPLOADER_NAME(row.AuthorId)
+    audit("workshop.moderate", author, string.format("Deleted a workshop comment by %s.", author))
+end
 header("Location: /workshop?type=details&id=" .. tostring(row.SubmissionId) .. "#comments")
 http_response_code(302)
 die("")

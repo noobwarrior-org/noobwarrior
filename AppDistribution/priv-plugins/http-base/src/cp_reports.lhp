@@ -41,7 +41,7 @@ local showClosed = _GET["show"] == "closed"
 local openCount = (db:QueryTyped("SELECT COUNT(*) AS C FROM Report WHERE Status = 'open';") or {})[1]
 openCount = openCount and openCount.C or 0
 
-echo(string.format([[<p class="cp-note">Reports come from players flagging forum posts and profiles. Resolve a report once you've acted on it, or dismiss it if nothing was wrong.</p>
+echo(string.format([[<p class="cp-note">Reports come from players flagging forum posts, profiles, workshop uploads and feed statuses. Resolve a report once you've acted on it, or dismiss it if nothing was wrong.</p>
 <div class="cp-actions cp-tabs">
     <a class="cp-link-btn%s" href="/control-panel?category=reports">Open (%d)</a>
     <a class="cp-link-btn%s" href="/control-panel?category=reports&show=closed">Closed</a>
@@ -59,10 +59,12 @@ end
 local canBan = has_permission("ban")
 for _, r in ipairs(rows) do
     local name = esc(r.TargetName)
-    local title = r.TargetType == "post" and ("Post by " .. name) or ("Account " .. name)
+    local targetUserId = (tonumber(r.TargetUserId) or 0) ~= 0 and r.TargetUserId or nil
+    local title = ({ post = "Post by ", user = "Account ", workshop = "Workshop upload by ", status = "Status by " })[r.TargetType] or ""
+    title = title .. name
 
     local meta = { "Reported by " .. esc(r.ReporterName ~= "" and r.ReporterName or "unknown"), os.date("%b %d, %Y %H:%M", tonumber(r.CreatedAt) or 0) }
-    if not showClosed and r.TargetUserId then
+    if not showClosed and targetUserId then
         local others = db:QueryTyped("SELECT COUNT(*) AS C FROM Report WHERE TargetUserId = ? AND Status = 'open' AND Id != ?;", r.TargetUserId, r.Id)
         others = others and others[1] and others[1].C or 0
         if others > 0 then
@@ -71,7 +73,7 @@ for _, r in ipairs(rows) do
     end
 
     local body = {}
-    if r.TargetType == "post" then
+    if (r.Excerpt or "") ~= "" then
         body[#body + 1] = '<div class="cp-quote">' .. esc(r.Excerpt) .. "</div>"
     end
     if (r.Details or "") ~= "" then
@@ -79,16 +81,17 @@ for _, r in ipairs(rows) do
     end
 
     local links = {}
-    if r.TargetType == "post" then
-        local post = db:QueryTyped("SELECT ThreadId FROM ForumPost WHERE Id = ?;", r.TargetId)
-        if post and post[1] then
-            links[#links + 1] = string.format('<a class="cp-link-btn" href="/forums?thread=%d#post-%d">View post</a>', post[1].ThreadId, r.TargetId)
-        else
-            links[#links + 1] = '<span class="cp-badge">Post deleted</span>'
+    if r.TargetType ~= "user" then
+        local current = _G.REPORT_TARGET(r.TargetType, r.TargetId)
+        local noun = ({ post = "post", workshop = "upload", status = "status" })[r.TargetType] or "item"
+        if current and current.Url then
+            links[#links + 1] = string.format('<a class="cp-link-btn" href="%s">View %s</a>', esc(current.Url), noun)
+        elseif current == nil then
+            links[#links + 1] = '<span class="cp-badge">' .. noun:sub(1, 1):upper() .. noun:sub(2) .. " deleted</span>"
         end
     end
-    if r.TargetUserId then
-        local user = db:QueryTyped("SELECT Id, Name, Rank FROM User WHERE Id = ?;", r.TargetUserId)
+    if targetUserId then
+        local user = db:QueryTyped("SELECT Id, Name, Rank FROM User WHERE Id = ?;", targetUserId)
         user = user and user[1]
         if user then
             links[#links + 1] = string.format('<a class="cp-link-btn" href="%s">View profile</a>', esc(profileUrl(user.Id, user.Name)))
@@ -103,7 +106,7 @@ for _, r in ipairs(rows) do
         status = string.format('<span class="cp-badge%s">%s</span> <span class="cp-sub">by %s, %s</span>',
             r.Status == "resolved" and " cp-on" or "", r.Status == "resolved" and "Resolved" or "Dismissed",
             esc(r.ClosedByName or "unknown"), os.date("%b %d, %Y %H:%M", tonumber(r.ClosedAt) or 0))
-    elseif r.TargetUserId == _USER.Id then
+    elseif targetUserId == _USER.Id then
         status = '<span class="cp-sub">This report is about you, so another moderator has to handle it.</span>'
     else
         status = string.format([[<form action="/v1/reports/close" method="post"><input type="hidden" name="reportId" value="%d"><input type="hidden" name="action" value="resolve"><button type="submit">Resolve</button></form>

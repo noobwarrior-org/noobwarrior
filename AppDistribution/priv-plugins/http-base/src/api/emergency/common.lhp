@@ -9,18 +9,38 @@
 -- ////////////////////////////////////////////////////////////////////////////////
 
 -- Removing illegal content has to remove every copy, including the one a report kept.
-function EmergencyRemovePost(db, postId)
-    local post = db:QueryTyped("SELECT ThreadId FROM ForumPost WHERE Id = ?;", postId)
-    post = post and post[1]
-    if post == nil then return false end
-    db:QueryTyped("DELETE FROM ForumPost WHERE Id = ?;", postId)
-    local left = db:QueryTyped("SELECT COUNT(*) AS C FROM ForumPost WHERE ThreadId = ?;", post.ThreadId)
-    if left and left[1] and left[1].C == 0 then
-        db:QueryTyped("DELETE FROM ForumThread WHERE Id = ?;", post.ThreadId)
+local function scrubReports(db, targetType, targetId)
+    db:QueryTyped("UPDATE Report SET Excerpt = '[removed]' WHERE TargetType = ? AND TargetId = ?;", targetType, targetId)
+    db:QueryTyped("UPDATE Report SET Status = 'resolved', ClosedAt = ?, ClosedById = ?, ClosedByName = ? WHERE TargetType = ? AND TargetId = ? AND Status = 'open';",
+        os.time(), _USER.Id, _USER.Name or "", targetType, targetId)
+end
+
+-- targetType is "post", "workshop" or "status". Returns false if it doesn't exist.
+function EmergencyRemove(db, targetType, targetId)
+    local mdb = _G.MASTERSERVER_DB
+    if targetType == "post" then
+        local post = db:QueryTyped("SELECT ThreadId FROM ForumPost WHERE Id = ?;", targetId)
+        post = post and post[1]
+        if post == nil then return false end
+        db:QueryTyped("DELETE FROM ForumPost WHERE Id = ?;", targetId)
+        local left = db:QueryTyped("SELECT COUNT(*) AS C FROM ForumPost WHERE ThreadId = ?;", post.ThreadId)
+        if left and left[1] and left[1].C == 0 then
+            db:QueryTyped("DELETE FROM ForumThread WHERE Id = ?;", post.ThreadId)
+        end
+    elseif targetType == "workshop" and mdb then
+        if not _G.MASTERSERVER_DELETE_WORKSHOP_SUBMISSION(targetId) then return false end
+    elseif targetType == "status" and mdb then
+        local status = mdb:QueryTyped("SELECT Id FROM Status WHERE Id = ?;", targetId)
+        if not (status and status[1]) then return false end
+        for _, reply in ipairs(mdb:QueryTyped("SELECT Id FROM Status WHERE ParentId = ?;", targetId) or {}) do
+            scrubReports(db, "status", reply.Id)
+        end
+        mdb:QueryTyped("DELETE FROM Status WHERE ParentId = ?;", targetId)
+        mdb:QueryTyped("DELETE FROM Status WHERE Id = ?;", targetId)
+    else
+        return false
     end
-    db:QueryTyped("UPDATE Report SET Excerpt = '[removed]' WHERE TargetType = 'post' AND TargetId = ?;", postId)
-    db:QueryTyped("UPDATE Report SET Status = 'resolved', ClosedAt = ?, ClosedById = ?, ClosedByName = ? WHERE TargetType = 'post' AND TargetId = ? AND Status = 'open';",
-        os.time(), _USER.Id, _USER.Name or "", postId)
+    scrubReports(db, targetType, targetId)
     return true
 end
 
@@ -32,17 +52,35 @@ function EmergencyBan(db, userId, reason)
     db:QueryTyped("DELETE FROM AuthTicket WHERE UserId = ?;", userId)
 end
 
--- Returns how many posts were removed.
+-- Removes everything the account posted. Returns how many things were removed.
 function EmergencyPurge(db, user, ban, reason)
-    local posts = db:QueryTyped("SELECT Id FROM ForumPost WHERE Poster = ?;", user.Id) or {}
-    for _, p in ipairs(posts) do
-        EmergencyRemovePost(db, p.Id)
+    local removed = 0
+    for _, p in ipairs(db:QueryTyped("SELECT Id FROM ForumPost WHERE Poster = ?;", user.Id) or {}) do
+        if EmergencyRemove(db, "post", p.Id) then removed = removed + 1 end
     end
+
+    local mdb = _G.MASTERSERVER_DB
+    if mdb then
+        local identity = _G.MASTERSERVER_FULL_IDENTITY(user.Name)
+        for _, s in ipairs(mdb:QueryTyped("SELECT Id FROM Status WHERE AuthorIdentity = ? COLLATE NOCASE;", identity) or {}) do
+            if EmergencyRemove(db, "status", s.Id) then removed = removed + 1 end
+        end
+        for _, w in ipairs(mdb:QueryTyped("SELECT Id FROM WorkshopSubmission WHERE UploaderId = ?;", user.Id) or {}) do
+            if EmergencyRemove(db, "workshop", w.Id) then removed = removed + 1 end
+        end
+        local comments = mdb:QueryTyped("SELECT COUNT(*) AS C FROM WorkshopComment WHERE AuthorId = ?;", user.Id)
+        removed = removed + (comments and comments[1] and comments[1].C or 0)
+        mdb:QueryTyped("DELETE FROM WorkshopComment WHERE AuthorId = ?;", user.Id)
+        local messages = mdb:QueryTyped("SELECT COUNT(*) AS C FROM Message WHERE FromIdentity = ? COLLATE NOCASE;", identity)
+        removed = removed + (messages and messages[1] and messages[1].C or 0)
+        mdb:QueryTyped("DELETE FROM Message WHERE FromIdentity = ? COLLATE NOCASE;", identity)
+    end
+
     db:QueryTyped("UPDATE User SET Bio = NULL, Status = NULL WHERE Id = ?;", user.Id)
     if ban then
         EmergencyBan(db, user.Id, reason)
     end
-    return #posts
+    return removed
 end
 
 function EmergencyCleanReason(text)

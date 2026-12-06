@@ -1,7 +1,7 @@
 <?lua
 -- ////////////////////////////////////////////////////////////////////////////////
 -- noobWarrior
--- Plugin: Server Emulator Frontend
+-- Plugin: HTTP Server Base
 -- File: api/forums/delete_post.lhp
 -- Description: Deletes one of your own forum posts. If it was the thread's last
 --              post, the (now empty) thread is removed too.

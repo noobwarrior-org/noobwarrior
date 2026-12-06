@@ -13,7 +13,8 @@ local function enc(s)
     end))
 end
 
-local targetType = _POST["type"] == "user" and "user" or "post"
+local TYPES = { post = true, user = true, workshop = true, status = true }
+local targetType = TYPES[_POST["type"] or ""] and _POST["type"] or "post"
 local targetId = tonumber(_POST["id"])
 local back = _POST["back"] or ""
 if not back:match("^/[^/\]") then back = "/" end
@@ -47,17 +48,11 @@ if #details > 1000 then
     fail("Keep the details under 1000 characters.")
 end
 
-local target
-if targetType == "post" then
-    target = db:QueryTyped("SELECT u.Id AS UserId, u.Name AS Name, p.Content AS Excerpt FROM ForumPost p JOIN User u ON u.Id = p.Poster WHERE p.Id = ?;", targetId)
-else
-    target = db:QueryTyped("SELECT Id AS UserId, Name, '' AS Excerpt FROM User WHERE Id = ?;", targetId)
-end
-target = target and target[1]
+local target = _G.REPORT_TARGET(targetType, targetId)
 if target == nil then
     fail("That no longer exists.")
 end
-if target.UserId == _USER.Id then
+if target.UserId ~= nil and target.UserId == _USER.Id then
     fail("You can't report yourself.")
 end
 
@@ -73,7 +68,7 @@ end
 
 db:QueryTyped([[INSERT INTO Report (ReporterId, ReporterName, TargetType, TargetId, TargetUserId, TargetName, Excerpt, Reason, Details)
     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?);]],
-    _USER.Id, _USER.Name or "", targetType, targetId, target.UserId, target.Name or "",
+    _USER.Id, _USER.Name or "", targetType, targetId, target.UserId or 0, target.Name or "",
     (target.Excerpt or ""):sub(1, 2000), reason, details)
 db:MarkDirty()
 

@@ -18,6 +18,41 @@ _G.REPORT_REASONS = {
     { Key = "impersonation", Label = "Impersonation" },
     { Key = "other", Label = "Something else" },
 }
+
+-- What a report points at: { Type, Id, UserId (nil for remote authors), Name, Excerpt, Url }, or nil.
+-- Workshop items and feed statuses only exist on a master server.
+function _G.REPORT_TARGET(targetType, targetId)
+    local db = core.GetMasterDatabase()
+    local mdb = _G.MASTERSERVER_DB
+    targetId = tonumber(targetId)
+    if targetId == nil then return nil end
+    local function first(rows) return type(rows) == "table" and rows[1] or nil end
+
+    if targetType == "post" and db then
+        local r = first(db:QueryTyped("SELECT p.ThreadId, p.Content, u.Id AS UserId, u.Name FROM ForumPost p JOIN User u ON u.Id = p.Poster WHERE p.Id = ?;", targetId))
+        return r and { Type = "post", Id = targetId, UserId = r.UserId, Name = r.Name, Excerpt = r.Content,
+            Url = string.format("/forums?thread=%d#post-%d", r.ThreadId, targetId) }
+    elseif targetType == "user" and db then
+        local r = first(db:QueryTyped("SELECT Id, Name FROM User WHERE Id = ?;", targetId))
+        return r and { Type = "user", Id = targetId, UserId = r.Id, Name = r.Name, Excerpt = "" }
+    elseif targetType == "workshop" and mdb then
+        local r = first(mdb:QueryTyped("SELECT Name, Description, UploaderId FROM WorkshopSubmission WHERE Id = ?;", targetId))
+        return r and { Type = "workshop", Id = targetId, UserId = r.UploaderId, Name = _G.MASTERSERVER_RESOLVE_UPLOADER_NAME(r.UploaderId),
+            Excerpt = tostring(r.Name) .. ((r.Description or "") ~= "" and ("\n\n" .. r.Description) or ""),
+            Url = "/workshop?type=details&id=" .. targetId }
+    elseif targetType == "status" and mdb then
+        local r = first(mdb:QueryTyped("SELECT AuthorIdentity, Body, ParentId FROM Status WHERE Id = ?;", targetId))
+        if r == nil then return nil end
+        local userId
+        local name, domain = _G.MASTERSERVER_FEDERATION.ParseIdentity(r.AuthorIdentity)
+        if name and _G.MASTERSERVER_FEDERATION.IsLocalDomain(domain) and db then
+            local u = first(db:QueryTyped("SELECT Id FROM User WHERE Name = ? COLLATE NOCASE;", name))
+            userId = u and u.Id
+        end
+        return { Type = "status", Id = targetId, UserId = userId, Name = userId and name or r.AuthorIdentity, Excerpt = r.Body, Url = "/feed?status=" .. (r.ParentId or targetId) }
+    end
+    return nil
+end
 local http_base = {}
 
 local SESSION_COOKIE = "NWSESSID"

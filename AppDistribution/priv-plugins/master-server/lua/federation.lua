@@ -816,7 +816,7 @@ function fed.LocalForumTree(threadId)
         local thread = firstRow(m:QueryTyped("SELECT Id, Subject, ForumId FROM ForumThread WHERE Id = ?;", threadId))
         if not thread then return { Thread = nil, Posts = {} } end
         local posts = m:QueryTyped([[
-            SELECT p.Created AS Created, p.Content AS Content,
+            SELECT p.Id AS Id, p.Created AS Created, p.Content AS Content, u.Id AS PosterId,
                    COALESCE(u.DisplayName, u.Name) AS PosterName, u.Name AS PosterUserName
             FROM ForumPost p JOIN User u ON p.Poster = u.Id
             WHERE p.ThreadId = ? ORDER BY p.Created ASC, p.Id ASC;]], threadId)
@@ -965,7 +965,7 @@ function fed.LocalStatusThread(statusId)
         "SELECT Id, AuthorIdentity, Body, Created FROM Status WHERE Id = ? AND ParentId IS NULL;", statusId))
     if not status then return nil end
     local replies = db():QueryTyped(
-        "SELECT AuthorIdentity, Body, Created FROM Status WHERE ParentId = ? ORDER BY Created ASC;", statusId)
+        "SELECT Id, AuthorIdentity, Body, Created FROM Status WHERE ParentId = ? ORDER BY Created ASC;", statusId)
     return { Status = status, Replies = asList(replies) }
 end
 

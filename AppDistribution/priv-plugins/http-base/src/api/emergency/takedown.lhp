@@ -32,35 +32,48 @@ if db == nil then
 end
 
 local input = _POST["post"] or ""
-local postId = tonumber(input) or tonumber(input:match("post%-(%d+)")) or tonumber(input:match("[?&]post=(%d+)"))
-if postId == nil then
-    fail("Paste a link to the post, or its number.")
+local targetType, targetId
+if input:find("workshop") then
+    targetType, targetId = "workshop", tonumber(input:match("[?&]id=(%d+)"))
+elseif input:find("feed") or input:find("status") then
+    targetType, targetId = "status", tonumber(input:match("[?&]status=(%d+)"))
+else
+    targetType = "post"
+    targetId = tonumber(input) or tonumber(input:match("post%-(%d+)")) or tonumber(input:match("[?&]post=(%d+)"))
+end
+if targetId == nil then
+    fail("Paste a link to the post, workshop upload or status, or a forum post's number.")
 end
 
-local post = db:QueryTyped("SELECT p.Id, u.Id AS UserId, u.Name AS Name, u.Rank AS Rank FROM ForumPost p JOIN User u ON u.Id = p.Poster WHERE p.Id = ?;", postId)
-post = post and post[1]
-if post == nil then
-    fail(string.format("There is no post %d.", postId))
+local NOUN = { post = "post", workshop = "workshop upload", status = "status" }
+local target = _G.REPORT_TARGET(targetType, targetId)
+if target == nil then
+    fail(string.format("There is no %s %d.", NOUN[targetType], targetId))
 end
 
 local reason = EmergencyCleanReason(_POST["reason"])
 local banAuthor = _POST["ban"] == "1"
-if banAuthor and post.UserId == _USER.Id then
-    fail("You can't ban yourself, so nothing was removed.")
-end
-if banAuthor and not can_manage_user(post.UserId, post.Rank) then
-    fail(string.format("%s's rank is too high for you to ban, so nothing was removed.", post.Name))
+if banAuthor then
+    local author = target.UserId and db:QueryTyped("SELECT Id, Rank FROM User WHERE Id = ?;", target.UserId)
+    author = author and author[1]
+    if author == nil then
+        fail("Its author has no account on this server to ban, so nothing was removed.")
+    elseif author.Id == _USER.Id then
+        fail("You can't ban yourself, so nothing was removed.")
+    elseif not can_manage_user(author.Id, author.Rank) then
+        fail(string.format("%s's rank is too high for you to ban, so nothing was removed.", target.Name))
+    end
 end
 
-EmergencyRemovePost(db, postId)
-local summary = string.format("Took down post %d by %s", postId, post.Name)
+EmergencyRemove(db, targetType, targetId)
+local summary = string.format("Took down %s %d by %s", NOUN[targetType], targetId, target.Name)
 if banAuthor then
-    EmergencyBan(db, post.UserId, reason)
+    EmergencyBan(db, target.UserId, reason)
     summary = summary .. " and banned them permanently"
 end
 summary = summary .. "."
 db:MarkDirty()
 
-audit("emergency.takedown", post.Name, reason ~= "" and (summary .. " Reason: " .. reason) or summary)
+audit("emergency.takedown", target.Name, reason ~= "" and (summary .. " Reason: " .. reason) or summary)
 ok(summary)
 ?>

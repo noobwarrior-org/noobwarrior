@@ -1,0 +1,72 @@
+<?lua
+-- ////////////////////////////////////////////////////////////////////////////////
+-- noobWarrior
+-- Plugin: HTTP Server Base
+-- File: report_form.lhp
+-- Description: The form a player fills in to report a post, account, workshop item or feed status.
+-- Started by: Hattozo
+-- Started on: 12/5/2026
+-- ////////////////////////////////////////////////////////////////////////////////
+local function esc(v)
+    return (tostring(v or ""):gsub("[&<>\"']", {
+        ["&"] = "&amp;", ["<"] = "&lt;", [">"] = "&gt;", ["\""] = "&quot;", ["'"] = "&#39;"
+    }))
+end
+
+local back = _GET["back"] or ""
+if not back:match("^/[^/\]") then back = "/" end
+
+echo("<h1>Report</h1>")
+
+if _USER == nil then
+    include("plugin://http-base@noobwarrior.org/src/login-required.lhp")
+    return
+end
+
+if _GET["done"] then
+    echo(string.format('<p class="cp-flash">Thanks. A moderator will review your report.</p><p><a href="%s">Go back</a></p>', esc(back)))
+    return
+end
+
+if not has_permission("report") then
+    http_response_code(403)
+    echo('<p class="cp-flash cp-error">Your rank can\'t send reports.</p>')
+    return
+end
+
+local targetType = _GET["type"] or "post"
+local target = _G.REPORT_TARGET(targetType, _GET["id"])
+
+if _GET["err"] then
+    echo('<p class="cp-flash cp-error">' .. esc(_GET["err"]) .. "</p>")
+end
+
+if target == nil then
+    echo('<p class="cp-empty">That no longer exists.</p>')
+    return
+end
+
+local INTRO = {
+    post = "this forum post by <strong>%s</strong>",
+    user = "the account <strong>%s</strong>",
+    workshop = "this workshop upload by <strong>%s</strong>",
+    status = "this status by <strong>%s</strong>",
+}
+echo(string.format("<p>You're reporting " .. INTRO[target.Type] .. ".</p>", esc(target.Name)))
+if (target.Excerpt or "") ~= "" then
+    echo('<div class="cp-quote">' .. esc(target.Excerpt) .. "</div>")
+end
+
+local options = {}
+for _, r in ipairs(_G.REPORT_REASONS) do
+    options[#options + 1] = string.format('<option value="%s">%s</option>', r.Key, esc(r.Label))
+end
+echo(string.format([[<form class="cp-form" action="/v1/reports/create" method="post" style="margin-top: 1em;">
+    <input type="hidden" name="type" value="%s">
+    <input type="hidden" name="id" value="%d">
+    <input type="hidden" name="back" value="%s">
+    <div class="cp-field"><label for="report-reason">Reason</label><select id="report-reason" name="reason" required><option value="" disabled selected>Choose one</option>%s</select></div>
+    <div class="cp-field"><label for="report-details">Details</label><textarea id="report-details" name="details" rows="4" maxlength="1000" placeholder="Anything a moderator should know (optional)"></textarea></div>
+    <div class="cp-actions"><button type="submit">Send report</button><a class="cp-link-btn" href="%s">Cancel</a></div>
+</form>]], target.Type, target.Id, esc(back), table.concat(options), esc(back)))
+?>

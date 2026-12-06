@@ -24,6 +24,7 @@ local TYPES = {
     { Key = "users", Label = "User ranks", Prefixes = { "user.rank" } },
     { Key = "ranks", Label = "Ranks and permissions", Prefixes = { "ranks.", "permissions." } },
     { Key = "forums", Label = "Forums", Prefixes = { "forums." } },
+    { Key = "content", Label = "Workshop and feed", Prefixes = { "workshop.", "feed." } },
     { Key = "federation", Label = "Federation", Prefixes = { "federation." } },
     { Key = "reports", Label = "Reports", Prefixes = { "reports." } },
     { Key = "emergency", Label = "Emergency", Prefixes = { "emergency." } },

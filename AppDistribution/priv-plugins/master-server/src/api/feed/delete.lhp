@@ -1,0 +1,42 @@
+<?lua
+-- ////////////////////////////////////////////////////////////////////////////////
+-- noobWarrior
+-- Plugin: Master Server
+-- File: api/feed/delete.lhp
+-- Description: Deletes a status or reply on this server's feed, by its author or a moderator.
+-- Started by: Hattozo
+-- Started on: 12/5/2026
+-- ////////////////////////////////////////////////////////////////////////////////
+if _SERVER.REQUEST_METHOD ~= "POST" then
+    http_response_code(405)
+    die("Request method needs to be POST")
+end
+if _USER == nil then
+    http_response_code(401)
+    die("You must be logged in")
+end
+
+local db = _G.MASTERSERVER_DB
+local statusId = tonumber(_POST["statusId"])
+local row = statusId and db and _G.MASTERSERVER_FIRST_ROW(db:QueryTyped("SELECT Id, AuthorIdentity, ParentId FROM Status WHERE Id = ?;", statusId))
+if row == nil then
+    http_response_code(404)
+    die("That status doesn't exist")
+end
+
+local moderating = row.AuthorIdentity:lower() ~= _G.MASTERSERVER_FULL_IDENTITY(_USER.Name):lower()
+if moderating and not has_permission("forums.moderate") then
+    http_response_code(403)
+    die("You can only delete your own statuses")
+end
+
+db:QueryTyped("DELETE FROM Status WHERE ParentId = ?;", statusId)
+db:QueryTyped("DELETE FROM Status WHERE Id = ?;", statusId)
+if moderating then
+    audit("feed.moderate", row.AuthorIdentity, string.format("Deleted a %s by %s.", row.ParentId and "status reply" or "status", row.AuthorIdentity))
+end
+
+header("Location: " .. (row.ParentId and ("/feed?status=" .. row.ParentId) or "/"))
+http_response_code(302)
+die("")
+?>

@@ -70,7 +70,7 @@ local names = {}
 for _, user in ipairs(users) do
     local removed = EmergencyPurge(db, user, ban, reason)
     names[#names + 1] = user.Name
-    local summary = string.format("Purged %s, removing %d post%s%s.", user.Name, removed, removed == 1 and "" or "s",
+    local summary = string.format("Purged %s, removing %d item%s%s.", user.Name, removed, removed == 1 and "" or "s",
         ban and " and banning them permanently" or "")
     audit("emergency.purge", user.Name, reason ~= "" and (summary .. " Reason: " .. reason) or summary)
 end

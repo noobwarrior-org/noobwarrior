@@ -54,10 +54,10 @@ echo(string.format([[<div class="cp-card">
 
 -- Take down a post
 echo([[<div class="cp-card">
-    <div class="cp-card-head"><strong>Take down a post</strong><span class="cp-sub">Removes the post, and the copy kept in any report about it. Use this for illegal content.</span></div>
-    <form action="/v1/emergency/takedown" method="post" class="cp-form" style="max-width: none;" onsubmit="return confirm('Remove this post? This can\'t be undone.')">
+    <div class="cp-card-head"><strong>Take down content</strong><span class="cp-sub">Removes a forum post, workshop upload or feed status, and the copy kept in any report about it. Use this for illegal content.</span></div>
+    <form action="/v1/emergency/takedown" method="post" class="cp-form" style="max-width: none;" onsubmit="return confirm('Remove this? This can\'t be undone.')">
         <div class="cp-inline-form">
-            <div class="cp-field"><label for="takedown-post">Post link or number</label><input id="takedown-post" type="text" name="post" required placeholder="/forums?thread=4#post-12"></div>
+            <div class="cp-field"><label for="takedown-post">Link, or a forum post's number</label><input id="takedown-post" type="text" name="post" required placeholder="/forums?thread=4#post-12"></div>
             <div class="cp-field"><label for="takedown-reason">Reason</label><input id="takedown-reason" type="text" name="reason" maxlength="300"></div>
         </div>
         <label class="cp-check"><input type="checkbox" name="ban" value="1"> Also ban the author permanently</label>
@@ -67,7 +67,7 @@ echo([[<div class="cp-card">
 
 -- Purge an account
 echo([[<div class="cp-card">
-    <div class="cp-card-head"><strong>Purge an account</strong><span class="cp-sub">Removes every forum post they made, clears their bio and status, and signs them out.</span></div>
+    <div class="cp-card-head"><strong>Purge an account</strong><span class="cp-sub">Removes everything they posted: forum posts, and on a master server their statuses, messages, workshop uploads and comments. Also clears their bio and signs them out.</span></div>
     <form action="/v1/emergency/purge" method="post" class="cp-form" style="max-width: none;" onsubmit="return confirm('Purge this account? This can\'t be undone.')">
         <div class="cp-inline-form">
             <div class="cp-field"><label for="purge-user">Username</label><input id="purge-user" type="text" name="username" required></div>

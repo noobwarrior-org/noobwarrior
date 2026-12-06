@@ -27,17 +27,22 @@ if _G.MASTERSERVER_DB == nil then
     die("No master server database available")
 end
 
-local rows = _G.MASTERSERVER_DB:QueryTyped("SELECT UploaderId FROM WorkshopSubmission WHERE Id = ?;", id)
+local rows = _G.MASTERSERVER_DB:QueryTyped("SELECT UploaderId, Name FROM WorkshopSubmission WHERE Id = ?;", id)
 if rows == nil or rows[1] == nil then
     http_response_code(404)
     die("Submission not found")
 end
-if rows[1].UploaderId ~= user.Id then
+local moderating = rows[1].UploaderId ~= user.Id
+if moderating and not has_permission("workshop.moderate") then
     http_response_code(403)
     die("This submission does not belong to you")
 end
 
 local ok, err = _G.MASTERSERVER_DELETE_WORKSHOP_SUBMISSION(id)
+if ok and moderating then
+    local owner = _G.MASTERSERVER_RESOLVE_UPLOADER_NAME(rows[1].UploaderId)
+    audit("workshop.moderate", owner, string.format("Deleted the workshop upload \"%s\" by %s.", tostring(rows[1].Name), owner))
+end
 if not ok then
     http_response_code(500)
     die(err or "Failed to delete submission")

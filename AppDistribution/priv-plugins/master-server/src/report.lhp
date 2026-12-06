@@ -1,0 +1,14 @@
+<?lua
+-- ////////////////////////////////////////////////////////////////////////////////
+-- noobWarrior
+-- Plugin: Master Server
+-- File: report.lhp
+-- Description: Lets a player report something to moderators.
+-- Started by: Hattozo
+-- Started on: 12/5/2026
+-- ////////////////////////////////////////////////////////////////////////////////
+pageTitle = "Report"
+include("header.lhp")
+include("plugin://http-base@noobwarrior.org/src/report_form.lhp")
+include("footer.lhp")
+?>

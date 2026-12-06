@@ -151,6 +151,7 @@ elseif viewType == "details" then
         local posted = row.CreatedTimestamp and os.date("%b %d, %Y @ %I:%M %p", tonumber(row.CreatedTimestamp)) or "Unknown"
 
         local mine = _SESSION.User and _SESSION.User.Id == row.UploaderId
+        local canManage = mine or has_permission("workshop.moderate")
 
         echo([[<div class="ws-details-container">]])
         echo(string.format([[<h1 class="ws-details-title">%s</h1>]], esc(row.Name or "Untitled")))
@@ -177,7 +178,12 @@ elseif viewType == "details" then
         echo(string.format(
             [[<a class="ws-button ws-button-block" href="/v1/workshop/download?id=%d">Download</a>]],
             submissionId))
-        if mine then
+        if _SESSION.User and not mine and has_permission("report") then
+            echo(string.format(
+                [[<a class="ws-button ws-button-block ws-button-secondary" href="/report?type=workshop&id=%d&back=%%2Fworkshop%%3Ftype%%3Ddetails%%26id%%3D%d">Report</a>]],
+                submissionId, submissionId))
+        end
+        if canManage then
             echo(string.format(
                 [[<a class="ws-button ws-button-block ws-button-secondary" href="/workshop?type=edit&id=%d">Edit</a>]],
                 submissionId))
@@ -225,7 +231,7 @@ elseif viewType == "details" then
             for _, c in ipairs(comments) do
                 local author = _G.MASTERSERVER_RESOLVE_UPLOADER_NAME(c.AuthorId)
                 local when = c.CreatedTimestamp and os.date("%b %d, %Y @ %I:%M %p", tonumber(c.CreatedTimestamp)) or ""
-                local canDelete = _SESSION.User and (_SESSION.User.Id == c.AuthorId or mine)
+                local canDelete = _SESSION.User and (_SESSION.User.Id == c.AuthorId or mine or has_permission("workshop.moderate"))
                 echo([[<div class="ws-comment">]])
                 echo([[<div class="ws-comment-head">]])
                 echo(string.format([[<a class="ws-comment-author" href="%s">%s</a>]],
@@ -264,7 +270,7 @@ elseif viewType == "edit" then
     if not row then
         echo([[<h1>Submission not found</h1>]])
         echo([[<p class="server-list-empty">This submission doesn't exist or has been removed. <a href="/workshop">Back to the workshop</a>.</p>]])
-    elseif not (_SESSION.User and _SESSION.User.Id == row.UploaderId) then
+    elseif not (_SESSION.User and (_SESSION.User.Id == row.UploaderId or has_permission("workshop.moderate"))) then
         echo([[<h1>Not allowed</h1>]])
         echo([[<p class="server-list-empty">You can only edit your own submissions.</p>]])
     else

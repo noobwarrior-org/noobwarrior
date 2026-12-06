@@ -87,9 +87,22 @@ if threadId then
             forumHref(peer, data.Thread.ForumId)))
         echo("<h1>" .. esc(data.Thread.Subject) .. (peer and (" <small>@ " .. esc(peer) .. "</small>") or "") .. "</h1>")
         echo("<table class=\"forum-index\"><thead><tr><th style=\"width:200px;\">Author</th><th>Post</th></tr></thead><tbody>")
+        local me = _USER
         for _, p in ipairs(data.Posts or {}) do
-            echo(string.format("<tr><td>%s<br><small>%s</small></td><td class=\"forum-post-cell\">%s</td></tr>",
-                posterLink(peer, p.PosterUserName, p.PosterName), fdate(p.Created), (esc(p.Content):gsub("\n", "<br>"))))
+            local links = {}
+            if not peer and me and p.Id then
+                if me.Id == p.PosterId or has_permission("forums.moderate") then
+                    links[#links + 1] = string.format([[<form action="/v1/forums/delete-post" method="post" onsubmit="return confirm('Delete this post?');" style="display:inline"><input type="hidden" name="postId" value="%d"><button type="submit">delete</button></form>]], p.Id)
+                end
+                if me.Id ~= p.PosterId and has_permission("report") then
+                    links[#links + 1] = string.format('<a href="/report?type=post&amp;id=%d&amp;back=%s">report</a>', p.Id,
+                        esc("/forums?thread=" .. threadId .. "%23post-" .. p.Id))
+                end
+            end
+            echo(string.format("<tr%s><td>%s<br><small>%s</small></td><td class=\"forum-post-cell\">%s%s</td></tr>",
+                p.Id and not peer and string.format(' id="post-%d"', p.Id) or "",
+                posterLink(peer, p.PosterUserName, p.PosterName), fdate(p.Created), (esc(p.Content):gsub("\n", "<br>")),
+                #links > 0 and ('<div class="forum-post-actions">' .. table.concat(links, " | ") .. "</div>") or ""))
         end
         echo("</tbody></table>")
         replyForm(peer, threadId)

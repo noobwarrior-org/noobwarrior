@@ -128,6 +128,17 @@ end
     end
     ?>
 
+    <?lua
+    if not isRemote and _USER ~= nil and has_permission("report") then
+        local m = core.GetMasterDatabase()
+        local u = m and _G.MASTERSERVER_FIRST_ROW(m:QueryTyped("SELECT Id FROM User WHERE Name = ? COLLATE NOCASE;", name))
+        if u and u.Id ~= _USER.Id then
+            echo(string.format('<p style="width: 420px; text-align: right;"><a href="/report?type=user&amp;id=%d&amp;back=%s">Report this account</a></p>',
+                u.Id, esc(_G.MASTERSERVER_URL_ENCODE("/@" .. name))))
+        end
+    end
+    ?>
+
     <table style="width: 420px;">
         <tr>
             <th style="font-size: 16pt;">Posts</th>

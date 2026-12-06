@@ -26,7 +26,7 @@ local GROUPS = {
     } },
     { Title = "Forums", Items = {
         { "forums.post", "Post threads and replies" },
-        { "forums.moderate", "Edit or delete other people's posts" },
+        { "forums.moderate", "Edit or delete other people's forum posts and feed statuses" },
         { "forums.structure", "Manage forum categories and forums" },
     } },
     { Title = "Moderation", Items = {

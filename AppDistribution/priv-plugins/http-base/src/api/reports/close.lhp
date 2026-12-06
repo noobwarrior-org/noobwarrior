@@ -50,7 +50,7 @@ local reasonLabel = report.Reason
 for _, r in ipairs(_G.REPORT_REASONS) do
     if r.Key == report.Reason then reasonLabel = r.Label:lower() end
 end
-local what = report.TargetType == "post" and ("a post by " .. report.TargetName) or report.TargetName
+local what = (({ post = "a post by ", workshop = "a workshop upload by ", status = "a status by " })[report.TargetType] or "") .. report.TargetName
 local summary = string.format("%s a report against %s for %s.", status == "resolved" and "Resolved" or "Dismissed", what, reasonLabel)
 audit("reports." .. (status == "resolved" and "resolve" or "dismiss"), report.TargetName, summary)
 back("msg", summary)
