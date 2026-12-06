@@ -67,6 +67,7 @@ namespace NoobWarrior {
 class SshServer;
 class WebShell;
 class TaskScheduler;
+class EmailSender;
 struct Init {
     int         ArgCount        {};
     char**      ArgVec          {};
@@ -185,6 +186,7 @@ public:
     SshServer *GetSshServer();
     WebShell *GetWebShell();
     TaskScheduler *GetTaskScheduler();
+    EmailSender *GetEmailSender();
 
     MasterKeychain* GetMasterKeychain();
     EmuKeychain* GetEmuKeychain();
@@ -333,6 +335,7 @@ private:
     SshServer*                      mSshServer { nullptr };
     WebShell*                       mWebShell { nullptr };
     TaskScheduler*                  mTaskScheduler { nullptr };
+    EmailSender*                    mEmailSender { nullptr };
 
     MasterKeychain*                 mMasterKeychain;
     EmuKeychain*                    mEmuKeychain;

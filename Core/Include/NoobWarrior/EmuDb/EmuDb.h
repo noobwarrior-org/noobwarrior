@@ -521,6 +521,11 @@ public:
     // Stores a user's full-body avatar render in User.BustThumbnailHash (the body-image slot). Upserts.
     SqlDb::Response AttachBodyShotToUser(int64_t userId, const std::vector<unsigned char> &data);
 
+    // Sets the picture a user uploaded for themselves (User.ProfilePictureHash), or clears it when data
+    // is empty. The old picture's blob is collected if nothing else uses it.
+    SqlDb::Response SetUserProfilePicture(int64_t userId, const std::vector<unsigned char> &data);
+    std::vector<unsigned char> RetrieveUserProfilePicture(int64_t userId);
+
     std::vector<unsigned char> RetrieveImageData(NoobWarrior::ItemType itemType, int64_t id);
     std::vector<unsigned char> RetrieveUserHeadshotData(int64_t userId);
 

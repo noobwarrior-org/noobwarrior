@@ -34,11 +34,16 @@
 
 #include <nlohmann/json.hpp>
 
+#include <algorithm>
+#include <cctype>
 #include <cstdint>
+#include <format>
 #include <map>
 #include <string>
 #include <tuple>
 #include <vector>
+
+#include "FFlagJson/AvatarRules.json.inc.cpp"
 
 using namespace NoobWarrior;
 using AssetType = Roblox::AssetType;
@@ -225,25 +230,44 @@ nlohmann::json ScalesJson(const Appearance& a) {
     return j;
 }
 
-nlohmann::json DefaultEmotesJson() {
+nlohmann::json DefaultEmotesJson(Core* core) {
     nlohmann::json emotes = nlohmann::json::array();
-    const std::tuple<int64_t, const char*, int> defaults[] = {
-        {3576686446, "Hello",   1},
-        {3360686498, "Stadium", 2},
-        {3576823880, "Point2",  3},
-        {3576968026, "Shrug",   4},
-    };
-    for (const auto& [id, name, pos] : defaults) {
+    Registry* reg = core != nullptr ? core->GetRegistry() : nullptr;
+    std::optional<sol::table> list = reg != nullptr ? reg->GetKeyValue<sol::table>("emu.avatar.emotes") : std::nullopt;
+    if (!list.has_value())
+        return emotes;
+    for (const auto& [_, value] : *list) {
+        if (value.get_type() != sol::type::table)
+            continue;
+        sol::table emote = value.as<sol::table>();
+        int64_t id = emote.get<sol::optional<int64_t>>("asset_id").value_or(0);
+        int position = emote.get<sol::optional<int>>("position").value_or(0);
+        if (id <= 0 || position < 1 || position > 8)
+            continue;
         nlohmann::json e;
         e["assetId"] = id;
-        e["assetName"] = name;
-        e["position"] = pos;
+        e["assetName"] = emote.get<sol::optional<std::string>>("name").value_or("");
+        e["position"] = position;
         emotes.push_back(e);
     }
     return emotes;
 }
 
-nlohmann::json BuildFetchJson(const Appearance& a) {
+// "both", "R6" or "R15" from emu.avatar.avatar_types.
+std::string AllowedAvatarTypes(Core* core) {
+    Registry* reg = core != nullptr ? core->GetRegistry() : nullptr;
+    std::string types = reg != nullptr ? reg->GetKeyValue<std::string>("emu.avatar.avatar_types").value_or("both") : "both";
+    return types == "R6" || types == "R15" ? types : "both";
+}
+
+void ApplyAvatarTypeRule(Core* core, Appearance& a) {
+    std::string allowed = AllowedAvatarTypes(core);
+    if (allowed != "both")
+        a.AvatarType = allowed;
+}
+
+nlohmann::json BuildFetchJson(Core* core, Appearance a) {
+    ApplyAvatarTypeRule(core, a);
     nlohmann::json j;
     j["resolvedAvatarType"] = a.AvatarType;
     j["equippedGearVersionIds"] = nlohmann::json::array();
@@ -270,27 +294,58 @@ nlohmann::json BuildFetchJson(const Appearance& a) {
     return j;
 }
 
-Appearance MakeDefaultAppearance() {
+// An avatar from emu.avatar.default or emu.avatar.guest. Anything missing or unusable in the registry
+// keeps the built-in look, which matches what those keys are seeded with.
+Appearance ReadPreset(Core* core, const char* preset) {
+    const bool guest = std::string(preset) == "guest";
     Appearance a{};
-    a.HeadColor = a.RightArmColor = a.LeftArmColor = "Bright yellow";
-    a.TorsoColor = "Bright blue";
-    a.RightLegColor = a.LeftLegColor = "Br. yellowish green";
+    a.HeadColor = a.RightArmColor = a.LeftArmColor = guest ? "Institutional white" : "Bright yellow";
+    a.TorsoColor = guest ? "Really black" : "Bright blue";
+    a.RightLegColor = a.LeftLegColor = guest ? "Really black" : "Br. yellowish green";
     a.Height = a.Width = a.Head = a.Depth = 1.0;
-    return a;
-}
 
-Appearance MakeGuestAppearance() {
-    Appearance a = MakeDefaultAppearance();
-    a.HeadColor = a.RightArmColor = a.LeftArmColor = "Institutional white";
-    a.TorsoColor = a.RightLegColor = a.LeftLegColor = "Really black";
+    Registry* reg = core != nullptr ? core->GetRegistry() : nullptr;
+    if (reg == nullptr)
+        return a;
+    const std::string base = std::format("emu.avatar.{}", preset);
+    if (auto type = reg->GetKeyValue<std::string>(base + ".avatar_type"); type == "R6" || type == "R15")
+        a.AvatarType = *type;
+    auto color = [&](const char* part, std::string& out) {
+        if (auto name = reg->GetKeyValue<std::string>(base + ".colors." + part);
+            name.has_value() && Roblox::BrickColor::NumberForName(*name) >= 0)
+            out = *name;
+    };
+    color("head", a.HeadColor);
+    color("torso", a.TorsoColor);
+    color("left_arm", a.LeftArmColor);
+    color("right_arm", a.RightArmColor);
+    color("left_leg", a.LeftLegColor);
+    color("right_leg", a.RightLegColor);
+    if (auto items = reg->GetKeyValue<sol::table>(base + ".items"); items.has_value()) {
+        for (const auto& [_, value] : *items) {
+            if (value.get_type() != sol::type::number)
+                continue;
+            int64_t id = value.as<int64_t>();
+            if (id > 0)
+                a.Worn.push_back({ id, ResolveType(core, id, AssetType::Hat) });
+        }
+    }
     return a;
 }
 
 Appearance ReadAppearanceFromDb(Core* core, int64_t userId) {
-    Appearance a = MakeDefaultAppearance();
+    Appearance a = ReadPreset(core, "default");
     EmuDb* db = core->GetEmuDbManager()->GetMasterDatabase();
     if (db == nullptr || db->Fail())
         return a;
+
+    // Saving an avatar always writes body colours, so an account without any has never been changed
+    // by its owner and keeps the whole default avatar, items and avatar type included.
+    Statement saved = db->PrepareStatement("SELECT 1 FROM UserCharacterBodyColor WHERE Id = ? LIMIT 1;");
+    saved.Bind(1, userId);
+    if (saved.Step() != SQLITE_ROW)
+        return a;
+    a.Worn.clear();
 
     Statement items = db->PrepareStatement("SELECT AssetId FROM UserCharacterItem WHERE Id = ?;");
     items.Bind(1, userId);
@@ -335,6 +390,7 @@ Appearance ReadAppearanceFromDb(Core* core, int64_t userId) {
 
 nlohmann::json AvatarAppearance::BuildAvatarJson(Core* core) {
     Appearance a = ReadAppearance(core);
+    ApplyAvatarTypeRule(core, a);
 
     nlohmann::json j;
     j["scales"] = ScalesJson(a);
@@ -357,18 +413,95 @@ nlohmann::json AvatarAppearance::BuildAvatarJson(Core* core) {
 
     j["defaultShirtApplied"] = !a.HasShirt;
     j["defaultPantsApplied"] = !a.HasPants;
-    j["emotes"] = DefaultEmotesJson();
+    j["emotes"] = DefaultEmotesJson(core);
     return j;
 }
 
 nlohmann::json AvatarAppearance::BuildAvatarFetchJson(Core* core) {
-    return BuildFetchJson(ReadAppearance(core));
+    return BuildFetchJson(core, ReadAppearance(core));
 }
 
 nlohmann::json AvatarAppearance::BuildAvatarFetchJsonForUser(Core* core, int64_t userId) {
-    return BuildFetchJson(ReadAppearanceFromDb(core, userId));
+    return BuildFetchJson(core, ReadAppearanceFromDb(core, userId));
 }
 
-nlohmann::json AvatarAppearance::BuildGuestAvatarFetchJson() {
-    return BuildFetchJson(MakeGuestAppearance());
+nlohmann::json AvatarAppearance::BuildGuestAvatarFetchJson(Core* core) {
+    return BuildFetchJson(core, ReadPreset(core, "guest"));
+}
+
+std::string AvatarAppearance::AssetTypeKey(const std::string& name) {
+    std::string key;
+    for (char c : name) {
+        if (std::isalnum(static_cast<unsigned char>(c)))
+            key += static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        else if (!key.empty() && key.back() != '_')
+            key += '_';
+    }
+    while (!key.empty() && key.back() == '_')
+        key.pop_back();
+    return key;
+}
+
+nlohmann::json AvatarAppearance::BuildRulesJson(Core* core) {
+    nlohmann::json j = nlohmann::json::parse(AvatarRules_json);
+    Registry* reg = core != nullptr ? core->GetRegistry() : nullptr;
+    if (reg == nullptr)
+        return j;
+
+    std::string allowed = AllowedAvatarTypes(core);
+    j["playerAvatarTypes"] = allowed == "both" ? nlohmann::json::array({ "R6", "R15" }) : nlohmann::json::array({ allowed });
+
+    const std::pair<const char*, const char*> scales[] = {
+        {"height", "height"}, {"width", "width"}, {"head", "head"}, {"proportion", "proportion"}, {"bodyType", "body_type"},
+    };
+    for (const auto& [jsonName, regName] : scales) {
+        nlohmann::json& s = j["scales"][jsonName];
+        double min = reg->GetKeyValue<double>(std::format("emu.avatar.scales.{}.min", regName)).value_or(s.value("min", 0.0));
+        double max = reg->GetKeyValue<double>(std::format("emu.avatar.scales.{}.max", regName)).value_or(s.value("max", 1.0));
+        if (min > max)
+            std::swap(min, max);
+        s["min"] = min;
+        s["max"] = max;
+    }
+
+    if (auto limits = reg->GetKeyValue<sol::table>("emu.avatar.limits"); limits.has_value()) {
+        for (nlohmann::json& type : j["wearableAssetTypes"]) {
+            sol::object limit = (*limits)[AssetTypeKey(type.value("name", std::string()))];
+            if (limit.get_type() == sol::type::number)
+                type["maxNumber"] = std::max<int64_t>(0, limit.as<int64_t>());
+        }
+    }
+    return j;
+}
+
+std::string AvatarAppearance::ApplyRules(Core* core, nlohmann::json& avatar) {
+    const nlohmann::json rules = BuildRulesJson(core);
+
+    if (avatar.contains("scales") && avatar["scales"].is_object()) {
+        for (auto& [name, value] : avatar["scales"].items()) {
+            if (!value.is_number() || !rules["scales"].contains(name))
+                continue;
+            const nlohmann::json& range = rules["scales"][name];
+            value = std::clamp(value.get<double>(), range.value("min", 0.0), range.value("max", 1.0));
+        }
+    }
+
+    if (avatar.contains("assetAndAssetTypeIds") && avatar["assetAndAssetTypeIds"].is_array()) {
+        std::map<int, int> worn;
+        for (const auto& entry : avatar["assetAndAssetTypeIds"]) {
+            int64_t id = entry.is_object() ? entry.value("assetId", static_cast<int64_t>(0)) : 0;
+            if (id > 0)
+                ++worn[ResolveType(core, id, AssetType::Hat)];
+        }
+        for (const nlohmann::json& type : rules["wearableAssetTypes"]) {
+            int count = worn[type.value("id", 0)];
+            int max = type.value("maxNumber", 0);
+            if (count > max) {
+                std::string name = type.value("name", std::string("item"));
+                return max == 0 ? std::format("{} items can't be worn on this server.", name)
+                                : std::format("You can only wear {} {} item{} at once.", max, name, max == 1 ? "" : "s");
+            }
+        }
+    }
+    return {};
 }

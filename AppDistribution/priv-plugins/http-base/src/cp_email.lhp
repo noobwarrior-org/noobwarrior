@@ -1,0 +1,133 @@
+<?lua
+-- ////////////////////////////////////////////////////////////////////////////////
+-- noobWarrior
+-- Plugin: HTTP Server Base
+-- File: cp_email.lhp
+-- Description: The control panel's Email page: the SMTP server noobWarrior sends through, a test email
+--              and the emails sent recently.
+-- Started by: Hattozo
+-- Started on: 12/6/2026
+-- ////////////////////////////////////////////////////////////////////////////////
+local function esc(v)
+    return (tostring(v or ""):gsub("[&<>\"']", {
+        ["&"] = "&amp;", ["<"] = "&lt;", [">"] = "&gt;", ["\""] = "&quot;", ["'"] = "&#39;"
+    }))
+end
+
+if _GET["err"] then
+    echo('<p class="cp-flash cp-error">' .. esc(_GET["err"]) .. "</p>")
+end
+if _GET["msg"] then
+    echo('<p class="cp-flash">' .. esc(_GET["msg"]) .. "</p>")
+end
+
+local status = core.GetEmailStatus()
+local enabled = reg.GetKeyValue("email.enabled") == true
+local host = reg.GetKeyValue("email.smtp.host") or ""
+local port = tonumber(reg.GetKeyValue("email.smtp.port")) or 587
+local security = reg.GetKeyValue("email.smtp.security") or "starttls"
+local username = reg.GetKeyValue("email.smtp.username") or ""
+local fromAddress = reg.GetKeyValue("email.from.address") or ""
+local fromName = reg.GetKeyValue("email.from.name") or ""
+local linkUrl = reg.GetKeyValue("email.link_url") or ""
+
+local state
+if not enabled then
+    state = '<span class="cp-badge">Off</span>'
+elseif status.ready then
+    state = '<span class="cp-badge cp-on">On</span>'
+else
+    state = '<span class="cp-badge cp-warn">On, but not set up</span>'
+end
+
+local securityOptions = {}
+for _, s in ipairs({ { "starttls", "STARTTLS (usually port 587)" }, { "tls", "TLS (usually port 465)" }, { "none", "None, for a server on this machine" } }) do
+    securityOptions[#securityOptions + 1] = string.format('<option value="%s"%s>%s</option>', s[1], s[1] == security and " selected" or "", s[2])
+end
+
+local myEmail = ""
+if _USER ~= nil and _USER.Id then
+    local db = core.GetMasterDatabase()
+    local rows = db and db:QueryTyped("SELECT Email FROM User WHERE Id = ?;", _USER.Id)
+    if type(rows) == "table" and rows[1] then
+        myEmail = rows[1].Email or ""
+    end
+end
+
+local suggestion = ""
+if linkUrl == "" and (_SERVER.HTTP_HOST or "") ~= "" then
+    suggestion = " This page was opened at http://" .. esc(_SERVER.HTTP_HOST) .. "."
+end
+
+local function recentRows()
+    local rows = {}
+    for _, r in ipairs(status.recent or {}) do
+        local result
+        if not r.done then
+            result = '<span class="cp-badge">Sending</span>'
+        elseif r.ok then
+            result = '<span class="cp-badge cp-on">Sent</span>'
+        else
+            result = '<span class="cp-badge cp-warn">Failed</span> <span class="cp-sub">' .. esc(r.error) .. "</span>"
+        end
+        rows[#rows + 1] = string.format("<tr><td class=\"cp-nowrap\">%s</td><td>%s</td><td>%s</td><td>%s</td></tr>",
+            os.date("%b %d, %H:%M:%S", r.time), esc(r.to), esc(r.subject), result)
+    end
+    if #rows == 0 then
+        return '<tr><td colspan="4" class="cp-empty">Nothing has been sent since noobWarrior started.</td></tr>'
+    end
+    return table.concat(rows)
+end
+
+local pending = false
+for _, r in ipairs(status.recent or {}) do
+    pending = pending or not r.done
+end
+
+echo(string.format([[<p class="cp-note">noobWarrior sends email through an SMTP server you have an account with, like your email provider's or a service such as Mailgun or Amazon SES. It's used to confirm players' email addresses and to reset forgotten passwords.</p>
+<div class="cp-card">
+    <div class="cp-card-head"><strong>SMTP server</strong> %s</div>
+    <form action="/v1/email/settings" method="post" class="cp-form" style="max-width: 40em;">
+        <label class="cp-check"><input type="checkbox" name="enabled" value="1"%s> Send email</label>
+        <div class="cp-inline-form">
+            <div class="cp-field"><label for="email-host">Server</label><input id="email-host" type="text" name="host" value="%s" maxlength="253" placeholder="smtp.example.com"></div>
+            <div class="cp-field cp-narrow"><label for="email-port">Port</label><input id="email-port" type="number" name="port" value="%d" min="1" max="65535" required></div>
+        </div>
+        <div class="cp-field"><label for="email-security">Encryption</label><select id="email-security" name="security">%s</select></div>
+        <div class="cp-inline-form">
+            <div class="cp-field"><label for="email-user">Username</label><input id="email-user" type="text" name="username" value="%s" maxlength="320" autocomplete="off" placeholder="Leave empty if the server doesn't need one"></div>
+            <div class="cp-field"><label for="email-pass">Password</label><input id="email-pass" type="password" name="password" maxlength="500" autocomplete="new-password" placeholder="%s"></div>
+        </div>
+        %s
+        <div class="cp-inline-form">
+            <div class="cp-field"><label for="email-from">From address</label><input id="email-from" type="email" name="from_address" value="%s" maxlength="254" placeholder="noreply@example.com"></div>
+            <div class="cp-field"><label for="email-name">From name</label><input id="email-name" type="text" name="from_name" value="%s" maxlength="100" placeholder="%s"></div>
+        </div>
+        <div class="cp-field"><label for="email-link">Site address</label><input id="email-link" type="url" name="link_url" value="%s" maxlength="200" placeholder="https://play.example.com">
+            <p class="cp-note">Where players visit this site. Links in emails start with it, and players can't reset a forgotten password until it's set.%s</p></div>
+        <div class="cp-actions"><button type="submit">Save changes</button></div>
+    </form>
+</div>
+
+<div class="cp-card">
+    <div class="cp-card-head"><strong>Send a test email</strong></div>
+    <form action="/v1/email/test" method="post" class="cp-inline-form">
+        <div class="cp-field"><label for="email-test-to">To</label><input id="email-test-to" type="email" name="to" value="%s" required maxlength="254"></div>
+        <div class="cp-actions"><button type="submit"%s>Send test email</button></div>
+    </form>
+</div>
+
+<div class="cp-card">
+    <div class="cp-card-head"><strong>Recent emails</strong> <span class="cp-sub">Kept until noobWarrior closes.</span></div>
+    <div class="cp-table-wrap" style="margin: 0; border: none;"><table class="cp-table">
+        <thead><tr><th>When</th><th>To</th><th>Subject</th><th>Result</th></tr></thead>
+        <tbody id="email-recent">%s</tbody>
+    </table></div>
+</div>
+%s]], state, enabled and " checked" or "", esc(host), port, table.concat(securityOptions), esc(username),
+    status.has_password and "Saved. Type a new one to change it." or "Not set",
+    status.has_password and [[<label class="cp-check"><input type="checkbox" name="clear_password" value="1"> Remove the saved password</label>]] or "",
+    esc(fromAddress), esc(fromName), esc(reg.GetKeyValue("emu.branding.title") or "noobWarrior"), esc(linkUrl), suggestion,
+    esc(myEmail), status.ready and "" or " disabled title=\"Turn email on and set up the server first.\"",
+    recentRows(), pending and "<script>setTimeout(function () { location.replace('/control-panel?category=email'); }, 3000);</script>" or ""))
+?>

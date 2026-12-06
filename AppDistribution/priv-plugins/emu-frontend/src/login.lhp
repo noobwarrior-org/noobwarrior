@@ -8,6 +8,9 @@ include("header.lhp")
 if _GET["err"] then
     echo('<p class="cp-flash cp-error">' .. _GET["err"]:gsub("[&<>\"']", { ["&"] = "&amp;", ["<"] = "&lt;", [">"] = "&gt;", ["\""] = "&quot;", ["'"] = "&#39;" }) .. "</p>")
 end
+if _GET["msg"] then
+    echo('<p class="cp-flash">' .. _GET["msg"]:gsub("[&<>\"']", { ["&"] = "&amp;", ["<"] = "&lt;", [">"] = "&gt;", ["\""] = "&quot;", ["'"] = "&#39;" }) .. "</p>")
+end
 ?>
 
 <form action="/emu/v1/login" method="post">
@@ -24,5 +27,10 @@ end
         </label>
     </div>
 </form>
+<?lua
+if core.GetEmailStatus().ready and (reg.GetKeyValue("email.link_url") or "") ~= "" then
+    echo('<p><a href="/forgot-password">Forgot your password?</a></p>')
+end
+?>
 
 <?lua include("footer.lhp") ?>

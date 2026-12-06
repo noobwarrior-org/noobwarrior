@@ -145,9 +145,9 @@ void AvatarFetchHandler::ServeLocal(evhttp_request *req) {
         }
     }
 
-    // Guests (negative id) always get a plain black/white placeholder.
+    // Guests (negative id) always look like emu.avatar.guest.
     if (userId && *userId < 0) {
-        SendJson(req, AvatarAppearance::BuildGuestAvatarFetchJson().dump());
+        SendJson(req, AvatarAppearance::BuildGuestAvatarFetchJson(core).dump());
         return;
     }
 

@@ -255,6 +255,20 @@ Each of these adds an asset to a group of assets. A matching `Remove` method tak
 | `AddAssetToOutfit(outfitId, assetId)` | `RemoveAssetFromOutfit` | Adds an asset to a saved outfit. |
 | `AddAssetToUserCharacter(userId, assetId)` | `RemoveAssetFromUserCharacter` | Puts an asset on a user's avatar. |
 
+## SetUserProfilePicture
+```luau
+EmuDb:SetUserProfilePicture(userId: number, data: string): boolean
+```
+
+Sets the picture a user uploaded for themselves, or removes it when `data` is empty. The old picture is deleted if nothing else uses it. Returns `true` if it worked.
+
+## RetrieveUserProfilePicture
+```luau
+EmuDb:RetrieveUserProfilePicture(userId: number): string
+```
+
+Returns the user's profile picture, or an empty string if they haven't uploaded one.
+
 # Example
 ```luau
 local db = EmuDb.new("data://myplugin/collection.nwdb")

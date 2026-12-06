@@ -1,0 +1,151 @@
+<?lua
+-- ////////////////////////////////////////////////////////////////////////////////
+-- noobWarrior
+-- Plugin: HTTP Server Base
+-- File: account_common.lhp
+-- Description: Helpers shared by the account settings, email confirmation and password reset pages.
+--              Email tokens are stored only as their SHA-256, so a copy of the database can't be used
+--              to confirm an address or reset a password.
+-- Started by: Hattozo
+-- Started on: 12/6/2026
+-- ////////////////////////////////////////////////////////////////////////////////
+account = {}
+
+local VERIFY_TTL = 24 * 3600
+local RESET_TTL = 3600
+
+function account.esc(v)
+    return (tostring(v or ""):gsub("[&<>\"']", {
+        ["&"] = "&amp;", ["<"] = "&lt;", [">"] = "&gt;", ["\""] = "&quot;", ["'"] = "&#39;"
+    }))
+end
+
+function account.enc(s)
+    return (tostring(s):gsub("[^%w%-_%.~]", function(c)
+        return string.format("%%%02X", string.byte(c))
+    end))
+end
+
+function account.site_name()
+    return reg.GetKeyValue("emu.branding.title") or "noobWarrior"
+end
+
+function account.link_base()
+    return reg.GetKeyValue("email.link_url") or ""
+end
+
+-- Email can be sent and links in it lead somewhere.
+function account.email_ready()
+    return core.GetEmailStatus().ready == true and account.link_base() ~= ""
+end
+
+function account.db()
+    return core.GetMasterDatabase()
+end
+
+function account.user_row(id)
+    local rows = account.db():QueryTyped(
+        "SELECT Id, Name, Email, EmailVerified, PasswordHash, PasswordSalt FROM User WHERE Id = ?;", id)
+    return type(rows) == "table" and rows[1] or nil
+end
+
+-- Returns the raw token for the link. Any earlier token for the same purpose stops working.
+function account.make_token(userId, purpose, email)
+    local db = account.db()
+    local raw = hash.GenerateToken()
+    db:QueryTyped("DELETE FROM EmailToken WHERE UserId = ? AND Purpose = ?;", userId, purpose)
+    db:QueryTyped("INSERT INTO EmailToken (TokenHash, UserId, Purpose, Email, ExpiresAt) VALUES (?, ?, ?, ?, ?);",
+        hash.Sha256(raw), userId, purpose, email or "", os.time() + (purpose == "reset" and RESET_TTL or VERIFY_TTL))
+    db:MarkDirty()
+    return raw
+end
+
+-- The token's row if it's real, unexpired and for this purpose. take = true uses it up.
+function account.find_token(raw, purpose, take)
+    if type(raw) ~= "string" or not raw:match("^%x+$") or #raw > 128 then
+        return nil
+    end
+    local db = account.db()
+    local digest = hash.Sha256(raw)
+    local rows = db:QueryTyped("SELECT UserId, Email, ExpiresAt FROM EmailToken WHERE TokenHash = ? AND Purpose = ?;", digest, purpose)
+    local row = type(rows) == "table" and rows[1] or nil
+    if row == nil then
+        return nil
+    end
+    if take or tonumber(row.ExpiresAt) <= os.time() then
+        db:QueryTyped("DELETE FROM EmailToken WHERE TokenHash = ?;", digest)
+        db:MarkDirty()
+    end
+    if tonumber(row.ExpiresAt) <= os.time() then
+        return nil
+    end
+    return row
+end
+
+-- Seconds since this account was last sent an email for this purpose, or nil if never.
+function account.since_last(userId, purpose)
+    local rows = account.db():QueryTyped("SELECT MAX(CreatedAt) AS T FROM EmailToken WHERE UserId = ? AND Purpose = ?;", userId, purpose)
+    local t = type(rows) == "table" and rows[1] and tonumber(rows[1].T)
+    return t and (os.time() - t) or nil
+end
+
+function account.send_verify(userId, name, email)
+    local token = account.make_token(userId, "verify", email)
+    local link = account.link_base() .. "/verify-email?token=" .. token
+    return core.SendEmail({
+        to = email,
+        subject = "Confirm your email address for " .. account.site_name(),
+        text = string.format("Hi %s,\n\nTo confirm this is your email address on %s, open this link:\n\n%s\n\n" ..
+            "It works for 24 hours. If you didn't add this address to an account, you can ignore this email.\n",
+            name, account.site_name(), link),
+    })
+end
+
+function account.send_reset(userId, name, email)
+    local token = account.make_token(userId, "reset", email)
+    local link = account.link_base() .. "/reset-password?token=" .. token
+    return core.SendEmail({
+        to = email,
+        subject = "Reset your password for " .. account.site_name(),
+        text = string.format("Hi %s,\n\nSomebody asked to reset the password of your account on %s. To choose a new one, open this link:\n\n%s\n\n" ..
+            "It works for an hour. If you didn't ask for this, you can ignore this email and your password stays the same.\n",
+            name, account.site_name(), link),
+    })
+end
+
+-- A few requests per address per window, kept in memory, for the pages anybody can reach.
+_G.NW_ACCOUNT_RATE = _G.NW_ACCOUNT_RATE or {}
+function account.rate_ok(kind, limit, window)
+    local key = kind .. "|" .. (_SERVER.REMOTE_ADDR or "")
+    local now = os.time()
+    local entry = _G.NW_ACCOUNT_RATE[key]
+    if entry == nil then
+        local count = 0
+        for k, e in pairs(_G.NW_ACCOUNT_RATE) do
+            if now - e.start > 3600 then
+                _G.NW_ACCOUNT_RATE[k] = nil
+            else
+                count = count + 1
+            end
+        end
+        if count > 5000 then
+            return false
+        end
+    end
+    if entry == nil or now - entry.start > window then
+        entry = { start = now, count = 0 }
+        _G.NW_ACCOUNT_RATE[key] = entry
+    end
+    entry.count = entry.count + 1
+    return entry.count <= limit
+end
+
+function account.flash()
+    if _GET["err"] then
+        echo('<p class="cp-flash cp-error">' .. account.esc(_GET["err"]) .. "</p>")
+    end
+    if _GET["msg"] then
+        echo('<p class="cp-flash">' .. account.esc(_GET["msg"]) .. "</p>")
+    end
+end
+?>

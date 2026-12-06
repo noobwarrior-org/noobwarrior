@@ -37,6 +37,12 @@ Functions for reaching noobWarrior's own systems: its folders, its databases and
 | [DeleteTask](/api/luau/libraries/core/DeleteTask) | Deletes a scheduled task. |
 | [RunTask](/api/luau/libraries/core/RunTask) | Runs a scheduled task straight away. |
 | [BuildAvatarFetchJson](/api/luau/libraries/core/BuildAvatarFetchJson) | Builds a user's avatar description in the format Roblox clients expect. |
+| [GetAvatarRulesJson](/api/luau/libraries/core/GetAvatarRulesJson) | Returns the avatar rules players are held to, as JSON. |
+| [AvatarAssetTypeKey](/api/luau/libraries/core/AvatarAssetTypeKey) | Turns an asset type's name into its key in `emu.avatar.limits`. |
+| [SendEmail](/api/luau/libraries/core/SendEmail) | Sends an email through the server's SMTP server. |
+| [IsValidEmail](/api/luau/libraries/core/IsValidEmail) | Checks whether a string is an email address that can be sent to. |
+| [GetEmailStatus](/api/luau/libraries/core/GetEmailStatus) | Says whether email works and lists recent emails. |
+| [SetEmailPassword](/api/luau/libraries/core/SetEmailPassword) | Saves the SMTP server's password in the system keychain. |
 
 # Events
 | Event | Description |

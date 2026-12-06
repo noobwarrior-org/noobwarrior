@@ -33,7 +33,7 @@ local category_permissions = {
     avatar        = "items.write",
     banners       = "items.write",
     styles        = "items.write",
-    email         = "items.write",
+    email         = "control_panel.execute",
     taskscheduler = "control_panel.execute",
     filesystem    = "control_panel.execute",
     shell         = "shell",
@@ -263,6 +263,10 @@ end
             <?lua include("cp_styles.lhp") ?>
         <?lua elseif _GET["category"] == "banners" then ?>
             <?lua include("cp_banners.lhp") ?>
+        <?lua elseif _GET["category"] == "avatar" then ?>
+            <?lua include("cp_avatar.lhp") ?>
+        <?lua elseif _GET["category"] == "email" then ?>
+            <?lua include("cp_email.lhp") ?>
         <?lua elseif _GET["category"] == "taskscheduler" then ?>
             <?lua include("cp_tasks.lhp") ?>
         <?lua elseif _GET["category"] == "filesystem" then ?>

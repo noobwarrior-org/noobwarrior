@@ -59,7 +59,7 @@ table, th, td {
         <th colspan="2">Offline</th>
     </tr>
     <tr>
-        <td colspan="2"><img src="" /></td>
+        <td colspan="2" style="text-align: center;"><img src="/emu-thumbnail?assetId=<?lua echo(string.format("%d", id)) ?>&amp;type=AvatarHeadShot" alt="" width="150" height="150" onerror="this.hidden = true;" /></td>
     </tr>
     <tr>
         <th colspan="2">Bio</th>

@@ -1,0 +1,75 @@
+<?lua
+-- ////////////////////////////////////////////////////////////////////////////////
+-- noobWarrior
+-- Plugin: HTTP Server Base
+-- File: api/account/picture.lhp
+-- Description: GET ?id= returns a player's profile picture. POST sets the signed-in player's own from a
+--              PNG body (the settings page makes a 420x420 one), or removes it with ?remove=1.
+-- Started by: Hattozo
+-- Started on: 12/6/2026
+-- ////////////////////////////////////////////////////////////////////////////////
+local db = core.GetMasterDatabase()
+
+if _SERVER.REQUEST_METHOD == "GET" then
+    local id = tonumber(_GET["id"] or "")
+    local bytes = id and db and db:RetrieveUserProfilePicture(math.floor(id)) or ""
+    if bytes == "" then
+        http_response_code(404)
+        die("No picture")
+    end
+    header("Content-Type: image/png")
+    header("X-Content-Type-Options: nosniff")
+    header("Content-Security-Policy: sandbox")
+    header("Cache-Control: private, max-age=60")
+    die(bytes)
+end
+
+header("Content-Type: application/json")
+header("Cache-Control: no-store")
+local function fail(code, message)
+    http_response_code(code)
+    die(json.stringify({ Error = message }))
+end
+
+if _SERVER.REQUEST_METHOD ~= "POST" then
+    fail(405, "Send this as a POST.")
+end
+if _USER == nil or not _USER.Id or _USER.Id <= 0 then
+    fail(401, "You need to be signed in to do that.")
+end
+if reg.GetKeyValue("emu.auth.enable_custom_pfp") ~= true then
+    fail(403, "Profile pictures are turned off on this server.")
+end
+if db == nil then
+    fail(500, "No master database available.")
+end
+
+if _GET["remove"] == "1" then
+    if not db:SetUserProfilePicture(_USER.Id, "") then
+        fail(500, "Couldn't remove your picture.")
+    end
+    die(json.stringify({ Ok = true }))
+end
+
+-- A PNG of sensible size: the signature, then an IHDR no bigger than 1024 pixels a side.
+local body = _RAW_POST or ""
+if #body > 2 * 1024 * 1024 then
+    fail(413, "That picture is too big.")
+end
+if body:sub(1, 8) ~= "\137PNG\r\n\26\n" or body:sub(13, 16) ~= "IHDR" then
+    fail(400, "The picture has to be a PNG.")
+end
+local function be32(at)
+    local a, b, c, d = body:byte(at, at + 3)
+    return ((a * 256 + b) * 256 + c) * 256 + d
+end
+local width, height = be32(17), be32(21)
+if width < 32 or height < 32 or width > 1024 or height > 1024 then
+    fail(400, "The picture has to be between 32 and 1024 pixels on each side.")
+end
+
+if not db:SetUserProfilePicture(_USER.Id, body) then
+    fail(500, "Couldn't save your picture.")
+end
+die(json.stringify({ Ok = true }))
+?>

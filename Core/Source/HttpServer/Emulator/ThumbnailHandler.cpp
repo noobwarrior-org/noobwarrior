@@ -28,6 +28,8 @@
 #include <NoobWarrior/HttpServer/Emulator/ThumbnailHandler.h>
 #include <NoobWarrior/HttpServer/Emulator/ServerEmulator.h>
 #include <NoobWarrior/NoobWarrior.h>
+#include <NoobWarrior/Registry.h>
+#include <NoobWarrior/EmuDb/EmuDb.h>
 
 #include <nlohmann/json.hpp>
 
@@ -37,6 +39,7 @@
 #include <cstdlib>
 #include <string>
 #include <utility>
+#include <zlib.h>
 
 using namespace NoobWarrior;
 
@@ -91,6 +94,54 @@ static std::vector<unsigned char> RetrieveThumbnail(EmuDbManager *dbm, std::stri
     if (type == "developerproduct")
         return dbm->RetrieveImageData(ItemType::DevProduct, id);
     return dbm->RetrieveImageData(ItemType::Asset, id);
+}
+
+static bool IsUserPictureType(const std::string &normalizedType) {
+    return normalizedType.find("headshot") != std::string::npos || normalizedType.find("bust") != std::string::npos
+        || normalizedType.find("avatar") != std::string::npos;
+}
+
+static void AppendPngChunk(std::vector<unsigned char> &png, const char *type, const std::vector<unsigned char> &data) {
+    auto be32 = [&](uint32_t v) {
+        for (int shift = 24; shift >= 0; shift -= 8)
+            png.push_back(static_cast<unsigned char>(v >> shift));
+    };
+    be32(static_cast<uint32_t>(data.size()));
+    const size_t typeAt = png.size();
+    png.insert(png.end(), type, type + 4);
+    png.insert(png.end(), data.begin(), data.end());
+    be32(static_cast<uint32_t>(crc32(0, png.data() + typeAt, static_cast<uInt>(png.size() - typeAt))));
+}
+
+// A grey head-and-shoulders silhouette for accounts that haven't uploaded a profile picture yet, drawn
+// here because Core has no image files of its own to serve.
+static const std::vector<unsigned char> &PlaceholderPicture() {
+    static const std::vector<unsigned char> png = [] {
+        constexpr int size = 150;
+        std::vector<unsigned char> raw;
+        raw.reserve((size * 3 + 1) * size);
+        for (int y = 0; y < size; ++y) {
+            raw.push_back(0);
+            for (int x = 0; x < size; ++x) {
+                const double hx = x - 75.0, hy = y - 58.0;
+                const double bx = (x - 75.0) / 56.0, by = (y - 152.0) / 58.0;
+                const bool figure = hx * hx + hy * hy <= 29.0 * 29.0 || bx * bx + by * by <= 1.0;
+                const unsigned char shade = figure ? 0xA2 : 0xD9;
+                raw.insert(raw.end(), { shade, static_cast<unsigned char>(shade + 2), static_cast<unsigned char>(shade + 6) });
+            }
+        }
+        uLongf packedSize = compressBound(static_cast<uLong>(raw.size()));
+        std::vector<unsigned char> packed(packedSize);
+        compress2(packed.data(), &packedSize, raw.data(), static_cast<uLong>(raw.size()), Z_BEST_COMPRESSION);
+        packed.resize(packedSize);
+
+        std::vector<unsigned char> out = { 0x89, 'P', 'N', 'G', '\r', '\n', 0x1A, '\n' };
+        AppendPngChunk(out, "IHDR", { 0, 0, 0, size, 0, 0, 0, size, 8, 2, 0, 0, 0 });
+        AppendPngChunk(out, "IDAT", packed);
+        AppendPngChunk(out, "IEND", {});
+        return out;
+    }();
+    return png;
 }
 
 ThumbnailHandler::ThumbnailHandler(EmuDbManager *dbm) : mEmuDbManager(dbm) {}
@@ -181,11 +232,16 @@ void ThumbnailHandler::ServeImage(evhttp_request *req) {
             if (const auto remote = emu->FindRemoteGameByPlace(id))
                 image = emu->GetRemoteGameIcon(remote->UniverseId);
     }
-    if (ServerEmulator *emu = mCore->GetServerEmulator(); emu != nullptr && image.empty()) {
-        const std::string type = NormalizeThumbnailType(GetQueryParam(uri, "type"));
-        if (type.find("headshot") != std::string::npos || type.find("bust") != std::string::npos
-            || type.find("avatar") != std::string::npos)
-            image = emu->GetPrimaryHeadshot(id);
+    const bool userPicture = IsUserPictureType(NormalizeThumbnailType(GetQueryParam(uri, "type")));
+    if (ServerEmulator *emu = mCore->GetServerEmulator(); emu != nullptr && image.empty() && userPicture)
+        image = emu->GetPrimaryHeadshot(id);
+    // With profile pictures on, nobody's avatar render is shown: their own picture or a placeholder.
+    if (image.empty() && userPicture && mCore->GetRegistry() != nullptr
+        && mCore->GetRegistry()->GetKeyValue<bool>("emu.auth.enable_custom_pfp").value_or(false)) {
+        if (EmuDb *master = mEmuDbManager->GetMasterDatabase(); master != nullptr && !master->Fail())
+            image = master->RetrieveUserProfilePicture(id);
+        if (image.empty())
+            image = PlaceholderPicture();
     }
     if (image.empty())
         image = RetrieveThumbnail(mEmuDbManager, GetQueryParam(uri, "type"), id);
@@ -195,6 +251,7 @@ void ThumbnailHandler::ServeImage(evhttp_request *req) {
     }
 
     evhttp_add_header(evhttp_request_get_output_headers(req), "Content-Type", "image/png");
+    evhttp_add_header(evhttp_request_get_output_headers(req), "X-Content-Type-Options", "nosniff");
     evbuffer* buf = evbuffer_new();
     evbuffer_add(buf, image.data(), image.size());
     evhttp_send_reply(req, HTTP_OK, nullptr, buf);

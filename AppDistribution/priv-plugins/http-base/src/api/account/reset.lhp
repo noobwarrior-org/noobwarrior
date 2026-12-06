@@ -1,0 +1,56 @@
+<?lua
+-- ////////////////////////////////////////////////////////////////////////////////
+-- noobWarrior
+-- Plugin: HTTP Server Base
+-- File: api/account/reset.lhp
+-- Description: Sets a new password from a password reset link, and signs the account out everywhere.
+-- Started by: Hattozo
+-- Started on: 12/6/2026
+-- ////////////////////////////////////////////////////////////////////////////////
+include("plugin://http-base@noobwarrior.org/src/account_common.lhp")
+
+if _SERVER.REQUEST_METHOD ~= "POST" then
+    http_response_code(405)
+    die("Request method needs to be POST")
+end
+
+local token = _POST["token"] or ""
+local function back(message)
+    header(string.format("Location: /reset-password?token=%s&err=%s", account.enc(token), account.enc(message)))
+    http_response_code(302)
+    die("")
+end
+
+if not account.rate_ok("reset", 10, 900) then
+    back("Too many tries from your connection. Wait a few minutes and try again.")
+end
+
+local new = _POST["new"] or ""
+if new:match("^%s*$") then
+    back("The new password can't be empty.")
+end
+if #new > 128 then
+    back("The new password can't be longer than 128 characters.")
+end
+if new ~= (_POST["confirm"] or "") then
+    back("The two passwords don't match.")
+end
+
+local row = account.find_token(token, "reset", true)
+if row == nil then
+    header("Location: /reset-password?token=" .. account.enc(token))
+    http_response_code(302)
+    die("")
+end
+
+local hashed = hash.HashPassword(new)
+local db = account.db()
+db:QueryTyped("UPDATE User SET PasswordHash = ?, PasswordSalt = ? WHERE Id = ?;", hashed.hash, hashed.salt, row.UserId)
+db:QueryTyped("DELETE FROM LoginSession WHERE UserId = ?;", row.UserId)
+db:QueryTyped("DELETE FROM EmailToken WHERE UserId = ? AND Purpose = 'reset';", row.UserId)
+db:MarkDirty()
+
+header("Location: /login?msg=" .. account.enc("Your password has been changed. Sign in with the new one."))
+http_response_code(302)
+die("")
+?>

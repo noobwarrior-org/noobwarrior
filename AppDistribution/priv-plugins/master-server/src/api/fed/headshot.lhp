@@ -19,13 +19,20 @@ end
 
 local m = core.GetMasterDatabase()
 local row = m and _G.MASTERSERVER_FIRST_ROW(m:QueryTyped("SELECT Id FROM User WHERE Name = ? COLLATE NOCASE;", username))
-local bytes = row and core.GetEmuDbManager():RetrieveUserHeadshotData(row.Id)
+local bytes
+if reg.GetKeyValue("emu.auth.enable_custom_pfp") == true then
+    -- With profile pictures on, an avatar render is never handed out, only the account's own picture.
+    bytes = row and m:RetrieveUserProfilePicture(row.Id)
+else
+    bytes = row and core.GetEmuDbManager():RetrieveUserHeadshotData(row.Id)
+end
 if bytes == nil or #bytes == 0 then
     http_response_code(404)
     die("No headshot")
 end
 
 header("Content-Type: image/png")
+header("X-Content-Type-Options: nosniff")
 header("Cache-Control: max-age=300")
 http_response_code(200)
 die(bytes)

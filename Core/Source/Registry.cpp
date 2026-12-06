@@ -27,6 +27,8 @@
 #include <NoobWarrior/Macros.h>
 
 #include <cstdint>
+#include <format>
+#include <tuple>
 #include <random>
 
 using namespace NoobWarrior;
@@ -212,7 +214,7 @@ RegistryResponse Registry::Open() {
     SetKeyComment("emu.auth.login_filter_type", "This setting only applies if enable_login_filter is set to true. You can set this to either \"blacklist\" or \"whitelist\"");
 
     SetKeyValueIfNotSet("emu.auth.enable_custom_pfp", false);
-    SetKeyComment("emu.auth.enable_custom_pfp", "Allows users to upload their own profile pictures instead of using their avatar headshot.");
+    SetKeyComment("emu.auth.enable_custom_pfp", "Lets players upload a profile picture from their account settings. Their picture, or a plain placeholder until they upload one, is then shown wherever their avatar headshot or thumbnail would be, on the website and in games.");
 
     SetKeyValueIfNotSet("emu.auth.allow_guests", false);
     SetKeyComment("emu.auth.allow_guests", "Only applies when emu.auth.enabled is true. If enabled, players who are not logged in may still join as a Guest instead of being turned away. If disabled, joining requires a logged-in account.");
@@ -481,6 +483,72 @@ RegistryResponse Registry::Open() {
 
     SetKeyValueIfNotSet("emu.currency.daily_robux", 0);
     SetKeyValueIfNotSet("emu.currency.daily_tix", 0);
+
+    SetKeyValueIfNotSet<std::string>("emu.avatar.avatar_types", "both");
+    SetKeyComment("emu.avatar.avatar_types", "Which kinds of avatar players may use: \"both\", \"R6\" or \"R15\". With only one, everybody is shown as that kind whatever they picked.");
+
+    struct ScaleDefault { const char *name; double min, max; };
+    for (const ScaleDefault &s : { ScaleDefault{"height", 0.90, 1.05}, ScaleDefault{"width", 0.70, 1.00}, ScaleDefault{"head", 0.95, 1.00},
+                                   ScaleDefault{"proportion", 0.00, 1.00}, ScaleDefault{"body_type", 0.00, 1.00} }) {
+        SetKeyValueIfNotSet(std::format("emu.avatar.scales.{}.min", s.name), s.min);
+        SetKeyValueIfNotSet(std::format("emu.avatar.scales.{}.max", s.name), s.max);
+    }
+    SetKeyComment("emu.avatar.scales", "The smallest and largest each R15 body scale may be. Avatars saved outside these are brought back inside them.");
+
+    SetKeyValueIfNotSet("emu.avatar.limits", mLua->create_table());
+    SetKeyComment("emu.avatar.limits", "How many of each kind of item a player may wear at once, by snake_case asset type name, like { hat = 3, hair_accessory = 1 }. Types left out keep Roblox's limit.");
+
+    struct PresetDefault { const char *preset, *head, *torso, *arms, *legs; };
+    for (const PresetDefault &p : { PresetDefault{"default", "Bright yellow", "Bright blue", "Bright yellow", "Br. yellowish green"},
+                                    PresetDefault{"guest", "Institutional white", "Really black", "Institutional white", "Really black"} }) {
+        const std::string base = std::format("emu.avatar.{}", p.preset);
+        SetKeyValueIfNotSet<std::string>(base + ".avatar_type", "R6");
+        SetKeyValueIfNotSet<std::string>(base + ".colors.head", p.head);
+        SetKeyValueIfNotSet<std::string>(base + ".colors.torso", p.torso);
+        SetKeyValueIfNotSet<std::string>(base + ".colors.left_arm", p.arms);
+        SetKeyValueIfNotSet<std::string>(base + ".colors.right_arm", p.arms);
+        SetKeyValueIfNotSet<std::string>(base + ".colors.left_leg", p.legs);
+        SetKeyValueIfNotSet<std::string>(base + ".colors.right_leg", p.legs);
+        SetKeyValueIfNotSet(base + ".items", mLua->create_table());
+    }
+    SetKeyComment("emu.avatar.default", "What an account looks like until its owner changes their avatar: avatar_type, BrickColor names for each body part in colors, and the asset ids it wears in items.");
+    SetKeyComment("emu.avatar.guest", "What guests look like, in the same shape as emu.avatar.default.");
+
+    {
+        sol::table emotes = mLua->create_table();
+        const std::tuple<int64_t, const char *> defaults[] = {
+            {3576686446, "Hello"}, {3360686498, "Stadium"}, {3576823880, "Point2"}, {3576968026, "Shrug"},
+        };
+        int position = 1;
+        for (const auto &[id, name] : defaults)
+            emotes.add(mLua->create_table_with("position", position++, "asset_id", id, "name", name));
+        SetKeyValueIfNotSet("emu.avatar.emotes", emotes);
+    }
+    SetKeyComment("emu.avatar.emotes", "The emotes every player has on their emote wheel, as { position = 1 to 8, asset_id, name }.");
+
+    SetKeyValueIfNotSet("email.enabled", false);
+    SetKeyComment("email.enabled", "If true, noobWarrior sends email through the SMTP server below: links that confirm a player's email address and links that reset a forgotten password.");
+
+    SetKeyValueIfNotSet<std::string>("email.smtp.host", "");
+    SetKeyComment("email.smtp.host", "The SMTP server to send through, like smtp.example.com.");
+
+    SetKeyValueIfNotSet<int64_t>("email.smtp.port", 587);
+    SetKeyComment("email.smtp.port", "Usually 587 for starttls and 465 for tls.");
+
+    SetKeyValueIfNotSet<std::string>("email.smtp.security", "starttls");
+    SetKeyComment("email.smtp.security", "\"starttls\" upgrades the connection to TLS before signing in, \"tls\" connects with TLS from the start, and \"none\" sends everything in the clear, which only makes sense for a server on this machine.");
+
+    SetKeyValueIfNotSet<std::string>("email.smtp.username", "");
+    SetKeyComment("email.smtp.username", "The name to sign in to the SMTP server with. Leave it empty if the server doesn't need one. The password is kept in the system keychain; email.smtp.password is only used when there isn't one.");
+
+    SetKeyValueIfNotSet<std::string>("email.from.address", "");
+    SetKeyComment("email.from.address", "The address emails come from. Many SMTP servers only accept an address that belongs to the account you sign in with.");
+
+    SetKeyValueIfNotSet<std::string>("email.from.name", "");
+    SetKeyComment("email.from.name", "The name emails come from. If it's empty, the site's title in emu.branding.title is used.");
+
+    SetKeyValueIfNotSet<std::string>("email.link_url", "");
+    SetKeyComment("email.link_url", "The address players visit the site at, like https://play.example.com. Links in emails start with it, and password resets are turned off until it is set.");
 
     SetKeyValueIfNotSet("android.gles", false);
     SetKeyComment("android.gles", "Render Android clients with OpenGL ES through ANGLE instead of Vulkan. Vulkan is used by default and OpenGL ES is used anyway when no Vulkan driver is available; turn this on if the game window stays black or renders incorrectly.");

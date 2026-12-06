@@ -70,6 +70,8 @@ CPMAddPackage(
     "USE_NGHTTP2 OFF"
     "CURL_DISABLE_LDAP ON"
     "CURL_DISABLE_LDAPS ON"
+    # cpr would otherwise leave HTTP_ONLY on in the cache, which builds curl without SMTP for EmailSender.
+    "HTTP_ONLY OFF"
     "ZLIB_FOUND FALSE"
     "CURL_ZLIB_FOUND FALSE"
 )
@@ -78,6 +80,7 @@ CPMAddPackage(
     URI "gh:libcpr/cpr#1.11.2"
     OPTIONS
     "CPR_ENABLE_SSL ON"
+    "CPR_ENABLE_CURL_HTTP_ONLY OFF"
     "CPR_BUILD_TESTS OFF"
     "BUILD_SHARED_LIBS OFF"
     "CMAKE_SKIP_INSTALL_RULES ON"
@@ -345,6 +348,7 @@ target_sources(NoobWarrior.Core PRIVATE
     Source/Shell/WebShell.cpp
     Source/FileSystem/FileBrowser.cpp
     Source/TaskScheduler.cpp
+    Source/Email/EmailSender.cpp
     Source/Console/Command/StudioCommand.cpp
     Source/SqlDb/SqlDb.cpp
     Source/SqlDb/Statement.cpp

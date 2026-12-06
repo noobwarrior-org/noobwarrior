@@ -1,0 +1,110 @@
+<?lua
+-- ////////////////////////////////////////////////////////////////////////////////
+-- noobWarrior
+-- Plugin: HTTP Server Base
+-- File: account.lhp
+-- Description: A player's own account settings: their email address, profile picture and password.
+--              Each site includes it between its own header and footer at /settings.
+-- Started by: Hattozo
+-- Started on: 12/6/2026
+-- ////////////////////////////////////////////////////////////////////////////////
+include("plugin://http-base@noobwarrior.org/src/account_common.lhp")
+local esc = account.esc
+
+echo('<link rel="stylesheet" href="/css/account.css"><h1>Settings</h1>')
+
+if _USER == nil or not _USER.Id or _USER.Id <= 0 then
+    include("plugin://http-base@noobwarrior.org/src/login-required.lhp")
+    return
+end
+
+account.flash()
+
+local me = account.user_row(_USER.Id)
+if me == nil then
+    echo("<p>Your account couldn't be found.</p>")
+    return
+end
+
+local email = me.Email or ""
+local verified = tonumber(me.EmailVerified) == 1
+local canSend = account.email_ready()
+
+local emailState
+if email == "" then
+    emailState = '<span class="cp-badge">None</span>'
+elseif verified then
+    emailState = '<span class="cp-badge cp-on">Confirmed</span>'
+else
+    emailState = '<span class="cp-badge cp-warn">Not confirmed</span>'
+end
+
+local emailNote
+if not canSend then
+    emailNote = "This server can't send email at the moment, so an address you add can't be confirmed yet, and a forgotten password can't be reset by email."
+elseif email ~= "" and not verified then
+    emailNote = "We sent a link to " .. esc(email) .. ". Open it to confirm the address. Until then it can't be used to reset your password."
+else
+    emailNote = "Only you and the server's staff can see it. A confirmed address lets you reset your password if you forget it."
+end
+
+local resend = ""
+if email ~= "" and not verified and canSend then
+    resend = [[<div class="cp-actions"><form action="/v1/account/email" method="post"><input type="hidden" name="action" value="resend"><button type="submit">Send the link again</button></form></div>]]
+end
+local remove = ""
+if email ~= "" then
+    remove = [[<details class="cp-adder"><summary>Remove this address</summary>
+        <form action="/v1/account/email" method="post" class="cp-inline-form">
+            <input type="hidden" name="action" value="remove">
+            <div class="cp-field"><label for="remove-pass">Your password</label><input id="remove-pass" type="password" name="password" required autocomplete="current-password"></div>
+            <div class="cp-actions"><button type="submit">Remove</button></div>
+        </form></details>]]
+end
+
+echo(string.format([[<div class="cp-card acct-card">
+    <div class="cp-card-head"><strong>Email address</strong> %s</div>
+    <div class="cp-form" style="max-width: none;">
+        <p class="acct-current">%s</p>
+        <p class="cp-note">%s</p>
+        %s
+        <form action="/v1/account/email" method="post" class="cp-inline-form">
+            <input type="hidden" name="action" value="change">
+            <div class="cp-field"><label for="new-email">%s</label><input id="new-email" type="email" name="email" required maxlength="254" autocomplete="email"></div>
+            <div class="cp-field"><label for="email-pass">Your password</label><input id="email-pass" type="password" name="password" required autocomplete="current-password"></div>
+            <div class="cp-actions"><button type="submit">Save</button></div>
+        </form>
+        %s
+    </div>
+</div>]], emailState, email ~= "" and esc(email) or "You haven't added an email address.", emailNote, resend,
+    email ~= "" and "New address" or "Address", remove))
+
+if reg.GetKeyValue("emu.auth.enable_custom_pfp") == true then
+    echo(string.format([[<div class="cp-card acct-card">
+    <div class="cp-card-head"><strong>Profile picture</strong></div>
+    <div class="acct-picture">
+        <div class="acct-picture-frame"><img id="acct-picture" src="/v1/account/picture?id=%d&amp;t=%d" alt="Your profile picture" hidden></div>
+        <div class="cp-form">
+            <p class="cp-note">Shown on your profile and wherever your avatar picture would be, in games too. It's cropped to a square.</p>
+            <div class="cp-actions">
+                <label class="acct-upload"><input id="acct-picture-file" type="file" accept="image/png,image/jpeg,image/gif,image/webp"><span>Upload a picture</span></label>
+                <button type="button" id="acct-picture-remove" hidden>Remove</button>
+            </div>
+            <p class="cp-note" id="acct-picture-status" role="status"></p>
+        </div>
+    </div>
+</div>]], _USER.Id, os.time()))
+end
+
+echo([[<div class="cp-card acct-card">
+    <div class="cp-card-head"><strong>Password</strong></div>
+    <form action="/v1/account/password" method="post" class="cp-form">
+        <div class="cp-field"><label for="pw-current">Current password</label><input id="pw-current" type="password" name="current" required autocomplete="current-password"></div>
+        <div class="cp-field"><label for="pw-new">New password</label><input id="pw-new" type="password" name="new" required maxlength="128" autocomplete="new-password"></div>
+        <div class="cp-field"><label for="pw-confirm">New password again</label><input id="pw-confirm" type="password" name="confirm" required maxlength="128" autocomplete="new-password"></div>
+        <p class="cp-note">Changing it signs you out everywhere else.</p>
+        <div class="cp-actions"><button type="submit">Change password</button></div>
+    </form>
+</div>
+<script src="/js/account.js"></script>]])
+?>

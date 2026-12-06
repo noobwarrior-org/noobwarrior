@@ -1,0 +1,194 @@
+<?lua
+-- ////////////////////////////////////////////////////////////////////////////////
+-- noobWarrior
+-- Plugin: HTTP Server Base
+-- File: cp_avatar.lhp
+-- Description: The control panel's Avatar page: which avatars players may wear, what new accounts and
+--              guests look like, the default emotes, and profile pictures in place of avatar renders.
+-- Started by: Hattozo
+-- Started on: 12/6/2026
+-- ////////////////////////////////////////////////////////////////////////////////
+local function esc(v)
+    return (tostring(v or ""):gsub("[&<>\"']", {
+        ["&"] = "&amp;", ["<"] = "&lt;", [">"] = "&gt;", ["\""] = "&quot;", ["'"] = "&#39;"
+    }))
+end
+
+if _GET["err"] then
+    echo('<p class="cp-flash cp-error">' .. esc(_GET["err"]) .. "</p>")
+end
+if _GET["msg"] then
+    echo('<p class="cp-flash">' .. esc(_GET["msg"]) .. "</p>")
+end
+
+local rules = json.parse(core.GetAvatarRulesJson())
+local palette = rules.bodyColorsPalette or {}
+local hexByName = {}
+for _, c in ipairs(palette) do
+    hexByName[c.name] = c.hexColor
+end
+
+local function num(v)
+    return (string.format("%.2f", tonumber(v) or 0):gsub("0+$", ""):gsub("%.$", ""))
+end
+
+local function checked(cond) return cond and " checked" or "" end
+local function selected(cond) return cond and " selected" or "" end
+
+-- Avatar types
+local avatarTypes = reg.GetKeyValue("emu.avatar.avatar_types") or "both"
+local typeChoices = {}
+for _, t in ipairs({ { "both", "R6 and R15", "Players pick for themselves." }, { "R6", "R6 only", "Everybody is shown with the classic six-part body." }, { "R15", "R15 only", "Everybody is shown with the fifteen-part body." } }) do
+    typeChoices[#typeChoices + 1] = string.format(
+        [[<label class="cp-check"><input type="radio" name="avatar_types" value="%s"%s> <span>%s <span class="cp-sub">%s</span></span></label>]],
+        t[1], checked(avatarTypes == t[1]), t[2], t[3])
+end
+
+-- Scales
+local SCALES = {
+    { "height", "height", "Height" }, { "width", "width", "Width" }, { "head", "head", "Head" },
+    { "proportion", "proportion", "Proportions" }, { "body_type", "bodyType", "Body type" },
+}
+local scaleRows = {}
+for _, s in ipairs(SCALES) do
+    local r = rules.scales[s[2]] or {}
+    scaleRows[#scaleRows + 1] = string.format([[<tr><td>%s</td>
+        <td><input type="number" name="scale_%s_min" value="%s" min="0" max="5" step="0.01" required></td>
+        <td><input type="number" name="scale_%s_max" value="%s" min="0" max="5" step="0.01" required></td></tr>]],
+        s[3], s[1], num(r.min), s[1], num(r.max))
+end
+
+-- Wearing limits
+local limitRows = {}
+local types = rules.wearableAssetTypes or {}
+table.sort(types, function(a, b) return a.name < b.name end)
+for _, t in ipairs(types) do
+    limitRows[#limitRows + 1] = string.format(
+        [[<label class="cp-mini av-limit"><input type="number" name="limit_%s" value="%d" min="0" max="20" required> %s</label>]],
+        esc(core.AvatarAssetTypeKey(t.name)), tonumber(t.maxNumber) or 0, esc(t.name))
+end
+
+-- Default and guest avatars
+local PARTS = { { "head", "Head" }, { "torso", "Torso" }, { "left_arm", "Left arm" }, { "right_arm", "Right arm" }, { "left_leg", "Left leg" }, { "right_leg", "Right leg" } }
+
+local function colorSelect(name, current)
+    local options = {}
+    local found = false
+    for _, c in ipairs(palette) do
+        found = found or c.name == current
+        options[#options + 1] = string.format('<option value="%s" data-hex="%s"%s>%s</option>',
+            esc(c.name), esc(c.hexColor), selected(c.name == current), esc(c.name))
+    end
+    if not found and current ~= nil and current ~= "" then
+        table.insert(options, 1, string.format('<option value="%s" selected>%s</option>', esc(current), esc(current)))
+    end
+    return string.format([[<span class="av-color"><span class="av-swatch" style="background-color: %s"></span><select name="%s">%s</select></span>]],
+        esc(hexByName[current] or "transparent"), esc(name), table.concat(options))
+end
+
+local function presetCard(preset, title, note)
+    local base = "emu.avatar." .. preset
+    local avatarType = reg.GetKeyValue(base .. ".avatar_type") or "R6"
+    local colorFields = {}
+    for _, p in ipairs(PARTS) do
+        colorFields[#colorFields + 1] = string.format([[<div class="cp-field"><label>%s</label>%s</div>]],
+            p[2], colorSelect(preset .. "_color_" .. p[1], reg.GetKeyValue(base .. ".colors." .. p[1]) or ""))
+    end
+    local items = {}
+    local list = reg.GetKeyValue(base .. ".items")
+    if type(list) == "table" then
+        for _, id in ipairs(list) do
+            items[#items + 1] = tostring(math.floor(tonumber(id) or 0))
+        end
+    end
+    return string.format([[<div class="cp-card">
+    <div class="cp-card-head"><strong>%s</strong> <span class="cp-sub">%s</span></div>
+    <div class="cp-form av-preset">
+        <div class="cp-field"><label>Avatar type</label>
+            <div class="cp-actions"><label class="cp-check"><input type="radio" name="%s_avatar_type" value="R6"%s> R6</label>
+            <label class="cp-check"><input type="radio" name="%s_avatar_type" value="R15"%s> R15</label></div></div>
+        <div class="av-colors">%s</div>
+        <div class="cp-field"><label for="%s-items">Items worn</label>
+            <input id="%s-items" type="text" name="%s_items" value="%s" placeholder="Asset ids, like 1029025, 48474313" pattern="[0-9 ,]*">
+            <p class="cp-note">Hats, clothing, faces and so on, by asset id. They must be in a mounted database to show up.</p></div>
+    </div>
+</div>]], title, note, preset, checked(avatarType == "R6"), preset, checked(avatarType == "R15"),
+        table.concat(colorFields), preset, preset, preset, esc(table.concat(items, ", ")))
+end
+
+-- Emotes
+local emoteBySlot = {}
+local emotes = reg.GetKeyValue("emu.avatar.emotes")
+if type(emotes) == "table" then
+    for _, e in pairs(emotes) do
+        if type(e) == "table" and tonumber(e.position) then
+            emoteBySlot[math.floor(tonumber(e.position))] = e
+        end
+    end
+end
+local emoteRows = {}
+for slot = 1, 8 do
+    local e = emoteBySlot[slot] or {}
+    local id = tonumber(e.asset_id) or 0
+    emoteRows[#emoteRows + 1] = string.format([[<tr><td class="cp-num">%d</td>
+        <td><input type="number" name="emote_%d_id" value="%s" min="0" placeholder="Empty"></td>
+        <td><input type="text" name="emote_%d_name" value="%s" maxlength="50"></td></tr>]],
+        slot, slot, id > 0 and string.format("%d", id) or "", slot, esc(e.name or ""))
+end
+
+local pictures = reg.GetKeyValue("emu.auth.enable_custom_pfp") == true
+
+echo(string.format([[<link rel="stylesheet" href="/css/account.css">
+<p class="cp-note">These apply to players on this server's emulator. Changes reach a game the next time a player joins it.</p>
+<form action="/v1/avatar/settings" method="post">
+<div class="cp-card">
+    <div class="cp-card-head"><strong>Avatar types</strong></div>
+    <div class="cp-form">%s</div>
+</div>
+
+<div class="cp-card">
+    <div class="cp-card-head"><strong>Body scales</strong> <span class="cp-sub">How far R15 players can stretch their body. Saved avatars outside these are brought back inside them.</span></div>
+    <div class="cp-table-wrap" style="margin: 0;"><table class="cp-table av-scales">
+        <thead><tr><th>Scale</th><th>Smallest</th><th>Largest</th></tr></thead>
+        <tbody>%s</tbody>
+    </table></div>
+</div>
+
+<div class="cp-card">
+    <div class="cp-card-head"><strong>Wearing limits</strong> <span class="cp-sub">How many of each kind of item a player can wear at once. 0 stops it being worn.</span></div>
+    <div class="av-limits">%s</div>
+</div>
+
+%s
+%s
+
+<div class="cp-card">
+    <div class="cp-card-head"><strong>Default emotes</strong> <span class="cp-sub">On every player's emote wheel. Leave a slot's id empty to keep it free.</span></div>
+    <div class="cp-table-wrap" style="margin: 0;"><table class="cp-table av-emotes">
+        <thead><tr><th>Slot</th><th>Emote asset id</th><th>Name</th></tr></thead>
+        <tbody>%s</tbody>
+    </table></div>
+</div>
+
+<div class="cp-card">
+    <div class="cp-card-head"><strong>Profile pictures</strong></div>
+    <div class="cp-form">
+        <label class="cp-check"><input type="checkbox" name="profile_pictures" value="1"%s> <span>Use profile pictures instead of avatar pictures
+            <span class="cp-sub">Players can upload a picture in their account settings. It's shown wherever their avatar headshot or full-body picture would be, on the website and in games. Players who haven't uploaded one get a plain placeholder, so nobody's avatar render is shown.</span></span></label>
+    </div>
+</div>
+
+<div class="cp-sticky-actions"><button type="submit">Save changes</button></div>
+</form>
+<script>
+document.querySelectorAll('.av-color select').forEach(function (select) {
+    select.addEventListener('change', function () {
+        var option = select.options[select.selectedIndex];
+        select.previousElementSibling.style.backgroundColor = option.getAttribute('data-hex') || 'transparent';
+    });
+});
+</script>]], table.concat(typeChoices), table.concat(scaleRows), table.concat(limitRows),
+    presetCard("default", "Default avatar", "What an account looks like until its owner changes their avatar."),
+    presetCard("guest", "Guest avatar", "What players who join without an account look like."),
+    table.concat(emoteRows), checked(pictures)))
+?>

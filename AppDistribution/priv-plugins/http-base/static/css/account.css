@@ -1,0 +1,129 @@
+/* noobWarrior - HTTP Server Base
+   account.css: the account settings, email confirmation and password reset pages, and the control
+   panel's Avatar page. */
+
+.acct-card {
+    max-width: 46em;
+}
+
+.acct-card .cp-form > p {
+    margin: 0;
+}
+
+.acct-current {
+    margin: 0;
+    font-size: 1.1em;
+    word-break: break-all;
+}
+
+.acct-picture {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-start;
+    gap: 1.2em;
+}
+
+.acct-picture-frame {
+    flex: 0 0 auto;
+    width: 120px;
+    height: 120px;
+    overflow: hidden;
+    border: 1px solid var(--nw-border);
+    border-radius: 3px;
+    background-color: var(--nw-inset);
+}
+
+.acct-picture-frame img {
+    display: block;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+}
+
+.acct-picture-frame.acct-picture-empty {
+    background:
+        radial-gradient(circle at 50% 40%, var(--nw-border) 0 19%, transparent 20%),
+        radial-gradient(ellipse 40% 34% at 50% 100%, var(--nw-border) 0 99%, transparent 100%),
+        var(--nw-inset);
+}
+
+.acct-picture .cp-form {
+    flex: 1 1 16em;
+}
+
+.acct-upload {
+    position: relative;
+    display: inline-block;
+    padding: 0.3em 0.7em;
+    border: 1px solid var(--nw-input-border);
+    border-radius: 3px;
+    background-color: var(--nw-surface);
+    cursor: pointer;
+}
+
+.acct-upload:hover,
+.acct-upload:focus-within {
+    background-color: var(--nw-hover);
+}
+
+.acct-upload input {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    opacity: 0;
+}
+
+.acct-bad {
+    color: var(--nw-danger-text);
+}
+
+.acct-narrow {
+    max-width: 28em;
+}
+
+/* Control panel: Avatar */
+
+.av-colors {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(13em, 1fr));
+    gap: 0.8em;
+}
+
+.av-color {
+    display: flex;
+    align-items: center;
+    gap: 0.4em;
+}
+
+.av-color select {
+    flex: 1 1 auto;
+    min-width: 0;
+}
+
+.av-swatch {
+    flex: 0 0 auto;
+    width: 1.4em;
+    height: 1.4em;
+    border: 1px solid var(--nw-border);
+    border-radius: 3px;
+}
+
+.av-limits {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(13em, 1fr));
+    gap: 0.4em 1em;
+}
+
+.av-limit {
+    color: var(--nw-text);
+}
+
+.av-scales input,
+.av-emotes input[type=number] {
+    width: 7em;
+}
+
+.av-emotes input[type=text] {
+    width: 100%;
+    box-sizing: border-box;
+}

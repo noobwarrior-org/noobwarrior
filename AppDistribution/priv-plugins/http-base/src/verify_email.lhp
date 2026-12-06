@@ -1,0 +1,26 @@
+<?lua
+-- ////////////////////////////////////////////////////////////////////////////////
+-- noobWarrior
+-- Plugin: HTTP Server Base
+-- File: verify_email.lhp
+-- Description: Where the link in an email confirmation leads. Opening it confirms the address.
+-- Started by: Hattozo
+-- Started on: 12/6/2026
+-- ////////////////////////////////////////////////////////////////////////////////
+include("plugin://http-base@noobwarrior.org/src/account_common.lhp")
+
+echo('<link rel="stylesheet" href="/css/account.css"><h1>Confirm your email address</h1>')
+
+local row = account.find_token(_GET["token"], "verify", true)
+if row == nil then
+    http_response_code(400)
+    echo([[<p>This link doesn't work. It may be more than a day old, or a newer one may have been sent since.</p>
+<p>Signed in, you can send a new one from your <a href="/settings">settings</a>.</p>]])
+    return
+end
+
+local db = account.db()
+db:QueryTyped("UPDATE User SET Email = ?, EmailVerified = 1 WHERE Id = ?;", row.Email, row.UserId)
+db:MarkDirty()
+echo(string.format([[<p class="cp-flash">%s is confirmed.</p><p><a href="/settings">Back to your settings</a></p>]], account.esc(row.Email)))
+?>

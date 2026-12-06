@@ -95,6 +95,14 @@ void AvatarSetHandler::OnRequest(evhttp_request *req, void *userdata) {
         sendJson(400, R"({"error":"Malformed JSON"})");
         return;
     }
+    if (!j.is_object()) {
+        sendJson(400, R"({"error":"Malformed JSON"})");
+        return;
+    }
+    if (std::string problem = AvatarAppearance::ApplyRules(mEmu->GetCore(), j); !problem.empty()) {
+        sendJson(400, nlohmann::json{{"error", problem}}.dump());
+        return;
+    }
 
     Statement clear = master->PrepareStatement("DELETE FROM UserCharacterItem WHERE Id = ?;");
     clear.Bind(1, userId);

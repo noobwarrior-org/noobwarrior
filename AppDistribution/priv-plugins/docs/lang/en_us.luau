@@ -19,6 +19,7 @@ return {
     ["docs.getting_started.introduction"] = "Introduction",
     ["docs.user_guides"] = "User Guides",
     ["docs.user_guides.ssh"] = "Signing in over SSH",
+    ["docs.user_guides.email"] = "Setting up email",
     ["docs.api_reference"] = "API Reference",
     ["docs.api_reference.luau"] = "Luau",
     ["docs.api_reference.cpp"] = "C++",
@@ -47,5 +48,7 @@ return {
     ["docs.internals.shell"] = "Shell",
     ["docs.internals.file_browser"] = "File browser",
     ["docs.internals.task_scheduler"] = "Task scheduler",
+    ["docs.internals.email"] = "Email",
+    ["docs.internals.avatars"] = "Avatars",
     ["docs.internals.roblox_files"] = "Roblox files"
 }

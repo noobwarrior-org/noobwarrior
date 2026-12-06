@@ -1,0 +1,42 @@
+<?lua
+-- ////////////////////////////////////////////////////////////////////////////////
+-- noobWarrior
+-- Plugin: HTTP Server Base
+-- File: api/email/test.lhp
+-- Description: Sends a test email from the control panel's Email page.
+-- Started by: Hattozo
+-- Started on: 12/6/2026
+-- ////////////////////////////////////////////////////////////////////////////////
+local function enc(s)
+    return (tostring(s):gsub("[^%w%-_%.~]", function(c)
+        return string.format("%%%02X", string.byte(c))
+    end))
+end
+local function back(param, message)
+    header(string.format("Location: /control-panel?category=email&%s=%s", param, enc(message)))
+    http_response_code(302)
+    die("")
+end
+
+if _SERVER.REQUEST_METHOD ~= "POST" then
+    http_response_code(405)
+    die("Request method needs to be POST")
+end
+
+local to = ((_POST["to"] or ""):gsub("%s", ""))
+if not core.IsValidEmail(to) then
+    back("err", "That isn't an email address.")
+end
+
+local site = reg.GetKeyValue("emu.branding.title") or "noobWarrior"
+local ok, reason = core.SendEmail({
+    to = to,
+    subject = "Test email from " .. site,
+    text = string.format("This is a test email from %s, sent from the control panel by %s.\n\nIf you can read this, email is working.\n",
+        site, _USER and _USER.Name or "the host"),
+})
+if not ok then
+    back("err", reason)
+end
+back("msg", "Sending the test email. Its result shows under Recent emails.")
+?>

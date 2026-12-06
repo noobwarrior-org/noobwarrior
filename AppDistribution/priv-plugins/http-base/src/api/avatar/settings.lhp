@@ -1,0 +1,128 @@
+<?lua
+-- ////////////////////////////////////////////////////////////////////////////////
+-- noobWarrior
+-- Plugin: HTTP Server Base
+-- File: api/avatar/settings.lhp
+-- Description: Saves the control panel's Avatar page into emu.avatar.* and emu.auth.enable_custom_pfp.
+-- Started by: Hattozo
+-- Started on: 12/6/2026
+-- ////////////////////////////////////////////////////////////////////////////////
+local function enc(s)
+    return (tostring(s):gsub("[^%w%-_%.~]", function(c)
+        return string.format("%%%02X", string.byte(c))
+    end))
+end
+local function back(param, message)
+    header(string.format("Location: /control-panel?category=avatar&%s=%s", param, enc(message)))
+    http_response_code(302)
+    die("")
+end
+
+if _SERVER.REQUEST_METHOD ~= "POST" then
+    http_response_code(405)
+    die("Request method needs to be POST")
+end
+
+local rules = json.parse(core.GetAvatarRulesJson())
+local roblox = json.parse(core.GetAvatarRulesJson(true))
+
+local avatarTypes = ({ both = "both", R6 = "R6", R15 = "R15" })[_POST["avatar_types"] or ""] or "both"
+
+local scales = {}
+for _, name in ipairs({ "height", "width", "head", "proportion", "body_type" }) do
+    local min, max = tonumber(_POST["scale_" .. name .. "_min"]), tonumber(_POST["scale_" .. name .. "_max"])
+    if min == nil or max == nil or min < 0 or max > 5 then
+        back("err", "Each body scale needs a smallest and largest size between 0 and 5.")
+    end
+    if min > max then
+        back("err", "A body scale's smallest size can't be bigger than its largest.")
+    end
+    scales[name] = { min = min, max = max }
+end
+
+-- Only limits that differ from Roblox's are kept, so a type keeps following Roblox's limit otherwise.
+local robloxLimits = {}
+for _, t in ipairs(roblox.wearableAssetTypes or {}) do
+    robloxLimits[core.AvatarAssetTypeKey(t.name)] = tonumber(t.maxNumber) or 0
+end
+local limits = {}
+for _, t in ipairs(rules.wearableAssetTypes or {}) do
+    local key = core.AvatarAssetTypeKey(t.name)
+    local value = tonumber(_POST["limit_" .. key])
+    if value == nil or value < 0 or value > 20 or value ~= math.floor(value) then
+        back("err", "Wearing limits are whole numbers from 0 to 20.")
+    end
+    if value ~= robloxLimits[key] then
+        limits[key] = value
+    end
+end
+
+local colorNames = {}
+for _, c in ipairs(rules.bodyColorsPalette or {}) do
+    colorNames[c.name] = true
+end
+
+local PARTS = { "head", "torso", "left_arm", "right_arm", "left_leg", "right_leg" }
+local presets = {}
+for _, preset in ipairs({ "default", "guest" }) do
+    local p = {
+        avatar_type = ({ R6 = "R6", R15 = "R15" })[_POST[preset .. "_avatar_type"] or ""] or "R6",
+        colors = {},
+        items = {},
+    }
+    for _, part in ipairs(PARTS) do
+        local name = _POST[preset .. "_color_" .. part] or ""
+        local current = reg.GetKeyValue("emu.avatar." .. preset .. ".colors." .. part)
+        if not colorNames[name] and name ~= current then
+            back("err", "Pick each body colour from the list.")
+        end
+        p.colors[part] = name
+    end
+    local seen = {}
+    for id in (_POST[preset .. "_items"] or ""):gmatch("[^%s,]+") do
+        local n = tonumber(id)
+        if n == nil or n <= 0 or n ~= math.floor(n) then
+            back("err", "Items worn are asset ids separated by commas, like 1029025, 48474313.")
+        end
+        if not seen[n] then
+            seen[n] = true
+            p.items[#p.items + 1] = n
+        end
+    end
+    if #p.items > 30 then
+        back("err", "An avatar can wear at most 30 items.")
+    end
+    presets[preset] = p
+end
+
+local emotes = {}
+for slot = 1, 8 do
+    local id = tonumber(_POST["emote_" .. slot .. "_id"] or "")
+    if id ~= nil and id > 0 then
+        if id ~= math.floor(id) then
+            back("err", "Emote ids are whole numbers.")
+        end
+        local name = (_POST["emote_" .. slot .. "_name"] or ""):gsub("%c", ""):sub(1, 50)
+        emotes[#emotes + 1] = { position = slot, asset_id = id, name = name }
+    end
+end
+
+local pictures = _POST["profile_pictures"] == "1"
+local picturesBefore = reg.GetKeyValue("emu.auth.enable_custom_pfp") == true
+
+reg.SetKeyValue("emu.avatar.avatar_types", avatarTypes)
+reg.SetKeyValue("emu.avatar.scales", scales)
+reg.SetKeyValue("emu.avatar.limits", limits)
+reg.SetKeyValue("emu.avatar.default", presets.default)
+reg.SetKeyValue("emu.avatar.guest", presets.guest)
+reg.SetKeyValue("emu.avatar.emotes", emotes)
+reg.SetKeyValue("emu.auth.enable_custom_pfp", pictures)
+reg.Save()
+
+local summary = "Changed the avatar settings."
+if pictures ~= picturesBefore then
+    summary = pictures and "Turned on profile pictures in place of avatar pictures." or "Turned off profile pictures."
+end
+audit("avatar.settings", "", summary)
+back("msg", "Saved the avatar settings.")
+?>

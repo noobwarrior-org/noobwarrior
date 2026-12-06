@@ -36,6 +36,8 @@
 #include <NoobWarrior/Shell/LineEditor.h>
 #include <NoobWarrior/FileSystem/FileBrowser.h>
 #include <NoobWarrior/TaskScheduler.h>
+#include <NoobWarrior/Email/EmailSender.h>
+#include <NoobWarrior/HttpServer/Emulator/AvatarAppearance.h>
 #include <nlohmann/json.hpp>
 
 #include <zlib.h>
@@ -1567,7 +1569,117 @@ TEST(TaskScheduler, BuiltinsKeepTheirJobButTakeSettings) {
     EXPECT_TRUE(run->Ok);
     EXPECT_NE(run->Output.find("Removed"), std::string::npos);
     change.When = { TaskScheduler::TriggerKind::Interval, 60 };
+
     scheduler->Save(change);
+}
+
+TEST(Email, AddressesAndHosts) {
+    using NoobWarrior::EmailSender;
+    EXPECT_TRUE(EmailSender::IsValidAddress("player@example.com"));
+    EXPECT_TRUE(EmailSender::IsValidAddress("first.last+tag@mail.example.co.uk"));
+    EXPECT_FALSE(EmailSender::IsValidAddress(""));
+    EXPECT_FALSE(EmailSender::IsValidAddress("no-at-sign"));
+    EXPECT_FALSE(EmailSender::IsValidAddress("two@@example.com"));
+    EXPECT_FALSE(EmailSender::IsValidAddress("a@b@example.com"));
+    EXPECT_FALSE(EmailSender::IsValidAddress("@example.com"));
+    EXPECT_FALSE(EmailSender::IsValidAddress("player@"));
+    EXPECT_FALSE(EmailSender::IsValidAddress("player@.example.com"));
+    EXPECT_FALSE(EmailSender::IsValidAddress("player@example..com"));
+    EXPECT_FALSE(EmailSender::IsValidAddress("player name@example.com"));
+    // Anything that could end a header or SMTP command early.
+    EXPECT_FALSE(EmailSender::IsValidAddress("player@example.com\r\nBcc: x@evil.com"));
+    EXPECT_FALSE(EmailSender::IsValidAddress("player@example.com>"));
+    EXPECT_FALSE(EmailSender::IsValidAddress(std::string(250, 'a') + "@example.com"));
+
+    EXPECT_TRUE(EmailSender::IsValidHost("smtp.example.com"));
+    EXPECT_TRUE(EmailSender::IsValidHost("127.0.0.1"));
+    EXPECT_FALSE(EmailSender::IsValidHost("smtp.example.com/path"));
+    EXPECT_FALSE(EmailSender::IsValidHost("user@smtp.example.com"));
+    EXPECT_FALSE(EmailSender::IsValidHost(""));
+}
+
+TEST(Email, BuildMessage) {
+    using NoobWarrior::EmailSender;
+    EmailSender::Settings settings;
+    settings.FromAddress = "noreply@example.com";
+    settings.FromName = "My Server";
+    EmailSender::Message msg;
+    msg.To = "player@example.com";
+    msg.Subject = "Hello\r\nBcc: evil@example.com";
+    msg.Text = "Line one\nLine two\n";
+
+    // 2026-12-06 18:30:00 UTC, a Sunday.
+    std::string out = EmailSender::BuildMessage(settings, msg, 1796581800, "abc123");
+    EXPECT_NE(out.find("Date: Sun, 06 Dec 2026 18:30:00 +0000\r\n"), std::string::npos);
+    EXPECT_NE(out.find("From: \"My Server\" <noreply@example.com>\r\n"), std::string::npos);
+    EXPECT_NE(out.find("To: <player@example.com>\r\n"), std::string::npos);
+    // A line break in the subject can't start a header of its own.
+    EXPECT_NE(out.find("Subject: Hello  Bcc: evil@example.com\r\n"), std::string::npos);
+    EXPECT_EQ(out.find("\r\nBcc:"), std::string::npos);
+    EXPECT_NE(out.find("Message-ID: <abc123@example.com>\r\n"), std::string::npos);
+    EXPECT_NE(out.find("Content-Transfer-Encoding: base64\r\n\r\nTGluZSBvbmUKTGluZSB0d28K\r\n"), std::string::npos);
+    // Every line ends in CRLF, as SMTP needs.
+    for (size_t i = out.find('\n'); i != std::string::npos; i = out.find('\n', i + 1))
+        ASSERT_EQ(out[i - 1], '\r') << "bare LF at " << i;
+
+    // Non-ASCII subjects become RFC 2047 encoded words, split to keep each line under 78 characters without cutting a character.
+    msg.Subject = std::string(30, 'a') + "\xC3\xA9\xC3\xA9\xC3\xA9\xC3\xA9\xC3\xA9\xC3\xA9\xC3\xA9\xC3\xA9\xC3\xA9\xC3\xA9";
+    msg.Html = "<p>Hi</p>";
+    out = EmailSender::BuildMessage(settings, msg, 1796581800, "abc123");
+    size_t subject = out.find("Subject: =?UTF-8?B?");
+    ASSERT_NE(subject, std::string::npos);
+    std::string header = out.substr(subject, out.find("\r\nMessage-ID") - subject);
+    EXPECT_NE(header.find("?=\r\n =?UTF-8?B?"), std::string::npos);
+    for (size_t start = 0, end; start < header.size(); start = end + 2) {
+        end = header.find("\r\n", start);
+        if (end == std::string::npos) end = header.size();
+        EXPECT_LE(end - start, 78u);
+    }
+    EXPECT_NE(out.find("Content-Type: multipart/alternative; boundary=\"nw-abc123\""), std::string::npos);
+    EXPECT_NE(out.find("--nw-abc123\r\nContent-Type: text/html; charset=utf-8"), std::string::npos);
+    EXPECT_NE(out.find("--nw-abc123--\r\n"), std::string::npos);
+}
+
+TEST(Avatar, RulesFromRegistry) {
+    using namespace NoobWarrior;
+    EXPECT_EQ(AvatarAppearance::AssetTypeKey("Hair Accessory"), "hair_accessory");
+    EXPECT_EQ(AvatarAppearance::AssetTypeKey("T-Shirt"), "t_shirt");
+    EXPECT_EQ(AvatarAppearance::AssetTypeKey("Face"), "face");
+
+    ASSERT_NE(sCore, nullptr);
+    Registry *reg = sCore->GetRegistry();
+    reg->SetKeyValue<std::string>("emu.avatar.avatar_types", "R15");
+    reg->SetKeyValue("emu.avatar.scales.height.max", 1.25);
+    sol::table limits = sCore->GetLuaState()->create_table();
+    limits["hat"] = 1;
+    reg->SetKeyValue("emu.avatar.limits", limits);
+
+    nlohmann::json rules = AvatarAppearance::BuildRulesJson(sCore);
+    EXPECT_EQ(rules["playerAvatarTypes"], nlohmann::json::array({ "R15" }));
+    EXPECT_DOUBLE_EQ(rules["scales"]["height"]["max"].get<double>(), 1.25);
+    for (const auto &type : rules["wearableAssetTypes"])
+        if (type["name"] == "Hat")
+            EXPECT_EQ(type["maxNumber"], 1);
+    // Roblox's own rules are untouched by the registry.
+    nlohmann::json roblox = AvatarAppearance::BuildRulesJson(nullptr);
+    EXPECT_EQ(roblox["playerAvatarTypes"].size(), 2u);
+
+    nlohmann::json avatar = {
+        { "scales", { { "height", 9.0 }, { "width", 0.0 } } },
+        { "assetAndAssetTypeIds", nlohmann::json::array({ { { "assetId", 990001 } }, { { "assetId", 990002 } } }) },
+    };
+    EXPECT_FALSE(AvatarAppearance::ApplyRules(sCore, avatar).empty());
+    avatar["assetAndAssetTypeIds"] = nlohmann::json::array({ { { "assetId", 990001 } } });
+    EXPECT_TRUE(AvatarAppearance::ApplyRules(sCore, avatar).empty());
+    EXPECT_DOUBLE_EQ(avatar["scales"]["height"].get<double>(), 1.25);
+    EXPECT_DOUBLE_EQ(avatar["scales"]["width"].get<double>(), rules["scales"]["width"]["min"].get<double>());
+
+    nlohmann::json guest = AvatarAppearance::BuildGuestAvatarFetchJson(sCore);
+    EXPECT_EQ(guest["resolvedAvatarType"], "R15");
+
+    reg->SetKeyValue<std::string>("emu.avatar.avatar_types", "both");
+    reg->SetKeyValue("emu.avatar.scales.height.max", 1.05);
+    reg->SetKeyValue("emu.avatar.limits", sCore->GetLuaState()->create_table());
 }
 
 TEST(LineEditor, EscapeSequenceSplitAcrossReads) {

@@ -27,6 +27,9 @@
 #pragma once
 #include <nlohmann/json_fwd.hpp>
 
+#include <cstdint>
+#include <string>
+
 namespace NoobWarrior {
 class Core;
 namespace AvatarAppearance {
@@ -43,7 +46,17 @@ namespace AvatarAppearance {
     // stored character.
     nlohmann::json BuildAvatarFetchJsonForUser(Core* core, int64_t userId);
 
-    // avatar-fetch for a guest: a plain black/white placeholder character.
-    nlohmann::json BuildGuestAvatarFetchJson();
+    // avatar-fetch for a guest, from emu.avatar.guest.
+    nlohmann::json BuildGuestAvatarFetchJson(Core* core);
+
+    // The body of /v1/avatar-rules: Roblox's rules with the server's own from emu.avatar.* applied.
+    nlohmann::json BuildRulesJson(Core* core);
+
+    // Brings a saved avatar (avatar-fetch shape) inside the rules: scales are clamped to their range.
+    // Returns why it can't be saved, like wearing too many hats, or an empty string if it can.
+    std::string ApplyRules(Core* core, nlohmann::json& avatar);
+
+    // "Hair Accessory" -> "hair_accessory", the keys of emu.avatar.limits.
+    std::string AssetTypeKey(const std::string& name);
 }
 }

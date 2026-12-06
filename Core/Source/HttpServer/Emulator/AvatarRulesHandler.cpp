@@ -23,16 +23,15 @@
 // Started on: 6/6/2026
 // Description:
 #include <NoobWarrior/HttpServer/Emulator/AvatarRulesHandler.h>
+#include <NoobWarrior/HttpServer/Emulator/AvatarAppearance.h>
 #include <nlohmann/json.hpp>
-
-#include "FFlagJson/AvatarRules.json.inc.cpp"
 
 using namespace NoobWarrior;
 
 AvatarRulesHandler::AvatarRulesHandler() {}
 
 void AvatarRulesHandler::OnRequest(evhttp_request *req, void *userdata) {
-    nlohmann::json j = nlohmann::json::parse(AvatarRules_json);
+    nlohmann::json j = AvatarAppearance::BuildRulesJson(mCore);
 
     const std::string body = j.dump();
     evhttp_add_header(evhttp_request_get_output_headers(req), "Content-Type", "application/json");

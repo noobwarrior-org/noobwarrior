@@ -38,6 +38,7 @@
 #include <NoobWarrior/Shell/WebShell.h>
 #include <NoobWarrior/FileSystem/FileBrowser.h>
 #include <NoobWarrior/TaskScheduler.h>
+#include <NoobWarrior/Email/EmailSender.h>
 #include <NoobWarrior/EmuDb/UserRank.h>
 #include <NoobWarrior/FileSystem/VirtualFileSystem.h>
 #include <NoobWarrior/FileSystem/OverlayFileSystem.h>
@@ -626,6 +627,13 @@ int LuaState::Open() {
     emuDbType["WriteChangesToDisk"] = &EmuDb::WriteChangesToDisk;
     emuDbType["IsDirty"] = &EmuDb::IsDirty;
     emuDbType["MarkDirty"] = &EmuDb::MarkDirty;
+    emuDbType["SetUserProfilePicture"] = [](EmuDb &db, int64_t userId, const std::string &data) -> bool {
+        return db.SetUserProfilePicture(userId, std::vector<unsigned char>(data.begin(), data.end())) == SqlDb::Response::Success;
+    };
+    emuDbType["RetrieveUserProfilePicture"] = [](EmuDb &db, int64_t userId) -> std::string {
+        std::vector<unsigned char> bytes = db.RetrieveUserProfilePicture(userId);
+        return std::string(bytes.begin(), bytes.end());
+    };
     emuDbType["UnmarkDirty"] = &EmuDb::UnmarkDirty;
 
     /* Meta */
@@ -1473,6 +1481,73 @@ int LuaState::Open() {
     // plugin serve a user's avatar over federation without reimplementing the appearance logic.
     coreLib.set_function("BuildAvatarFetchJson", [this](int64_t userId) -> std::string {
         return AvatarAppearance::BuildAvatarFetchJsonForUser(mCore, userId).dump();
+    });
+    // /v1/avatar-rules as JSON, with the server's emu.avatar.* rules applied, or Roblox's own rules
+    // when robloxDefaults is true.
+    coreLib.set_function("GetAvatarRulesJson", [this](sol::optional<bool> robloxDefaults) -> std::string {
+        return AvatarAppearance::BuildRulesJson(robloxDefaults.value_or(false) ? nullptr : mCore).dump();
+    });
+    coreLib.set_function("AvatarAssetTypeKey", [](const std::string &name) -> std::string {
+        return AvatarAppearance::AssetTypeKey(name);
+    });
+
+    // Email, through the SMTP server in email.*. SendEmail queues the message and returns true, or nil
+    // and a reason; the optional callback gets (ok, error) once the SMTP server has answered.
+    coreLib.set_function("SendEmail", [this](sol::this_state state, sol::table msg, sol::optional<sol::protected_function> callback)
+                                          -> std::tuple<sol::object, std::string> {
+        EmailSender *sender = mCore->GetEmailSender();
+        if (sender == nullptr)
+            return { sol::lua_nil, "Email isn't available." };
+        EmailSender::Message message;
+        message.To = msg.get<sol::optional<std::string>>("to").value_or("");
+        message.Subject = msg.get<sol::optional<std::string>>("subject").value_or("");
+        message.Text = msg.get<sol::optional<std::string>>("text").value_or("");
+        message.Html = msg.get<sol::optional<std::string>>("html").value_or("");
+        EmailSender::Callback done;
+        if (callback.has_value() && callback->valid()) {
+            auto fn = std::make_shared<sol::protected_function>(*callback);
+            done = [this, fn](bool ok, const std::string &error) {
+                sol::protected_function_result res = (*fn)(ok, error);
+                if (!res.valid()) {
+                    sol::error err = res;
+                    mCore->Out("Email", "The callback for an email failed: {}", err.what());
+                }
+            };
+        }
+        EmailSender::Response res = sender->Send(message, std::move(done));
+        if (res != EmailSender::Response::Queued)
+            return { sol::lua_nil, EmailSender::Describe(res) };
+        return { sol::make_object(state, true), "" };
+    });
+    coreLib.set_function("IsValidEmail", [](const std::string &address) -> bool {
+        return EmailSender::IsValidAddress(address);
+    });
+    coreLib.set_function("GetEmailStatus", [this](sol::this_state state) -> sol::table {
+        sol::state_view lua(state);
+        EmailSender *sender = mCore->GetEmailSender();
+        sol::table status = lua.create_table();
+        sol::table recent = lua.create_table();
+        status["recent"] = recent;
+        if (sender == nullptr)
+            return status;
+        EmailSender::Settings settings = sender->ReadSettings();
+        status["enabled"] = settings.Enabled;
+        status["ready"] = sender->IsReady();
+        status["has_password"] = sender->HasPassword();
+        for (const EmailSender::Record &r : sender->GetRecent())
+            recent.add(lua.create_table_with("id", r.Id, "time", r.Time, "to", r.To, "subject", r.Subject,
+                                             "done", r.Done, "ok", r.Ok, "error", r.Error));
+        return status;
+    });
+    // An empty password removes it. Returns where it was kept, "keychain" or "registry", or nil and a reason.
+    coreLib.set_function("SetEmailPassword", [this](const std::string &password) -> std::tuple<sol::optional<std::string>, std::string> {
+        EmailSender *sender = mCore->GetEmailSender();
+        if (sender == nullptr)
+            return { sol::nullopt, "Email isn't available." };
+        std::string where, error;
+        if (!sender->SetPassword(password, &where, &error))
+            return { sol::nullopt, error.empty() ? "Couldn't save the password." : error };
+        return { where, "" };
     });
     coreLib.set_function("GetDeclaredStyle", [this](sol::this_state state, const std::string &qualifiedId) -> sol::object {
         sol::state_view lua(state);

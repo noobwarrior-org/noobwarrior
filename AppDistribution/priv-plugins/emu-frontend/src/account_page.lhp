@@ -1,0 +1,21 @@
+<?lua
+-- ////////////////////////////////////////////////////////////////////////////////
+-- noobWarrior
+-- File: account_page.lhp
+-- Description: Puts http-base's account pages (settings, email confirmation, password reset) between
+--              this site's header and footer.
+-- Started by: Hattozo
+-- Started on: 12/6/2026
+-- ////////////////////////////////////////////////////////////////////////////////
+local pages = {
+    ["/settings"] = { "Settings", "account.lhp" },
+    ["/verify-email"] = { "Confirm your email address", "verify_email.lhp" },
+    ["/forgot-password"] = { "Forgot your password?", "forgot_password.lhp" },
+    ["/reset-password"] = { "Choose a new password", "reset_password.lhp" },
+}
+local page = pages[_SERVER.LHP_SELF] or pages["/settings"]
+pageTitle = page[1]
+include("header.lhp")
+include("plugin://http-base@noobwarrior.org/src/" .. page[2])
+include("footer.lhp")
+?>

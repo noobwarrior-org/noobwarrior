@@ -33,6 +33,7 @@
 #include <NoobWarrior/FileSystem/VirtualFileSystem.h>
 #include <NoobWarrior/Shell/WebShell.h>
 #include <NoobWarrior/TaskScheduler.h>
+#include <NoobWarrior/Email/EmailSender.h>
 #ifdef NOOBWARRIOR_SSH_SERVER
 #include <NoobWarrior/Shell/SshServer.h>
 #endif
@@ -201,6 +202,9 @@ Core::Core(Init init) :
     if (mInit.AutocreateCert)
         AutocreateCert();
 
+    // Before the plugins run, so their autorun scripts can already send email.
+    mEmailSender = new EmailSender(this);
+
     if (mInit.LoadPlugins)
         GetPluginManager()->ExecutePlugins();
 
@@ -233,6 +237,8 @@ Core::Core(Init init) :
 Core::~Core() {
     UnregisterCoreInstance(this);
 
+    // Emails still being sent can hold Luau callbacks.
+    NOOBWARRIOR_FREE_PTR(mEmailSender)
     // Their consoles hold commands that plugins registered, so they go before the plugins and Lua do.
     NOOBWARRIOR_FREE_PTR(mTaskScheduler)
     NOOBWARRIOR_FREE_PTR(mWebShell)
@@ -352,6 +358,10 @@ WebShell *Core::GetWebShell() {
 
 TaskScheduler *Core::GetTaskScheduler() {
     return mTaskScheduler;
+}
+
+EmailSender *Core::GetEmailSender() {
+    return mEmailSender;
 }
 
 MasterKeychain *Core::GetMasterKeychain() {

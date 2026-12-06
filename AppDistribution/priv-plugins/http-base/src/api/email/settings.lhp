@@ -1,0 +1,83 @@
+<?lua
+-- ////////////////////////////////////////////////////////////////////////////////
+-- noobWarrior
+-- Plugin: HTTP Server Base
+-- File: api/email/settings.lhp
+-- Description: Saves the control panel's Email page into email.*. The password goes to the system
+--              keychain through core.SetEmailPassword.
+-- Started by: Hattozo
+-- Started on: 12/6/2026
+-- ////////////////////////////////////////////////////////////////////////////////
+local function enc(s)
+    return (tostring(s):gsub("[^%w%-_%.~]", function(c)
+        return string.format("%%%02X", string.byte(c))
+    end))
+end
+local function back(param, message)
+    header(string.format("Location: /control-panel?category=email&%s=%s", param, enc(message)))
+    http_response_code(302)
+    die("")
+end
+
+if _SERVER.REQUEST_METHOD ~= "POST" then
+    http_response_code(405)
+    die("Request method needs to be POST")
+end
+
+local function trim(s)
+    return ((s or ""):gsub("%c", ""):gsub("^%s+", ""):gsub("%s+$", ""))
+end
+
+local enabled = _POST["enabled"] == "1"
+local host = trim(_POST["host"])
+local port = tonumber(_POST["port"])
+local security = ({ starttls = "starttls", tls = "tls", none = "none" })[_POST["security"] or ""] or "starttls"
+local username = trim(_POST["username"])
+local fromAddress = trim(_POST["from_address"])
+local fromName = trim(_POST["from_name"])
+local linkUrl = trim(_POST["link_url"]):gsub("/+$", "")
+
+if host ~= "" and not host:match("^[%w%.%-:%[%]]+$") then
+    back("err", "The server should be a name like smtp.example.com or an IP address.")
+end
+if port == nil or port < 1 or port > 65535 or port ~= math.floor(port) then
+    back("err", "The port is a number from 1 to 65535.")
+end
+if fromAddress ~= "" and not core.IsValidEmail(fromAddress) then
+    back("err", "The from address isn't an email address.")
+end
+if linkUrl ~= "" and not linkUrl:match("^https?://[%w%.%-:%[%]]+[^%s\"'<>]*$") then
+    back("err", "The site address has to start with http:// or https://, like https://play.example.com.")
+end
+if enabled and (host == "" or fromAddress == "") then
+    back("err", "To send email, fill in the server and the from address.")
+end
+
+reg.SetKeyValue("email.enabled", enabled)
+reg.SetKeyValue("email.smtp.host", host)
+reg.SetKeyValue("email.smtp.port", port)
+reg.SetKeyValue("email.smtp.security", security)
+reg.SetKeyValue("email.smtp.username", username)
+reg.SetKeyValue("email.from.address", fromAddress)
+reg.SetKeyValue("email.from.name", fromName)
+reg.SetKeyValue("email.link_url", linkUrl)
+
+local note = ""
+local password = _POST["password"] or ""
+if _POST["clear_password"] == "1" then
+    core.SetEmailPassword("")
+elseif password ~= "" then
+    local where, reason = core.SetEmailPassword(password)
+    if where == nil then
+        reg.Save()
+        back("err", "Saved everything but the password: " .. tostring(reason))
+    elseif where == "registry" then
+        note = " There's no system keychain to keep the password in, so it's in registry.lua."
+    end
+end
+reg.Save()
+
+audit("email.settings", "", string.format("Changed the email settings (sending %s, server %s).",
+    enabled and "on" or "off", host ~= "" and host or "none"))
+back("msg", "Saved the email settings." .. note)
+?>

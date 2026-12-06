@@ -1,0 +1,56 @@
+<?lua
+-- ////////////////////////////////////////////////////////////////////////////////
+-- noobWarrior
+-- Plugin: HTTP Server Base
+-- File: api/account/forgot.lhp
+-- Description: Sends a password reset link to the confirmed email address of the account asked for.
+--              It answers the same whether or not the account exists, so it can't be used to find out
+--              who has an account or which address they use.
+-- Started by: Hattozo
+-- Started on: 12/6/2026
+-- ////////////////////////////////////////////////////////////////////////////////
+include("plugin://http-base@noobwarrior.org/src/account_common.lhp")
+
+if _SERVER.REQUEST_METHOD ~= "POST" then
+    http_response_code(405)
+    die("Request method needs to be POST")
+end
+
+local function done()
+    header("Location: /forgot-password?sent=1")
+    http_response_code(302)
+    die("")
+end
+
+if not account.email_ready() then
+    header("Location: /forgot-password")
+    http_response_code(302)
+    die("")
+end
+if not account.rate_ok("forgot", 5, 900) then
+    header("Location: /forgot-password?err=" .. account.enc("Too many tries from your connection. Wait a few minutes and try again."))
+    http_response_code(302)
+    die("")
+end
+
+local who = ((_POST["who"] or ""):gsub("^%s+", ""):gsub("%s+$", ""))
+if who == "" or #who > 254 then
+    done()
+end
+
+local db = account.db()
+local rows
+if who:find("@", 1, true) then
+    rows = db:QueryTyped("SELECT Id, Name, Email FROM User WHERE Email = ? COLLATE NOCASE AND EmailVerified = 1 LIMIT 5;", who)
+else
+    rows = db:QueryTyped("SELECT Id, Name, Email FROM User WHERE Name = ? COLLATE NOCASE AND EmailVerified = 1 LIMIT 1;", who)
+end
+
+for _, row in ipairs(type(rows) == "table" and rows or {}) do
+    local since = account.since_last(row.Id, "reset")
+    if (since == nil or since >= 120) and (row.Email or "") ~= "" then
+        account.send_reset(row.Id, row.Name, row.Email)
+    end
+end
+done()
+?>

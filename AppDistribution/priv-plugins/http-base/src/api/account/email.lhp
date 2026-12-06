@@ -1,0 +1,97 @@
+<?lua
+-- ////////////////////////////////////////////////////////////////////////////////
+-- noobWarrior
+-- Plugin: HTTP Server Base
+-- File: api/account/email.lhp
+-- Description: Adds, changes or removes the signed-in player's email address, or sends its
+--              confirmation link again. Changing or removing it needs their password.
+-- Started by: Hattozo
+-- Started on: 12/6/2026
+-- ////////////////////////////////////////////////////////////////////////////////
+include("plugin://http-base@noobwarrior.org/src/account_common.lhp")
+
+local function back(param, message)
+    header(string.format("Location: /settings?%s=%s", param, account.enc(message)))
+    http_response_code(302)
+    die("")
+end
+
+if _SERVER.REQUEST_METHOD ~= "POST" then
+    http_response_code(405)
+    die("Request method needs to be POST")
+end
+if _USER == nil or not _USER.Id or _USER.Id <= 0 then
+    http_response_code(401)
+    die("You need to be signed in to do that.")
+end
+
+local me = account.user_row(_USER.Id)
+if me == nil then
+    back("err", "Your account couldn't be found.")
+end
+
+local function checkPassword()
+    if me.PasswordHash == nil or me.PasswordSalt == nil
+        or not hash.VerifyPassword(_POST["password"] or "", me.PasswordHash, me.PasswordSalt) then
+        back("err", "That password is wrong.")
+    end
+end
+
+local db = account.db()
+local action = _POST["action"] or ""
+
+if action == "resend" then
+    if (me.Email or "") == "" or tonumber(me.EmailVerified) == 1 then
+        back("err", "There's no address waiting to be confirmed.")
+    end
+    if not account.email_ready() then
+        back("err", "This server can't send email at the moment.")
+    end
+    local since = account.since_last(me.Id, "verify")
+    if since ~= nil and since < 60 then
+        back("err", "A link was sent less than a minute ago. Give it a moment to arrive.")
+    end
+    local ok, reason = account.send_verify(me.Id, me.Name, me.Email)
+    if not ok then
+        back("err", reason)
+    end
+    back("msg", "Sent a new link to " .. me.Email .. ".")
+end
+
+if action == "remove" then
+    checkPassword()
+    db:QueryTyped("UPDATE User SET Email = NULL, EmailVerified = 0 WHERE Id = ?;", me.Id)
+    db:QueryTyped("DELETE FROM EmailToken WHERE UserId = ? AND Purpose = 'verify';", me.Id)
+    db:MarkDirty()
+    back("msg", "Removed your email address.")
+end
+
+if action ~= "change" then
+    back("err", "Unknown action.")
+end
+
+checkPassword()
+local email = ((_POST["email"] or ""):gsub("%s", ""))
+if not core.IsValidEmail(email) then
+    back("err", "That isn't an email address.")
+end
+if email:lower() == (me.Email or ""):lower() and tonumber(me.EmailVerified) == 1 then
+    back("msg", "That's already your address.")
+end
+
+db:QueryTyped("UPDATE User SET Email = ?, EmailVerified = 0 WHERE Id = ?;", email, me.Id)
+db:MarkDirty()
+
+if not account.email_ready() then
+    back("msg", "Saved your address. This server can't send email at the moment, so it can't be confirmed yet.")
+end
+local since = account.since_last(me.Id, "verify")
+if since ~= nil and since < 20 then
+    back("err", "Saved your address, but a link was sent moments ago. Send it again in a minute.")
+end
+local ok, reason = account.send_verify(me.Id, me.Name, email)
+if not ok then
+    back("err", "Saved your address, but the link couldn't be sent: " .. tostring(reason))
+end
+back("msg", "Saved. We sent a link to " .. email .. " to confirm it's yours.")
+?>

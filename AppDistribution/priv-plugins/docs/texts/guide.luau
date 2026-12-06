@@ -23,6 +23,11 @@ return {
                 Title = "docs.user_guides.ssh",
                 Fallback = "Signing in over SSH",
                 File = "002-user-guides/001-ssh.md"
+            },
+            {
+                Title = "docs.user_guides.email",
+                Fallback = "Setting up email",
+                File = "002-user-guides/002-email.md"
             }
         }
     }

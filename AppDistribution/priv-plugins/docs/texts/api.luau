@@ -32,12 +32,13 @@ return {
                 Fallback = "Libraries",
                 Children = {
                     library("core", {
-                        "BuildAvatarFetchJson", "ConsoleAdded", "CopyFiles", "CreateFolder", "DeleteFiles", "DeleteLogFile",
-                        "DeleteTask", "GetEmuDbManager", "GetInstallDataDir", "GetLogFiles", "GetMasterDatabase",
-                        "GetPermissionRank", "GetPluginDataDir", "GetPluginIcon", "GetPlugins", "GetTask", "GetTasks",
-                        "GetUserDataDir", "GetVersion", "HasPermission", "ListFiles", "MeasureFiles", "MintShellTicket",
+                        "AvatarAssetTypeKey", "BuildAvatarFetchJson", "ConsoleAdded", "CopyFiles", "CreateFolder",
+                        "DeleteFiles", "DeleteLogFile", "DeleteTask", "GetAvatarRulesJson", "GetEmailStatus",
+                        "GetEmuDbManager", "GetInstallDataDir", "GetLogFiles", "GetMasterDatabase", "GetPermissionRank",
+                        "GetPluginDataDir", "GetPluginIcon", "GetPlugins", "GetTask", "GetTasks", "GetUserDataDir",
+                        "GetVersion", "HasPermission", "IsValidEmail", "ListFiles", "MeasureFiles", "MintShellTicket",
                         "MoveFiles", "ReadLogFile", "RenameFile", "ResolveSession", "RunTask", "SaveFile", "SaveTask",
-                        "SearchFiles", "SetPluginSelected", "StatFile", "ZipFiles"
+                        "SearchFiles", "SendEmail", "SetEmailPassword", "SetPluginSelected", "StatFile", "ZipFiles"
                     }),
                     library("crypto", { "GenerateEd25519", "Sign", "Verify" }),
                     library("hash", { "GenerateToken", "HashPassword", "Sha256", "VerifyPassword" }),
