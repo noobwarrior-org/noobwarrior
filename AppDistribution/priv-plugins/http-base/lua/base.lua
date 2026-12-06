@@ -9,6 +9,21 @@
 print("hello from base.lua")
 _G.HTTP_BASE_VER = "0.1"
 
+for _, target in ipairs({ "emu", "master" }) do
+    reg.SetKeyValueIfNotSet(target .. ".banner.message", "")
+    reg.SetKeyComment(target .. ".banner.message", "Announcement shown under the navigation bar on every page. Set it from the control panel's Banners page. Leave \"\" for no banner.")
+    reg.SetKeyValueIfNotSet(target .. ".banner.kind", "info")
+    reg.SetKeyComment(target .. ".banner.kind", "The banner's colour: \"info\", \"warning\" or \"danger\".")
+    reg.SetKeyValueIfNotSet(target .. ".banner.link", "")
+    reg.SetKeyComment(target .. ".banner.link", "Optional address the banner links to.")
+    reg.SetKeyValueIfNotSet(target .. ".banner.ends", 0)
+    reg.SetKeyComment(target .. ".banner.ends", "When the banner stops showing, in Unix seconds. 0 keeps it up until it's removed.")
+    reg.SetKeyValueIfNotSet(target .. ".web_custom_css_version", 0)
+    reg.SetKeyComment(target .. ".web_custom_css_version", "Changes whenever the custom CSS or its images are saved from the Styles page, so browsers fetch the new version.")
+    reg.SetKeyValueIfNotSet(target .. ".banner.id", "")
+    reg.SetKeyComment(target .. ".banner.id", "Changes whenever the banner is edited, so visitors who dismissed the old one see the new one.")
+end
+
 -- Shared by the report form, the report endpoint and the control panel's Reports queue.
 _G.REPORT_REASONS = {
     { Key = "spam", Label = "Spam or advertising" },

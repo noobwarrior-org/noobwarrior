@@ -1,0 +1,19 @@
+<?lua
+-- ////////////////////////////////////////////////////////////////////////////////
+-- noobWarrior
+-- Plugin: HTTP Server Base
+-- File: custom_css.lhp
+-- Description: Serves the custom CSS written on the Styles page. Visitors who picked Plain get none.
+-- Started by: Hattozo
+-- Started on: 12/5/2026
+-- ////////////////////////////////////////////////////////////////////////////////
+local web_theme = require("plugin://http-base@noobwarrior.org/lua/web_theme.lua")
+header("Content-Type: text/css")
+header("Cache-Control: max-age=31536000")
+local site = ({ emu = "emu", master = "master" })[_GET["site"] or ""]
+if site == nil or web_theme.GetVisitorChoice(_COOKIE) == web_theme.PLAIN then
+    header("Cache-Control: no-cache")
+    die("")
+end
+die(web_theme.ExpandCustomCss(site, web_theme.ReadCustomCss(site)))
+?>

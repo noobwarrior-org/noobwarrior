@@ -1,0 +1,88 @@
+<?lua
+-- ////////////////////////////////////////////////////////////////////////////////
+-- noobWarrior
+-- Plugin: HTTP Server Base
+-- File: cp_styles_css.lhp
+-- Description: The custom CSS editor on the Styles page, with its images and a live preview.
+-- Started by: Hattozo
+-- Started on: 12/5/2026
+-- ////////////////////////////////////////////////////////////////////////////////
+local web_theme = require("plugin://http-base@noobwarrior.org/lua/web_theme.lua")
+
+local function esc(v)
+    return (tostring(v or ""):gsub("[&<>\"']", {
+        ["&"] = "&amp;", ["<"] = "&lt;", [">"] = "&gt;", ["\""] = "&quot;", ["'"] = "&#39;"
+    }))
+end
+
+local target = cpGeneral and cpGeneral.Prefix or "emu"
+local css = web_theme.ReadCustomCss(target)
+local images = web_theme.CustomImages(target)
+
+local imageMap, imageCards = {}, {}
+for _, image in ipairs(images) do
+    local url = web_theme.CustomImageUrl(target, image.Name)
+    imageMap[image.Name] = url
+    imageCards[#imageCards + 1] = string.format([[<div class="cp-css-image">
+        <img src="%s" alt="">
+        <div><button type="button" class="cp-css-insert" data-name="%s" title="Insert into the CSS"><code>%%%%%s%%%%</code></button><span class="cp-sub">%.1f KB</span></div>
+        <form action="/v1/styles/custom-image" method="post" onsubmit="return confirm('Delete this image?')">
+            <input type="hidden" name="target" value="%s"><input type="hidden" name="name" value="%s"><input type="hidden" name="remove" value="1">
+            <button type="submit" class="cp-icon-btn cp-danger" title="Delete" aria-label="Delete %s"><span class="cp-icon cp-icon-trash" aria-hidden="true"></span></button>
+        </form>
+    </div>]], esc(url), esc(image.Name), esc(image.Name), (tonumber(image.Size) or 0) / 1024, esc(target), esc(image.Name), esc(image.Name))
+end
+
+local PAGES = { { "/", "Home" }, { "/forums", "Forums" }, { "/servers", "Servers" }, { "/login", "Login" } }
+local pageOptions = {}
+for _, p in ipairs(PAGES) do
+    pageOptions[#pageOptions + 1] = string.format('<option value="%s">%s</option>', p[1], p[2])
+end
+
+if _GET["err"] then
+    echo('<p class="cp-flash cp-error">' .. esc(_GET["err"]) .. "</p>")
+end
+if _GET["msg"] then
+    echo('<p class="cp-flash">' .. esc(_GET["msg"]) .. "</p>")
+end
+
+echo(string.format([[<p class="cp-note"><a href="/control-panel?category=styles">&larr; Back to Styles</a></p>
+<p class="cp-note">This CSS loads after the site's style, so it can change anything. The preview updates as you type, and visitors only see it once you save. Images have to be uploaded below and used as <code>url(%%%%name%%%%)</code>.</p>
+<div class="cp-css-layout">
+    <div class="cp-css-main">
+        <form id="css-form" action="/v1/styles/custom-css" method="post" class="cp-card">
+            <input type="hidden" name="target" value="%s">
+            <div class="cp-card-head cp-log-tools"><strong>CSS</strong><span id="css-status" class="cp-sub"></span></div>
+            <div class="cp-css-body"><textarea id="css-editor" name="css" spellcheck="false" autocapitalize="off" autocomplete="off" aria-label="Custom CSS" placeholder="/* For example */&#10;.site-logo-title { font-family: Georgia, serif; }&#10;:root { --nw-accent: #e0a030; }">%s</textarea></div>
+            <div class="cp-actions"><button type="submit" id="css-save">Save</button><span id="css-message" class="cp-sub" role="status"></span></div>
+        </form>
+
+        <details class="cp-card cp-css-help">
+            <summary><strong>Handy selectors and variables</strong></summary>
+            <div>
+                <p><strong>Parts of the page:</strong> <code>.site-header</code>, <code>.site-logo</code>, <code>.site-logo-title</code>, <code>.site-nav</code>, <code>.site-banner</code>, <code>.content</code>, <code>.footer</code>, <code>h1</code>, <code>table</code>, <code>button</code></p>
+                <p><strong>Colours</strong> (set them on <code>:root</code>): <code>--nw-backdrop-outer</code>, <code>--nw-content</code>, <code>--nw-navbar</code>, <code>--nw-surface</code>, <code>--nw-border</code>, <code>--nw-text</code>, <code>--nw-text-muted</code>, <code>--nw-accent</code>, <code>--nw-link</code>, <code>--nw-link-hover</code></p>
+                <p><strong>Layout:</strong> <code>--nw-column-width</code> (the page's width), <code>--nw-shell-width</code>, <code>--nw-shell-shadow</code></p>
+            </div>
+        </details>
+
+        <h3>Images</h3>
+        <form action="/v1/styles/custom-image" method="post" enctype="multipart/form-data" class="cp-inline-form">
+            <input type="hidden" name="target" value="%s">
+            <div class="cp-field cp-narrow" style="flex: 0 1 10em;"><label for="css-image-name">Name</label><input id="css-image-name" type="text" name="name" maxlength="32" pattern="[A-Za-z0-9\-]+" required placeholder="header-bg"></div>
+            <div class="cp-field"><label for="css-image-file">Image</label><input id="css-image-file" type="file" name="file" accept="image/png,image/jpeg,image/gif,image/webp" required></div>
+            <button type="submit">Upload</button>
+        </form>
+        <div class="cp-css-images" id="css-images" data-images="%s">%s</div>
+    </div>
+    <div class="cp-css-preview">
+        <div class="cp-log-tools">
+            <label for="css-preview-page">Preview</label>
+            <select id="css-preview-page">%s</select>
+        </div>
+        <iframe id="css-preview" src="/" title="Preview of the site with your CSS"></iframe>
+    </div>
+</div>
+<script src="/js/css-editor.js"></script>]], esc(target), esc(css), esc(target), esc(json.stringify(imageMap)),
+    #imageCards > 0 and table.concat(imageCards) or '<p class="cp-empty">No images yet.</p>', table.concat(pageOptions)))
+?>

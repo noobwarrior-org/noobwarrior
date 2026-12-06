@@ -163,7 +163,7 @@ Darcula sets Qt's palette and lets Qt draw the widgets. It has no hover colors t
 # Websites
 A style can also restyle the server emulator website and the master server website. The desktop colors you set already carry over, and you can add your own CSS on top.
 
-The host picks each site's default style in Settings > General > Websites. That stores `emu.web_style` and `master.web_style` in the registry: `""` for the plain look, `"app"` to use whatever `gui.theme` is, or a style id such as `"solarized/classic"`. Visitors can override it with the Style menu at the bottom of every page. Their choice is saved in a `nw_style` cookie in their browser, and "Plain" turns styling off for them. A cookie naming a style that no enabled plugin offers is ignored.
+The host picks each site's default style in Settings > General > Websites, or on the Styles page of that site's control panel. Either one stores `emu.web_style` and `master.web_style` in the registry: `""` for the plain look, `"app"` to use whatever `gui.theme` is, or a style id such as `"solarized/classic"`. Visitors can override it with the Style menu at the bottom of every page. Their choice is saved in a `nw_style` cookie in their browser, and "Plain" turns styling off for them. A cookie naming a style that no enabled plugin offers is ignored.
 
 Both choices load through `/css/theme.css`, which every page links after the site's main stylesheet.
 
@@ -290,7 +290,7 @@ Problems with a style go to the log, and the plugin still loads. What happens to
 A style file has no time limit, so a loop that never ends hangs the app at startup. Plugin manifests have no time limit either.
 
 ## Page backgrounds
-By default the column fills the window, so the page looks flat. The host can put an image behind it by setting `emu.web_background` or `master.web_background` to a URL the browser can load, such as `"/img/bg.png"`. `emu.web_background_mode` and `master.web_background_mode` take `"cover"` (the default), `"contain"` or `"tile"`. Once a background is set, the column narrows and gets a shadow so the image shows on both sides.
+By default the column fills the window, so the page looks flat. The host can put an image behind it by setting `emu.web_background` or `master.web_background` to a URL the browser can load, such as `"/img/bg.png"`. `emu.web_background_mode` and `master.web_background_mode` take `"cover"` (the default), `"contain"` or `"tile"`. Once a background is set, the column narrows and gets a shadow so the image shows on both sides. The control panel's Styles page sets these too, and can store an uploaded image for you.
 
 These layout variables control it, and a style's stylesheet can set them too:
 
@@ -303,3 +303,8 @@ These layout variables control it, and a style's stylesheet can set them too:
 | `--nw-shell-width` | The column's maximum width. Defaults to `100%`; a background sets `1264px`. |
 | `--nw-shell-shadow` | The column's `box-shadow` |
 | `--nw-column-width` | The width of the text inside the column. Defaults to `1200px`. |
+
+## Custom CSS
+A host can also write their own CSS on the Styles page, without making a plugin. It is served as `/css/custom.css` after the site's style, so it can change anything, and visitors who choose "Plain" don't get it. The editor shows a live preview, and visitors only see changes once they're saved.
+
+Images go through the same page. Each one gets a name, and the CSS uses it as `url(%%name%%)`. To keep visitors from being tracked by another server, custom CSS can only load things from this site: `@import`, addresses on other websites and anything a browser could run as code are refused. These checks also look through CSS escapes such as `\70`.

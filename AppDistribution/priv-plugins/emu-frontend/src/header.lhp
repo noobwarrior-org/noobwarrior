@@ -27,6 +27,7 @@ end
 siteLogo = { Icon = "/emu/icon", Title = brandTitle, Subtitle = brandSubtitle }
 siteStylesheets = { "/css/emu-main.css" }
 siteFooterProduct = "Server Emulator"
+siteTarget = "emu"
 
 siteNavLeft = {
     { "/", "Home" },

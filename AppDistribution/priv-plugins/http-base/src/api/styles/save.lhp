@@ -1,0 +1,113 @@
+<?lua
+-- ////////////////////////////////////////////////////////////////////////////////
+-- noobWarrior
+-- Plugin: HTTP Server Base
+-- File: api/styles/save.lhp
+-- Description: Saves a site's default style and background from the control panel's Styles page.
+-- Started by: Hattozo
+-- Started on: 12/5/2026
+-- ////////////////////////////////////////////////////////////////////////////////
+local function enc(s)
+    return (tostring(s):gsub("[^%w%-_%.~]", function(c)
+        return string.format("%%%02X", string.byte(c))
+    end))
+end
+local function back(param, message)
+    header(string.format("Location: /control-panel?category=styles&%s=%s", param, enc(message)))
+    http_response_code(302)
+    die("")
+end
+local function fail(message) back("err", message) end
+
+if _SERVER.REQUEST_METHOD ~= "POST" then
+    http_response_code(405)
+    die("Request method needs to be POST")
+end
+
+local target = ({ emu = "emu", master = "master" })[_POST["target"] or ""]
+if target == nil then
+    fail("Unknown site.")
+end
+
+local IMAGE_TYPES = {
+    { ext = "png", magic = "\137PNG" },
+    { ext = "jpg", magic = "\255\216\255" },
+    { ext = "gif", magic = "GIF8" },
+    { ext = "webp", magic = "RIFF", at8 = "WEBP" },
+}
+local DIR = "http-base/backgrounds"
+local MAX_BYTES = 8 * 1024 * 1024
+
+local changes = {}
+
+local style = _POST["style"]
+if style ~= nil and style ~= (reg.GetKeyValue(target .. ".web_style") or "") then
+    if style ~= "" and style ~= "app" and core.GetDeclaredStyle(style) == nil then
+        fail("That style isn't installed.")
+    end
+    reg.SetKeyValue(target .. ".web_style", style)
+    changes[#changes + 1] = style == "" and "switched to the default style" or ("switched the style to " .. style)
+end
+
+local mode = ({ cover = "cover", contain = "contain", tile = "tile" })[_POST["mode"] or ""]
+if mode and mode ~= reg.GetKeyValue(target .. ".web_background_mode") then
+    reg.SetKeyValue(target .. ".web_background_mode", mode)
+    changes[#changes + 1] = "changed how the background fits"
+end
+
+local vfs = core.GetPluginDataDir()
+local function removeStoredBackgrounds(keepExt)
+    for _, t in ipairs(IMAGE_TYPES) do
+        local path = DIR .. "/" .. target .. "." .. t.ext
+        if t.ext ~= keepExt and vfs and vfs:EntryExists(path) then
+            vfs:DeleteEntry(path)
+        end
+    end
+end
+
+local file = _FILES["file"]
+local url = (_POST["url"] or ""):gsub("^%s+", ""):gsub("%s+$", "")
+local currentBackground = reg.GetKeyValue(target .. ".web_background") or ""
+
+if _POST["removeBackground"] == "1" then
+    removeStoredBackgrounds(nil)
+    reg.SetKeyValue(target .. ".web_background", "")
+    changes[#changes + 1] = "removed the background"
+elseif file and file.data and #file.data > 0 then
+    if #file.data > MAX_BYTES then
+        fail(string.format("That image is %.1f MB. The limit is 8 MB.", #file.data / 1024 / 1024))
+    end
+    local kind
+    for _, t in ipairs(IMAGE_TYPES) do
+        if file.data:sub(1, #t.magic) == t.magic and (t.at8 == nil or file.data:sub(9, 12) == t.at8) then kind = t end
+    end
+    if kind == nil then
+        fail("Use a PNG, JPEG, GIF or WebP image.")
+    end
+    if vfs == nil or not vfs:CreateDirectories(DIR) or not vfs:WriteFile(DIR .. "/" .. target .. "." .. kind.ext, file.data) then
+        fail("The image couldn't be saved.")
+    end
+    removeStoredBackgrounds(kind.ext)
+    reg.SetKeyValue(target .. ".web_background", string.format("/v1/styles/background?target=%s&v=%d", target, os.time()))
+    changes[#changes + 1] = "uploaded a new background"
+elseif url == "" and currentBackground ~= "" and not currentBackground:find("^/v1/styles/background%?") then
+    reg.SetKeyValue(target .. ".web_background", "")
+    changes[#changes + 1] = "removed the background"
+elseif url ~= "" and url ~= currentBackground then
+    if not (url:match("^https?://[^%s\"'<>\]+$") or url:match("^/[^/\%s\"'<>][^%s\"'<>\]*$")) then
+        fail("The background address has to start with /, http:// or https://, with no spaces or quotes.")
+    end
+    removeStoredBackgrounds(nil)
+    reg.SetKeyValue(target .. ".web_background", url)
+    changes[#changes + 1] = "set the background to " .. url
+end
+
+if #changes == 0 then
+    back("msg", "Nothing changed.")
+end
+reg.Save()
+local summary = table.concat(changes, ", ")
+summary = summary:sub(1, 1):upper() .. summary:sub(2) .. "."
+audit("site.styles", target, summary)
+back("msg", summary)
+?>

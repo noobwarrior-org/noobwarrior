@@ -44,6 +44,7 @@ end
 siteLogo = { Icon = "/master/icon", Title = brandTitle, Subtitle = brandSubtitle }
 siteStylesheets = { "/css/masterserver-main.css" }
 siteFooterProduct = "Master Server"
+siteTarget = "master"
 
 siteNavLeft = {
     { "/", "Home" },

@@ -135,6 +135,7 @@ hr {
 
 .site-header,
 .site-nav,
+.site-banner-inner,
 .content,
 .footer {
     box-sizing: border-box;
@@ -455,6 +456,58 @@ input:focus-visible {
     margin: 8px 0;
     display: inline-block;
     box-sizing: border-box;
+}
+
+.site-banner {
+    border-bottom-color: var(--nw-info);
+    background-color: var(--nw-info);
+    color: var(--nw-on-info);
+}
+
+.site-banner-warning {
+    border-bottom-color: var(--nw-accent-pressed);
+    background-color: var(--nw-accent);
+    color: var(--nw-on-accent);
+}
+
+.site-banner-danger {
+    border-bottom-color: var(--nw-danger-border);
+    background-color: var(--nw-danger);
+    color: #fff;
+}
+
+.site-banner-inner {
+    display: flex;
+    align-items: center;
+    gap: 1em;
+    padding-top: 0.55em;
+    padding-bottom: 0.55em;
+}
+
+.site-banner-inner p {
+    flex: 1;
+    margin: 0;
+}
+
+.site-banner-inner a,
+.site-banner-inner a:visited,
+.site-banner-inner a:hover {
+    color: inherit;
+    text-decoration: underline;
+}
+
+.site-banner-inner button {
+    padding: 0 0.4em;
+    border: none;
+    background: none;
+    color: inherit;
+    font-size: 1.3em;
+    line-height: 1;
+}
+
+.site-banner-inner button:hover {
+    background: none;
+    opacity: 0.75;
 }
 
 .cp-flash {
@@ -975,6 +1028,192 @@ a.cp-link-btn.cp-current {
     background-color: var(--nw-danger-surface);
 }
 
+.cp-banner-choices {
+    display: grid;
+    gap: 0.5em;
+}
+
+.cp-banner-choice {
+    gap: 0.6em;
+}
+
+.cp-banner-sample {
+    min-width: 6em;
+    padding: 0.2em 0.6em;
+    border-radius: 3px;
+    background-color: var(--nw-info);
+    color: var(--nw-on-info);
+}
+
+.cp-banner-sample.site-banner-warning {
+    background-color: var(--nw-accent);
+    color: var(--nw-on-accent);
+}
+
+.cp-banner-sample.site-banner-danger {
+    background-color: var(--nw-danger);
+    color: #fff;
+}
+
+.cp-styles {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(14em, 1fr));
+    gap: 0.8em;
+}
+
+.cp-style {
+    display: flex;
+    flex-direction: column;
+    gap: 0.5em;
+    padding: 0.7em;
+    border: 1px solid var(--nw-border);
+    border-radius: 3px;
+    cursor: pointer;
+}
+
+.cp-style:has(input:checked) {
+    border-color: var(--nw-text);
+    box-shadow: inset 0 0 0 1px var(--nw-text);
+}
+
+.cp-style input {
+    position: absolute;
+    opacity: 0;
+}
+
+.cp-style:has(input:focus-visible) {
+    outline: 1px dotted var(--nw-text);
+    outline-offset: 2px;
+}
+
+.cp-swatches {
+    display: flex;
+    height: 2.2em;
+    border: 1px solid var(--nw-border);
+    border-radius: 3px;
+    overflow: hidden;
+}
+
+.cp-swatches span {
+    flex: 1;
+}
+
+.cp-swatches-plain {
+    background: repeating-linear-gradient(45deg, var(--nw-surface), var(--nw-surface) 6px, var(--nw-inset) 6px, var(--nw-inset) 12px);
+}
+
+.cp-bg-preview {
+    width: 12em;
+    max-width: 100%;
+    aspect-ratio: 16 / 9;
+    border: 1px solid var(--nw-border);
+    border-radius: 3px;
+    background-color: var(--nw-inset);
+    background-position: center;
+    background-size: cover;
+}
+
+.cp-css-layout {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 1.2em;
+    align-items: start;
+}
+
+.cp-css-body {
+    padding: 0;
+}
+
+.cp-card > .cp-css-body {
+    padding: 0;
+}
+
+#css-editor {
+    display: block;
+    box-sizing: border-box;
+    width: 100%;
+    min-height: 26em;
+    margin: 0;
+    border: none;
+    border-radius: 0;
+    font-family: ui-monospace, "Cascadia Mono", Consolas, "Liberation Mono", monospace;
+    font-size: 0.88em;
+    line-height: 1.5;
+    tab-size: 4;
+    resize: vertical;
+}
+
+.cp-css-error {
+    color: var(--nw-danger-text);
+}
+
+.cp-css-help summary {
+    padding: 0.5em 0.9em;
+    cursor: pointer;
+}
+
+.cp-css-help p {
+    margin: 0 0 0.6em;
+    line-height: 1.8;
+}
+
+.cp-css-images {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(15em, 1fr));
+    gap: 0.6em;
+    margin-top: 0.8em;
+}
+
+.cp-css-image {
+    display: grid;
+    grid-template-columns: 48px minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 0.6em;
+    padding: 0.5em;
+    border: 1px solid var(--nw-border);
+    border-radius: 3px;
+}
+
+.cp-css-image img {
+    width: 48px;
+    height: 48px;
+    max-width: none;
+    object-fit: contain;
+    background-color: var(--nw-inset);
+}
+
+.cp-css-insert {
+    padding: 0;
+    border: none;
+    background: none;
+    text-align: left;
+    white-space: nowrap;
+}
+
+.cp-css-preview {
+    display: grid;
+    gap: 0.5em;
+}
+
+.cp-css-preview iframe {
+    width: 100%;
+    height: 75vh;
+    border: 1px solid var(--nw-border);
+    border-radius: 3px;
+    background-color: var(--nw-backdrop-outer);
+}
+
+@media (min-width: 1500px) {
+    .cp-css-layout {
+        grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    }
+
+    .cp-css-preview {
+        position: sticky;
+        top: 1em;
+    }
+}
+
 .cp-toasts {
     position: fixed;
     right: 16px;
@@ -1004,6 +1243,7 @@ a.cp-link-btn.cp-current {
 @media (max-width: 760px) {
     .site-header,
     .site-nav,
+    .site-banner-inner,
     .content,
     .footer {
         padding-left: 16px;

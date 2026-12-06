@@ -1,0 +1,99 @@
+<?lua
+-- ////////////////////////////////////////////////////////////////////////////////
+-- noobWarrior
+-- Plugin: HTTP Server Base
+-- File: api/styles/custom_image.lhp
+-- Description: Uploads or deletes an image the custom CSS can use as %%name%%.
+-- Started by: Hattozo
+-- Started on: 12/5/2026
+-- ////////////////////////////////////////////////////////////////////////////////
+local web_theme = require("plugin://http-base@noobwarrior.org/lua/web_theme.lua")
+local function enc(s)
+    return (tostring(s):gsub("[^%w%-_%.~]", function(c)
+        return string.format("%%%02X", string.byte(c))
+    end))
+end
+local ajax = _POST["ajax"] == "1"
+local function back(param, message)
+    if ajax then
+        header("Content-Type: application/json")
+        if param == "err" then http_response_code(400) end
+        die(json.stringify({ Ok = param ~= "err", Message = message }))
+    end
+    header(string.format("Location: /control-panel?category=styles&view=css&%s=%s", param, enc(message)))
+    http_response_code(302)
+    die("")
+end
+
+if _SERVER.REQUEST_METHOD ~= "POST" then
+    http_response_code(405)
+    die("Request method needs to be POST")
+end
+
+local target = ({ emu = "emu", master = "master" })[_POST["target"] or ""]
+if target == nil then
+    back("err", "Unknown site.")
+end
+local vfs = core.GetPluginDataDir()
+if vfs == nil or not vfs:CreateDirectories(web_theme.CustomImageDir(target)) then
+    back("err", "The plugin data folder is unavailable.")
+end
+local function bump()
+    reg.SetKeyValue(target .. ".web_custom_css_version", os.time())
+    reg.Save()
+end
+
+local name = (_POST["name"] or ""):lower():gsub("^%s+", ""):gsub("%s+$", "")
+if not name:match("^[a-z0-9%-]+$") or #name > 32 then
+    back("err", "Image names can use letters, numbers and dashes, up to 32 characters.")
+end
+local dir = web_theme.CustomImageDir(target)
+
+local function removeImage()
+    local removed = false
+    for _, t in ipairs(web_theme.CUSTOM_IMAGE_TYPES) do
+        local path = dir .. "/" .. name .. "." .. t.ext
+        if vfs:EntryExists(path) then
+            vfs:DeleteEntry(path)
+            removed = true
+        end
+    end
+    return removed
+end
+
+if _POST["remove"] == "1" then
+    if web_theme.ReadCustomCss(target):lower():find("%%" .. name .. "%%", 1, true) then
+        back("err", string.format("Your CSS still uses %%%%%s%%%%. Take it out of the CSS first.", name))
+    end
+    if removeImage() then
+        bump()
+        audit("site.css", target, string.format("Deleted the custom CSS image %%%%%s%%%%.", name))
+    end
+    back("msg", string.format("Deleted %%%%%s%%%%.", name))
+end
+
+local file = _FILES["file"]
+if file == nil or file.data == nil or #file.data == 0 then
+    back("err", "Choose an image to upload.")
+end
+if #file.data > 2 * 1024 * 1024 then
+    back("err", "Images for custom CSS can be up to 2 MB.")
+end
+local kind
+for _, t in ipairs(web_theme.CUSTOM_IMAGE_TYPES) do
+    if file.data:sub(1, #t.magic) == t.magic and (t.at8 == nil or file.data:sub(9, 12) == t.at8) then kind = t end
+end
+if kind == nil then
+    back("err", "Use a PNG, JPEG, GIF or WebP image.")
+end
+if #web_theme.CustomImages(target) >= 50 and not vfs:EntryExists(dir .. "/" .. name .. "." .. kind.ext) then
+    back("err", "You can have up to 50 images. Delete one first.")
+end
+removeImage()
+if not vfs:WriteFile(dir .. "/" .. name .. "." .. kind.ext, file.data) then
+    back("err", "The image couldn't be saved.")
+end
+bump()
+audit("site.css", target, string.format("Uploaded the custom CSS image %%%%%s%%%%.", name))
+back("msg", string.format("Uploaded. Use it as url(%%%%%s%%%%).", name))
+?>

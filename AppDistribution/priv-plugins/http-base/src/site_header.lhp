@@ -40,6 +40,7 @@ local logo = siteLogo or {}
         <?lua include("plugin://http-base@noobwarrior.org/src/shared.lhp") ?>
         <?lua for _, sheet in ipairs(siteStylesheets or {}) do echo(string.format('<link rel="stylesheet" href="%s">', esc(sheet))) end ?>
         <link rel="stylesheet" href="/css/theme.css">
+        <?lua if siteTarget and _COOKIE["nw_style"] ~= "none" then echo(string.format('<link rel="stylesheet" id="nw-custom-css" href="/css/custom.css?site=%s&amp;v=%s">', esc(siteTarget), esc(reg.GetKeyValue(siteTarget .. ".web_custom_css_version") or 0))) end ?>
         <title><?lua echo(esc(pageTitle or "Untitled Page")) ?></title>
     </head>
     <body>
@@ -61,4 +62,5 @@ local logo = siteLogo or {}
                     <?lua NavList(siteNavRight) ?>
                 </nav>
             </div>
+            <?lua include("plugin://http-base@noobwarrior.org/src/site_banner.lhp") ?>
             <div class="content">

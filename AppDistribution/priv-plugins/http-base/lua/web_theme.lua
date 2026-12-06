@@ -213,6 +213,115 @@ function web_theme.BuildBackgroundBlock(target)
         image, mode.size, mode.repeat_, mode.attachment)
 end
 
+-- Custom CSS a host writes on the Styles page, stored in plugin data next to the images it uses.
+local CUSTOM_DIR = "http-base/custom"
+web_theme.CUSTOM_CSS_LIMIT = 100 * 1024
+web_theme.CUSTOM_IMAGE_TYPES = {
+    { ext = "png", mime = "image/png", magic = "\137PNG" },
+    { ext = "jpg", mime = "image/jpeg", magic = "\255\216\255" },
+    { ext = "gif", mime = "image/gif", magic = "GIF8" },
+    { ext = "webp", mime = "image/webp", magic = "RIFF", at8 = "WEBP" },
+}
+
+function web_theme.CustomCssPath(target)
+    return CUSTOM_DIR .. "/" .. target .. ".css"
+end
+
+function web_theme.CustomImageDir(target)
+    return CUSTOM_DIR .. "/" .. target .. "-images"
+end
+
+function web_theme.ReadCustomCss(target)
+    local vfs = core.GetPluginDataDir()
+    local path = web_theme.CustomCssPath(target)
+    if vfs == nil or not vfs:EntryExists(path) then
+        return ""
+    end
+    local data = vfs:ReadFile(path)
+    return data and buffer.tostring(data) or ""
+end
+
+-- { Name, Ext, Size } for each uploaded image, sorted by name.
+function web_theme.CustomImages(target)
+    local vfs = core.GetPluginDataDir()
+    local images = {}
+    if vfs == nil or not vfs:EntryExists(web_theme.CustomImageDir(target)) then
+        return images
+    end
+    for _, entry in ipairs(vfs:GetEntriesInDirectory(web_theme.CustomImageDir(target))) do
+        local name, ext = tostring(entry.Name):match("^([%w%-]+)%.(%w+)$")
+        if entry.Type == "File" and name then
+            images[#images + 1] = { Name = name, Ext = ext, Size = entry.Size }
+        end
+    end
+    table.sort(images, function(a, b) return a.Name < b.Name end)
+    return images
+end
+
+function web_theme.CustomImageUrl(target, name)
+    return string.format("/css/custom-image?site=%s&name=%s&v=%s", target, name, tostring(reg.GetKeyValue(target .. ".web_custom_css_version") or 0))
+end
+
+-- Custom CSS may only load things from this site, so a stylesheet can't track visitors through
+-- another server. Returns nil when the CSS is fine, or a message saying what to change.
+function web_theme.CheckCustomCss(target, css)
+    if #css > web_theme.CUSTOM_CSS_LIMIT then
+        return "Keep custom CSS under 100 KB."
+    end
+    -- Checked after undoing CSS escapes, so "htt\70s:" can't slip past as "https:".
+    local decoded = css:gsub("\\(%x%x?%x?%x?%x?%x?)%s?", function(hex)
+        local code = tonumber(hex, 16)
+        return (code and code > 0 and code < 128) and string.char(code) or "?"
+    end):gsub("\\(.)", "%1")
+    local lower = decoded:lower()
+    if lower:find("@import", 1, true) then
+        return "@import isn't allowed. Paste the CSS in directly."
+    end
+    if lower:find("expression%s*%(") or lower:find("javascript:", 1, true) or lower:find("%-moz%-binding") or lower:find("behavior%s*:") then
+        return "That CSS uses something browsers can run as code, which isn't allowed."
+    end
+    local images = {}
+    for _, image in ipairs(web_theme.CustomImages(target)) do images[image.Name] = true end
+    for value in lower:gmatch("url%s*%(%s*([^%)]*)%)") do
+        value = value:gsub("^[\"']", ""):gsub("[\"']%s*$", ""):gsub("%s+$", "")
+        local name = value:match("^%%%%([%w%-]+)%%%%$")
+        if name then
+            if not images[name] then
+                return string.format("There's no uploaded image called %s.", name)
+            end
+        elseif not (value:match("^/[^/]") or value:match("^data:image/") or value:match("^#")) then
+            return string.format("Images and fonts have to be uploaded here or come from this site, so url(%s) isn't allowed.", value)
+        end
+    end
+    if lower:find("https?:") or lower:find("[\"'%(%s]//") then
+        return "Custom CSS can't point at other websites, even in comments."
+    end
+    return nil
+end
+
+function web_theme.ExpandCustomCss(target, css)
+    return (css:gsub("%%%%([%w%-]+)%%%%", function(name)
+        return web_theme.CustomImageUrl(target, name:lower())
+    end))
+end
+
+-- A few of a style's colours for previews: backdrop, page, controls, text and accent.
+function web_theme.Swatches(style)
+    local colors = colors_for_scheme(style, only_scheme(style) or "dark")
+    local wanted = { "--nw-backdrop-outer", "--nw-content", "--nw-surface", "--nw-text", "--nw-accent" }
+    local found = {}
+    for name, color in pairs(colors) do
+        for _, variable in ipairs((WEB_VARIABLES[style.Base] or {})[name] or {}) do
+            found[variable] = css_color(color)
+        end
+    end
+    local result = {}
+    for _, variable in ipairs(wanted) do
+        if found[variable] then result[#result + 1] = found[variable] end
+    end
+    return result
+end
+
 function web_theme.BuildStylesheet(target, visitor_choice)
     local parts = {}
     local background = web_theme.BuildBackgroundBlock(target)

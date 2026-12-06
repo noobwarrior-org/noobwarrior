@@ -1,0 +1,28 @@
+<?lua
+-- ////////////////////////////////////////////////////////////////////////////////
+-- noobWarrior
+-- Plugin: HTTP Server Base
+-- File: api/styles/background.lhp
+-- Description: Serves a background image uploaded on the Styles page.
+-- Started by: Hattozo
+-- Started on: 12/5/2026
+-- ////////////////////////////////////////////////////////////////////////////////
+local target = ({ emu = "emu", master = "master" })[_GET["target"] or ""]
+local vfs = core.GetPluginDataDir()
+local MIME = { png = "image/png", jpg = "image/jpeg", gif = "image/gif", webp = "image/webp" }
+if target and vfs then
+    for ext, mime in pairs(MIME) do
+        local path = "http-base/backgrounds/" .. target .. "." .. ext
+        if vfs:EntryExists(path) then
+            local data = vfs:ReadFile(path)
+            if data then
+                header("Content-Type: " .. mime)
+                header("Cache-Control: max-age=86400")
+                die(buffer.tostring(data))
+            end
+        end
+    end
+end
+http_response_code(404)
+die("")
+?>

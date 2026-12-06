@@ -1,0 +1,29 @@
+<?lua
+-- ////////////////////////////////////////////////////////////////////////////////
+-- noobWarrior
+-- Plugin: HTTP Server Base
+-- File: custom_image.lhp
+-- Description: Serves an image uploaded for the custom CSS.
+-- Started by: Hattozo
+-- Started on: 12/5/2026
+-- ////////////////////////////////////////////////////////////////////////////////
+local web_theme = require("plugin://http-base@noobwarrior.org/lua/web_theme.lua")
+local site = ({ emu = "emu", master = "master" })[_GET["site"] or ""]
+local name = _GET["name"] or ""
+local vfs = core.GetPluginDataDir()
+if site and vfs and name:match("^[%w%-]+$") then
+    for _, t in ipairs(web_theme.CUSTOM_IMAGE_TYPES) do
+        local path = web_theme.CustomImageDir(site) .. "/" .. name .. "." .. t.ext
+        if vfs:EntryExists(path) then
+            local data = vfs:ReadFile(path)
+            if data then
+                header("Content-Type: " .. t.mime)
+                header("Cache-Control: max-age=31536000")
+                die(buffer.tostring(data))
+            end
+        end
+    end
+end
+http_response_code(404)
+die("")
+?>

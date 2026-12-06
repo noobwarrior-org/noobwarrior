@@ -1,0 +1,62 @@
+<?lua
+-- ////////////////////////////////////////////////////////////////////////////////
+-- noobWarrior
+-- Plugin: HTTP Server Base
+-- File: api/styles/custom_css.lhp
+-- Description: Saves the custom CSS written on the Styles page.
+-- Started by: Hattozo
+-- Started on: 12/5/2026
+-- ////////////////////////////////////////////////////////////////////////////////
+local web_theme = require("plugin://http-base@noobwarrior.org/lua/web_theme.lua")
+local function enc(s)
+    return (tostring(s):gsub("[^%w%-_%.~]", function(c)
+        return string.format("%%%02X", string.byte(c))
+    end))
+end
+local ajax = _POST["ajax"] == "1"
+local function back(param, message)
+    if ajax then
+        header("Content-Type: application/json")
+        if param == "err" then http_response_code(400) end
+        die(json.stringify({ Ok = param ~= "err", Message = message }))
+    end
+    header(string.format("Location: /control-panel?category=styles&view=css&%s=%s", param, enc(message)))
+    http_response_code(302)
+    die("")
+end
+
+if _SERVER.REQUEST_METHOD ~= "POST" then
+    http_response_code(405)
+    die("Request method needs to be POST")
+end
+
+local target = ({ emu = "emu", master = "master" })[_POST["target"] or ""]
+if target == nil then
+    back("err", "Unknown site.")
+end
+local vfs = core.GetPluginDataDir()
+if vfs == nil or not vfs:CreateDirectories(web_theme.CustomImageDir(target)) then
+    back("err", "The plugin data folder is unavailable.")
+end
+local function bump()
+    reg.SetKeyValue(target .. ".web_custom_css_version", os.time())
+    reg.Save()
+end
+
+local css = (_POST["css"] or ""):gsub("\r\n", "\n")
+local problem = web_theme.CheckCustomCss(target, css)
+if problem then
+    back("err", problem)
+end
+if css == web_theme.ReadCustomCss(target) then
+    back("msg", "Nothing changed.")
+end
+if not vfs:WriteFile(web_theme.CustomCssPath(target), css) then
+    back("err", "The CSS couldn't be saved.")
+end
+bump()
+
+local size = #css < 1024 and (#css .. " bytes") or string.format("%.1f KB", #css / 1024)
+audit("site.css", target, css == "" and "Cleared the custom CSS." or string.format("Saved the custom CSS (%s).", size))
+back("msg", "Saved!")
+?>

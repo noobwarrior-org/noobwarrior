@@ -32,7 +32,7 @@ local category_permissions = {
     forums        = "forums.structure",
     avatar        = "items.write",
     banners       = "items.write",
-    themes        = "items.write",
+    styles        = "items.write",
     email         = "items.write",
     taskscheduler = "items.write",
     filesystem    = "control_panel.execute",
@@ -60,7 +60,7 @@ local button_names = {
     ["forums"] = "Forums",
     ["avatar"] = "Avatar",
     ["banners"] = "Banners",
-    ["themes"] = "Themes",
+    ["styles"] = "Styles",
     ["email"] = "Email",
     ["taskscheduler"] = "Task Scheduler",
     ["filesystem"] = "File System",
@@ -117,7 +117,7 @@ end
                             "forums",
                             "avatar",
                             "banners",
-                            "themes"
+                            "styles"
                         }
                     },
                     {
@@ -259,6 +259,10 @@ end
             <?lua include("cp_auditlog.lhp") ?>
         <?lua elseif _GET["category"] == "reports" then ?>
             <?lua include("cp_reports.lhp") ?>
+        <?lua elseif _GET["category"] == "styles" then ?>
+            <?lua include("cp_styles.lhp") ?>
+        <?lua elseif _GET["category"] == "banners" then ?>
+            <?lua include("cp_banners.lhp") ?>
         <?lua elseif _GET["category"] == "logs" then ?>
             <?lua include("cp_logs.lhp") ?>
         <?lua elseif _GET["category"] == "emergency" then ?>

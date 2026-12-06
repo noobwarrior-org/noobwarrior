@@ -1,0 +1,36 @@
+<?lua
+-- ////////////////////////////////////////////////////////////////////////////////
+-- noobWarrior
+-- Plugin: HTTP Server Base
+-- File: site_banner.lhp
+-- Description: The announcement banner under the navigation bar, set from the control panel's Banners page.
+-- Started by: Hattozo
+-- Started on: 12/5/2026
+-- ////////////////////////////////////////////////////////////////////////////////
+local target = siteTarget
+local message = target and reg.GetKeyValue(target .. ".banner.message") or ""
+local ends = target and tonumber(reg.GetKeyValue(target .. ".banner.ends")) or 0
+local id = target and tostring(reg.GetKeyValue(target .. ".banner.id") or "") or ""
+local cookie = "nw_banner_" .. tostring(target)
+
+if message ~= "" and (ends == 0 or ends > os.time()) and _COOKIE[cookie] ~= id then
+    local function besc(v)
+        return (tostring(v or ""):gsub("[&<>\"']", {
+            ["&"] = "&amp;", ["<"] = "&lt;", [">"] = "&gt;", ["\""] = "&quot;", ["'"] = "&#39;"
+        }))
+    end
+    local kind = ({ info = "info", warning = "warning", danger = "danger" })[reg.GetKeyValue(target .. ".banner.kind")] or "info"
+    local link = tostring(reg.GetKeyValue(target .. ".banner.link") or "")
+    if not (link:match("^https?://[^%s\"'<>]+$") or link:match("^/[^/\%s\"'<>][^%s\"'<>]*$")) then link = "" end
+    local text = besc(message)
+    if link ~= "" then
+        text = string.format('<a href="%s">%s</a>', besc(link), text)
+    end
+    echo(string.format([[<div class="shell-band site-banner site-banner-%s" role="status">
+                <div class="site-banner-inner">
+                    <p>%s</p>
+                    <button type="button" aria-label="Dismiss" title="Dismiss" onclick="document.cookie = '%s=%s; path=/; max-age=31536000; SameSite=Lax'; this.closest('.site-banner').remove();">&times;</button>
+                </div>
+            </div>]], kind, text, cookie, besc(id)))
+end
+?>

@@ -1,0 +1,75 @@
+<?lua
+-- ////////////////////////////////////////////////////////////////////////////////
+-- noobWarrior
+-- Plugin: HTTP Server Base
+-- File: cp_banners.lhp
+-- Description: The control panel's Banners page: an announcement shown under the navigation bar.
+-- Started by: Hattozo
+-- Started on: 12/5/2026
+-- ////////////////////////////////////////////////////////////////////////////////
+local function esc(v)
+    return (tostring(v or ""):gsub("[&<>\"']", {
+        ["&"] = "&amp;", ["<"] = "&lt;", [">"] = "&gt;", ["\""] = "&quot;", ["'"] = "&#39;"
+    }))
+end
+
+if _GET["err"] then
+    echo('<p class="cp-flash cp-error">' .. esc(_GET["err"]) .. "</p>")
+end
+if _GET["msg"] then
+    echo('<p class="cp-flash">' .. esc(_GET["msg"]) .. "</p>")
+end
+
+local target = cpGeneral and cpGeneral.Prefix or "emu"
+local message = reg.GetKeyValue(target .. ".banner.message") or ""
+local kind = reg.GetKeyValue(target .. ".banner.kind") or "info"
+local link = reg.GetKeyValue(target .. ".banner.link") or ""
+local ends = tonumber(reg.GetKeyValue(target .. ".banner.ends")) or 0
+local live = message ~= "" and (ends == 0 or ends > os.time())
+
+local status
+if message == "" then
+    status = '<span class="cp-badge">None</span>'
+elseif not live then
+    status = '<span class="cp-badge">Ended ' .. os.date("%b %d, %H:%M", ends) .. "</span>"
+elseif ends > 0 then
+    status = '<span class="cp-badge cp-on">Showing until ' .. os.date("%b %d, %H:%M", ends) .. "</span>"
+else
+    status = '<span class="cp-badge cp-on">Showing</span>'
+end
+
+local KINDS = {
+    { "info", "Info", "News, events and updates." },
+    { "warning", "Warning", "Planned downtime or something visitors should know." },
+    { "danger", "Urgent", "Outages, raids and other problems happening now." },
+}
+local kinds = {}
+for _, k in ipairs(KINDS) do
+    kinds[#kinds + 1] = string.format([[<label class="cp-check cp-banner-choice"><input type="radio" name="kind" value="%s"%s>
+        <span class="cp-banner-sample site-banner-%s">%s</span><span class="cp-sub">%s</span></label>]],
+        k[1], k[1] == kind and " checked" or "", k[1], k[2], k[3])
+end
+
+echo(string.format([[<p class="cp-note">A banner shows under the navigation bar on every page of this site. Visitors can dismiss it, and they'll see it again whenever you change it.</p>
+<div class="cp-card">
+    <div class="cp-card-head"><strong>Banner</strong> %s</div>
+    <form action="/v1/banners/save" method="post" class="cp-form" style="max-width: none;">
+        <input type="hidden" name="target" value="%s">
+        <div class="cp-field"><label for="banner-message">Message</label><input id="banner-message" type="text" name="message" maxlength="300" value="%s" placeholder="e.g. Servers restart at 6 PM for an update."></div>
+        <div class="cp-field"><label>Colour</label><div class="cp-banner-choices">%s</div></div>
+        <div class="cp-inline-form">
+            <div class="cp-field"><label for="banner-link">Link</label><input id="banner-link" type="text" name="link" maxlength="500" value="%s" placeholder="Optional, e.g. /forums?thread=4"></div>
+            <div class="cp-field" style="flex: 0 0 auto;"><label for="banner-for">Show for</label>
+                <select id="banner-for" name="duration">
+                    <option value="0">Until I remove it</option>
+                    <option value="3600">1 hour</option>
+                    <option value="86400">1 day</option>
+                    <option value="259200">3 days</option>
+                    <option value="604800">1 week</option>
+                </select></div>
+        </div>
+        <div class="cp-actions"><button type="submit">Show banner</button>%s</div>
+    </form>
+</div>]], status, esc(target), esc(message), table.concat(kinds), esc(link),
+    message ~= "" and [[<button type="submit" name="remove" value="1" formnovalidate>Remove banner</button>]] or ""))
+?>

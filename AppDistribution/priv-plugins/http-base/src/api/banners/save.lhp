@@ -1,0 +1,67 @@
+<?lua
+-- ////////////////////////////////////////////////////////////////////////////////
+-- noobWarrior
+-- Plugin: HTTP Server Base
+-- File: api/banners/save.lhp
+-- Description: Sets or removes a site's announcement banner.
+-- Started by: Hattozo
+-- Started on: 12/5/2026
+-- ////////////////////////////////////////////////////////////////////////////////
+local function enc(s)
+    return (tostring(s):gsub("[^%w%-_%.~]", function(c)
+        return string.format("%%%02X", string.byte(c))
+    end))
+end
+local function back(param, message)
+    header(string.format("Location: /control-panel?category=banners&%s=%s", param, enc(message)))
+    http_response_code(302)
+    die("")
+end
+
+if _SERVER.REQUEST_METHOD ~= "POST" then
+    http_response_code(405)
+    die("Request method needs to be POST")
+end
+
+local target = ({ emu = "emu", master = "master" })[_POST["target"] or ""]
+if target == nil then
+    back("err", "Unknown site.")
+end
+
+local function newId()
+    return string.format("%x%04x", os.time(), math.random(0, 0xffff))
+end
+
+if _POST["remove"] == "1" then
+    reg.SetKeyValue(target .. ".banner.message", "")
+    reg.SetKeyValue(target .. ".banner.id", newId())
+    reg.Save()
+    audit("site.banner", "", "Removed the banner.")
+    back("msg", "Removed the banner.")
+end
+
+local message = (_POST["message"] or ""):gsub("%c", " "):gsub("^%s+", ""):gsub("%s+$", "")
+if message == "" then
+    back("err", "Write a message for the banner.")
+end
+if #message > 300 then
+    back("err", "Keep the message under 300 characters.")
+end
+local kind = ({ info = "info", warning = "warning", danger = "danger" })[_POST["kind"] or ""] or "info"
+local link = (_POST["link"] or ""):gsub("^%s+", ""):gsub("%s+$", "")
+if link ~= "" and not (link:match("^https?://[^%s\"'<>]+$") or link:match("^/[^/\%s\"'<>][^%s\"'<>]*$")) then
+    back("err", "The link has to start with /, http:// or https://.")
+end
+local duration = math.max(0, math.floor(tonumber(_POST["duration"]) or 0))
+
+reg.SetKeyValue(target .. ".banner.message", message)
+reg.SetKeyValue(target .. ".banner.kind", kind)
+reg.SetKeyValue(target .. ".banner.link", link)
+reg.SetKeyValue(target .. ".banner.ends", duration > 0 and (os.time() + duration) or 0)
+reg.SetKeyValue(target .. ".banner.id", newId())
+reg.Save()
+
+audit("site.banner", "", string.format("Put up %s banner%s: \"%s\"", ({ info = "an info", warning = "a warning", danger = "an urgent" })[kind],
+    duration > 0 and (" until " .. os.date("%b %d, %H:%M", os.time() + duration)) or "", message))
+back("msg", "The banner is up.")
+?>

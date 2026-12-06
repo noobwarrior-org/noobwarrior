@@ -28,6 +28,7 @@ local TYPES = {
     { Key = "federation", Label = "Federation", Prefixes = { "federation." } },
     { Key = "reports", Label = "Reports", Prefixes = { "reports." } },
     { Key = "emergency", Label = "Emergency", Prefixes = { "emergency." } },
+    { Key = "site", Label = "Site", Prefixes = { "site." } },
 }
 
 local function typeOf(action)
@@ -53,7 +54,7 @@ local options = { '<option value="">Everything</option>' }
 for _, t in ipairs(TYPES) do
     options[#options + 1] = string.format('<option value="%s"%s>%s</option>', t.Key, t.Key == filter and " selected" or "", t.Label)
 end
-echo(string.format([[<p class="cp-note">A record of bans, rank changes, permission edits, forum moderation, reports, emergency actions and federation changes, newest first.</p>
+echo(string.format([[<p class="cp-note">A record of bans, rank changes, permission edits, forum moderation, reports, emergency actions, site changes and federation changes, newest first.</p>
 <form class="cp-inline-form cp-search" action="/control-panel" method="get" style="max-width: none;">
     <input type="hidden" name="category" value="auditlog">
     <select name="type" aria-label="Type">%s</select>
