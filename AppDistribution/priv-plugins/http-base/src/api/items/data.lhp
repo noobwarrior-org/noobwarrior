@@ -7,6 +7,11 @@
 -- Started by: Hattozo
 -- Started on: 12/6/2026
 -- ////////////////////////////////////////////////////////////////////////////////
+if not has_permission("items.download") then
+    http_response_code(403)
+    die("Your rank is not high enough to download item files.")
+end
+
 local id = tonumber(_GET["id"])
 if id == nil then
     http_response_code(400)
@@ -87,7 +92,7 @@ if _GET["download"] == "1" then
 end
 
 header("Content-Type: " .. mime)
-header("Cache-Control: max-age=300")
+header("Cache-Control: private, no-store")
 http_response_code(200)
 die(bytes)
 ?>

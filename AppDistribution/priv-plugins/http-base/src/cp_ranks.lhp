@@ -59,6 +59,8 @@ local GROUPS = {
     } },
     { Title = "Administration", Items = {
         { "items.write", "Add and edit items, databases and plugins" },
+        { "items.download", "Download raw item and place files" },
+        { "databases.download", "Download mounted database files", "The master database holds user accounts and sessions" },
         { "federation.manage", "Manage federation peers" },
         { "control_panel.execute", "Use the Lua shell, file system and emergency controls", "Gives access to the host machine" },
         { "control_panel.ranks", "Edit ranks and permissions", "Lets someone give themselves anything" },

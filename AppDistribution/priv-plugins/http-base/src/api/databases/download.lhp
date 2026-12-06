@@ -7,6 +7,11 @@
 -- Started by: Hattozo
 -- Started on: 12/5/2026
 -- ////////////////////////////////////////////////////////////////////////////////
+if not has_permission("databases.download") then
+    http_response_code(403)
+    die("Your rank is not high enough to download databases.")
+end
+
 local dbm = core.GetEmuDbManager()
 local path = _GET["path"] or ""
 
@@ -29,8 +34,9 @@ if bytes == "" then
 end
 
 fileName = fileName:gsub('[^%w%-_%. ]', "_")
+audit("databases.download", fileName, "Downloaded database " .. fileName .. ".")
 header("Content-Type: application/octet-stream")
 header(string.format('Content-Disposition: attachment; filename="%s"', fileName))
-header("Cache-Control: no-store")
+header("Cache-Control: private, no-store")
 die(bytes)
 ?>

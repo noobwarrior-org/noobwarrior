@@ -7,6 +7,11 @@
 -- Started by: Hattozo
 -- Started on: 12/6/2026
 -- ////////////////////////////////////////////////////////////////////////////////
+if not has_permission("control_panel.execute") then
+    http_response_code(403)
+    die("Your rank is not high enough to download files.")
+end
+
 local root = _GET["root"] or "data"
 local paths = {}
 if _GET["paths"] then

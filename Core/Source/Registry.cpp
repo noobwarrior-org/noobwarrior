@@ -443,6 +443,12 @@ RegistryResponse Registry::Open() {
     SetKeyValueIfNotSet("emu.permissions.items.write", 200);
     SetKeyComment("emu.permissions.items.write", "What rank is able to add or edit items (assets, badges, universes, users and so on) in the mounted databases through the website's control panel?");
 
+    SetKeyValueIfNotSet("emu.permissions.items.download", 200);
+    SetKeyComment("emu.permissions.items.download", "What rank is able to download raw item and place files from the website?");
+
+    SetKeyValueIfNotSet("emu.permissions.databases.download", 255);
+    SetKeyComment("emu.permissions.databases.download", "What rank is able to download mounted database files from the control panel? The master database holds user accounts and login sessions, so this defaults to the highest rank.");
+
     SetKeyValueIfNotSet("emu.permissions.federation.manage", 200);
     SetKeyComment("emu.permissions.federation.manage", "What rank is able to add, ban or auto-accept federation peers on the master server? This decides which other servers yours will trust identities from, so it should stay high.");
 

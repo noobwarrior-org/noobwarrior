@@ -19,7 +19,7 @@ local function encodeUri(s)
     end))
 end
 
-local canDownload = has_permission("control_panel.execute")
+local canDownload = has_permission("databases.download")
 
 local function dbCell(path, title, sub)
     return string.format('<div class="cp-db"><img class="cp-db-icon" src="/v1/databases/icon?path=%s" alt=""><div>%s<span class="cp-sub">%s</span></div></div>',
