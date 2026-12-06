@@ -1,0 +1,38 @@
+<?lua
+-- ////////////////////////////////////////////////////////////////////////////////
+-- noobWarrior
+-- Plugin: HTTP Server Base
+-- File: api/files/download.lhp
+-- Description: Sends a file, or several files and folders zipped together. inline=1 shows an image in the page instead.
+-- Started by: Hattozo
+-- Started on: 12/6/2026
+-- ////////////////////////////////////////////////////////////////////////////////
+local root = _GET["root"] or "data"
+local paths = {}
+if _GET["paths"] then
+    local ok, list = pcall(json.parse, _GET["paths"])
+    if ok and type(list) == "table" then paths = list end
+elseif _GET["path"] then
+    paths = { _GET["path"] }
+end
+
+local function fail(code, reason)
+    header("Content-Type: text/plain")
+    http_response_code(code)
+    die(reason)
+end
+if #paths == 0 then fail(400, "Nothing was picked to download.") end
+
+local single = #paths == 1 and core.StatFile(root, paths[1]) or nil
+if single ~= nil and not single.Folder then
+    local sent, reason = send_file(root, paths[1], _GET["inline"] == "1")
+    if not sent then fail(404, reason) end
+    return
+end
+
+local zipPath, reason = core.ZipFiles(root, paths)
+if zipPath == nil then fail(409, reason) end
+local name = (#paths == 1 and single ~= nil and single.Name or "files") .. ".zip"
+local sent, sendReason = send_file("data", zipPath, false, name)
+if not sent then fail(500, sendReason) end
+?>

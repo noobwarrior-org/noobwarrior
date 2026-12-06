@@ -36,6 +36,7 @@
 #include <NoobWarrior/HttpServer/Emulator/AvatarAppearance.h>
 #include <NoobWarrior/HttpServer/Emulator/AuthUtil.h>
 #include <NoobWarrior/Shell/WebShell.h>
+#include <NoobWarrior/FileSystem/FileBrowser.h>
 #include <NoobWarrior/EmuDb/UserRank.h>
 #include <NoobWarrior/FileSystem/VirtualFileSystem.h>
 #include <NoobWarrior/FileSystem/OverlayFileSystem.h>
@@ -1284,6 +1285,125 @@ int LuaState::Open() {
             return { sol::nullopt, "Couldn't make a ticket for the shell." };
         return { ticket, "" };
     });
+    // The control panel's file browser. root is "data" (the user data folder) or "install" (read
+    // only), and paths are "/"-separated inside it. Each returns nil and a reason when it fails.
+    {
+        using namespace FileBrowser;
+        auto entryTable = [](sol::state_view lua, const Entry &entry) {
+            return lua.create_table_with("Name", entry.Name, "Path", entry.Path, "Folder", entry.Folder,
+                                         "Size", static_cast<double>(entry.Size), "Modified", entry.Modified,
+                                         "HasSubfolders", entry.HasSubfolders);
+        };
+        auto pathList = [](sol::table paths) {
+            std::vector<std::string> out;
+            for (auto &[key, value] : paths)
+                if (value.is<std::string>())
+                    out.push_back(value.as<std::string>());
+            return out;
+        };
+        auto done = [](sol::this_state state, Error error) -> std::tuple<sol::object, std::string> {
+            if (error == Error::None)
+                return { sol::make_object(state, true), "" };
+            return { sol::lua_nil, Describe(error) };
+        };
+        coreLib.set_function("ListFiles", [this, entryTable](sol::this_state state, const std::string &rootName,
+                                                             const std::string &folder) -> std::tuple<sol::object, std::string> {
+            std::optional<Root> root = ParseRoot(rootName);
+            if (!root.has_value())
+                return { sol::lua_nil, Describe(Error::BadRoot) };
+            std::vector<Entry> entries;
+            if (Error error = List(mCore, *root, folder, entries); error != Error::None)
+                return { sol::lua_nil, Describe(error) };
+            sol::state_view lua(state);
+            sol::table out = lua.create_table();
+            for (size_t i = 0; i < entries.size(); i++)
+                out[i + 1] = entryTable(lua, entries[i]);
+            return { out, "" };
+        });
+        coreLib.set_function("StatFile", [this, entryTable](sol::this_state state, const std::string &rootName,
+                                                            const std::string &path) -> std::tuple<sol::object, std::string> {
+            std::optional<Root> root = ParseRoot(rootName);
+            if (!root.has_value())
+                return { sol::lua_nil, Describe(Error::BadRoot) };
+            Entry entry;
+            if (Error error = Stat(mCore, *root, path, entry); error != Error::None)
+                return { sol::lua_nil, Describe(error) };
+            return { entryTable(state, entry), "" };
+        });
+        coreLib.set_function("SearchFiles", [this, entryTable](sol::this_state state, const std::string &rootName,
+                                                               const std::string &folder, const std::string &query,
+                                                               sol::optional<int> limit) -> std::tuple<sol::object, std::string> {
+            std::optional<Root> root = ParseRoot(rootName);
+            if (!root.has_value())
+                return { sol::lua_nil, Describe(Error::BadRoot) };
+            std::vector<Entry> entries;
+            const size_t max = static_cast<size_t>(std::clamp(limit.value_or(500), 1, 5000));
+            if (Error error = Search(mCore, *root, folder, query, max, entries); error != Error::None)
+                return { sol::lua_nil, Describe(error) };
+            sol::state_view lua(state);
+            sol::table out = lua.create_table();
+            for (size_t i = 0; i < entries.size(); i++)
+                out[i + 1] = entryTable(lua, entries[i]);
+            return { out, "" };
+        });
+        coreLib.set_function("MeasureFiles", [this](sol::this_state state, const std::string &rootName,
+                                                    const std::string &path) -> std::tuple<sol::object, std::string> {
+            std::optional<Root> root = ParseRoot(rootName);
+            if (!root.has_value())
+                return { sol::lua_nil, Describe(Error::BadRoot) };
+            FolderSize size;
+            if (Error error = Measure(mCore, *root, path, size); error != Error::None)
+                return { sol::lua_nil, Describe(error) };
+            return { sol::state_view(state).create_table_with("Bytes", static_cast<double>(size.Bytes),
+                         "Files", static_cast<double>(size.Files), "Folders", static_cast<double>(size.Folders),
+                         "Partial", size.Partial), "" };
+        });
+        coreLib.set_function("CreateFolder", [this, done](sol::this_state state, const std::string &rootName,
+                                                          const std::string &folder, const std::string &name) {
+            std::optional<Root> root = ParseRoot(rootName);
+            return done(state, root.has_value() ? FileBrowser::CreateFolder(mCore, *root, folder, name) : Error::BadRoot);
+        });
+        coreLib.set_function("RenameFile", [this, done](sol::this_state state, const std::string &rootName,
+                                                        const std::string &path, const std::string &newName) {
+            std::optional<Root> root = ParseRoot(rootName);
+            return done(state, root.has_value() ? Rename(mCore, *root, path, newName) : Error::BadRoot);
+        });
+        coreLib.set_function("DeleteFiles", [this, done, pathList](sol::this_state state, const std::string &rootName,
+                                                                   sol::table paths) {
+            std::optional<Root> root = ParseRoot(rootName);
+            return done(state, root.has_value() ? Delete(mCore, *root, pathList(paths)) : Error::BadRoot);
+        });
+        coreLib.set_function("CopyFiles", [this, done, pathList](sol::this_state state, const std::string &fromName,
+                                                                 sol::table paths, const std::string &toName,
+                                                                 const std::string &folder) {
+            std::optional<Root> from = ParseRoot(fromName);
+            std::optional<Root> to = ParseRoot(toName);
+            return done(state, from.has_value() && to.has_value()
+                ? FileBrowser::Copy(mCore, *from, pathList(paths), *to, folder) : Error::BadRoot);
+        });
+        coreLib.set_function("MoveFiles", [this, done, pathList](sol::this_state state, const std::string &rootName,
+                                                                 sol::table paths, const std::string &folder) {
+            std::optional<Root> root = ParseRoot(rootName);
+            return done(state, root.has_value() ? Move(mCore, *root, pathList(paths), folder) : Error::BadRoot);
+        });
+        coreLib.set_function("SaveFile", [this, done](sol::this_state state, const std::string &rootName,
+                                                      const std::string &folder, const std::string &name,
+                                                      const std::string &data, sol::optional<bool> overwrite) {
+            std::optional<Root> root = ParseRoot(rootName);
+            return done(state, root.has_value()
+                ? FileBrowser::Write(mCore, *root, folder, name, data, overwrite.value_or(false)) : Error::BadRoot);
+        });
+        coreLib.set_function("ZipFiles", [this, pathList](const std::string &rootName, sol::table paths)
+                                                         -> std::tuple<sol::optional<std::string>, std::string> {
+            std::optional<Root> root = ParseRoot(rootName);
+            if (!root.has_value())
+                return { sol::nullopt, Describe(Error::BadRoot) };
+            std::string zipPath;
+            if (Error error = FileBrowser::Zip(mCore, *root, pathList(paths), zipPath); error != Error::None)
+                return { sol::nullopt, Describe(error) };
+            return { zipPath, "" };
+        });
+    }
     coreLib.set_function("GetPermissionRank", [this](sol::this_state state, const std::string &permission) -> sol::object {
         std::optional<int64_t> floor = AuthUtil::PermissionFloor(mCore->GetRegistry(), permission);
         if (!floor.has_value())

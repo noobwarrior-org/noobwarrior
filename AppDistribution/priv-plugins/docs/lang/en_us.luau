@@ -45,5 +45,6 @@ return {
     ["docs.internals.files_and_urls"] = "Files and URLs",
     ["docs.internals.registry"] = "Registry",
     ["docs.internals.shell"] = "Shell",
+    ["docs.internals.file_browser"] = "File browser",
     ["docs.internals.roblox_files"] = "Roblox files"
 }

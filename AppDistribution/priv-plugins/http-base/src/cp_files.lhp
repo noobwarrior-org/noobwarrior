@@ -1,0 +1,50 @@
+<?lua
+-- ////////////////////////////////////////////////////////////////////////////////
+-- noobWarrior
+-- Plugin: HTTP Server Base
+-- File: cp_files.lhp
+-- Description: The control panel's File System section, a file explorer for noobWarrior's data
+--              folder (and, read only, its install folder). The page itself is a shell that
+--              js/files.js fills in.
+-- Started by: Hattozo
+-- Started on: 12/6/2026
+-- ////////////////////////////////////////////////////////////////////////////////
+local function esc(v)
+    return (tostring(v or ""):gsub("[&<>\"']", {
+        ["&"] = "&amp;", ["<"] = "&lt;", [">"] = "&gt;", ["\""] = "&quot;", ["'"] = "&#39;"
+    }))
+end
+
+local root = _GET["root"] == "install" and "install" or "data"
+echo(string.format([[<link rel="stylesheet" href="/css/files.css">
+<div id="fx" class="fx" tabindex="-1" data-root="%s" data-path="%s">
+    <div class="fx-toolbar">
+        <div class="fx-nav-buttons">
+            <button type="button" class="fx-tool" data-cmd="back" title="Back (Alt+Left)" aria-label="Back"></button>
+            <button type="button" class="fx-tool" data-cmd="forward" title="Forward (Alt+Right)" aria-label="Forward"></button>
+            <button type="button" class="fx-tool" data-cmd="up" title="Up to the parent folder (Alt+Up)" aria-label="Up"></button>
+            <button type="button" class="fx-tool" data-cmd="refresh" title="Refresh (F5)" aria-label="Refresh"></button>
+        </div>
+        <div class="fx-address" title="Click to type a path">
+            <div class="fx-crumbs"></div>
+            <input class="fx-address-input" type="text" spellcheck="false" aria-label="Address" hidden>
+        </div>
+        <div class="fx-search">
+            <input class="fx-search-input" type="search" placeholder="Search" aria-label="Search this folder">
+        </div>
+    </div>
+    <div class="fx-commands"></div>
+    <div class="fx-body">
+        <nav class="fx-tree" aria-label="Folders"></nav>
+        <div class="fx-splitter" data-split="tree"></div>
+        <div class="fx-main">
+            <div class="fx-list" tabindex="0" role="listbox" aria-multiselectable="true"></div>
+        </div>
+        <div class="fx-splitter" data-split="preview" hidden></div>
+        <aside class="fx-preview" hidden></aside>
+    </div>
+    <div class="fx-status"><span class="fx-status-count"></span><span class="fx-status-selection"></span><span class="fx-status-extra"></span></div>
+    <div class="fx-uploads" hidden></div>
+</div>
+<script src="/js/files.js"></script>]], esc(root), esc(_GET["path"] or "")))
+?>

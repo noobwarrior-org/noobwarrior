@@ -20,6 +20,17 @@ Functions for reaching noobWarrior's own systems: its folders, its databases and
 | [HasPermission](/api/luau/libraries/core/HasPermission) | Checks whether an account's rank allows something. |
 | [GetPermissionRank](/api/luau/libraries/core/GetPermissionRank) | Returns the lowest rank that has a permission. |
 | [MintShellTicket](/api/luau/libraries/core/MintShellTicket) | Checks a password and returns a one-time ticket for opening the shell. |
+| [ListFiles](/api/luau/libraries/core/ListFiles) | Lists what's in a folder of the data or install folder. |
+| [StatFile](/api/luau/libraries/core/StatFile) | Looks up one file or folder. |
+| [SearchFiles](/api/luau/libraries/core/SearchFiles) | Finds files and folders by name. |
+| [MeasureFiles](/api/luau/libraries/core/MeasureFiles) | Adds up a folder's size. |
+| [CreateFolder](/api/luau/libraries/core/CreateFolder) | Makes a folder. |
+| [RenameFile](/api/luau/libraries/core/RenameFile) | Renames a file or folder. |
+| [DeleteFiles](/api/luau/libraries/core/DeleteFiles) | Deletes files and folders for good. |
+| [CopyFiles](/api/luau/libraries/core/CopyFiles) | Copies files and folders into a folder. |
+| [MoveFiles](/api/luau/libraries/core/MoveFiles) | Moves files and folders into a folder. |
+| [SaveFile](/api/luau/libraries/core/SaveFile) | Writes a file. |
+| [ZipFiles](/api/luau/libraries/core/ZipFiles) | Zips files and folders into a temporary file. |
 | [BuildAvatarFetchJson](/api/luau/libraries/core/BuildAvatarFetchJson) | Builds a user's avatar description in the format Roblox clients expect. |
 
 # Events

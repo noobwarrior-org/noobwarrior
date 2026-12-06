@@ -52,7 +52,7 @@ for _, f in ipairs(files) do
         f.Current and " (this session)" or "")
 end
 
-echo(string.format([[<p class="cp-note">View <code>stdout</code> and <code>stderr</code> from the comfort of your web browser.</p>
+echo(string.format([[
 <form class="cp-inline-form cp-search" action="/control-panel" method="get" style="max-width: none;">
     <input type="hidden" name="category" value="logs">
     <select name="file" aria-label="Log file" onchange="this.form.submit()">%s</select>

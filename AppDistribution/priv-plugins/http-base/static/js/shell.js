@@ -75,7 +75,7 @@
         var body = new URLSearchParams();
         body.set("password", form.elements.password.value);
         form.elements.password.value = "";
-        setStatus("Checking your password…");
+        setStatus("Checking your password...");
         fetch("/v1/shell/ticket", { method: "POST", body: body, credentials: "same-origin" })
             .then(function (response) { return response.json().catch(function () { return {}; }); })
             .then(function (data) {

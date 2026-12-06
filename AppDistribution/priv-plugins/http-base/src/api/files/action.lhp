@@ -1,0 +1,45 @@
+<?lua
+-- ////////////////////////////////////////////////////////////////////////////////
+-- noobWarrior
+-- Plugin: HTTP Server Base
+-- File: api/files/action.lhp
+-- Description: Changes files: new folder, rename, delete, copy and move. Takes a JSON body.
+-- Started by: Hattozo
+-- Started on: 12/6/2026
+-- ////////////////////////////////////////////////////////////////////////////////
+header("Content-Type: application/json")
+header("Cache-Control: no-store")
+if _SERVER["REQUEST_METHOD"] ~= "POST" then
+    http_response_code(405)
+    die(json.stringify({ Error = "Send this as a POST." }))
+end
+local ok, body = pcall(json.parse, _RAW_POST or "")
+if not ok or type(body) ~= "table" then
+    http_response_code(400)
+    die(json.stringify({ Error = "The request wasn't valid JSON." }))
+end
+
+local root = tostring(body.Root or "data")
+local paths = type(body.Paths) == "table" and body.Paths or {}
+local done, reason
+if body.Op == "mkdir" then
+    done, reason = core.CreateFolder(root, tostring(body.Folder or ""), tostring(body.Name or ""))
+elseif body.Op == "rename" then
+    done, reason = core.RenameFile(root, tostring(body.Path or ""), tostring(body.Name or ""))
+elseif body.Op == "delete" then
+    done, reason = core.DeleteFiles(root, paths)
+elseif body.Op == "copy" then
+    done, reason = core.CopyFiles(root, paths, tostring(body.ToRoot or root), tostring(body.Folder or ""))
+elseif body.Op == "move" then
+    done, reason = core.MoveFiles(root, paths, tostring(body.Folder or ""))
+else
+    http_response_code(400)
+    die(json.stringify({ Error = "That isn't something the file browser can do." }))
+end
+
+if not done then
+    http_response_code(409)
+    die(json.stringify({ Error = reason }))
+end
+die(json.stringify({ Ok = true }))
+?>

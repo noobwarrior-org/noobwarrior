@@ -18,13 +18,11 @@ local sshNote = ""
 if reg.GetKeyValue("shell.ssh.enabled") == true then
     local host = (_SERVER["HTTP_HOST"] or ""):gsub(":%d+$", "")
     if host == "" then host = "this-server" end
-    sshNote = string.format([[<p class="cp-note">You can also sign in over SSH: <code>ssh -p %s %s@%s</code></p>]],
+    sshNote = string.format([[<p class="cp-note">You can sign in over SSH: <code>ssh -p %s %s@%s</code></p>]],
         esc(reg.GetKeyValue("shell.ssh.port") or 2222), esc(_USER and _USER.Name or "you"), esc(host))
 end
 
 echo(string.format([[<link rel="stylesheet" href="/vendor/xterm/xterm.css">
-<p class="cp-note">Use the shell in your browser!</p>
-%s
 <form id="shell-login" class="cp-inline-form" autocomplete="off">
     <input type="text" name="username" value="%s" autocomplete="username" hidden>
     <div class="cp-field"><label for="shell-password">Confirm your password to open the shell</label><input id="shell-password" type="password" name="password" autocomplete="current-password" required></div>
@@ -38,7 +36,8 @@ echo(string.format([[<link rel="stylesheet" href="/vendor/xterm/xterm.css">
     </div>
     <div class="cp-shell-body"><div id="shell-term" class="cp-shell-term"></div></div>
 </div>
+%s
 <script src="/vendor/xterm/xterm.js"></script>
 <script src="/vendor/xterm/addon-fit.js"></script>
-<script src="/js/shell.js"></script>]], sshNote, esc(_USER and _USER.Name or "")))
+<script src="/js/shell.js"></script>]], esc(_USER and _USER.Name or ""), sshNote))
 ?>

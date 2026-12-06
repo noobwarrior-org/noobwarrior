@@ -263,6 +263,8 @@ end
             <?lua include("cp_styles.lhp") ?>
         <?lua elseif _GET["category"] == "banners" then ?>
             <?lua include("cp_banners.lhp") ?>
+        <?lua elseif _GET["category"] == "filesystem" then ?>
+            <?lua include("cp_files.lhp") ?>
         <?lua elseif _GET["category"] == "shell" then ?>
             <?lua include("cp_shell.lhp") ?>
         <?lua elseif _GET["category"] == "logs" then ?>

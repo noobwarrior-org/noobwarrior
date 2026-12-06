@@ -1,0 +1,19 @@
+<?lua
+-- ////////////////////////////////////////////////////////////////////////////////
+-- noobWarrior
+-- Plugin: HTTP Server Base
+-- File: api/files/list.lhp
+-- Description: One folder's contents, for the control panel's file browser.
+-- Started by: Hattozo
+-- Started on: 12/6/2026
+-- ////////////////////////////////////////////////////////////////////////////////
+header("Content-Type: application/json")
+header("Cache-Control: no-store")
+local root, path = _GET["root"] or "data", _GET["path"] or ""
+local entries, reason = core.ListFiles(root, path)
+if entries == nil then
+    http_response_code(404)
+    die(json.stringify({ Error = reason }))
+end
+die(json.stringify({ Root = root, Path = path, ReadOnly = root == "install", Entries = entries }))
+?>

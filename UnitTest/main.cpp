@@ -34,9 +34,11 @@
 #include <NoobWarrior/Keychain/MasterKeychain.h>
 #include <NoobWarrior/Plugin.h>
 #include <NoobWarrior/Shell/LineEditor.h>
+#include <NoobWarrior/FileSystem/FileBrowser.h>
 #include <nlohmann/json.hpp>
 
 #include <zlib.h>
+#include <zip.h>
 
 #include <atomic>
 #include <chrono>
@@ -1252,6 +1254,181 @@ TEST(LineEditor, CtrlCAndCtrlD) {
     EXPECT_EQ(t.Ends, 0);
     t.Editor.Feed("\x04");
     EXPECT_EQ(t.Ends, 1);
+}
+
+// A scratch folder inside the data root for one test, removed again afterwards.
+struct FileBrowserFolder {
+    std::string Path;
+    explicit FileBrowserFolder(const std::string &name) : Path("fbtest_" + name) {
+        FileBrowser::Delete(sCore, FileBrowser::Root::Data, { Path });
+        EXPECT_EQ(FileBrowser::CreateFolder(sCore, FileBrowser::Root::Data, "", Path), FileBrowser::Error::None);
+    }
+    ~FileBrowserFolder() { FileBrowser::Delete(sCore, FileBrowser::Root::Data, { Path }); }
+};
+
+static std::vector<std::string> ListedNames(const std::string &folder) {
+    std::vector<FileBrowser::Entry> entries;
+    FileBrowser::List(sCore, FileBrowser::Root::Data, folder, entries);
+    std::vector<std::string> names;
+    for (const auto &entry : entries)
+        names.push_back(entry.Name);
+    std::sort(names.begin(), names.end());
+    return names;
+}
+
+TEST(FileBrowser, PathsCantLeaveTheRoot) {
+    ASSERT_NE(sCore, nullptr);
+    using FileBrowser::Root;
+    EXPECT_TRUE(FileBrowser::Resolve(sCore, Root::Data, "").has_value());
+    EXPECT_FALSE(FileBrowser::Resolve(sCore, Root::Data, "logs/../logs").has_value());
+    EXPECT_FALSE(FileBrowser::Resolve(sCore, Root::Data, "..").has_value());
+    EXPECT_FALSE(FileBrowser::Resolve(sCore, Root::Data, "a/../../outside").has_value());
+    EXPECT_FALSE(FileBrowser::Resolve(sCore, Root::Data, "C:/Windows").has_value());
+    EXPECT_FALSE(FileBrowser::Resolve(sCore, Root::Data, "a\\..\\..\\outside").has_value());
+    EXPECT_FALSE(FileBrowser::Resolve(sCore, Root::Data, "file.txt:stream").has_value());
+    // A leading slash still means the root, not the drive.
+    auto rooted = FileBrowser::Resolve(sCore, Root::Data, "/logs");
+    ASSERT_TRUE(rooted.has_value());
+    EXPECT_EQ(rooted->filename(), "logs");
+}
+
+TEST(FileBrowser, LinksPointingOutsideAreRefused) {
+    ASSERT_NE(sCore, nullptr);
+    FileBrowserFolder folder(::testing::UnitTest::GetInstance()->current_test_info()->name());
+    auto inside = FileBrowser::Resolve(sCore, FileBrowser::Root::Data, folder.Path);
+    ASSERT_TRUE(inside.has_value());
+    // The link points at a folder of its own outside the data root, holding one file that must
+    // survive everything below.
+    const std::filesystem::path outside = std::filesystem::temp_directory_path() /
+        (std::string("nw_fbtest_outside_") + ::testing::UnitTest::GetInstance()->current_test_info()->name());
+    std::error_code ec;
+    std::filesystem::create_directories(outside, ec);
+    { std::ofstream(outside / "canary.txt") << "still here"; }
+
+    std::filesystem::create_directory_symlink(outside, *inside / "escape", ec);
+#ifdef _WIN32
+    // Symlinks need a privilege on Windows, but junctions don't, and they escape just the same.
+    if (ec) {
+        const std::string command = "cmd /c mklink /J \"" + (*inside / "escape").string() + "\" \"" +
+                                    outside.string() + "\" >nul";
+        if (std::system(command.c_str()) == 0)
+            ec.clear();
+    }
+#endif
+    if (ec) {
+        std::filesystem::remove_all(outside, ec);
+        GTEST_SKIP() << "This machine doesn't let the tests make links: " << ec.message();
+    }
+    EXPECT_FALSE(FileBrowser::Resolve(sCore, FileBrowser::Root::Data, folder.Path + "/escape").has_value());
+
+    FileBrowser::FolderSize size;
+    ASSERT_EQ(FileBrowser::Measure(sCore, FileBrowser::Root::Data, folder.Path, size), FileBrowser::Error::None);
+    EXPECT_EQ(size.Files, 0u);
+    std::vector<FileBrowser::Entry> found;
+    FileBrowser::Search(sCore, FileBrowser::Root::Data, folder.Path, "canary", 10, found);
+    EXPECT_TRUE(found.empty());
+
+    // Deleting the folder that holds the link must take the link, not what it points at.
+    EXPECT_EQ(FileBrowser::Delete(sCore, FileBrowser::Root::Data, { folder.Path }), FileBrowser::Error::None);
+    EXPECT_TRUE(std::filesystem::exists(outside / "canary.txt"));
+    std::filesystem::remove_all(outside, ec);
+}
+
+TEST(FileBrowser, NamesWindowsRefusesAreRefused) {
+    EXPECT_TRUE(FileBrowser::IsValidName("notes.txt"));
+    EXPECT_TRUE(FileBrowser::IsValidName("caf\xC3\xA9"));
+    for (const char *bad : { "", ".", "..", "a/b", "a\\b", "a:b", "what?", "trailing.", "trailing ", "pipe|" })
+        EXPECT_FALSE(FileBrowser::IsValidName(bad)) << bad;
+}
+
+TEST(FileBrowser, CreateWriteRenameAndDelete) {
+    ASSERT_NE(sCore, nullptr);
+    using FileBrowser::Error;
+    using FileBrowser::Root;
+    FileBrowserFolder folder(::testing::UnitTest::GetInstance()->current_test_info()->name());
+    EXPECT_EQ(FileBrowser::CreateFolder(sCore, Root::Data, folder.Path, "sub"), Error::None);
+    EXPECT_EQ(FileBrowser::CreateFolder(sCore, Root::Data, folder.Path, "sub"), Error::AlreadyExists);
+    EXPECT_EQ(FileBrowser::Write(sCore, Root::Data, folder.Path, "a.txt", "hello", false), Error::None);
+    EXPECT_EQ(FileBrowser::Write(sCore, Root::Data, folder.Path, "a.txt", "again", false), Error::AlreadyExists);
+    EXPECT_EQ(FileBrowser::Write(sCore, Root::Data, folder.Path, "a.txt", "hello!", true), Error::None);
+    EXPECT_EQ(FileBrowser::Rename(sCore, Root::Data, folder.Path + "/a.txt", "b.txt"), Error::None);
+    EXPECT_EQ(FileBrowser::Rename(sCore, Root::Data, folder.Path + "/b.txt", "sub"), Error::AlreadyExists);
+    EXPECT_EQ(ListedNames(folder.Path), (std::vector<std::string> { "b.txt", "sub" }));
+
+    FileBrowser::Entry entry;
+    ASSERT_EQ(FileBrowser::Stat(sCore, Root::Data, folder.Path + "/b.txt", entry), Error::None);
+    EXPECT_EQ(entry.Size, 6u);
+    EXPECT_FALSE(entry.Folder);
+    EXPECT_GT(entry.Modified, 0);
+
+    EXPECT_EQ(FileBrowser::Delete(sCore, Root::Data, { folder.Path + "/b.txt", folder.Path + "/sub" }), Error::None);
+    EXPECT_TRUE(ListedNames(folder.Path).empty());
+    EXPECT_EQ(FileBrowser::Delete(sCore, Root::Data, { "" }), Error::BadPath);
+}
+
+TEST(FileBrowser, CopyNamesLikeExplorerAndMoveRefusesItself) {
+    ASSERT_NE(sCore, nullptr);
+    using FileBrowser::Error;
+    using FileBrowser::Root;
+    FileBrowserFolder folder(::testing::UnitTest::GetInstance()->current_test_info()->name());
+    const std::string file = folder.Path + "/report.txt";
+    ASSERT_EQ(FileBrowser::Write(sCore, Root::Data, folder.Path, "report.txt", "x", false), Error::None);
+    EXPECT_EQ(FileBrowser::Copy(sCore, Root::Data, { file }, Root::Data, folder.Path), Error::None);
+    EXPECT_EQ(FileBrowser::Copy(sCore, Root::Data, { file }, Root::Data, folder.Path), Error::None);
+    EXPECT_EQ(ListedNames(folder.Path),
+              (std::vector<std::string> { "report - Copy (2).txt", "report - Copy.txt", "report.txt" }));
+
+    ASSERT_EQ(FileBrowser::CreateFolder(sCore, Root::Data, folder.Path, "box"), Error::None);
+    ASSERT_EQ(FileBrowser::CreateFolder(sCore, Root::Data, folder.Path + "/box", "inner"), Error::None);
+    EXPECT_EQ(FileBrowser::Move(sCore, Root::Data, { folder.Path + "/box" }, folder.Path + "/box/inner"), Error::IntoItself);
+    EXPECT_EQ(FileBrowser::Copy(sCore, Root::Data, { folder.Path + "/box" }, Root::Data, folder.Path + "/box"), Error::IntoItself);
+    EXPECT_EQ(FileBrowser::Move(sCore, Root::Data, { file }, folder.Path + "/box"), Error::None);
+    EXPECT_EQ(ListedNames(folder.Path + "/box"), (std::vector<std::string> { "inner", "report.txt" }));
+}
+
+TEST(FileBrowser, SearchMeasureAndZip) {
+    ASSERT_NE(sCore, nullptr);
+    using FileBrowser::Error;
+    using FileBrowser::Root;
+    FileBrowserFolder folder(::testing::UnitTest::GetInstance()->current_test_info()->name());
+    ASSERT_EQ(FileBrowser::CreateFolder(sCore, Root::Data, folder.Path, "Deep"), Error::None);
+    ASSERT_EQ(FileBrowser::Write(sCore, Root::Data, folder.Path + "/Deep", "Needle.lua", "12345", false), Error::None);
+    ASSERT_EQ(FileBrowser::Write(sCore, Root::Data, folder.Path, "hay.txt", "123", false), Error::None);
+
+    std::vector<FileBrowser::Entry> found;
+    ASSERT_EQ(FileBrowser::Search(sCore, Root::Data, folder.Path, "needle", 10, found), Error::None);
+    ASSERT_EQ(found.size(), 1u);
+    EXPECT_EQ(found[0].Path, folder.Path + "/Deep/Needle.lua");
+
+    FileBrowser::FolderSize size;
+    ASSERT_EQ(FileBrowser::Measure(sCore, Root::Data, folder.Path, size), Error::None);
+    EXPECT_EQ(size.Bytes, 8u);
+    EXPECT_EQ(size.Files, 2u);
+    EXPECT_EQ(size.Folders, 1u);
+
+    std::string zipPath;
+    ASSERT_EQ(FileBrowser::Zip(sCore, Root::Data, { folder.Path + "/Deep", folder.Path + "/hay.txt" }, zipPath), Error::None);
+    auto zipFile = FileBrowser::Resolve(sCore, Root::Data, zipPath);
+    ASSERT_TRUE(zipFile.has_value());
+    int zipError = 0;
+    const std::u8string zipName = zipFile->u8string();
+    zip_t *archive = zip_open(std::string(zipName.begin(), zipName.end()).c_str(), ZIP_RDONLY, &zipError);
+    ASSERT_NE(archive, nullptr);
+    EXPECT_GE(zip_name_locate(archive, "Deep/Needle.lua", 0), 0);
+    EXPECT_GE(zip_name_locate(archive, "hay.txt", 0), 0);
+    zip_close(archive);
+    FileBrowser::Delete(sCore, Root::Data, { zipPath });
+}
+
+TEST(FileBrowser, InstallFolderIsReadOnly) {
+    ASSERT_NE(sCore, nullptr);
+    using FileBrowser::Error;
+    using FileBrowser::Root;
+    std::vector<FileBrowser::Entry> entries;
+    EXPECT_EQ(FileBrowser::List(sCore, Root::Install, "", entries), Error::None);
+    EXPECT_EQ(FileBrowser::CreateFolder(sCore, Root::Install, "", "nope"), Error::ReadOnly);
+    EXPECT_EQ(FileBrowser::Write(sCore, Root::Install, "", "nope.txt", "x", false), Error::ReadOnly);
+    EXPECT_EQ(FileBrowser::Delete(sCore, Root::Install, { "anything" }), Error::ReadOnly);
 }
 
 TEST(LineEditor, EscapeSequenceSplitAcrossReads) {

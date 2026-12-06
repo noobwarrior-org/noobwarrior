@@ -26,7 +26,19 @@
 #include <NoobWarrior/HttpServer/Base/RootHandler.h>
 #include <NoobWarrior/HttpServer/Base/HttpServer.h>
 #include <NoobWarrior/Shell/WebShell.h>
+#include <NoobWarrior/FileSystem/FileBrowser.h>
 
+#include <event2/buffer.h>
+#include <event2/http.h>
+
+#include <fcntl.h>
+#ifdef _WIN32
+#include <io.h>
+#else
+#include <unistd.h>
+#endif
+
+#include <cctype>
 #include <cstring>
 #include <map>
 #include <optional>
@@ -35,6 +47,36 @@
 #include <vector>
 
 using namespace NoobWarrior;
+
+// Images a browser can show inline. SVG isn't one of them: it can carry script, and these files are
+// served from the site's own origin.
+static const char *InlineImageType(const std::string &name) {
+    std::string ext = name.substr(name.find_last_of('.') == std::string::npos ? name.size() : name.find_last_of('.'));
+    for (char &c : ext)
+        c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    if (ext == ".png") return "image/png";
+    if (ext == ".jpg" || ext == ".jpeg") return "image/jpeg";
+    if (ext == ".gif") return "image/gif";
+    if (ext == ".webp") return "image/webp";
+    if (ext == ".bmp") return "image/bmp";
+    if (ext == ".ico") return "image/x-icon";
+    return nullptr;
+}
+
+static std::string PercentEncode(const std::string &text) {
+    static const char *hex = "0123456789ABCDEF";
+    std::string out;
+    for (unsigned char c : text) {
+        if (std::isalnum(c) || c == '-' || c == '_' || c == '.' || c == '~') {
+            out += static_cast<char>(c);
+        } else {
+            out += '%';
+            out += hex[c >> 4];
+            out += hex[c & 15];
+        }
+    }
+    return out;
+}
 
 static std::string CollapseSlashes(const std::string &s) {
     std::string out;
@@ -207,6 +249,55 @@ void RootHandler::OnRequest(evhttp_request* req, void *userdata) {
         default:
             return { false, "That shell ticket is wrong or has expired. Confirm your password again." };
         }
+    };
+    // Sends a file from the file browser's folders straight from disk, so a big one never passes
+    // through Lua. Nothing is ever served as a page: only plain images show inline, everything else
+    // downloads, and the sandbox header stops a file from running script on this site.
+    reqTbl["SendFile"] = [req, &sentReply, this](sol::table self, std::string rootName, std::string path,
+                                                   sol::optional<bool> inlineImage, sol::optional<std::string> downloadName)
+                                                   -> std::tuple<bool, std::string> {
+        using namespace FileBrowser;
+        if (sentReply)
+            return { false, "This request was already answered." };
+        std::optional<Root> root = ParseRoot(rootName);
+        if (!root.has_value())
+            return { false, Describe(Error::BadRoot) };
+        std::optional<std::filesystem::path> real = Resolve(mServer->GetCore(), *root, path);
+        if (!real.has_value())
+            return { false, Describe(Error::BadPath) };
+        std::error_code ec;
+        if (!std::filesystem::is_regular_file(*real, ec))
+            return { false, Describe(Error::NotFound) };
+        const uint64_t size = std::filesystem::file_size(*real, ec);
+#ifdef _WIN32
+        int fd = _wopen(real->c_str(), _O_RDONLY | _O_BINARY);
+#else
+        int fd = open(real->c_str(), O_RDONLY);
+#endif
+        if (fd < 0)
+            return { false, Describe(Error::Failed) };
+        evbuffer *body = evbuffer_new();
+        if (evbuffer_add_file(body, fd, 0, static_cast<ev_off_t>(size)) != 0) {
+            evbuffer_free(body);
+            return { false, Describe(Error::Failed) };
+        }
+
+        const std::u8string u8name = real->filename().u8string();
+        const std::string name = downloadName.value_or(std::string(u8name.begin(), u8name.end()));
+        const char *imageType = inlineImage.value_or(false) ? InlineImageType(name) : nullptr;
+        evkeyvalq *headers = evhttp_request_get_output_headers(req);
+        while (evhttp_remove_header(headers, "Content-Type") == 0) {}
+        evhttp_add_header(headers, "Content-Type", imageType != nullptr ? imageType : "application/octet-stream");
+        evhttp_add_header(headers, "X-Content-Type-Options", "nosniff");
+        evhttp_add_header(headers, "Content-Security-Policy", "sandbox; default-src 'none'");
+        evhttp_add_header(headers, "Cache-Control", "no-store");
+        const std::string disposition = std::string(imageType != nullptr ? "inline" : "attachment") +
+            "; filename*=UTF-8''" + PercentEncode(name);
+        evhttp_add_header(headers, "Content-Disposition", disposition.c_str());
+        evhttp_send_reply(req, HTTP_OK, "OK", body);
+        evbuffer_free(body);
+        sentReply = true;
+        return { true, "" };
     };
     if (method == EVHTTP_REQ_POST) {
         struct evbuffer *buf = evhttp_request_get_input_buffer(req);

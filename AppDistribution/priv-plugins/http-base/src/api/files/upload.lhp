@@ -1,0 +1,39 @@
+<?lua
+-- ////////////////////////////////////////////////////////////////////////////////
+-- noobWarrior
+-- Plugin: HTTP Server Base
+-- File: api/files/upload.lhp
+-- Description: Saves one uploaded file, or a file from the text editor. The body is the file itself,
+--              and the query says where it goes.
+-- Started by: Hattozo
+-- Started on: 12/6/2026
+-- ////////////////////////////////////////////////////////////////////////////////
+header("Content-Type: application/json")
+header("Cache-Control: no-store")
+if _SERVER["REQUEST_METHOD"] ~= "POST" then
+    http_response_code(405)
+    die(json.stringify({ Error = "Send this as a POST." }))
+end
+
+local root, folder, name = _GET["root"] or "data", _GET["path"] or "", _GET["name"] or ""
+local path = folder == "" and name or (folder .. "/" .. name)
+
+-- The editor sends the modified time the file had when it was opened, so a save doesn't silently
+-- undo a change made since, by noobWarrior itself or anyone else.
+local expected = tonumber(_GET["expect"])
+if expected ~= nil then
+    local current = core.StatFile(root, path)
+    if current ~= nil and current.Modified ~= expected then
+        http_response_code(409)
+        die(json.stringify({ Error = "The file changed after you opened it.", Code = "Changed", Modified = current.Modified }))
+    end
+end
+
+local done, reason = core.SaveFile(root, folder, name, _RAW_POST or "", _GET["overwrite"] == "1")
+if not done then
+    http_response_code(409)
+    die(json.stringify({ Error = reason }))
+end
+local saved = core.StatFile(root, path) or {}
+die(json.stringify({ Ok = true, Modified = saved.Modified, Size = saved.Size }))
+?>

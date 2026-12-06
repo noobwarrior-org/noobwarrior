@@ -87,12 +87,12 @@ local function generate_session_id()
 end
 
 local file_extension_map = {
-    ["txt"] = "text/plain",
-    ["css"] = "text/css",
-    ["js"] = "text/javascript",
-    ["csv"] = "text/csv",
-    ["html"] = "text/html",
-    ["xml"] = "text/xml",
+    ["txt"] = "text/plain; charset=utf-8",
+    ["css"] = "text/css; charset=utf-8",
+    ["js"] = "text/javascript; charset=utf-8",
+    ["csv"] = "text/csv; charset=utf-8",
+    ["html"] = "text/html; charset=utf-8",
+    ["xml"] = "text/xml; charset=utf-8",
     ["png"] = "image/png",
     ["jpg"] = "image/jpeg",
     ["jpeg"] = "image/jpeg",
@@ -438,6 +438,11 @@ function http_base.AttachToServer(srv, params)
                     -- can be sent on the request once it has worked.
                     ["open_shell"] = function(ticket)
                         return req:OpenShell(tostring(ticket or ""))
+                    end,
+                    -- Sends a file from the file browser's "data" or "install" folder straight from disk.
+                    -- Nothing can be sent on the request after it.
+                    ["send_file"] = function(root, path, inline, name)
+                        return req:SendFile(tostring(root), tostring(path), inline == true, name)
                     end,
                     ["_REQUEST"] = {},
                     ["_ENV"] = {},

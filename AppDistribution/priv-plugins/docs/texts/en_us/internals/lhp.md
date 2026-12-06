@@ -62,6 +62,7 @@ Any other error is logged with the file's URL and returns `RenderResponse::LuaEr
 | `effective_rank(id, rank)` | The rank an account is treated as: a missing rank counts as 1, and `emu.ranks.owner_user_id` always counts as 255. |
 | `can_manage_user(id, rank)` | Whether `_USER` may ban or re-rank that account. True for anyone ranked below `_USER`. Rank 255 can manage anyone else, and nobody can manage their own account. |
 | `open_shell(ticket)` | Turns the request into the control panel's shell, a WebSocket running as the account the ticket from `core.MintShellTicket` was made for. Returns `true`, or `false` and a reason. Once it works the request is gone, so the page must not send anything else. |
+| `send_file(root, path, inline, name)` | Sends a file from the file browser's `"data"` or `"install"` folder straight from disk, so a large one never passes through Luau. Everything downloads except plain images with `inline` set, and the sandbox header stops a file from running script on the site. `name` changes the download's file name. Returns `true`, or `false` and a reason. |
 | `audit(action, target, summary)` | Adds an entry to the control panel's Audit Log, recorded as done by `_USER`. |
 | `header()`, `http_response_code()`, `setcookie()`, `session_destroy()` | Change the response, in the style of their PHP namesakes. |
 
