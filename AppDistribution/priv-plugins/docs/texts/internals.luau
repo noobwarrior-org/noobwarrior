@@ -20,6 +20,7 @@ return {
             page("lhp", "LHP", "lhp.md"),
             page("files_and_urls", "Files and URLs", "files-and-urls.md"),
             page("registry", "Registry", "registry.md"),
+            page("shell", "Shell", "shell.md"),
             page("roblox_files", "Roblox files", "roblox-files.md")
         }
     }

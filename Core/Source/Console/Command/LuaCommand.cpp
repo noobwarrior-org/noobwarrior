@@ -149,6 +149,7 @@ void LuaCommand::Main(CommandContext& ctx) {
                 return;
             }
             Feed(console, line);
-        }
+        },
+        [this] { mBuffer.clear(); }
     });
 }

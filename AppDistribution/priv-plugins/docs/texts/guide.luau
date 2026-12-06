@@ -17,6 +17,13 @@ return {
     },
     {
         Title = "docs.user_guides",
-        Fallback = "User Guides"
+        Fallback = "User Guides",
+        Children = {
+            {
+                Title = "docs.user_guides.ssh",
+                Fallback = "Signing in over SSH",
+                File = "002-user-guides/001-ssh.md"
+            }
+        }
     }
 }

@@ -31,6 +31,9 @@
 #include <NoobWarrior/HttpServer/Emulator/AuthUtil.h>
 #include <NoobWarrior/PluginManager.h>
 #include <NoobWarrior/FileSystem/VirtualFileSystem.h>
+#ifdef NOOBWARRIOR_SSH_SERVER
+#include <NoobWarrior/Shell/SshServer.h>
+#endif
 #include <NoobWarrior/FileSystem/StdFileSystem.h>
 #include <NoobWarrior/EmuDb/EmuDb.h>
 #include <NoobWarrior/Url.h>
@@ -203,6 +206,15 @@ Core::Core(Init init) :
         (GetRegistry() == nullptr || GetRegistry()->GetKeyValue<bool>("emu.autostart").value_or(true)))
         StartServerEmulator();
 
+#ifdef NOOBWARRIOR_SSH_SERVER
+    mSshServer = new SshServer(this);
+    // Follows the emulator's autostart flag, so a --no-shell script doesn't take the port either.
+    if (mInit.AutoStartServerEmulator && GetRegistry() != nullptr &&
+        GetRegistry()->GetKeyValue<bool>("shell.ssh.enabled").value_or(false))
+        mSshServer->Start(GetRegistry()->GetKeyValue<std::string>("shell.ssh.address").value_or("0.0.0.0"),
+                          GetRegistry()->GetKeyValue<uint16_t>("shell.ssh.port").value_or(2222));
+#endif
+
     mInitResponse = Response::Success;
 
     RegisterCoreInstance(this);
@@ -210,6 +222,11 @@ Core::Core(Init init) :
 
 Core::~Core() {
     UnregisterCoreInstance(this);
+
+    // Its consoles hold commands that plugins registered, so it goes before the plugins and Lua do.
+#ifdef NOOBWARRIOR_SSH_SERVER
+    NOOBWARRIOR_FREE_PTR(mSshServer)
+#endif
 
     StopServerEmulator();
     NOOBWARRIOR_FREE_PTR(mServerEmulator)
@@ -311,6 +328,10 @@ PluginManager *Core::GetPluginManager() {
 
 ServerEmulator *Core::GetServerEmulator() {
     return mServerEmulator;
+}
+
+SshServer *Core::GetSshServer() {
+    return mSshServer;
 }
 
 MasterKeychain *Core::GetMasterKeychain() {

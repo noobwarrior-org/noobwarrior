@@ -47,6 +47,16 @@ RegistryResponse Registry::Open() {
     SetKeyValueIfNotSet("shell.lua_time_limit", 10);
     SetKeyComment("shell.lua_time_limit", "How many seconds Luau typed into the shell may run before it's stopped, so a mistake like an endless loop can't freeze the servers. 0 removes the limit.");
 
+    SetKeyValueIfNotSet("shell.ssh.enabled", false);
+    SetKeyComment("shell.ssh.enabled", "If true, people can sign in to the shell over SSH with their account's name and password. They need a rank of at least emu.permissions.shell, and each command still checks their rank. Takes effect the next time noobWarrior starts.");
+    
+    SetKeyValueIfNotSet<uint16_t>("shell.ssh.port", 2222);
+    SetKeyComment("shell.ssh.port", "The port the SSH server listens on. It isn't 22 so it doesn't clash with the machine's own SSH server.");
+    
+    SetKeyValueIfNotSet<std::string>("shell.ssh.address", "0.0.0.0");
+    SetKeyComment("shell.ssh.address", "The address the SSH server listens on. 0.0.0.0 accepts connections from anywhere, 127.0.0.1 only from this machine.");
+    
+
     SetKeyValueIfNotSet("lockdown.mode", "off");
     SetKeyComment("lockdown.mode", "Emergency lockdown for the websites, set from the control panel's Emergency page. \"off\" is normal, \"readonly\" lets visitors browse but not post or change anything, and \"offline\" shows them a notice instead of the site. Staff with emu.permissions.emergency are never locked out, and game servers keep running either way.");
     SetKeyValueIfNotSet("lockdown.message", "");
@@ -441,6 +451,9 @@ RegistryResponse Registry::Open() {
 
     SetKeyValueIfNotSet("emu.permissions.control_panel.execute", 255);
     SetKeyComment("emu.permissions.control_panel.execute", "What rank is able to use the control panel sections that run code or touch files on the machine hosting the server - the Lua shell, the file system browser and the emergency controls? This is host access rather than game administration, so it defaults to the highest rank.");
+
+    SetKeyValueIfNotSet("emu.permissions.shell", 200);
+    SetKeyComment("emu.permissions.shell", "What rank is able to sign in to the shell over SSH? What they can run once they're in still depends on each command's own permission, like emu.permissions.control_panel.execute for Luau.");
 
     SetKeyValueIfNotSet("emu.permissions.control_panel.ranks", 255);
     SetKeyComment("emu.permissions.control_panel.ranks", "What rank is able to edit the rank list in emu.roles and the permissions in emu.permissions? Anybody with this can grant themselves anything, so it defaults to the highest rank.");

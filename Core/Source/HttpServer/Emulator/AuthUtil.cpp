@@ -247,6 +247,33 @@ static int64_t ResolveStoredRank(int64_t stored) {
     return ClampUserRank(stored);
 }
 
+std::optional<SessionUser> CheckPassword(EmuDb *master, const std::string &name, const std::string &password) {
+    if (master == nullptr || master->Fail() || name.empty() || password.empty())
+        return std::nullopt;
+
+    Statement stmt = master->PrepareStatement(
+        "SELECT Id, Name, DisplayName, COALESCE(Rank, -1), PasswordHash, PasswordSalt FROM User "
+        "WHERE Name = ? COLLATE NOCASE;"
+    );
+    stmt.Bind(1, name);
+    if (stmt.Step() != SQLITE_ROW) {
+        // Hash anyway, so a name that doesn't exist takes as long to refuse as a wrong password.
+        VerifyPassword(password, std::string(kSaltLength * 2, '0'), "");
+        return std::nullopt;
+    }
+    if (!VerifyPassword(password, stmt.GetStringFromColumnIndex(5), stmt.GetStringFromColumnIndex(4)))
+        return std::nullopt;
+
+    SessionUser user;
+    user.id = stmt.GetInt64FromColumnIndex(0);
+    user.name = stmt.GetStringFromColumnIndex(1);
+    user.displayName = stmt.GetStringFromColumnIndex(2);
+    if (user.displayName.empty())
+        user.displayName = user.name;
+    user.rank = ResolveStoredRank(stmt.GetInt64FromColumnIndex(3));
+    return user;
+}
+
 std::optional<SessionUser> ResolveSessionUser(EmuDb *master, const std::string &token, int64_t ttlSeconds) {
     if (master == nullptr || master->Fail() || token.empty())
         return std::nullopt;

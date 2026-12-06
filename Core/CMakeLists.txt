@@ -280,6 +280,31 @@ CPMAddPackage(
     "EVENT__DISABLE_SAMPLES ON"
 )
 
+# The shell's SSH server (LGPL-2.1). Android leaves it out: its bundled OpenSSL and stand-in
+# pkg-config are only set up for what's already here, and nobody runs a server shell on a phone.
+if (NOT ANDROID)
+    CPMAddPackage(
+        NAME libssh
+        GIT_REPOSITORY "https://gitlab.com/libssh/libssh-mirror.git"
+        GIT_TAG "libssh-0.12.2"
+        OPTIONS
+        "BUILD_SHARED_LIBS OFF"
+        "WITH_SERVER ON"
+        "WITH_GSSAPI OFF"
+        "WITH_ZLIB OFF"
+        "WITH_SFTP OFF"
+        "WITH_PCAP OFF"
+        "WITH_EXAMPLES OFF"
+        "WITH_NACL OFF"
+        "WITH_EXEC OFF"
+        "WITH_SYMBOL_VERSIONING OFF"
+        "WITH_DEBUG_CALLTRACE OFF"
+        "UNIT_TESTING OFF"
+        "CLIENT_TESTING OFF"
+        "SERVER_TESTING OFF"
+    )
+endif()
+
 CPMAddPackage(
     URI "gh:nih-at/libzip#e16526d"
     OPTIONS
@@ -316,6 +341,7 @@ target_sources(NoobWarrior.Core PRIVATE
     Source/Console/Command/ExitCommand.cpp
     Source/Console/Command/FuncCommand.cpp
     Source/Console/Command/LuaCommand.cpp
+    Source/Shell/LineEditor.cpp
     Source/Console/Command/StudioCommand.cpp
     Source/SqlDb/SqlDb.cpp
     Source/SqlDb/Statement.cpp
@@ -495,6 +521,11 @@ if (WIN32)
     target_compile_definitions(NoobWarrior.Core PRIVATE
         NOOBWARRIOR_VOICE_TURN_RELAY=1
         NOOBWARRIOR_VOICE_SFU=1)
+endif()
+if (NOT ANDROID)
+    target_sources(NoobWarrior.Core PRIVATE Source/Shell/SshServer.cpp)
+    target_link_libraries(NoobWarrior.Core PRIVATE ssh)
+    target_compile_definitions(NoobWarrior.Core PUBLIC NOOBWARRIOR_SSH_SERVER=1)
 endif()
 target_compile_features(NoobWarrior.Core PUBLIC cxx_std_23)
 

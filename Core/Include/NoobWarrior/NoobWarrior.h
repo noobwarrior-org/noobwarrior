@@ -64,6 +64,7 @@
 #include <memory>
 
 namespace NoobWarrior {
+class SshServer;
 struct Init {
     int         ArgCount        {};
     char**      ArgVec          {};
@@ -178,6 +179,8 @@ public:
     PluginManager *GetPluginManager();
 
     ServerEmulator *GetServerEmulator();
+    // nullptr in builds without SSH, like Android's.
+    SshServer *GetSshServer();
 
     MasterKeychain* GetMasterKeychain();
     EmuKeychain* GetEmuKeychain();
@@ -323,6 +326,7 @@ private:
     VirtualFileSystem*              mPluginDataVfs;
 
     ServerEmulator*                 mServerEmulator;
+    SshServer*                      mSshServer { nullptr };
 
     MasterKeychain*                 mMasterKeychain;
     EmuKeychain*                    mEmuKeychain;

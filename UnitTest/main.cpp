@@ -33,6 +33,7 @@
 #include <NoobWarrior/Keychain/Keychain.h>
 #include <NoobWarrior/Keychain/MasterKeychain.h>
 #include <NoobWarrior/Plugin.h>
+#include <NoobWarrior/Shell/LineEditor.h>
 #include <nlohmann/json.hpp>
 
 #include <zlib.h>
@@ -1150,6 +1151,116 @@ TEST(Console, LuauNeedsHostAccess) {
     console->SubmitLine("lua 1 + 1");
     EXPECT_NE(out.str().find("isn't high enough to use lua"), std::string::npos);
     EXPECT_EQ(out.str().find("2\n"), std::string::npos);
+}
+
+TEST(Console, InterruptDropsUnfinishedLuau) {
+    ASSERT_NE(sCore, nullptr);
+    std::ostringstream out;
+    Console console(sCore, &out, nullptr);
+    console.Start();
+    console.SubmitLine("lua");
+    console.SubmitLine("function broken(");
+    EXPECT_TRUE(out.str().ends_with(">> "));
+    console.Interrupt();
+    EXPECT_TRUE(out.str().ends_with("lua> "));
+    console.SubmitLine("1 + 2");
+    EXPECT_NE(out.str().find("3\n"), std::string::npos);
+    EXPECT_EQ(console.GetFailedCount(), 0);
+
+    console.EndOfInput();
+    EXPECT_TRUE(console.IsRunning());
+    EXPECT_TRUE(out.str().ends_with("> "));
+    EXPECT_FALSE(out.str().ends_with("lua> "));
+    console.EndOfInput();
+    EXPECT_FALSE(console.IsRunning());
+}
+
+// What a terminal would show and which lines came out, for feeding keys into a LineEditor.
+struct EditorHarness {
+    std::string Screen;
+    std::vector<std::string> Lines;
+    int Interrupts { 0 };
+    int Ends { 0 };
+    LineEditor Editor { {
+        [this](std::string_view text) { Screen.append(text); },
+        [this](const std::string &line) { Lines.push_back(line); },
+        [this] { Interrupts++; },
+        [this] { Ends++; }
+    } };
+};
+
+TEST(LineEditor, TypingAndEnterGiveALine) {
+    EditorHarness t;
+    t.Editor.Feed("help\r");
+    ASSERT_EQ(t.Lines.size(), 1u);
+    EXPECT_EQ(t.Lines[0], "help");
+    EXPECT_EQ(t.Screen, "help\r\n");
+}
+
+TEST(LineEditor, CarriageReturnNewlineIsOneLine) {
+    EditorHarness t;
+    t.Editor.Feed("a\r");
+    t.Editor.Feed("\nb\n");
+    EXPECT_EQ(t.Lines, (std::vector<std::string> { "a", "b" }));
+}
+
+TEST(LineEditor, BackspaceAndArrowsEdit) {
+    EditorHarness t;
+    t.Editor.Feed("helo\x7f\x7flp\r");
+    t.Editor.Feed("hlp\x1b[D\x1b[De\r");
+    t.Editor.Feed("xyz\x1bOH\x1b[3~\x1b[F!\r");
+    EXPECT_EQ(t.Lines, (std::vector<std::string> { "help", "help", "yz!" }));
+}
+
+TEST(LineEditor, BackspaceRemovesAWholeCharacter) {
+    EditorHarness t;
+    t.Editor.Feed("h\xC3\xA9");
+    t.Editor.Feed("\x7f\r");
+    ASSERT_EQ(t.Lines.size(), 1u);
+    EXPECT_EQ(t.Lines[0], "h");
+}
+
+TEST(LineEditor, HistoryKeepsTheDraft) {
+    EditorHarness t;
+    t.Editor.Feed("one\rtwo\rtwo\r");
+    EXPECT_EQ(t.Editor.GetHistory().size(), 2u);
+    t.Editor.Feed("dra");
+    t.Editor.Feed("\x1b[A\x1b[A");
+    EXPECT_EQ(t.Editor.GetLine(), "one");
+    t.Editor.Feed("\x1b[B\x1b[B");
+    EXPECT_EQ(t.Editor.GetLine(), "dra");
+    t.Editor.Feed("\x1b[A\r");
+    EXPECT_EQ(t.Lines.back(), "two");
+}
+
+TEST(LineEditor, KillKeys) {
+    EditorHarness t;
+    t.Editor.Feed("print hello world\x17\x17there\r");
+    t.Editor.Feed("abc\x01\x0b" "def\r");
+    t.Editor.Feed("abc\x15xyz\r");
+    EXPECT_EQ(t.Lines, (std::vector<std::string> { "print there", "def", "xyz" }));
+}
+
+TEST(LineEditor, CtrlCAndCtrlD) {
+    EditorHarness t;
+    t.Editor.Feed("half typed\x03");
+    EXPECT_EQ(t.Interrupts, 1);
+    EXPECT_TRUE(t.Lines.empty());
+    EXPECT_TRUE(t.Editor.GetLine().empty());
+    t.Editor.Feed("ab\x01\x04\r");
+    EXPECT_EQ(t.Lines.back(), "b");
+    EXPECT_EQ(t.Ends, 0);
+    t.Editor.Feed("\x04");
+    EXPECT_EQ(t.Ends, 1);
+}
+
+TEST(LineEditor, EscapeSequenceSplitAcrossReads) {
+    EditorHarness t;
+    t.Editor.Feed("ac\x1b");
+    t.Editor.Feed("[");
+    t.Editor.Feed("Db\r");
+    ASSERT_EQ(t.Lines.size(), 1u);
+    EXPECT_EQ(t.Lines[0], "abc");
 }
 
 

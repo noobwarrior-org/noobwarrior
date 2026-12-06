@@ -97,6 +97,9 @@ bool Ed25519Verify(const std::string &pubHex, std::string_view message, const st
 // refreshes LastUsedTimestamp so an active session never expires. ttlSeconds <= 0 disables expiry.
 std::optional<SessionUser> ResolveSessionUser(EmuDb *master, const std::string &token, int64_t ttlSeconds = 0);
 
+// The account with this name, if the password is right. It doesn't check bans; see GetActiveBan.
+std::optional<SessionUser> CheckPassword(EmuDb *master, const std::string &name, const std::string &password);
+
 // The database a login session lives in. Master, unless emu.auth.allow_accounts_from_all_mounted_databases
 // is set - EmuLoginHandler creates the session in whichever mounted database held the account, so that
 // is where it has to be looked for again. Falls back to master when no database claims the token, so

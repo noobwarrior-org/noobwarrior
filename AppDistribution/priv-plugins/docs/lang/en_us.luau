@@ -18,6 +18,7 @@ return {
     ["docs.getting_started.preface"] = "Preface",
     ["docs.getting_started.introduction"] = "Introduction",
     ["docs.user_guides"] = "User Guides",
+    ["docs.user_guides.ssh"] = "Signing in over SSH",
     ["docs.api_reference"] = "API Reference",
     ["docs.api_reference.luau"] = "Luau",
     ["docs.api_reference.cpp"] = "C++",
@@ -43,5 +44,6 @@ return {
     ["docs.internals.lhp"] = "LHP",
     ["docs.internals.files_and_urls"] = "Files and URLs",
     ["docs.internals.registry"] = "Registry",
+    ["docs.internals.shell"] = "Shell",
     ["docs.internals.roblox_files"] = "Roblox files"
 }

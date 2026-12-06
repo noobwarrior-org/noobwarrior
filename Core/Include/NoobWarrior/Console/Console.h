@@ -62,9 +62,16 @@ public:
     struct InputMode {
         std::function<std::string()> Prompt;
         std::function<void(const std::string &line)> OnLine;
+        // Ctrl+C on a terminal: drop whatever the mode has half-read. Optional.
+        std::function<void()> OnInterrupt;
     };
     void PushMode(InputMode mode);
     void PopMode();
+
+    // Ctrl+C: abandons the current line (and a mode's unfinished input) and shows a fresh prompt.
+    void Interrupt();
+    // Ctrl+D on an empty line: leaves the current mode, or stops the console when there's none.
+    void EndOfInput();
 
     // Who the console runs commands as. A console starts out as the host: someone at the machine
     // itself, who may run anything. Giving it a user makes every command check that user's rank.

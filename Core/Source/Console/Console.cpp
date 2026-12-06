@@ -158,6 +158,25 @@ void Console::PopMode() {
         mModes.pop_back();
 }
 
+void Console::Interrupt() {
+    if (!mRunning)
+        return;
+    if (!mModes.empty() && mModes.back().OnInterrupt)
+        mModes.back().OnInterrupt();
+    Prompt();
+}
+
+void Console::EndOfInput() {
+    if (!mRunning)
+        return;
+    if (mModes.empty()) {
+        Stop();
+        return;
+    }
+    PopMode();
+    Prompt();
+}
+
 void Console::SetUser(const AuthUtil::SessionUser &user) {
     mUser = user;
 }
