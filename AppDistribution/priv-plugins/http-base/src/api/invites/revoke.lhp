@@ -1,0 +1,50 @@
+<?lua
+-- ////////////////////////////////////////////////////////////////////////////////
+-- noobWarrior
+-- Plugin: HTTP Server Base
+-- File: api/invites/revoke.lhp
+-- Description: Deletes an unused invite key: a player's own, or anybody's for staff with invites.manage.
+-- Started by: Hattozo
+-- Started on: 12/6/2026
+-- ////////////////////////////////////////////////////////////////////////////////
+local fromPanel = _POST["from"] == "cp"
+local function enc(s)
+    return (tostring(s):gsub("[^%w%-_%.~]", function(c) return string.format("%%%02X", string.byte(c)) end))
+end
+local function back(param, message)
+    header(string.format("Location: %s%s=%s", fromPanel and "/control-panel?category=invites&tab=keys&" or "/settings?",
+        param, enc(message)))
+    http_response_code(302)
+    die("")
+end
+
+if _SERVER.REQUEST_METHOD ~= "POST" then
+    http_response_code(405)
+    die("Request method needs to be POST")
+end
+local db = core.GetMasterDatabase()
+if db == nil then
+    back("err", "No master database is mounted.")
+end
+
+local code = core.NormalizeInviteKey(_POST["code"] or "")
+local rows = db:QueryTyped("SELECT k.Code, k.CreatedBy, k.UsedBy, u.Name FROM InviteKey k LEFT JOIN User u ON u.Id = k.CreatedBy WHERE k.Code = ?;", code)
+local key = type(rows) == "table" and rows[1] or nil
+if key == nil then
+    back("err", "That key doesn't exist.")
+end
+if key.UsedBy ~= nil then
+    back("err", "That key has already been used, so it can't be revoked.")
+end
+local mine = _USER ~= nil and key.CreatedBy == _USER.Id
+if not mine and not has_permission("invites.manage") then
+    back("err", "You can only revoke your own keys.")
+end
+
+db:QueryTyped("DELETE FROM InviteKey WHERE Code = ? AND UsedBy IS NULL;", code)
+db:MarkDirty()
+if not mine then
+    audit("invites.revoke", key.Name or "", "Revoked an unused invite key" .. (key.Name and (" made by " .. key.Name) or "") .. ".")
+end
+back("msg", "Revoked the key. Its link no longer works.")
+?>

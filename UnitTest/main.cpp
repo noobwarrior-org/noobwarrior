@@ -896,6 +896,50 @@ TEST(Keychain, AccountJsonRoundTrip) {
     EXPECT_TRUE(l.DisplayName.empty());
 }
 
+TEST(Auth, InviteKeys) {
+    EmuDb db(":memory:");
+    ASSERT_FALSE(db.Fail());
+    EXPECT_EQ(AuthUtil::NormalizeInviteKey(" abcd-efgh jkmn-pqrs "), "ABCDEFGHJKMNPQRS");
+
+    auto inviter = AuthUtil::CreateLocalAccount(&db, "inviter", "hunter2");
+    ASSERT_TRUE(inviter.has_value());
+    auto exec = [&](const std::string &sql) { ASSERT_TRUE(db.ExecStatement(sql)) << sql; };
+    exec(std::format("INSERT INTO InviteKey (Code, CreatedBy) VALUES ('AAAABBBBCCCCDDDD', {});", *inviter));
+    exec(std::format("INSERT INTO InviteKey (Code, CreatedBy, ExpiresAt) VALUES ('EXPIREDEXPIRED22', {}, 1);", *inviter));
+    exec("INSERT INTO InviteKey (Code) VALUES ('STAFFSTAFFSTAFF2');");
+
+    EXPECT_EQ(AuthUtil::CheckInviteKey(&db, ""), "Enter your invite key.");
+    EXPECT_EQ(AuthUtil::CheckInviteKey(&db, "nope"), "That invite key doesn't exist.");
+    EXPECT_EQ(AuthUtil::CheckInviteKey(&db, "EXPIREDEXPIRED22"), "That invite key has expired.");
+    EXPECT_EQ(AuthUtil::CheckInviteKey(&db, "aaaa-bbbb-cccc-dddd"), "");
+    EXPECT_EQ(AuthUtil::CheckInviteKey(&db, "STAFFSTAFFSTAFF2"), "");
+
+    auto invited = AuthUtil::CreateLocalAccount(&db, "invited", "hunter2");
+    ASSERT_TRUE(invited.has_value());
+    EXPECT_TRUE(AuthUtil::UseInviteKey(&db, "aaaa-bbbb-cccc-dddd", *invited));
+    EXPECT_FALSE(AuthUtil::UseInviteKey(&db, "AAAABBBBCCCCDDDD", *invited)) << "A key works once.";
+    EXPECT_EQ(AuthUtil::CheckInviteKey(&db, "AAAABBBBCCCCDDDD"), "That invite key has already been used.");
+    Statement who = db.PrepareStatement("SELECT InvitedBy FROM User WHERE Id = ?;");
+    who.Bind(1, *invited);
+    ASSERT_EQ(who.Step(), SQLITE_ROW);
+    EXPECT_EQ(who.GetInt64FromColumnIndex(0), *inviter);
+
+    // The maker losing the right to invite, or being banned, stops their unused keys working.
+    exec(std::format("INSERT INTO InviteKey (Code, CreatedBy) VALUES ('MOREMOREMOREMORE', {});", *inviter));
+    exec(std::format("UPDATE User SET CanInvite = 0 WHERE Id = {};", *inviter));
+    EXPECT_EQ(AuthUtil::CheckInviteKey(&db, "MOREMOREMOREMORE"), "The person who made that invite key can't invite people any more.");
+    exec(std::format("UPDATE User SET CanInvite = 1 WHERE Id = {};", *inviter));
+    EXPECT_EQ(AuthUtil::CheckInviteKey(&db, "MOREMOREMOREMORE"), "");
+    exec(std::format("INSERT INTO UserBan (UserId, Reason, CreatedAt) VALUES ({}, '', unixepoch());", *inviter));
+    EXPECT_EQ(AuthUtil::CheckInviteKey(&db, "MOREMOREMOREMORE"), "The person who made that invite key can't invite people any more.");
+    EXPECT_EQ(AuthUtil::CheckInviteKey(&db, "STAFFSTAFFSTAFF2"), "") << "A key without a maker isn't affected.";
+
+    // Deleting the inviter removes their unused keys but leaves the accounts they invited.
+    EXPECT_TRUE(AuthUtil::DeleteLocalAccount(&db, *inviter));
+    EXPECT_EQ(AuthUtil::CheckInviteKey(&db, "MOREMOREMOREMORE"), "That invite key doesn't exist.");
+    EXPECT_TRUE(AuthUtil::LocalAccountExists(&db, "invited"));
+}
+
 TEST(Auth, CreateAndDeleteLocalAccount) {
     EmuDb db(":memory:");
     ASSERT_FALSE(db.Fail());

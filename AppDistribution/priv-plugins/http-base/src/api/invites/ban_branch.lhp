@@ -1,0 +1,93 @@
+<?lua
+-- ////////////////////////////////////////////////////////////////////////////////
+-- noobWarrior
+-- Plugin: HTTP Server Base
+-- File: api/invites/ban_branch.lhp
+-- Description: Bans an account and everybody below it in the invite tree, the way api/moderation/ban.lhp
+--              bans one account. Accounts whose rank is too high for whoever asks are left alone.
+-- Started by: Hattozo
+-- Started on: 12/6/2026
+-- ////////////////////////////////////////////////////////////////////////////////
+include("plugin://http-base@noobwarrior.org/src/invites_common.lhp")
+
+local function enc(s)
+    return (tostring(s):gsub("[^%w%-_%.~]", function(c) return string.format("%%%02X", string.byte(c)) end))
+end
+local function back(param, message)
+    header(string.format("Location: /control-panel?category=invites&%s=%s", param, enc(message)))
+    http_response_code(302)
+    die("")
+end
+
+if _SERVER.REQUEST_METHOD ~= "POST" then
+    http_response_code(405)
+    die("Request method needs to be POST")
+end
+if not has_permission("ban") then
+    back("err", "Your rank isn't high enough to ban accounts.")
+end
+local db = invites.db()
+if db == nil then
+    back("err", "No master database is mounted.")
+end
+
+local rows = db:QueryTyped("SELECT Id, Name, Rank FROM User WHERE Id = ?;", tonumber(_POST["userId"]) or 0)
+local root = type(rows) == "table" and rows[1] or nil
+if root == nil then
+    back("err", "That user doesn't exist.")
+end
+
+local DURATIONS = { ["24"] = 24, ["72"] = 72, ["168"] = 168, ["720"] = 720, ["permanent"] = false }
+local hours = DURATIONS[_POST["duration"] or ""]
+if hours == nil then
+    back("err", "Pick how long the bans last.")
+end
+local reason = (_POST["reason"] or ""):gsub("%c", " "):gsub("^%s+", ""):gsub("%s+$", "")
+if #reason > 300 then
+    back("err", "Keep the reason under 300 characters.")
+end
+
+local targets = { { Id = root.Id, Name = root.Name, Rank = root.Rank } }
+for _, d in ipairs(invites.descendants(root.Id, 1000)) do
+    targets[#targets + 1] = d
+end
+
+local now = os.time()
+local banned, skipped = {}, {}
+for _, t in ipairs(targets) do
+    if can_manage_user(t.Id, t.Rank) then
+        db:QueryTyped("UPDATE UserBan SET LiftedAt = ?, LiftedBy = ? WHERE UserId = ? AND LiftedAt IS NULL;", now, _USER.Id, t.Id)
+        if hours then
+            db:QueryTyped("INSERT INTO UserBan (UserId, Reason, CreatedAt, ExpiresAt, BannedBy) VALUES (?, ?, ?, ?, ?);",
+                t.Id, reason, now, now + hours * 3600, _USER.Id)
+        else
+            db:QueryTyped("INSERT INTO UserBan (UserId, Reason, CreatedAt, BannedBy) VALUES (?, ?, ?, ?);", t.Id, reason, now, _USER.Id)
+        end
+        db:QueryTyped("DELETE FROM LoginSession WHERE UserId = ?;", t.Id)
+        db:QueryTyped("DELETE FROM AuthTicket WHERE UserId = ?;", t.Id)
+        db:QueryTyped("DELETE FROM InviteKey WHERE CreatedBy = ? AND UsedBy IS NULL;", t.Id)
+        banned[#banned + 1] = t.Name
+    else
+        skipped[#skipped + 1] = t.Name
+    end
+end
+db:MarkDirty()
+
+local length = hours and string.format("for %d day%s", hours // 24, hours == 24 and "" or "s") or "permanently"
+local summary
+if banned[1] == root.Name then
+    summary = string.format("Banned %s and %d account%s below them in the invite tree %s.", root.Name, #banned - 1,
+        #banned - 1 == 1 and "" or "s", length)
+else
+    summary = string.format("Banned %d account%s below %s in the invite tree %s.", #banned, #banned == 1 and "" or "s", root.Name, length)
+end
+if #banned == 0 then
+    summary = "Nobody in that branch could be banned by you."
+end
+audit("invites.ban_branch", root.Name, summary .. " Banned: " .. table.concat(banned, ", ") ..
+    (reason ~= "" and (". Reason: " .. reason) or ""))
+if #skipped > 0 then
+    summary = summary .. string.format(" Left out %d whose rank is too high for you: %s.", #skipped, table.concat(skipped, ", "))
+end
+back(#banned > 0 and "msg" or "err", summary)
+?>

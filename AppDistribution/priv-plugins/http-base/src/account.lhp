@@ -96,6 +96,50 @@ if reg.GetKeyValue("emu.auth.enable_custom_pfp") == true then
 </div>]], _USER.Id, os.time()))
 end
 
+if core.GetRegistrationMode() == "invite" and has_permission("invites.create") then
+    include("plugin://http-base@noobwarrior.org/src/invites_common.lhp")
+    local canMake, why = invites.can_make(_USER)
+    local PER_PAGE = 10
+    local totalRows = invites.db():QueryTyped("SELECT COUNT(*) AS N FROM InviteKey WHERE CreatedBy = ?;", _USER.Id)
+    local total = type(totalRows) == "table" and tonumber(totalRows[1].N) or 0
+    local page = invites.page_number(_GET["page"], total, PER_PAGE)
+    local rows = invites.db():QueryTyped(
+        "SELECT k.Code, k.CreatedAt, k.ExpiresAt, k.UsedAt, k.UsedBy, u.Name AS UsedByName FROM InviteKey k " ..
+        "LEFT JOIN User u ON u.Id = k.UsedBy WHERE k.CreatedBy = ? ORDER BY k.CreatedAt DESC LIMIT ? OFFSET ?;",
+        _USER.Id, PER_PAGE, (page - 1) * PER_PAGE)
+    local list = {}
+    for _, k in ipairs(type(rows) == "table" and rows or {}) do
+        local state
+        if k.UsedAt then
+            state = k.UsedByName and string.format('<span class="inv-who">Used by %s<a href="/users/%d/profile">%s</a></span>',
+                invites.avatar(k.UsedBy, k.UsedByName, "small"), k.UsedBy, esc(k.UsedByName)) or "Used by a deleted account"
+        elseif k.ExpiresAt and tonumber(k.ExpiresAt) <= os.time() then
+            state = "Expired"
+        else
+            state = k.ExpiresAt and ("Works until " .. os.date("%b %d", tonumber(k.ExpiresAt))) or "Doesn't expire"
+        end
+        local unused = not k.UsedAt and not (k.ExpiresAt and tonumber(k.ExpiresAt) <= os.time())
+        list[#list + 1] = string.format([[<tr><td><code>%s</code></td><td>%s</td><td>%s</td></tr>]],
+            esc(invites.format(k.Code)), state,
+            unused and string.format([[<div class="acct-invite-actions"><input type="text" class="acct-invite-link" readonly value="%s" aria-label="Invite link">
+                <form action="/v1/invites/revoke" method="post"><input type="hidden" name="code" value="%s"><button type="submit">Revoke</button></form></div>]],
+                esc(invites.link(k.Code)), esc(k.Code)) or "")
+    end
+    local expireDays = invites.setting("expire_days", 14)
+    echo(string.format([[<div class="cp-card acct-card">
+    <div class="cp-card-head"><strong>Invites</strong></div>
+    <div class="cp-form" style="max-width: none;">
+        <p class="cp-note">This server is invite only. Send a friend an invite link and they can make an account with it. Each key works once%s. Staff can see who invited who.</p>
+        %s
+        %s
+    </div>
+</div>]], expireDays > 0 and string.format(" and lasts %d day%s", expireDays, expireDays == 1 and "" or "s") or "",
+        canMake and [[<form action="/v1/invites/create" method="post"><button type="submit">Make an invite key</button></form>]]
+            or ('<p class="cp-note">' .. esc(why) .. "</p>"),
+        #list > 0 and ('<div class="cp-table-wrap" style="margin: 0;"><table class="cp-table acct-invites"><thead><tr><th>Key</th><th>Status</th><th></th></tr></thead><tbody>'
+            .. table.concat(list) .. "</tbody></table></div>" .. invites.pager(page, total, PER_PAGE, "/settings?keys=1")) or ""))
+end
+
 echo([[<div class="cp-card acct-card">
     <div class="cp-card-head"><strong>Password</strong></div>
     <form action="/v1/account/password" method="post" class="cp-form">

@@ -190,5 +190,16 @@ std::optional<int64_t> CreateLocalAccount(EmuDb *master, const std::string &name
 // Removes the account and its sessions/tickets. Returns false only if the DB is unusable.
 bool DeleteLocalAccount(EmuDb *master, int64_t id);
 
+// Who may make an account: "open", "invite" (only with an invite key) or "closed", from
+// emu.auth.registration. Both websites follow it.
+std::string RegistrationMode(Registry *reg);
+// An invite key as typed, made comparable: letters and digits only, in upper case.
+std::string NormalizeInviteKey(const std::string &code);
+// Whether an invite key can be used now. Returns an empty string, or why it can't: it doesn't exist,
+// it's used or expired, or whoever made it has since been banned or lost the right to invite.
+std::string CheckInviteKey(EmuDb *master, const std::string &code);
+// Marks the key used by the new account and records who invited it. Returns false if it was already used.
+bool UseInviteKey(EmuDb *master, const std::string &code, int64_t newUserId);
+
 }
 }

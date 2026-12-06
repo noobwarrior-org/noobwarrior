@@ -12,6 +12,21 @@ include("header.lhp")
 ?>
 
 <h1>Register</h1>
+<?lua
+local registrationMode = core.GetRegistrationMode()
+local function regesc(v)
+    return (tostring(v or ""):gsub("[&<>\"']", { ["&"] = "&amp;", ["<"] = "&lt;", [">"] = "&gt;", ["\""] = "&quot;", ["'"] = "&#39;" }))
+end
+if _GET["err"] then
+    echo('<p class="cp-flash cp-error">' .. regesc(_GET["err"]) .. "</p>")
+end
+if registrationMode == "closed" then
+    echo("<p>Registration is closed on this server. Ask its staff if you'd like an account.</p>")
+else
+    if registrationMode == "invite" then
+        echo("<p>You need an invite key from a player to join this server.</p>")
+    end
+?>
 
 <form action="/v1/create-account" method="post">
     <label for="username"><b>Username</b></label>
@@ -24,7 +39,13 @@ include("header.lhp")
         <input type="checkbox" name="iam13"> I am 13 years or older
     </label>
 
+    <?lua if registrationMode == "invite" then ?>
+    <label for="invite"><b>Invite key</b></label>
+    <input type="text" placeholder="Ask a player for one" name="invite" required autocomplete="off" value="<?lua echo((tostring(_GET["invite"] or ""):gsub("[^%w%-]", ""))) ?>">
+    <?lua end ?>
+
     <input type="submit" value="Create Account">
 </form>
+<?lua end ?>
 
 <?lua include("footer.lhp") ?>

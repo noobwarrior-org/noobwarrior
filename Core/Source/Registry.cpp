@@ -199,7 +199,20 @@ RegistryResponse Registry::Open() {
     SetKeyComment("emu.primary_server", "The address of the server whose games show up in the app beside your own, e.g. https://example.com. It can be a master server or another server emulator. Sign in to it under Settings > Accounts and the app shows your account there instead of your offline player. Leave it blank to show only your own games.");
     
     SetKeyValueIfNotSet("emu.auth.allow_registration", false);
-    SetKeyComment("emu.auth.allow_registration", "If this is set to false, registrations for guests will be disabled and administrators must manually create accounts in a database.");
+    SetKeyComment("emu.auth.allow_registration", "Replaced by emu.auth.registration. Only read once, to choose that key's first value.");
+
+    SetKeyValueIfNotSet<std::string>("emu.auth.registration",
+        GetKeyValue<bool>("emu.auth.allow_registration").value_or(false) ? "open" : "closed");
+    SetKeyComment("emu.auth.registration", "Who can make an account on either website: \"open\" for anybody, \"invite\" for people with an invite key, or \"closed\" so only staff can add accounts.");
+
+    SetKeyValueIfNotSet<int64_t>("emu.invites.max_unused", 3);
+    SetKeyComment("emu.invites.max_unused", "How many unused invite keys a player can have at once. Staff with emu.permissions.invites.manage have no limit.");
+
+    SetKeyValueIfNotSet<int64_t>("emu.invites.min_account_age_days", 7);
+    SetKeyComment("emu.invites.min_account_age_days", "How many days old a player's account has to be before they can make invite keys.");
+
+    SetKeyValueIfNotSet<int64_t>("emu.invites.expire_days", 14);
+    SetKeyComment("emu.invites.expire_days", "How many days a player's invite key works for. 0 means it never expires.");
 
     SetKeyValueIfNotSet("emu.auth.password_based", true);
     SetKeyComment("emu.auth.password_based", "If true, enables password-based authentication. If set to false, then the only way the user will be allowed to login is if they use OAuth2 based services.");
@@ -459,6 +472,12 @@ RegistryResponse Registry::Open() {
 
     SetKeyValueIfNotSet("emu.permissions.control_panel.execute", 255);
     SetKeyComment("emu.permissions.control_panel.execute", "What rank is able to use the control panel sections that run code or touch files on the machine hosting the server - Luau in the shell, the file system browser and the emergency controls? This is host access rather than game administration, so it defaults to the highest rank.");
+
+    SetKeyValueIfNotSet("emu.permissions.invites.create", 1);
+    SetKeyComment("emu.permissions.invites.create", "What rank is able to make invite keys for their friends, within the limits in emu.invites?");
+
+    SetKeyValueIfNotSet("emu.permissions.invites.manage", 100);
+    SetKeyComment("emu.permissions.invites.manage", "What rank is able to see the invite tree, make invite keys without limits, revoke anybody's keys and stop players inviting?");
 
     SetKeyValueIfNotSet("emu.permissions.shell", 200);
     SetKeyComment("emu.permissions.shell", "What rank is able to use the shell, over SSH or in the control panel? What they can run once they're in still depends on each command's own permission, like emu.permissions.control_panel.execute for Luau.");

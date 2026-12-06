@@ -1,0 +1,66 @@
+<?lua
+-- ////////////////////////////////////////////////////////////////////////////////
+-- noobWarrior
+-- Plugin: HTTP Server Base
+-- File: cp_registration.lhp
+-- Description: The control panel's Registration page: whether anybody, only invited people or nobody can
+--              make an account, and the limits on players' invite keys. Both websites share it, since
+--              they make accounts in the same master database.
+-- Started by: Hattozo
+-- Started on: 12/6/2026
+-- ////////////////////////////////////////////////////////////////////////////////
+local function esc(v)
+    return (tostring(v or ""):gsub("[&<>\"']", {
+        ["&"] = "&amp;", ["<"] = "&lt;", [">"] = "&gt;", ["\""] = "&quot;", ["'"] = "&#39;"
+    }))
+end
+
+if _GET["err"] then
+    echo('<p class="cp-flash cp-error">' .. esc(_GET["err"]) .. "</p>")
+end
+if _GET["msg"] then
+    echo('<p class="cp-flash">' .. esc(_GET["msg"]) .. "</p>")
+end
+
+local mode = core.GetRegistrationMode()
+local choices = {}
+for _, c in ipairs({
+    { "open", "Open", "Anybody can make an account." },
+    { "invite", "Invite only", "People need an invite key from a player or from staff. Staff can see who invited who under Moderation, Invites." },
+    { "closed", "Closed", "Nobody can make an account. Staff can still add accounts in the shell or the database." },
+}) do
+    choices[#choices + 1] = string.format(
+        [[<label class="cp-check"><input type="radio" name="mode" value="%s"%s> <span>%s <span class="cp-sub">%s</span></span></label>]],
+        c[1], mode == c[1] and " checked" or "", c[2], c[3])
+end
+
+local function setting(name, default)
+    return math.max(0, math.floor(tonumber(reg.GetKeyValue("emu.invites." .. name)) or default))
+end
+
+local paused = reg.GetKeyValue("lockdown.pause_signups") == true
+
+echo(string.format([[<p class="cp-note">This applies to both websites, since accounts made on either can sign in to both.</p>
+%s
+<form action="/v1/registration/save" method="post">
+<div class="cp-card">
+    <div class="cp-card-head"><strong>Who can make an account</strong></div>
+    <div class="cp-form">%s</div>
+</div>
+<div class="cp-card">
+    <div class="cp-card-head"><strong>Players' invite keys</strong> <span class="cp-sub">Only used while registration is invite only. Staff who can manage invites have no limits.</span></div>
+    <div class="cp-form">
+        <div class="cp-inline-form">
+            <div class="cp-field"><label for="inv-max">Unused keys a player can have</label><input id="inv-max" type="number" name="max_unused" value="%d" min="0" max="100" required></div>
+            <div class="cp-field"><label for="inv-age">Account age before inviting (days)</label><input id="inv-age" type="number" name="min_account_age_days" value="%d" min="0" max="365" required></div>
+            <div class="cp-field"><label for="inv-exp">Keys last for (days, 0 for no end)</label><input id="inv-exp" type="number" name="expire_days" value="%d" min="0" max="365" required></div>
+        </div>
+        <p class="cp-note">Which ranks can invite is set under Ranks, with the invites.create permission (rank %s and up now).</p>
+    </div>
+</div>
+<div class="cp-sticky-actions"><button type="submit">Save changes</button></div>
+</form>]],
+    paused and '<p class="cp-flash cp-error">Sign-ups are paused from the Emergency page, so nobody can make an account until that\'s turned off.</p>' or "",
+    table.concat(choices), setting("max_unused", 3), setting("min_account_age_days", 7), setting("expire_days", 14),
+    esc(core.GetPermissionRank("invites.create") or "?")))
+?>

@@ -1,0 +1,46 @@
+<?lua
+-- ////////////////////////////////////////////////////////////////////////////////
+-- noobWarrior
+-- Plugin: HTTP Server Base
+-- File: api/invites/set_inviting.lhp
+-- Description: Stops a player from making invite keys, or lets them again. Their unused keys stop
+--              working while they can't invite.
+-- Started by: Hattozo
+-- Started on: 12/6/2026
+-- ////////////////////////////////////////////////////////////////////////////////
+local function enc(s)
+    return (tostring(s):gsub("[^%w%-_%.~]", function(c) return string.format("%%%02X", string.byte(c)) end))
+end
+local function back(param, message)
+    header(string.format("Location: /control-panel?category=invites&%s=%s", param, enc(message)))
+    http_response_code(302)
+    die("")
+end
+
+if _SERVER.REQUEST_METHOD ~= "POST" then
+    http_response_code(405)
+    die("Request method needs to be POST")
+end
+local db = core.GetMasterDatabase()
+if db == nil then
+    back("err", "No master database is mounted.")
+end
+
+local rows = db:QueryTyped("SELECT Id, Name, Rank FROM User WHERE Id = ?;", tonumber(_POST["userId"]) or 0)
+local target = type(rows) == "table" and rows[1] or nil
+if target == nil then
+    back("err", "That user doesn't exist.")
+end
+if not can_manage_user(target.Id, target.Rank) then
+    back("err", target.Id == _USER.Id and "You can't do that to your own account."
+        or string.format("%s's rank is too high for you to do that.", target.Name))
+end
+
+local allow = _POST["allow"] == "1"
+db:QueryTyped("UPDATE User SET CanInvite = ? WHERE Id = ?;", allow and 1 or 0, target.Id)
+db:MarkDirty()
+local summary = allow and string.format("Let %s invite people again.", target.Name)
+    or string.format("Stopped %s from inviting people. Their unused keys no longer work.", target.Name)
+audit(allow and "invites.allow" or "invites.deny", target.Name, summary)
+back("msg", summary)
+?>

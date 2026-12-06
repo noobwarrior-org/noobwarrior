@@ -26,6 +26,7 @@ end
 
 local category_permissions = {
     general       = "access.control_panel",
+    registration  = "items.write",
     items         = "items.write",
     databases     = "items.write",
     plugins       = "items.write",
@@ -39,6 +40,7 @@ local category_permissions = {
     shell         = "shell",
     logs          = "control_panel.execute",
     auditlog      = "ban",
+    invites       = "invites.manage",
     reports       = "ban",
     users         = "ban",
     bans          = "ban",
@@ -54,6 +56,7 @@ end
 
 local button_names = {
     ["general"] = "General",
+    ["registration"] = "Registration",
     ["items"] = "Items",
     ["databases"] = "Databases",
     ["plugins"] = "Plugins",
@@ -67,6 +70,7 @@ local button_names = {
     ["shell"] = "Shell",
     ["logs"] = "Logs",
     ["auditlog"] = "Audit Log",
+    ["invites"] = "Invites",
     ["reports"] = "Reports",
     ["users"] = "Users",
     ["bans"] = "Bans",
@@ -111,6 +115,7 @@ end
                         Name = "Server Settings",
                         Buttons = {
                             "general",
+                            "registration",
                             "items",
                             "databases",
                             "plugins",
@@ -134,6 +139,7 @@ end
                         Name = "Moderation",
                         Buttons = {
                             "users",
+                            "invites",
                             "auditlog",
                             "reports",
                             "bans",
@@ -263,6 +269,10 @@ end
             <?lua include("cp_styles.lhp") ?>
         <?lua elseif _GET["category"] == "banners" then ?>
             <?lua include("cp_banners.lhp") ?>
+        <?lua elseif _GET["category"] == "registration" then ?>
+            <?lua include("cp_registration.lhp") ?>
+        <?lua elseif _GET["category"] == "invites" then ?>
+            <?lua include("cp_invites.lhp") ?>
         <?lua elseif _GET["category"] == "avatar" then ?>
             <?lua include("cp_avatar.lhp") ?>
         <?lua elseif _GET["category"] == "email" then ?>

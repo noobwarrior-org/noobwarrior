@@ -1519,6 +1519,24 @@ int LuaState::Open() {
             return { sol::lua_nil, EmailSender::Describe(res) };
         return { sol::make_object(state, true), "" };
     });
+    // Registration and invite keys. Keys are made and listed by the pages with SQL; these are the checks
+    // both websites' account creation shares with the emulator's.
+    coreLib.set_function("GetRegistrationMode", [this]() -> std::string {
+        return AuthUtil::RegistrationMode(mCore->GetRegistry());
+    });
+    coreLib.set_function("NormalizeInviteKey", [](const std::string &code) -> std::string {
+        return AuthUtil::NormalizeInviteKey(code);
+    });
+    coreLib.set_function("CheckInviteKey", [this](sol::this_state state, const std::string &code) -> std::tuple<sol::object, std::string> {
+        std::string problem = AuthUtil::CheckInviteKey(mCore->GetEmuDbManager()->GetMasterDatabase(), code);
+        if (!problem.empty())
+            return { sol::lua_nil, problem };
+        return { sol::make_object(state, true), "" };
+    });
+    coreLib.set_function("UseInviteKey", [this](const std::string &code, int64_t newUserId) -> bool {
+        EmuDb *db = mCore->GetEmuDbManager()->GetMasterDatabase();
+        return db != nullptr && !db->Fail() && AuthUtil::UseInviteKey(db, code, newUserId);
+    });
     coreLib.set_function("IsValidEmail", [](const std::string &address) -> bool {
         return EmailSender::IsValidAddress(address);
     });

@@ -43,6 +43,10 @@ Functions for reaching noobWarrior's own systems: its folders, its databases and
 | [IsValidEmail](/api/luau/libraries/core/IsValidEmail) | Checks whether a string is an email address that can be sent to. |
 | [GetEmailStatus](/api/luau/libraries/core/GetEmailStatus) | Says whether email works and lists recent emails. |
 | [SetEmailPassword](/api/luau/libraries/core/SetEmailPassword) | Saves the SMTP server's password in the system keychain. |
+| [GetRegistrationMode](/api/luau/libraries/core/GetRegistrationMode) | Says whether registration is open, invite only or closed. |
+| [CheckInviteKey](/api/luau/libraries/core/CheckInviteKey) | Checks whether an invite key can be used. |
+| [UseInviteKey](/api/luau/libraries/core/UseInviteKey) | Marks an invite key used by a new account. |
+| [NormalizeInviteKey](/api/luau/libraries/core/NormalizeInviteKey) | Turns a typed invite key into its stored form. |
 
 # Events
 | Event | Description |

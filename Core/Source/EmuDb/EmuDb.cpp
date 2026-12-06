@@ -69,6 +69,7 @@
 #include "migrations/v24.sql.inc.cpp"
 #include "migrations/v25.sql.inc.cpp"
 #include "migrations/v26.sql.inc.cpp"
+#include "migrations/v27.sql.inc.cpp"
 
 using namespace NoobWarrior;
 
@@ -328,6 +329,8 @@ bool EmuDb::MigrateToLatestVersion() {
 	MIGRATE(v25)
 	/* V26: added EmailVerified, ProfilePictureHash and EmailToken for account emails and profile pictures */
 	MIGRATE(v26)
+	/* V27: added InviteKey, User.InvitedBy and User.CanInvite for invite-only registration */
+	MIGRATE(v27)
 
 	/* !!! When you append a MIGRATE() above, bump kLatestMigrationName below to match. It is what
 	   IsSchemaUpToDate() checks, and a read-only database is refused when it lacks that migration. !!! */
@@ -352,7 +355,7 @@ bool EmuDb::MigrateToLatestVersion() {
 
 // The newest migration this build knows about. Kept beside the MIGRATE() list in
 // MigrateToLatestVersion() so the two are edited together.
-static const char *kLatestMigrationName = "v26";
+static const char *kLatestMigrationName = "v27";
 
 bool EmuDb::IsSchemaUpToDate() {
 	Statement stmt(this, "SELECT 1 FROM Migration WHERE Version = ?;");

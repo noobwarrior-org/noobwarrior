@@ -1,0 +1,169 @@
+<?lua
+-- ////////////////////////////////////////////////////////////////////////////////
+-- noobWarrior
+-- Plugin: HTTP Server Base
+-- File: invites_common.lhp
+-- Description: Helpers for invite keys, shared by the player's Settings page, the control panel's
+--              Invites page and their endpoints. Keys are checked and used by core.CheckInviteKey and
+--              core.UseInviteKey, which the emulator's own account creation shares.
+-- Started by: Hattozo
+-- Started on: 12/6/2026
+-- ////////////////////////////////////////////////////////////////////////////////
+invites = {}
+
+-- 32 letters and digits that can't be mistaken for each other (no 0/O or 1/I).
+local ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+
+function invites.db()
+    return core.GetMasterDatabase()
+end
+
+function invites.new_code()
+    local hex = hash.GenerateToken()
+    local out = {}
+    for i = 1, 16 do
+        local byte = tonumber(hex:sub(i * 2 - 1, i * 2), 16)
+        local n = byte % 32 + 1
+        out[i] = ALPHABET:sub(n, n)
+    end
+    return table.concat(out)
+end
+
+-- ABCD-EFGH-JKLM-NPQR, easier to read out and type.
+function invites.format(code)
+    return (tostring(code or ""):gsub("(%w%w%w%w)", "%1-"):gsub("%-$", ""))
+end
+
+-- Where a key takes someone: the register page with the key filled in.
+function invites.link(code)
+    local base = reg.GetKeyValue("email.link_url") or ""
+    if base == "" and (_SERVER.HTTP_HOST or "") ~= "" then
+        base = "http://" .. _SERVER.HTTP_HOST
+    end
+    return base .. "/register?invite=" .. invites.format(code)
+end
+
+function invites.setting(name, default)
+    return math.max(0, math.floor(tonumber(reg.GetKeyValue("emu.invites." .. name)) or default))
+end
+
+function invites.unused_count(userId)
+    local rows = invites.db():QueryTyped(
+        "SELECT COUNT(*) AS N FROM InviteKey WHERE CreatedBy = ? AND UsedBy IS NULL AND (ExpiresAt IS NULL OR ExpiresAt > ?);",
+        userId, os.time())
+    return type(rows) == "table" and rows[1] and tonumber(rows[1].N) or 0
+end
+
+-- Whether this account may make a key right now, and if not, why. Staff who manage invites have no limits.
+function invites.can_make(user)
+    if user == nil or not user.Id or user.Id <= 0 then
+        return false, "Sign in to make invite keys."
+    end
+    if not has_permission("invites.create") then
+        return false, "Your rank isn't high enough to invite people."
+    end
+    if has_permission("invites.manage") then
+        return true
+    end
+    local rows = invites.db():QueryTyped("SELECT CanInvite, JoinDate FROM User WHERE Id = ?;", user.Id)
+    local me = type(rows) == "table" and rows[1] or nil
+    if me == nil then
+        return false, "Your account couldn't be found."
+    end
+    if tonumber(me.CanInvite) == 0 then
+        return false, "The server's staff have stopped your account from inviting people."
+    end
+    local days = invites.setting("min_account_age_days", 7)
+    local age = os.time() - (tonumber(me.JoinDate) or os.time())
+    if age < days * 86400 then
+        local left = math.ceil((days * 86400 - age) / 86400)
+        return false, string.format("Your account can make invite keys in %d more day%s.", left, left == 1 and "" or "s")
+    end
+    local max = invites.setting("max_unused", 3)
+    if invites.unused_count(user.Id) >= max then
+        return false, string.format("You already have %d unused key%s. Wait for one to be used or expire, or revoke one.", max, max == 1 and "" or "s")
+    end
+    return true
+end
+
+-- Makes one key. expireDays of 0 means it never expires.
+function invites.make(creatorId, expireDays, note)
+    local db = invites.db()
+    for _ = 1, 5 do
+        local code = invites.new_code()
+        local taken = db:QueryTyped("SELECT 1 FROM InviteKey WHERE Code = ?;", code)
+        if not (type(taken) == "table" and taken[1]) then
+            -- QueryTyped can't bind nil, so a key that never expires leaves ExpiresAt out.
+            if expireDays > 0 then
+                db:QueryTyped("INSERT INTO InviteKey (Code, CreatedBy, ExpiresAt, Note) VALUES (?, ?, ?, ?);",
+                    code, creatorId, os.time() + expireDays * 86400, note or "")
+            else
+                db:QueryTyped("INSERT INTO InviteKey (Code, CreatedBy, Note) VALUES (?, ?, ?);", code, creatorId, note or "")
+            end
+            db:MarkDirty()
+            return code
+        end
+    end
+    return nil
+end
+
+-- A small square picture of an account, with its initial underneath for when there's no picture. The
+-- emulator serves headshots (or profile pictures) at /emu-thumbnail; the master server at /fed/v1/headshot.
+function invites.avatar(id, name, size)
+    local initial = tostring(name or "?"):sub(1, 1):upper()
+    local src
+    if (cpGeneral and cpGeneral.Prefix or accountSite) == "master" then
+        src = "/fed/v1/headshot?handle=" .. tostring(name or ""):gsub("[^%w_]", "")
+    else
+        src = string.format("/emu-thumbnail?assetId=%d&amp;type=AvatarHeadShot", tonumber(id) or 0)
+    end
+    return string.format([[<span class="inv-av%s" aria-hidden="true"><span>%s</span><img src="%s" alt="" loading="lazy" onerror="this.remove()"></span>]],
+        size == "small" and " inv-av-small" or "", initial:gsub("[&<>\"']", ""), src)
+end
+
+-- Page links: base is the URL to add "&page=N" to.
+function invites.pager(page, total, perPage, base)
+    local pages = math.max(1, math.ceil(total / perPage))
+    if pages <= 1 then
+        return ""
+    end
+    local parts = {}
+    if page > 1 then
+        parts[#parts + 1] = string.format('<a class="cp-link-btn" href="%s&amp;page=%d">Previous</a>', base, page - 1)
+    end
+    parts[#parts + 1] = string.format('<span class="cp-sub">Page %d of %d</span>', page, pages)
+    if page < pages then
+        parts[#parts + 1] = string.format('<a class="cp-link-btn" href="%s&amp;page=%d">Next</a>', base, page + 1)
+    end
+    return '<div class="inv-pager">' .. table.concat(parts, " ") .. "</div>"
+end
+
+function invites.page_number(value, total, perPage)
+    local pages = math.max(1, math.ceil(total / perPage))
+    return math.min(pages, math.max(1, math.floor(tonumber(value) or 1)))
+end
+
+-- Everyone below this account in the invite tree, nearest first, as { Id, Name, Rank, Depth }. Stops at
+-- `limit` accounts so a huge branch can't stall the server.
+function invites.descendants(userId, limit)
+    local db = invites.db()
+    local out, frontier, seen = {}, { userId }, { [userId] = true }
+    local depth = 0
+    while #frontier > 0 and #out < limit do
+        depth = depth + 1
+        local next = {}
+        for _, parent in ipairs(frontier) do
+            local rows = db:QueryTyped("SELECT Id, Name, Rank FROM User WHERE InvitedBy = ? ORDER BY JoinDate;", parent)
+            for _, r in ipairs(type(rows) == "table" and rows or {}) do
+                if not seen[r.Id] and #out < limit then
+                    seen[r.Id] = true
+                    out[#out + 1] = { Id = r.Id, Name = r.Name, Rank = r.Rank, Depth = depth }
+                    next[#next + 1] = r.Id
+                end
+            end
+        end
+        frontier = next
+    end
+    return out
+end
+?>

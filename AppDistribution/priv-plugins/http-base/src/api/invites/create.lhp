@@ -1,0 +1,64 @@
+<?lua
+-- ////////////////////////////////////////////////////////////////////////////////
+-- noobWarrior
+-- Plugin: HTTP Server Base
+-- File: api/invites/create.lhp
+-- Description: Makes invite keys. A player makes one at a time from Settings, within the limits in
+--              emu.invites.*; staff with invites.manage make several at once from the control panel.
+-- Started by: Hattozo
+-- Started on: 12/6/2026
+-- ////////////////////////////////////////////////////////////////////////////////
+include("plugin://http-base@noobwarrior.org/src/invites_common.lhp")
+
+local fromPanel = _POST["from"] == "cp"
+local function enc(s)
+    return (tostring(s):gsub("[^%w%-_%.~]", function(c) return string.format("%%%02X", string.byte(c)) end))
+end
+local function back(param, message, extra)
+    header(string.format("Location: %s%s=%s%s", fromPanel and "/control-panel?category=invites&" or "/settings?",
+        param, enc(message), extra or ""))
+    http_response_code(302)
+    die("")
+end
+
+if _SERVER.REQUEST_METHOD ~= "POST" then
+    http_response_code(405)
+    die("Request method needs to be POST")
+end
+if invites.db() == nil then
+    back("err", "No master database is mounted.")
+end
+
+if fromPanel then
+    if not has_permission("invites.manage") then
+        back("err", "Your rank isn't high enough to do that.")
+    end
+    local count = math.floor(tonumber(_POST["count"]) or 1)
+    local days = math.floor(tonumber(_POST["expire_days"]) or 0)
+    if count < 1 or count > 20 then
+        back("err", "Make between 1 and 20 keys at a time.")
+    end
+    if days < 0 or days > 365 then
+        back("err", "Keys can last up to 365 days, or 0 for no end.")
+    end
+    local note = (_POST["note"] or ""):gsub("%c", " "):sub(1, 100)
+    local made = {}
+    for _ = 1, count do
+        local code = invites.make(_USER.Id, days, note)
+        if code then made[#made + 1] = code end
+    end
+    audit("invites.create", "", string.format("Made %d invite key%s%s.", #made, #made == 1 and "" or "s",
+        note ~= "" and (" (" .. note .. ")") or ""))
+    back("msg", string.format("Made %d invite key%s.", #made, #made == 1 and "" or "s"), "&new=" .. table.concat(made, ","))
+end
+
+local ok, why = invites.can_make(_USER)
+if not ok then
+    back("err", why)
+end
+local code = invites.make(_USER.Id, invites.setting("expire_days", 14), "")
+if code == nil then
+    back("err", "The key couldn't be made. Try again.")
+end
+back("msg", "Made an invite key. Copy its link from the list and send it to your friend.")
+?>

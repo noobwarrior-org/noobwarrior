@@ -602,11 +602,70 @@ bool DeleteLocalAccount(EmuDb *master, int64_t id) {
     for (const char *sql : {"DELETE FROM LoginSession WHERE UserId = ?;",
                             "DELETE FROM AuthTicket WHERE UserId = ?;",
                             "DELETE FROM UserBan WHERE UserId = ?;",
+                            "DELETE FROM InviteKey WHERE CreatedBy = ? AND UsedBy IS NULL;",
                             "DELETE FROM User WHERE Id = ?;"}) {
         Statement stmt = master->PrepareStatement(sql);
         stmt.Bind(1, id);
         stmt.Step();
     }
+    master->MarkDirty();
+    return true;
+}
+
+std::string RegistrationMode(Registry *reg) {
+    std::string mode = reg != nullptr ? reg->GetKeyValue<std::string>("emu.auth.registration").value_or("closed") : "closed";
+    return mode == "open" || mode == "invite" ? mode : "closed";
+}
+
+std::string NormalizeInviteKey(const std::string &code) {
+    std::string out;
+    for (unsigned char c : code)
+        if (std::isalnum(c))
+            out += static_cast<char>(std::toupper(c));
+    return out.size() > 64 ? out.substr(0, 64) : out;
+}
+
+std::string CheckInviteKey(EmuDb *master, const std::string &code) {
+    std::string key = NormalizeInviteKey(code);
+    if (key.empty())
+        return "Enter your invite key.";
+    if (master == nullptr || master->Fail())
+        return "No usable master database is mounted.";
+    Statement stmt = master->PrepareStatement(
+        "SELECT k.CreatedBy, k.ExpiresAt, k.UsedBy, u.CanInvite, "
+        "EXISTS (SELECT 1 FROM UserBan b WHERE b.UserId = k.CreatedBy AND b.LiftedAt IS NULL "
+        "AND (b.ExpiresAt IS NULL OR b.ExpiresAt > unixepoch())) "
+        "FROM InviteKey k LEFT JOIN User u ON u.Id = k.CreatedBy WHERE k.Code = ?;");
+    if (stmt.Fail())
+        return "Invite keys aren't set up in the master database.";
+    stmt.Bind(1, key);
+    if (stmt.Step() != SQLITE_ROW)
+        return "That invite key doesn't exist.";
+    if (!stmt.IsColumnIndexNull(2))
+        return "That invite key has already been used.";
+    if (!stmt.IsColumnIndexNull(1) && stmt.GetInt64FromColumnIndex(1) <= static_cast<int64_t>(std::time(nullptr)))
+        return "That invite key has expired.";
+    // A key made by staff from the shell or the host has no maker, and nothing can take it back.
+    if (!stmt.IsColumnIndexNull(0)) {
+        if (stmt.IsColumnIndexNull(3) || stmt.GetInt64FromColumnIndex(3) == 0 || stmt.GetInt64FromColumnIndex(4) != 0)
+            return "The person who made that invite key can't invite people any more.";
+    }
+    return {};
+}
+
+bool UseInviteKey(EmuDb *master, const std::string &code, int64_t newUserId) {
+    std::string key = NormalizeInviteKey(code);
+    Statement use = master->PrepareStatement(
+        "UPDATE InviteKey SET UsedBy = ?, UsedAt = unixepoch() WHERE Code = ? AND UsedBy IS NULL;");
+    use.Bind(1, newUserId);
+    use.Bind(2, key);
+    if (use.Step() != SQLITE_DONE || sqlite3_changes(master->Get()) == 0)
+        return false;
+    Statement who = master->PrepareStatement(
+        "UPDATE User SET InvitedBy = (SELECT CreatedBy FROM InviteKey WHERE Code = ?) WHERE Id = ?;");
+    who.Bind(1, key);
+    who.Bind(2, newUserId);
+    who.Step();
     master->MarkDirty();
     return true;
 }

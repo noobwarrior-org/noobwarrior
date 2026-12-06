@@ -1,0 +1,295 @@
+<?lua
+-- ////////////////////////////////////////////////////////////////////////////////
+-- noobWarrior
+-- Plugin: HTTP Server Base
+-- File: cp_invites.lhp
+-- Description: The control panel's Invites page: the tree of who invited who, every invite key, keys
+--              made by staff, and the actions on a branch of the tree.
+-- Started by: Hattozo
+-- Started on: 12/6/2026
+-- ////////////////////////////////////////////////////////////////////////////////
+include("plugin://http-base@noobwarrior.org/src/invites_common.lhp")
+
+local function esc(v)
+    return (tostring(v or ""):gsub("[&<>\"']", {
+        ["&"] = "&amp;", ["<"] = "&lt;", [">"] = "&gt;", ["\""] = "&quot;", ["'"] = "&#39;"
+    }))
+end
+
+echo('<link rel="stylesheet" href="/css/account.css">')
+if _GET["err"] then
+    echo('<p class="cp-flash cp-error">' .. esc(_GET["err"]) .. "</p>")
+end
+if _GET["msg"] then
+    echo('<p class="cp-flash">' .. esc(_GET["msg"]) .. "</p>")
+end
+
+local db = invites.db()
+if db == nil then
+    echo("<p>No master database is mounted.</p>")
+    return
+end
+
+if core.GetRegistrationMode() ~= "invite" then
+    echo('<p class="cp-note">Registration isn\'t invite only right now, so keys aren\'t needed to make an account. You can change that on the Registration page. The tree still shows who joined with whose key.</p>')
+end
+
+-- Keys just made by staff, to copy out.
+if _GET["new"] then
+    local rows = {}
+    for code in tostring(_GET["new"]):gmatch("[%w]+") do
+        rows[#rows + 1] = string.format('<tr><td><code>%s</code></td><td><input type="text" class="acct-invite-link" readonly value="%s" style="width: 100%%;"></td></tr>',
+            esc(invites.format(code)), esc(invites.link(code)))
+    end
+    echo('<div class="cp-card"><div class="cp-card-head"><strong>New keys</strong></div><div class="cp-table-wrap" style="margin: 0; border: none;"><table class="cp-table acct-invites"><thead><tr><th>Key</th><th>Link</th></tr></thead><tbody>'
+        .. table.concat(rows) .. "</tbody></table></div></div>")
+end
+
+local function banned(userId)
+    local rows = db:QueryTyped("SELECT 1 FROM UserBan WHERE UserId = ? AND LiftedAt IS NULL AND (ExpiresAt IS NULL OR ExpiresAt > ?);", userId, os.time())
+    return type(rows) == "table" and rows[1] ~= nil
+end
+
+-- Confirming a branch ban.
+local branchId = tonumber(_GET["branch"] or "")
+if branchId then
+    local rows = db:QueryTyped("SELECT Id, Name, Rank FROM User WHERE Id = ?;", branchId)
+    local root = type(rows) == "table" and rows[1] or nil
+    if root == nil then
+        echo("<p>That user doesn't exist.</p>")
+        return
+    end
+    local below = invites.descendants(root.Id, 1000)
+    local names, skipped = {}, 0
+    for _, t in ipairs({ { Id = root.Id, Name = root.Name, Rank = root.Rank }, table.unpack(below) }) do
+        if can_manage_user(t.Id, t.Rank) then
+            names[#names + 1] = '<li><span class="inv-who">' .. invites.avatar(t.Id, t.Name, "small") .. esc(t.Name) .. "</span></li>"
+        else
+            skipped = skipped + 1
+            names[#names + 1] = '<li><span class="inv-who">' .. invites.avatar(t.Id, t.Name, "small") .. esc(t.Name) .. '</span> <span class="cp-sub">(rank too high, left alone)</span></li>'
+        end
+    end
+    echo(string.format([[<div class="cp-card">
+    <div class="cp-card-head"><strong>Ban %s's branch</strong> <span class="cp-sub">%s and the %d account%s below them in the invite tree%s.</span></div>
+    <div><ul class="inv-branch-list">%s</ul></div>
+    <form action="/v1/invites/ban-branch" method="post" class="cp-form" style="max-width: none;">
+        <input type="hidden" name="userId" value="%d">
+        <div class="cp-inline-form">
+            <div class="cp-field"><label for="bb-reason">Reason</label><input id="bb-reason" type="text" name="reason" maxlength="300" placeholder="Shown to each of them when they try to sign in"></div>
+            <div class="cp-field" style="flex: 0 0 auto;"><label for="bb-for">For</label>
+                <select id="bb-for" name="duration"><option value="24">1 day</option><option value="72">3 days</option><option value="168">1 week</option><option value="720">30 days</option><option value="permanent" selected>Permanently</option></select></div>
+        </div>
+        <p class="cp-note">Each of them is signed out, and their unused invite keys are deleted.%s</p>
+        <div class="cp-actions"><button type="submit" class="cp-danger">Ban %d account%s</button> <a class="cp-link-btn" href="/control-panel?category=invites">Cancel</a></div>
+    </form>
+</div>]], esc(root.Name), esc(root.Name), #below, #below == 1 and "" or "s", #below >= 1000 and " (only the first 1000 are shown and banned)" or "",
+        table.concat(names), root.Id,
+        skipped > 0 and string.format(" %d whose rank is too high for you will be left alone.", skipped) or "",
+        #below + 1 - skipped, #below + 1 - skipped == 1 and "" or "s"))
+    return
+end
+
+-- Staff keys
+echo([[<details class="cp-adder cp-adder-top"><summary><span class="cp-icon cp-icon-add"></span> Make invite keys</summary>
+<form action="/v1/invites/create" method="post" class="cp-inline-form">
+    <input type="hidden" name="from" value="cp">
+    <div class="cp-field cp-narrow"><label for="mk-count">How many</label><input id="mk-count" type="number" name="count" value="1" min="1" max="20" required></div>
+    <div class="cp-field cp-narrow"><label for="mk-days">Days (0 for no end)</label><input id="mk-days" type="number" name="expire_days" value="0" min="0" max="365" required></div>
+    <div class="cp-field"><label for="mk-note">Note</label><input id="mk-note" type="text" name="note" maxlength="100" placeholder="Optional, like who they're for"></div>
+    <div class="cp-actions"><button type="submit">Make keys</button></div>
+</form></details>]])
+
+local tab = _GET["tab"] == "keys" and "keys" or "tree"
+echo(string.format([[<div class="cp-tabs"><a class="cp-link-btn%s" href="/control-panel?category=invites">Invite tree</a> <a class="cp-link-btn%s" href="/control-panel?category=invites&amp;tab=keys">Keys</a></div>]],
+    tab == "tree" and " cp-current" or "", tab == "keys" and " cp-current" or ""))
+
+local function person(id, name, fallback)
+    if id == nil then
+        return '<span class="inv-who"><span class="cp-sub">' .. fallback .. "</span></span>"
+    end
+    if name == nil then
+        return '<span class="inv-who"><span class="cp-sub">A deleted account</span></span>'
+    end
+    return string.format('<span class="inv-who">%s<a href="/users/%d/profile">%s</a></span>', invites.avatar(id, name, "small"), id, esc(name))
+end
+
+if tab == "keys" then
+    local PER_PAGE = 50
+    local FILTERS = {
+        all = { "All", "1 = 1" },
+        unused = { "Unused", "k.UsedBy IS NULL AND (k.ExpiresAt IS NULL OR k.ExpiresAt > unixepoch())" },
+        used = { "Used", "k.UsedBy IS NOT NULL" },
+        expired = { "Expired", "k.UsedBy IS NULL AND k.ExpiresAt <= unixepoch()" },
+    }
+    local filter = FILTERS[_GET["show"] or ""] and _GET["show"] or "all"
+    local where = FILTERS[filter][2]
+    local totalRows = db:QueryTyped("SELECT COUNT(*) AS N FROM InviteKey k WHERE " .. where .. ";")
+    local total = type(totalRows) == "table" and tonumber(totalRows[1].N) or 0
+    local page = invites.page_number(_GET["page"], total, PER_PAGE)
+
+    local links = {}
+    for _, key in ipairs({ "all", "unused", "used", "expired" }) do
+        links[#links + 1] = string.format('<a class="cp-link-btn%s" href="/control-panel?category=invites&amp;tab=keys&amp;show=%s">%s</a>',
+            key == filter and " cp-current" or "", key, FILTERS[key][1])
+    end
+    echo('<div class="inv-toolbar">' .. table.concat(links, " ") .. string.format(' <span class="cp-sub">%d key%s</span></div>', total, total == 1 and "" or "s"))
+
+    local rows = db:QueryTyped(
+        "SELECT k.Code, k.CreatedAt, k.ExpiresAt, k.UsedAt, k.Note, c.Name AS Maker, k.CreatedBy, u.Name AS UsedName, k.UsedBy " ..
+        "FROM InviteKey k LEFT JOIN User c ON c.Id = k.CreatedBy LEFT JOIN User u ON u.Id = k.UsedBy " ..
+        "WHERE " .. where .. " ORDER BY k.CreatedAt DESC LIMIT ? OFFSET ?;", PER_PAGE, (page - 1) * PER_PAGE)
+    local out = {}
+    for _, k in ipairs(type(rows) == "table" and rows or {}) do
+        local status
+        if k.UsedBy then
+            status = '<span class="cp-badge">Used</span> ' .. person(k.UsedBy, k.UsedName) ..
+                ' <span class="cp-sub">' .. os.date("%b %d, %Y", tonumber(k.UsedAt)) .. "</span>"
+        elseif k.ExpiresAt and tonumber(k.ExpiresAt) <= os.time() then
+            status = '<span class="cp-badge cp-warn">Expired</span>'
+        else
+            status = '<span class="cp-badge cp-on">Unused</span>' ..
+                (k.ExpiresAt and (' <span class="cp-sub">until ' .. os.date("%b %d", tonumber(k.ExpiresAt)) .. "</span>") or "")
+        end
+        out[#out + 1] = string.format([[<tr><td><code class="inv-code">%s</code></td><td>%s</td><td>%s</td><td class="cp-nowrap">%s</td><td><span class="inv-status">%s</span></td><td>%s</td></tr>]],
+            esc(invites.format(k.Code)), person(k.CreatedBy, k.Maker, "Staff"), esc(k.Note),
+            os.date("%b %d, %Y", tonumber(k.CreatedAt)), status,
+            k.UsedBy == nil and string.format([[<form action="/v1/invites/revoke" method="post"><input type="hidden" name="from" value="cp"><input type="hidden" name="code" value="%s"><button type="submit">Revoke</button></form>]], esc(k.Code)) or "")
+    end
+    if #out == 0 then
+        out[1] = '<tr><td colspan="6" class="cp-empty">No keys to show.</td></tr>'
+    end
+    echo('<div class="cp-table-wrap"><table class="cp-table inv-keys"><thead><tr><th>Key</th><th>Made by</th><th>Note</th><th>Made</th><th>Status</th><th></th></tr></thead><tbody>'
+        .. table.concat(out) .. "</tbody></table></div>")
+    echo(invites.pager(page, total, PER_PAGE, "/control-panel?category=invites&amp;tab=keys&amp;show=" .. filter))
+    return
+end
+
+-- The tree
+local users = db:QueryTyped("SELECT Id, Name, Rank, JoinDate, InvitedBy, CanInvite FROM User ORDER BY JoinDate;")
+users = type(users) == "table" and users or {}
+local byId, children = {}, {}
+for _, u in ipairs(users) do
+    byId[u.Id] = u
+end
+local function parentOf(u)
+    return u.InvitedBy and byId[u.InvitedBy] and u.InvitedBy ~= u.Id and u.InvitedBy or nil
+end
+for _, u in ipairs(users) do
+    local parent = parentOf(u)
+    if parent then
+        children[parent] = children[parent] or {}
+        table.insert(children[parent], u)
+    end
+end
+
+local bannedSet = {}
+local bans = db:QueryTyped("SELECT DISTINCT UserId FROM UserBan WHERE LiftedAt IS NULL AND (ExpiresAt IS NULL OR ExpiresAt > ?);", os.time())
+for _, b in ipairs(type(bans) == "table" and bans or {}) do
+    bannedSet[b.UserId] = true
+end
+
+local counts = {}
+local function countBelow(id, depth)
+    if counts[id] then return counts[id] end
+    local n = 0
+    if depth < 200 then
+        for _, c in ipairs(children[id] or {}) do
+            n = n + 1 + countBelow(c.Id, depth + 1)
+        end
+    end
+    counts[id] = n
+    return n
+end
+
+-- A search marks the players whose names match and opens every branch on the way to them.
+local query = tostring(_GET["q"] or ""):lower():gsub("^%s+", ""):gsub("%s+$", "")
+local matches, onPath = {}, {}
+if query ~= "" then
+    for _, u in ipairs(users) do
+        if u.Name:lower():find(query, 1, true) then
+            matches[u.Id] = true
+            local cur, guard = u, 0
+            while cur and guard < 200 do
+                onPath[cur.Id] = true
+                cur = parentOf(cur) and byId[cur.InvitedBy] or nil
+                guard = guard + 1
+            end
+        end
+    end
+end
+
+local roots, loners = {}, 0
+for _, u in ipairs(users) do
+    if not parentOf(u) then
+        if children[u.Id] or (query ~= "" and matches[u.Id]) then
+            if query == "" or onPath[u.Id] then
+                roots[#roots + 1] = u
+            end
+        else
+            loners = loners + 1
+        end
+    end
+end
+table.sort(roots, function(a, b) return countBelow(a.Id, 0) > countBelow(b.Id, 0) end)
+
+local PER_PAGE = 20
+local page = invites.page_number(_GET["page"], #roots, PER_PAGE)
+
+local canBan = has_permission("ban")
+local out = {}
+-- inMatch: below a player the search found, so everything under them is shown.
+local function node(u, depth, inMatch)
+    local below = countBelow(u.Id, 0)
+    local badges = {}
+    if bannedSet[u.Id] then badges[#badges + 1] = '<span class="cp-badge cp-warn">Banned</span>' end
+    if tonumber(u.CanInvite) == 0 then badges[#badges + 1] = '<span class="cp-badge">Can\'t invite</span>' end
+    local actions = {}
+    if can_manage_user(u.Id, u.Rank) then
+        actions[#actions + 1] = string.format([[<form action="/v1/invites/set-inviting" method="post"><input type="hidden" name="userId" value="%d"><input type="hidden" name="allow" value="%s"><button type="submit">%s</button></form>]],
+            u.Id, tonumber(u.CanInvite) == 0 and "1" or "0", tonumber(u.CanInvite) == 0 and "Let them invite" or "Stop inviting")
+        if canBan then
+            actions[#actions + 1] = string.format([[<a class="cp-link-btn" href="/control-panel?category=invites&amp;branch=%d">%s</a>]],
+                u.Id, below > 0 and "Ban branch" or "Ban")
+        end
+    end
+    local row = string.format([[<span class="inv-node%s%s">%s<span class="inv-name"><a href="/users/%d/profile">%s</a><span class="cp-sub">joined %s%s</span></span>%s<span class="cp-actions">%s</span></span>]],
+        matches[u.Id] and " inv-match" or "", bannedSet[u.Id] and " inv-banned" or "",
+        invites.avatar(u.Id, u.Name), u.Id, esc(u.Name), os.date("%b %d, %Y", tonumber(u.JoinDate) or 0),
+        below > 0 and string.format(" &middot; %d below", below) or "", table.concat(badges, " "), table.concat(actions))
+    local kids = children[u.Id]
+    if kids and depth < 200 then
+        local open = (query == "" and depth < 1) or onPath[u.Id]
+        out[#out + 1] = string.format("<li><details%s><summary>%s</summary><ul>", open and " open" or "", row)
+        local below = inMatch or matches[u.Id]
+        for _, c in ipairs(kids) do
+            if query == "" or below or onPath[c.Id] then
+                node(c, depth + 1, below)
+            end
+        end
+        out[#out + 1] = "</ul></details></li>"
+    else
+        out[#out + 1] = "<li>" .. row .. "</li>"
+    end
+end
+for i = (page - 1) * PER_PAGE + 1, math.min(#roots, page * PER_PAGE) do
+    node(roots[i], 0, false)
+end
+
+echo(string.format([[<form class="inv-toolbar" method="get" action="/control-panel">
+    <input type="hidden" name="category" value="invites">
+    <input type="search" name="q" value="%s" placeholder="Find a player" aria-label="Find a player">
+    <button type="submit">Find</button>%s
+</form>]], esc(query), query ~= "" and ' <a class="cp-link-btn" href="/control-panel?category=invites">Clear</a>' or ""))
+
+if #out == 0 then
+    echo(query ~= "" and '<p class="cp-empty">Nobody in the invite tree has a name like that.</p>'
+        or '<p class="cp-empty">Nobody has joined with an invite key yet.</p>')
+else
+    echo('<ul class="inv-tree">' .. table.concat(out) .. "</ul>")
+    echo(invites.pager(page, #roots, PER_PAGE, "/control-panel?category=invites" .. (query ~= "" and ("&amp;q=" .. esc(query)) or "")))
+end
+if loners > 0 and query == "" then
+    echo(string.format('<p class="cp-note">%d account%s joined without an invite key and haven\'t invited anybody, so %s not in the tree.</p>',
+        loners, loners == 1 and "" or "s", loners == 1 and "it's" or "they're"))
+end
+?>

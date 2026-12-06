@@ -14,6 +14,8 @@ local pages = {
     ["/reset-password"] = { "Choose a new password", "reset_password.lhp" },
 }
 local page = pages[_SERVER.LHP_SELF] or pages["/settings"]
+-- Tells the shared pages this is the master server, which serves pictures at its own address.
+accountSite = "master"
 pageTitle = page[1]
 include("header.lhp")
 include("plugin://http-base@noobwarrior.org/src/" .. page[2])

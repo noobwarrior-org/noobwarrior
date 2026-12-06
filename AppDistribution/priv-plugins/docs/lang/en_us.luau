@@ -50,5 +50,6 @@ return {
     ["docs.internals.task_scheduler"] = "Task scheduler",
     ["docs.internals.email"] = "Email",
     ["docs.internals.avatars"] = "Avatars",
+    ["docs.internals.registration"] = "Registration and invites",
     ["docs.internals.roblox_files"] = "Roblox files"
 }

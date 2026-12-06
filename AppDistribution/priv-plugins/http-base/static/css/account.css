@@ -127,3 +127,192 @@
     width: 100%;
     box-sizing: border-box;
 }
+
+.acct-invites td {
+    vertical-align: middle;
+}
+
+.acct-invite-actions {
+    display: flex;
+    gap: 0.5em;
+    align-items: center;
+}
+
+.acct-invites form {
+    margin: 0;
+}
+
+.acct-invite-link {
+    flex: 1 1 auto;
+    min-width: 12em;
+    font-family: monospace;
+}
+
+/* Control panel: Invites */
+
+.inv-toolbar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5em;
+    margin: 0 0 1em;
+}
+
+.inv-toolbar input[type=search] {
+    flex: 0 1 18em;
+}
+
+.inv-av {
+    position: relative;
+    display: inline-flex;
+    flex: 0 0 auto;
+    align-items: center;
+    justify-content: center;
+    width: 36px;
+    height: 36px;
+    overflow: hidden;
+    border: 1px solid var(--nw-border);
+    border-radius: 3px;
+    background-color: var(--nw-inset);
+    color: var(--nw-text-muted);
+    font-weight: 600;
+}
+
+.inv-av img {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    background-color: var(--nw-inset);
+}
+
+.inv-av-small {
+    width: 22px;
+    height: 22px;
+    font-size: 0.75em;
+}
+
+.inv-who {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.4em;
+    vertical-align: middle;
+}
+
+.inv-tree,
+.inv-tree ul {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+
+.inv-tree ul {
+    margin-left: 1.1em;
+    padding-left: 1.1em;
+    border-left: 2px solid var(--nw-border);
+}
+
+.inv-tree li {
+    margin: 0.35em 0;
+}
+
+.inv-tree summary {
+    list-style: none;
+    cursor: pointer;
+}
+
+.inv-tree summary::-webkit-details-marker {
+    display: none;
+}
+
+.inv-node {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5em 0.8em;
+    padding: 0.45em 0.7em;
+    border: 1px solid var(--nw-border);
+    border-radius: 4px;
+    background-color: var(--nw-surface);
+}
+
+.inv-tree summary > .inv-node::before {
+    content: "\25B8";
+    color: var(--nw-text-muted);
+}
+
+.inv-tree details[open] > summary > .inv-node::before {
+    content: "\25BE";
+}
+
+.inv-tree summary > .inv-node:hover {
+    background-color: var(--nw-hover);
+}
+
+.inv-node.inv-match {
+    border-color: var(--nw-text);
+}
+
+.inv-node.inv-banned {
+    border-color: var(--nw-danger-surface-border);
+    background-color: var(--nw-danger-surface);
+}
+
+.inv-name {
+    display: grid;
+    min-width: 8em;
+    margin-right: auto;
+}
+
+.inv-name a {
+    font-weight: 600;
+}
+
+.inv-name .cp-sub {
+    font-size: 0.85em;
+}
+
+.inv-node .cp-actions form {
+    margin: 0;
+}
+
+.inv-node button,
+.inv-node a.cp-link-btn {
+    font-size: 0.85em;
+    padding: 0.15em 0.55em;
+}
+
+.inv-keys td {
+    vertical-align: middle;
+}
+
+.inv-code {
+    font-size: 0.95em;
+    letter-spacing: 0.03em;
+}
+
+.inv-status {
+    display: inline-flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.4em;
+}
+
+.inv-pager {
+    display: flex;
+    align-items: center;
+    gap: 0.7em;
+    margin: 1em 0;
+}
+
+.inv-branch-list {
+    columns: 14em;
+    margin: 0;
+    padding-left: 0;
+    list-style: none;
+}
+
+.inv-branch-list li {
+    margin: 0.2em 0;
+}

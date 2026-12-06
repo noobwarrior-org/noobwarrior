@@ -1,0 +1,50 @@
+<?lua
+-- ////////////////////////////////////////////////////////////////////////////////
+-- noobWarrior
+-- Plugin: HTTP Server Base
+-- File: api/registration/save.lhp
+-- Description: Saves the control panel's Registration page into emu.auth.registration and emu.invites.*.
+-- Started by: Hattozo
+-- Started on: 12/6/2026
+-- ////////////////////////////////////////////////////////////////////////////////
+local function enc(s)
+    return (tostring(s):gsub("[^%w%-_%.~]", function(c) return string.format("%%%02X", string.byte(c)) end))
+end
+local function back(param, message)
+    header(string.format("Location: /control-panel?category=registration&%s=%s", param, enc(message)))
+    http_response_code(302)
+    die("")
+end
+
+if _SERVER.REQUEST_METHOD ~= "POST" then
+    http_response_code(405)
+    die("Request method needs to be POST")
+end
+
+local mode = ({ open = "open", invite = "invite", closed = "closed" })[_POST["mode"] or ""]
+if mode == nil then
+    back("err", "Pick who can make an account.")
+end
+
+local function whole(name, max)
+    local n = tonumber(_POST[name])
+    if n == nil or n < 0 or n > max or n ~= math.floor(n) then
+        back("err", string.format("The invite limits are whole numbers from 0 to %d.", max))
+    end
+    return n
+end
+local maxUnused = whole("max_unused", 100)
+local minAge = whole("min_account_age_days", 365)
+local expire = whole("expire_days", 365)
+
+local before = core.GetRegistrationMode()
+reg.SetKeyValue("emu.auth.registration", mode)
+reg.SetKeyValue("emu.invites.max_unused", maxUnused)
+reg.SetKeyValue("emu.invites.min_account_age_days", minAge)
+reg.SetKeyValue("emu.invites.expire_days", expire)
+reg.Save()
+
+local NAMES = { open = "open", invite = "invite only", closed = "closed" }
+audit("registration.settings", "", mode ~= before and ("Made registration " .. NAMES[mode] .. ".") or "Changed the invite limits.")
+back("msg", "Saved. Registration is " .. NAMES[mode] .. ".")
+?>
