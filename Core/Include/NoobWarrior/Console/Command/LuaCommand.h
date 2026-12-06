@@ -36,6 +36,9 @@ public:
     LuaCommand() = default;
     ~LuaCommand() override = default;
     void Main(CommandContext& ctx) override;
+    // Runs a whole script as one chunk, the way a scheduled task does, so its locals reach every
+    // line. Errors are written and counted like the prompt's. False if it didn't finish.
+    bool RunScript(Console *console, const std::string &code, const std::string &chunkName);
 private:
     void Feed(Console *console, const std::string &line);
     void Run(Console *console, sol::protected_function fn);

@@ -67,6 +67,8 @@ public:
     };
     void PushMode(InputMode mode);
     void PopMode();
+    // Whether a command like the Luau prompt is still waiting for more input.
+    bool InMode() const;
 
     // Ctrl+C: abandons the current line (and a mode's unfinished input) and shows a fresh prompt.
     void Interrupt();

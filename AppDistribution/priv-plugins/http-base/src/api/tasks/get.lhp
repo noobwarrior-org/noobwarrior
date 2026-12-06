@@ -1,0 +1,18 @@
+<?lua
+-- ////////////////////////////////////////////////////////////////////////////////
+-- noobWarrior
+-- Plugin: HTTP Server Base
+-- File: api/tasks/get.lhp
+-- Description: One task with its recent runs and their output.
+-- Started by: Hattozo
+-- Started on: 12/6/2026
+-- ////////////////////////////////////////////////////////////////////////////////
+header("Content-Type: application/json")
+header("Cache-Control: no-store")
+local task = core.GetTask(_GET["id"] or "")
+if task == nil then
+    http_response_code(404)
+    die(json.stringify({ Error = "That task doesn't exist any more." }))
+end
+die(json.stringify(task))
+?>

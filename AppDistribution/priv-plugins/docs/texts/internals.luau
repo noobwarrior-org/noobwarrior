@@ -22,6 +22,7 @@ return {
             page("registry", "Registry", "registry.md"),
             page("shell", "Shell", "shell.md"),
             page("file_browser", "File browser", "file-browser.md"),
+            page("task_scheduler", "Task scheduler", "task-scheduler.md"),
             page("roblox_files", "Roblox files", "roblox-files.md")
         }
     }

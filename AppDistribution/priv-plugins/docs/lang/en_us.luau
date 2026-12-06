@@ -46,5 +46,6 @@ return {
     ["docs.internals.registry"] = "Registry",
     ["docs.internals.shell"] = "Shell",
     ["docs.internals.file_browser"] = "File browser",
+    ["docs.internals.task_scheduler"] = "Task scheduler",
     ["docs.internals.roblox_files"] = "Roblox files"
 }

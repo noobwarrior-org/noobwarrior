@@ -1,0 +1,13 @@
+<?lua
+-- ////////////////////////////////////////////////////////////////////////////////
+-- noobWarrior
+-- Plugin: HTTP Server Base
+-- File: api/tasks/list.lhp
+-- Description: Every scheduled task, for the control panel's Task Scheduler.
+-- Started by: Hattozo
+-- Started on: 12/6/2026
+-- ////////////////////////////////////////////////////////////////////////////////
+header("Content-Type: application/json")
+header("Cache-Control: no-store")
+die(json.stringify({ Tasks = core.GetTasks(), Now = os.time() }))
+?>

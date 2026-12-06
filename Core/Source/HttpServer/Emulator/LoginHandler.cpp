@@ -175,13 +175,6 @@ void LoginHandler::OnRequest(evhttp_request *req, void *userdata) {
         return;
     }
     mCore->Out("LoginHandler", "Player \"{}\" (id {}) logged in from {}", username, userId, peerAddress);
-    
-    if (Registry *reg = mEmu->GetCore()->GetRegistry()) {
-        int64_t ttlSeconds = reg->GetKeyValue<int64_t>("emu.auth.session_ttl_days").value_or(30) * 86400;
-        int reaped = AuthUtil::ReapExpiredSessions(masterDb, ttlSeconds);
-        if (reaped > 0)
-            mCore->Out("LoginHandler", "Reaped {} expired login session(s)", reaped);
-    }
 
     const std::string playerCookie = std::format(
         ".ROBLOSECURITY={}; Domain=.roblox.com; Path=/; Max-Age=2592000; "

@@ -32,6 +32,7 @@
 #include <NoobWarrior/PluginManager.h>
 #include <NoobWarrior/FileSystem/VirtualFileSystem.h>
 #include <NoobWarrior/Shell/WebShell.h>
+#include <NoobWarrior/TaskScheduler.h>
 #ifdef NOOBWARRIOR_SSH_SERVER
 #include <NoobWarrior/Shell/SshServer.h>
 #endif
@@ -208,6 +209,7 @@ Core::Core(Init init) :
         StartServerEmulator();
 
     mWebShell = new WebShell(this);
+    mTaskScheduler = new TaskScheduler(this);
 
 #ifdef NOOBWARRIOR_SSH_SERVER
     mSshServer = new SshServer(this);
@@ -218,6 +220,11 @@ Core::Core(Init init) :
                           GetRegistry()->GetKeyValue<uint16_t>("shell.ssh.port").value_or(2222));
 #endif
 
+    // Last, so startup tasks find everything running. Like the servers, it doesn't start for a
+    // --no-shell script.
+    if (mInit.AutoStartServerEmulator)
+        mTaskScheduler->Start();
+
     mInitResponse = Response::Success;
 
     RegisterCoreInstance(this);
@@ -227,6 +234,7 @@ Core::~Core() {
     UnregisterCoreInstance(this);
 
     // Their consoles hold commands that plugins registered, so they go before the plugins and Lua do.
+    NOOBWARRIOR_FREE_PTR(mTaskScheduler)
     NOOBWARRIOR_FREE_PTR(mWebShell)
 #ifdef NOOBWARRIOR_SSH_SERVER
     NOOBWARRIOR_FREE_PTR(mSshServer)
@@ -340,6 +348,10 @@ SshServer *Core::GetSshServer() {
 
 WebShell *Core::GetWebShell() {
     return mWebShell;
+}
+
+TaskScheduler *Core::GetTaskScheduler() {
+    return mTaskScheduler;
 }
 
 MasterKeychain *Core::GetMasterKeychain() {

@@ -31,6 +31,11 @@ Functions for reaching noobWarrior's own systems: its folders, its databases and
 | [MoveFiles](/api/luau/libraries/core/MoveFiles) | Moves files and folders into a folder. |
 | [SaveFile](/api/luau/libraries/core/SaveFile) | Writes a file. |
 | [ZipFiles](/api/luau/libraries/core/ZipFiles) | Zips files and folders into a temporary file. |
+| [GetTasks](/api/luau/libraries/core/GetTasks) | Lists the scheduled tasks. |
+| [GetTask](/api/luau/libraries/core/GetTask) | One scheduled task, with its recent runs. |
+| [SaveTask](/api/luau/libraries/core/SaveTask) | Creates or changes a scheduled task. |
+| [DeleteTask](/api/luau/libraries/core/DeleteTask) | Deletes a scheduled task. |
+| [RunTask](/api/luau/libraries/core/RunTask) | Runs a scheduled task straight away. |
 | [BuildAvatarFetchJson](/api/luau/libraries/core/BuildAvatarFetchJson) | Builds a user's avatar description in the format Roblox clients expect. |
 
 # Events

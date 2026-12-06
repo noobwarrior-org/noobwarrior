@@ -25,6 +25,7 @@
 //              "/"-separated and relative to a root folder, and nothing can reach outside that root,
 //              whether through "..", a drive letter or a link that points elsewhere.
 #pragma once
+#include <chrono>
 #include <cstdint>
 #include <filesystem>
 #include <optional>
@@ -103,8 +104,10 @@ Error Write(Core *core, Root root, std::string_view folder, std::string_view nam
             bool overwrite);
 
 // Zips files and folders into a temporary file under <userdata>/temp/zips and returns its path
-// inside the data root. Zips older than an hour are cleared out each time.
+// inside the data root. The task scheduler's "Clear temporary files" task deletes old ones.
 Error Zip(Core *core, Root root, const std::vector<std::string> &paths, std::string &zipPath);
+// Deletes zips that have been in <userdata>/temp/zips longer than maxAge, and says how many.
+int ClearOldZips(Core *core, std::chrono::seconds maxAge);
 
 }
 }

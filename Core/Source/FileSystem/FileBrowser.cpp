@@ -196,15 +196,6 @@ fs::path FreeCopyName(const fs::path &folder, const fs::path &name, bool isFolde
     return {};
 }
 
-void ClearOldZips(const fs::path &folder) {
-    std::error_code ec;
-    const auto cutoff = fs::file_time_type::clock::now() - std::chrono::hours(1);
-    for (fs::directory_iterator it(folder, ec), end; !ec && it != end; it.increment(ec)) {
-        std::error_code itemEc;
-        if (it->is_regular_file(itemEc) && it->last_write_time(itemEc) < cutoff)
-            fs::remove(it->path(), itemEc);
-    }
-}
 
 bool AddToZip(zip_t *archive, const fs::path &path, const std::string &nameInZip, uint64_t &added) {
     std::error_code ec;
@@ -565,7 +556,6 @@ Error FileBrowser::Zip(Core *core, Root root, const std::vector<std::string> &pa
     const fs::path folder = core->GetUserDataDir() / "temp" / "zips";
     std::error_code ec;
     fs::create_directories(folder, ec);
-    ClearOldZips(folder);
     const std::string fileName = AuthUtil::RandomHex(8) + ".zip";
     const fs::path target = folder / fileName;
 
@@ -588,4 +578,17 @@ Error FileBrowser::Zip(Core *core, Root root, const std::vector<std::string> &pa
     }
     zipPath = relativeFolder + "/" + fileName;
     return Error::None;
+}
+
+int FileBrowser::ClearOldZips(Core *core, std::chrono::seconds maxAge) {
+    const fs::path folder = core->GetUserDataDir() / "temp" / "zips";
+    const auto cutoff = fs::file_time_type::clock::now() - maxAge;
+    int removed = 0;
+    std::error_code ec;
+    for (fs::directory_iterator it(folder, ec), end; !ec && it != end; it.increment(ec)) {
+        std::error_code itemEc;
+        if (it->is_regular_file(itemEc) && it->last_write_time(itemEc) < cutoff && fs::remove(it->path(), itemEc))
+            removed++;
+    }
+    return removed;
 }

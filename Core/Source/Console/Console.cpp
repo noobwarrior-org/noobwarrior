@@ -158,6 +158,10 @@ void Console::PopMode() {
         mModes.pop_back();
 }
 
+bool Console::InMode() const {
+    return !mModes.empty();
+}
+
 void Console::Interrupt() {
     if (!mRunning)
         return;

@@ -1,0 +1,19 @@
+<?lua
+-- ////////////////////////////////////////////////////////////////////////////////
+-- noobWarrior
+-- Plugin: HTTP Server Base
+-- File: cp_tasks.lhp
+-- Description: The control panel's Task Scheduler: tasks that run shell commands, Luau or
+--              noobWarrior's own upkeep on a schedule. js/tasks.js draws it.
+-- Started by: Hattozo
+-- Started on: 12/6/2026
+-- ////////////////////////////////////////////////////////////////////////////////
+?>
+<link rel="stylesheet" href="/css/tasks.css">
+<p class="cp-note">Run shell commands or Luau on a schedule. A task runs with the rank of whoever last saved it, so it can do what they can and no more. The built-in tasks are noobWarrior's own upkeep: they can be turned off or rescheduled, but not deleted.</p>
+<div id="ts" class="ts">
+    <div class="ts-toolbar"></div>
+    <div class="ts-list" role="grid" aria-label="Tasks"></div>
+    <div class="ts-details" hidden></div>
+</div>
+<script src="/js/tasks.js"></script>

@@ -1,0 +1,436 @@
+/* ////////////////////////////////////////////////////////////////////////////////
+   noobWarrior
+   Plugin: HTTP Server Base
+   File: css/tasks.css
+   Description: The control panel's Task Scheduler.
+   Started by: Hattozo
+   Started on: 12/6/2026
+   //////////////////////////////////////////////////////////////////////////////// */
+
+.ts,
+.ts-dialog {
+    --ts-select: color-mix(in srgb, var(--nw-accent) 28%, transparent);
+    --ts-select-line: color-mix(in srgb, var(--nw-accent) 70%, transparent);
+    --ts-hover: color-mix(in srgb, var(--nw-text) 7%, transparent);
+    --ts-ok: #6cc77d;
+    --ts-bad: #f07878;
+}
+
+.ts {
+    border: 1px solid var(--nw-border);
+    border-radius: 4px;
+    background-color: var(--nw-content);
+    font-size: 0.9rem;
+}
+
+.ts-toolbar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 2px;
+    padding: 0.35em 0.5em;
+    background-color: var(--nw-surface);
+    border-bottom: 1px solid var(--nw-border);
+}
+
+.ts-tool {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35em;
+    height: 30px;
+    padding: 0 0.55em;
+    border: 1px solid transparent;
+    border-radius: 4px;
+    background: transparent;
+    color: var(--nw-text);
+    cursor: pointer;
+    font: inherit;
+    white-space: nowrap;
+}
+
+.ts-tool:hover:not(:disabled) {
+    background-color: var(--ts-hover);
+    border-color: var(--nw-border);
+}
+
+.ts-tool:disabled {
+    opacity: 0.4;
+    cursor: default;
+}
+
+.ts-tool svg {
+    width: 17px;
+    height: 17px;
+    flex: none;
+}
+
+.ts-sep {
+    width: 1px;
+    align-self: stretch;
+    margin: 0.25em 0.35em;
+    background-color: var(--nw-border);
+}
+
+.ts-grow {
+    flex: 1;
+}
+
+.ts-updated {
+    color: var(--nw-text-muted);
+    font-size: 0.82em;
+    padding-right: 0.3em;
+}
+
+/* The task list */
+
+.ts-list {
+    overflow-x: auto;
+    max-height: 46vh;
+    overflow-y: auto;
+}
+
+.ts-table {
+    width: 100%;
+    border-collapse: collapse;
+    user-select: none;
+}
+
+.ts-table th {
+    position: sticky;
+    top: 0;
+    z-index: 1;
+    padding: 0.4em 0.7em;
+    text-align: left;
+    font-weight: normal;
+    color: var(--nw-text-muted);
+    background-color: var(--nw-surface);
+    border-bottom: 1px solid var(--nw-border);
+    white-space: nowrap;
+}
+
+.ts-table td {
+    padding: 0.45em 0.7em;
+    border-bottom: 1px solid color-mix(in srgb, var(--nw-border) 60%, transparent);
+    white-space: nowrap;
+    color: var(--nw-text-muted);
+}
+
+.ts-table td.ts-name {
+    color: var(--nw-text);
+}
+
+.ts-table tbody tr {
+    cursor: default;
+}
+
+.ts-table tbody tr:hover {
+    background-color: var(--ts-hover);
+}
+
+.ts-table tbody tr.ts-selected {
+    background-color: var(--ts-select);
+    outline: 1px solid var(--ts-select-line);
+    outline-offset: -1px;
+}
+
+.ts-name-line {
+    display: flex;
+    align-items: center;
+    gap: 0.5em;
+}
+
+.ts-name-line svg {
+    width: 18px;
+    height: 18px;
+    flex: none;
+}
+
+.ts-badge {
+    padding: 0.05em 0.5em;
+    border-radius: 999px;
+    border: 1px solid var(--nw-border);
+    color: var(--nw-text-muted);
+    font-size: 0.75em;
+    white-space: nowrap;
+}
+
+.ts-status {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.4em;
+}
+
+.ts-dot {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background-color: var(--nw-text-muted);
+}
+
+.ts-status.ts-ready .ts-dot { background-color: var(--ts-ok); }
+.ts-status.ts-running .ts-dot { background-color: var(--nw-accent); animation: ts-pulse 1s infinite alternate; }
+.ts-status.ts-disabled { opacity: 0.7; }
+
+@keyframes ts-pulse {
+    from { opacity: 1; }
+    to { opacity: 0.3; }
+}
+
+.ts-result-ok { color: var(--ts-ok); }
+.ts-result-bad { color: var(--ts-bad); }
+
+.ts-empty {
+    padding: 2em 1em;
+    text-align: center;
+    color: var(--nw-text-muted);
+}
+
+/* Details for the selected task */
+
+.ts-details {
+    border-top: 1px solid var(--nw-border);
+}
+
+.ts-details[hidden] {
+    display: none;
+}
+
+.ts-tabs {
+    display: flex;
+    gap: 2px;
+    padding: 0 0.5em;
+    background-color: var(--nw-surface);
+    border-bottom: 1px solid var(--nw-border);
+}
+
+.ts-tab {
+    padding: 0.55em 0.9em;
+    border: none;
+    border-bottom: 2px solid transparent;
+    background: transparent;
+    color: var(--nw-text-muted);
+    cursor: pointer;
+    font: inherit;
+}
+
+.ts-tab.ts-on {
+    color: var(--nw-text);
+    border-bottom-color: var(--nw-accent);
+}
+
+.ts-pane {
+    padding: 0.9em 1em;
+}
+
+.ts-props {
+    display: grid;
+    grid-template-columns: max-content 1fr;
+    gap: 0.4em 1.2em;
+    margin: 0;
+}
+
+.ts-props dt {
+    color: var(--nw-text-muted);
+}
+
+.ts-props dd {
+    margin: 0;
+    word-break: break-word;
+}
+
+.ts-code,
+.ts-output {
+    margin: 0;
+    padding: 0.6em 0.8em;
+    max-height: 320px;
+    overflow: auto;
+    font-family: "Cascadia Mono", Consolas, "DejaVu Sans Mono", Menlo, monospace;
+    font-size: 12.5px;
+    line-height: 1.45;
+    white-space: pre-wrap;
+    word-break: break-word;
+    background-color: var(--nw-surface-sunken, var(--nw-surface));
+    border: 1px solid var(--nw-border);
+    border-radius: 3px;
+    user-select: text;
+}
+
+.ts-runs {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+}
+
+.ts-runs > li {
+    border: 1px solid var(--nw-border);
+    border-radius: 3px;
+    margin-bottom: 0.5em;
+}
+
+.ts-runs summary {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.4em 1.2em;
+    align-items: center;
+    padding: 0.5em 0.8em;
+    cursor: pointer;
+}
+
+.ts-runs summary .ts-sub {
+    color: var(--nw-text-muted);
+    font-size: 0.88em;
+}
+
+.ts-runs .ts-output {
+    margin: 0 0.8em 0.8em;
+}
+
+/* Dialogs */
+
+.ts-backdrop {
+    position: fixed;
+    inset: 0;
+    z-index: 1200;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background-color: rgba(0, 0, 0, 0.45);
+}
+
+.ts-dialog {
+    width: min(620px, calc(100vw - 32px));
+    max-height: calc(100vh - 48px);
+    display: flex;
+    flex-direction: column;
+    background-color: var(--nw-surface);
+    color: var(--nw-text);
+    border: 1px solid var(--nw-border);
+    border-radius: 6px;
+    box-shadow: 0 14px 44px rgba(0, 0, 0, 0.45);
+    font-size: 0.9rem;
+}
+
+.ts-dialog.ts-wide {
+    width: min(860px, calc(100vw - 32px));
+}
+
+.ts-dialog h3 {
+    margin: 0;
+    padding: 0.9em 1.1em 0.6em;
+}
+
+.ts-dialog-body {
+    padding: 0.2em 1.1em 0.6em;
+    overflow: auto;
+}
+
+.ts-dialog-buttons {
+    display: flex;
+    justify-content: flex-end;
+    flex-wrap: wrap;
+    gap: 0.5em;
+    padding: 0.8em 1.1em 1em;
+    border-top: 1px solid var(--nw-border);
+}
+
+.ts-dialog-buttons .ts-danger {
+    background-color: var(--nw-error, #c0392b);
+    border-color: var(--nw-error, #c0392b);
+    color: #fff;
+}
+
+.ts-field {
+    margin-bottom: 0.9em;
+}
+
+.ts-field > label,
+.ts-field > .ts-label {
+    display: block;
+    margin-bottom: 0.3em;
+    font-weight: 600;
+}
+
+.ts-field input[type=text],
+.ts-field input[type=number],
+.ts-field input[type=time],
+.ts-field select,
+.ts-field textarea {
+    box-sizing: border-box;
+    font: inherit;
+}
+
+.ts-field input[type=text],
+.ts-field textarea {
+    width: 100%;
+}
+
+.ts-field textarea {
+    min-height: 11em;
+    font-family: "Cascadia Mono", Consolas, "DejaVu Sans Mono", Menlo, monospace;
+    font-size: 12.5px;
+    tab-size: 4;
+}
+
+.ts-hint {
+    margin: 0.35em 0 0;
+    color: var(--nw-text-muted);
+    font-size: 0.85em;
+}
+
+.ts-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5em;
+}
+
+.ts-row input[type=number] {
+    width: 6em;
+}
+
+.ts-days {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+    margin-top: 0.5em;
+}
+
+.ts-day {
+    min-width: 3em;
+    padding: 0.3em 0.5em;
+    border: 1px solid var(--nw-border);
+    border-radius: 4px;
+    background: transparent;
+    color: var(--nw-text-muted);
+    cursor: pointer;
+    font: inherit;
+}
+
+.ts-day.ts-on {
+    background-color: var(--ts-select);
+    border-color: var(--ts-select-line);
+    color: var(--nw-text);
+}
+
+.ts-linkish {
+    border: none;
+    background: none;
+    padding: 0;
+    color: var(--nw-link);
+    cursor: pointer;
+    font: inherit;
+    text-decoration: underline;
+}
+
+.ts-error {
+    color: var(--ts-bad);
+    margin: 0 0 0.6em;
+}
+
+.ts-error:empty {
+    display: none;
+}
+
+.ts-dialog [hidden] {
+    display: none !important;
+}

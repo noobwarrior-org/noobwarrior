@@ -93,6 +93,18 @@ void LuaCommand::Run(Console *console, sol::protected_function fn) {
     *console->GetOutputStream() << line << std::endl;
 }
 
+bool LuaCommand::RunScript(Console *console, const std::string &code, const std::string &chunkName) {
+    const int failedBefore = console->GetFailedCount();
+    sol::load_result chunk = console->GetCore()->GetLuaState()->load(code, "=" + chunkName, sol::load_mode::text);
+    if (!chunk.valid()) {
+        sol::error err = chunk;
+        WriteError(console, err.what());
+        return false;
+    }
+    Run(console, chunk.get<sol::protected_function>());
+    return console->GetFailedCount() == failedBefore;
+}
+
 void LuaCommand::Feed(Console *console, const std::string &line) {
     LuaState *lua = console->GetCore()->GetLuaState();
     mBuffer += line;

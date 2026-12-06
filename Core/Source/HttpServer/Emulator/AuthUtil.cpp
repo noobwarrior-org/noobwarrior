@@ -274,6 +274,23 @@ std::optional<SessionUser> CheckPassword(EmuDb *master, const std::string &name,
     return user;
 }
 
+std::optional<SessionUser> GetAccount(EmuDb *master, int64_t id) {
+    if (master == nullptr || master->Fail())
+        return std::nullopt;
+    Statement stmt = master->PrepareStatement("SELECT Id, Name, DisplayName, COALESCE(Rank, -1) FROM User WHERE Id = ?;");
+    stmt.Bind(1, id);
+    if (stmt.Step() != SQLITE_ROW)
+        return std::nullopt;
+    SessionUser user;
+    user.id = stmt.GetInt64FromColumnIndex(0);
+    user.name = stmt.GetStringFromColumnIndex(1);
+    user.displayName = stmt.GetStringFromColumnIndex(2);
+    if (user.displayName.empty())
+        user.displayName = user.name;
+    user.rank = ResolveStoredRank(stmt.GetInt64FromColumnIndex(3));
+    return user;
+}
+
 std::optional<SessionUser> ResolveSessionUser(EmuDb *master, const std::string &token, int64_t ttlSeconds) {
     if (master == nullptr || master->Fail() || token.empty())
         return std::nullopt;

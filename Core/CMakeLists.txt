@@ -344,6 +344,7 @@ target_sources(NoobWarrior.Core PRIVATE
     Source/Shell/LineEditor.cpp
     Source/Shell/WebShell.cpp
     Source/FileSystem/FileBrowser.cpp
+    Source/TaskScheduler.cpp
     Source/Console/Command/StudioCommand.cpp
     Source/SqlDb/SqlDb.cpp
     Source/SqlDb/Statement.cpp

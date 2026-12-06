@@ -35,6 +35,7 @@
 #include <NoobWarrior/Plugin.h>
 #include <NoobWarrior/Shell/LineEditor.h>
 #include <NoobWarrior/FileSystem/FileBrowser.h>
+#include <NoobWarrior/TaskScheduler.h>
 #include <nlohmann/json.hpp>
 
 #include <zlib.h>
@@ -1429,6 +1430,144 @@ TEST(FileBrowser, InstallFolderIsReadOnly) {
     EXPECT_EQ(FileBrowser::CreateFolder(sCore, Root::Install, "", "nope"), Error::ReadOnly);
     EXPECT_EQ(FileBrowser::Write(sCore, Root::Install, "", "nope.txt", "x", false), Error::ReadOnly);
     EXPECT_EQ(FileBrowser::Delete(sCore, Root::Install, { "anything" }), Error::ReadOnly);
+}
+
+static int64_t LocalUnix(int year, int month, int day, int hour, int minute) {
+    std::tm tm {};
+    tm.tm_year = year - 1900;
+    tm.tm_mon = month - 1;
+    tm.tm_mday = day;
+    tm.tm_hour = hour;
+    tm.tm_min = minute;
+    tm.tm_isdst = -1;
+    return static_cast<int64_t>(std::mktime(&tm));
+}
+
+TEST(TaskScheduler, DailyTimesAndWeekdays) {
+    TaskScheduler::Trigger daily { TaskScheduler::TriggerKind::Daily, 60, 3, 0, 0x7F };
+    // Sunday 6 December 2026, 2:59 and 3:00 in local time.
+    EXPECT_EQ(TaskScheduler::NextTime(daily, LocalUnix(2026, 12, 6, 2, 59), 0), LocalUnix(2026, 12, 6, 3, 0));
+    EXPECT_EQ(TaskScheduler::NextTime(daily, LocalUnix(2026, 12, 6, 3, 0), 0), LocalUnix(2026, 12, 7, 3, 0));
+
+    TaskScheduler::Trigger weekdays = daily;
+    weekdays.Days = 0x3E;
+    // From Friday evening, the next weekday run is Monday morning.
+    EXPECT_EQ(TaskScheduler::NextTime(weekdays, LocalUnix(2026, 12, 4, 20, 0), 0), LocalUnix(2026, 12, 7, 3, 0));
+    weekdays.Days = 0;
+    EXPECT_EQ(TaskScheduler::NextTime(weekdays, LocalUnix(2026, 12, 4, 20, 0), 0), 0);
+}
+
+TEST(TaskScheduler, IntervalsAndOverdueRuns) {
+    TaskScheduler::Trigger hourly { TaskScheduler::TriggerKind::Interval, 60 };
+    const int64_t now = LocalUnix(2026, 12, 6, 12, 0);
+    EXPECT_EQ(TaskScheduler::NextTime(hourly, now, now - 600), now + 3000);
+    // Last run a day ago: soon, not 24 runs in a row.
+    EXPECT_EQ(TaskScheduler::NextTime(hourly, now, now - 86400), now + 30);
+    EXPECT_EQ(TaskScheduler::NextTime({ TaskScheduler::TriggerKind::Manual }, now, 0), 0);
+    EXPECT_EQ(TaskScheduler::NextTime({ TaskScheduler::TriggerKind::Startup }, now, 0), 0);
+}
+
+TEST(TaskScheduler, DescribesSchedules) {
+    using K = TaskScheduler::TriggerKind;
+    EXPECT_EQ(TaskScheduler::Describe(TaskScheduler::Trigger { K::Interval, 60 }), "Every hour");
+    EXPECT_EQ(TaskScheduler::Describe(TaskScheduler::Trigger { K::Interval, 180 }), "Every 3 hours");
+    EXPECT_EQ(TaskScheduler::Describe(TaskScheduler::Trigger { K::Interval, 15 }), "Every 15 minutes");
+    EXPECT_EQ(TaskScheduler::Describe(TaskScheduler::Trigger { K::Daily, 60, 3, 5, 0x7F }), "Every day at 3:05");
+    EXPECT_EQ(TaskScheduler::Describe(TaskScheduler::Trigger { K::Daily, 60, 23, 30, 0x3E }), "Weekdays at 23:30");
+    EXPECT_EQ(TaskScheduler::Describe(TaskScheduler::Trigger { K::Daily, 60, 9, 0, 0x2A }), "Mon, Wed, Fri at 9:00");
+}
+
+TEST(TaskScheduler, CommandAndLuauTasksRunAndSave) {
+    ASSERT_NE(sCore, nullptr);
+    TaskScheduler *scheduler = sCore->GetTaskScheduler();
+    ASSERT_NE(scheduler, nullptr);
+
+    TaskScheduler::Task bad;
+    bad.Name = "";
+    bad.Script = "help";
+    EXPECT_EQ(scheduler->Save(bad), TaskScheduler::SaveResult::BadName);
+    bad.Name = "Bad schedule";
+    bad.When = { TaskScheduler::TriggerKind::Daily, 60, 25, 0, 0x7F };
+    EXPECT_EQ(scheduler->Save(bad), TaskScheduler::SaveResult::BadSchedule);
+
+    TaskScheduler::Task commands;
+    commands.Name = "Unit test commands";
+    commands.When = { TaskScheduler::TriggerKind::Manual };
+    commands.Script = "# a comment\nhelp\n\nnosuchcommand\n";
+    std::string commandsId;
+    ASSERT_EQ(scheduler->Save(commands, &commandsId), TaskScheduler::SaveResult::Saved);
+    auto run = scheduler->RunNow(commandsId);
+    ASSERT_TRUE(run.has_value());
+    EXPECT_FALSE(run->Ok);
+    EXPECT_NE(run->Output.find("Commands:"), std::string::npos);
+    EXPECT_NE(run->Output.find("nosuchcommand not found"), std::string::npos);
+
+    TaskScheduler::Task luau;
+    luau.Name = "Unit test Luau";
+    luau.When = { TaskScheduler::TriggerKind::Manual };
+    luau.Action = TaskScheduler::ActionKind::Luau;
+    luau.Script = "local total = 0\nfor i = 1, 4 do\n    total += i\nend\nprint('total', total)";
+    std::string luauId;
+    ASSERT_EQ(scheduler->Save(luau, &luauId), TaskScheduler::SaveResult::Saved);
+    run = scheduler->RunNow(luauId);
+    ASSERT_TRUE(run.has_value());
+    EXPECT_TRUE(run->Ok) << run->Output;
+    EXPECT_NE(run->Output.find("total\t10"), std::string::npos) << run->Output;
+
+    luau.Id = luauId;
+    luau.Script = "function half()\n    return 1";
+    ASSERT_EQ(scheduler->Save(luau), TaskScheduler::SaveResult::Saved);
+    run = scheduler->RunNow(luauId);
+    ASSERT_TRUE(run.has_value());
+    EXPECT_FALSE(run->Ok);
+    EXPECT_NE(run->Output.find("Expected 'end'"), std::string::npos) << run->Output;
+
+    // A task owned by an account that doesn't exist doesn't run at all.
+    commands.Id = commandsId;
+    commands.OwnerId = 987654321;
+    ASSERT_EQ(scheduler->Save(commands), TaskScheduler::SaveResult::Saved);
+    run = scheduler->RunNow(commandsId);
+    ASSERT_TRUE(run.has_value());
+    EXPECT_FALSE(run->Ok);
+    EXPECT_NE(run->Output.find("doesn't exist"), std::string::npos);
+
+    // Everything above is in tasks.luau and comes back the same.
+    TaskScheduler reloaded(sCore);
+    reloaded.Start();
+    const TaskScheduler::Task *again = reloaded.Find(luauId);
+    ASSERT_NE(again, nullptr);
+    EXPECT_EQ(again->Name, "Unit test Luau");
+    EXPECT_EQ(again->Action, TaskScheduler::ActionKind::Luau);
+    EXPECT_EQ(again->Script, luau.Script);
+    ASSERT_EQ(again->Runs.size(), 2u);
+    EXPECT_FALSE(again->Runs.front().Ok);
+    ASSERT_NE(reloaded.Find(commandsId), nullptr);
+    EXPECT_EQ(reloaded.Find(commandsId)->OwnerId, 987654321);
+
+    EXPECT_FALSE(scheduler->Delete("builtin.backup"));
+    EXPECT_TRUE(scheduler->Delete(commandsId));
+    EXPECT_TRUE(scheduler->Delete(luauId));
+}
+
+TEST(TaskScheduler, BuiltinsKeepTheirJobButTakeSettings) {
+    ASSERT_NE(sCore, nullptr);
+    TaskScheduler *scheduler = sCore->GetTaskScheduler();
+    ASSERT_NE(scheduler, nullptr);
+    const TaskScheduler::Task *temp = scheduler->Find("builtin.temp");
+    ASSERT_NE(temp, nullptr);
+    TaskScheduler::Task change = *temp;
+    change.Script = "this should be ignored";
+    change.Name = "Renamed";
+    change.When = { TaskScheduler::TriggerKind::Interval, 30 };
+    ASSERT_EQ(scheduler->Save(change), TaskScheduler::SaveResult::Saved);
+    EXPECT_EQ(temp->Name, "Clear temporary files");
+    EXPECT_EQ(temp->When.Minutes, 30);
+    auto run = scheduler->RunNow("builtin.temp");
+    ASSERT_TRUE(run.has_value());
+    EXPECT_TRUE(run->Ok);
+    EXPECT_NE(run->Output.find("Removed"), std::string::npos);
+    change.When = { TaskScheduler::TriggerKind::Interval, 60 };
+    scheduler->Save(change);
 }
 
 TEST(LineEditor, EscapeSequenceSplitAcrossReads) {

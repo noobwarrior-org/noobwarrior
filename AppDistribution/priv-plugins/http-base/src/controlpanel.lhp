@@ -34,7 +34,7 @@ local category_permissions = {
     banners       = "items.write",
     styles        = "items.write",
     email         = "items.write",
-    taskscheduler = "items.write",
+    taskscheduler = "control_panel.execute",
     filesystem    = "control_panel.execute",
     shell         = "shell",
     logs          = "control_panel.execute",
@@ -263,6 +263,8 @@ end
             <?lua include("cp_styles.lhp") ?>
         <?lua elseif _GET["category"] == "banners" then ?>
             <?lua include("cp_banners.lhp") ?>
+        <?lua elseif _GET["category"] == "taskscheduler" then ?>
+            <?lua include("cp_tasks.lhp") ?>
         <?lua elseif _GET["category"] == "filesystem" then ?>
             <?lua include("cp_files.lhp") ?>
         <?lua elseif _GET["category"] == "shell" then ?>

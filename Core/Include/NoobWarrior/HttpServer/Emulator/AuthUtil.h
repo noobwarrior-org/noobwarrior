@@ -100,6 +100,9 @@ std::optional<SessionUser> ResolveSessionUser(EmuDb *master, const std::string &
 // The account with this name, if the password is right. It doesn't check bans; see GetActiveBan.
 std::optional<SessionUser> CheckPassword(EmuDb *master, const std::string &name, const std::string &password);
 
+// The account with this id, as it is now. It doesn't check bans either.
+std::optional<SessionUser> GetAccount(EmuDb *master, int64_t id);
+
 // The database a login session lives in. Master, unless emu.auth.allow_accounts_from_all_mounted_databases
 // is set - EmuLoginHandler creates the session in whichever mounted database held the account, so that
 // is where it has to be looked for again. Falls back to master when no database claims the token, so

@@ -1,0 +1,27 @@
+<?lua
+-- ////////////////////////////////////////////////////////////////////////////////
+-- noobWarrior
+-- Plugin: HTTP Server Base
+-- File: api/tasks/run.lhp
+-- Description: Runs a task straight away and returns what it printed.
+-- Started by: Hattozo
+-- Started on: 12/6/2026
+-- ////////////////////////////////////////////////////////////////////////////////
+header("Content-Type: application/json")
+header("Cache-Control: no-store")
+if _SERVER["REQUEST_METHOD"] ~= "POST" then
+    http_response_code(405)
+    die(json.stringify({ Error = "Send this as a POST." }))
+end
+local ok, body = pcall(json.parse, _RAW_POST or "")
+if not ok or type(body) ~= "table" then
+    http_response_code(400)
+    die(json.stringify({ Error = "The request wasn't valid JSON." }))
+end
+local run, reason = core.RunTask(tostring(body.Id or ""))
+if run == nil then
+    http_response_code(409)
+    die(json.stringify({ Error = reason }))
+end
+die(json.stringify(run))
+?>

@@ -37,6 +37,7 @@
 #include <NoobWarrior/HttpServer/Emulator/AuthUtil.h>
 #include <NoobWarrior/Shell/WebShell.h>
 #include <NoobWarrior/FileSystem/FileBrowser.h>
+#include <NoobWarrior/TaskScheduler.h>
 #include <NoobWarrior/EmuDb/UserRank.h>
 #include <NoobWarrior/FileSystem/VirtualFileSystem.h>
 #include <NoobWarrior/FileSystem/OverlayFileSystem.h>
@@ -1402,6 +1403,64 @@ int LuaState::Open() {
             if (Error error = FileBrowser::Zip(mCore, *root, pathList(paths), zipPath); error != Error::None)
                 return { sol::nullopt, Describe(error) };
             return { zipPath, "" };
+        });
+    }
+    // The task scheduler. Tasks go in and out as tables shaped like the ones in tasks.luau.
+    {
+        auto describe = [this](sol::state_view lua, const TaskScheduler::Task &task, bool withRuns) {
+            sol::table row = TaskScheduler::ToTable(lua, task, withRuns);
+            row["trigger_text"] = TaskScheduler::Describe(task.When);
+            row["next_run"] = task.Enabled ? task.NextRun : 0;
+            row["running"] = task.Running;
+            row["is_builtin"] = task.IsBuiltin();
+            if (task.OwnerId != 0) {
+                if (auto owner = AuthUtil::GetAccount(mCore->GetEmuDbManager()->GetMasterDatabase(), task.OwnerId))
+                    row["owner_name"] = owner->name;
+            }
+            return row;
+        };
+        coreLib.set_function("GetTasks", [this, describe](sol::this_state state) -> sol::table {
+            sol::state_view lua(state);
+            sol::table out = lua.create_table();
+            if (TaskScheduler *scheduler = mCore->GetTaskScheduler()) {
+                int n = 1;
+                for (const TaskScheduler::Task *task : scheduler->GetTasks())
+                    out[n++] = describe(lua, *task, false);
+            }
+            return out;
+        });
+        coreLib.set_function("GetTask", [this, describe](sol::this_state state, const std::string &id) -> sol::object {
+            TaskScheduler *scheduler = mCore->GetTaskScheduler();
+            const TaskScheduler::Task *task = scheduler != nullptr ? scheduler->Find(id) : nullptr;
+            if (task == nullptr)
+                return sol::lua_nil;
+            return describe(state, *task, true);
+        });
+        // ownerId is whose rank the task's commands run with, normally the person saving it.
+        coreLib.set_function("SaveTask", [this](sol::table input, sol::optional<int64_t> ownerId)
+                                                -> std::tuple<sol::optional<std::string>, std::string> {
+            TaskScheduler *scheduler = mCore->GetTaskScheduler();
+            std::optional<TaskScheduler::Task> task = TaskScheduler::FromTable(input);
+            if (scheduler == nullptr || !task.has_value())
+                return { sol::nullopt, "That task isn't valid." };
+            task->OwnerId = ownerId.value_or(0);
+            std::string id;
+            TaskScheduler::SaveResult result = scheduler->Save(*task, &id);
+            if (result != TaskScheduler::SaveResult::Saved)
+                return { sol::nullopt, TaskScheduler::Describe(result) };
+            return { id, "" };
+        });
+        coreLib.set_function("DeleteTask", [this](const std::string &id) -> bool {
+            TaskScheduler *scheduler = mCore->GetTaskScheduler();
+            return scheduler != nullptr && scheduler->Delete(id);
+        });
+        coreLib.set_function("RunTask", [this](sol::this_state state, const std::string &id) -> std::tuple<sol::object, std::string> {
+            TaskScheduler *scheduler = mCore->GetTaskScheduler();
+            std::optional<TaskScheduler::Run> run = scheduler != nullptr ? scheduler->RunNow(id) : std::nullopt;
+            if (!run.has_value())
+                return { sol::lua_nil, "That task is already running, or it doesn't exist." };
+            return { sol::state_view(state).create_table_with("ok", run->Ok, "output", run->Output,
+                         "duration_ms", run->DurationMs, "started", run->Started), "" };
         });
     }
     coreLib.set_function("GetPermissionRank", [this](sol::this_state state, const std::string &permission) -> sol::object {

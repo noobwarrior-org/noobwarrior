@@ -139,14 +139,6 @@ void EmuLoginHandler::OnRequest(evhttp_request *req, void *userdata) {
     }
     mCore->Out("EmuLoginHandler", "User \"{}\" (id {}) logged in from {}", username, userId, peerAddress);
 
-    // Opportunistically sweep sessions idle past the TTL so the table doesn't grow without bound.
-    if (registry != nullptr) {
-        int64_t ttlSeconds = registry->GetKeyValue<int64_t>("emu.auth.session_ttl_days").value_or(30) * 86400;
-        int reaped = AuthUtil::ReapExpiredSessions(db, ttlSeconds);
-        if (reaped > 0)
-            mCore->Out("EmuLoginHandler", "Reaped {} expired login session(s)", reaped);
-    }
-
     std::string cookie = std::format(".ROBLOSECURITY={}; Path=/; HttpOnly; SameSite=Lax", token);
     if (rememberIt != params.end())
         cookie += "; Max-Age=2592000";

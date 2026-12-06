@@ -1,0 +1,32 @@
+<?lua
+-- ////////////////////////////////////////////////////////////////////////////////
+-- noobWarrior
+-- Plugin: HTTP Server Base
+-- File: api/tasks/save.lhp
+-- Description: Creates a task, or changes one. Whoever saves it is who its commands run as.
+-- Started by: Hattozo
+-- Started on: 12/6/2026
+-- ////////////////////////////////////////////////////////////////////////////////
+header("Content-Type: application/json")
+header("Cache-Control: no-store")
+if _SERVER["REQUEST_METHOD"] ~= "POST" then
+    http_response_code(405)
+    die(json.stringify({ Error = "Send this as a POST." }))
+end
+local ok, body = pcall(json.parse, _RAW_POST or "")
+if not ok or type(body) ~= "table" then
+    http_response_code(400)
+    die(json.stringify({ Error = "The request wasn't valid JSON." }))
+end
+-- Owner 0 would mean the host, who may run anything, so a task always belongs to an account.
+if _USER == nil or not _USER.Id or _USER.Id <= 0 then
+    http_response_code(403)
+    die(json.stringify({ Error = "Sign in to an account to save tasks." }))
+end
+local id, reason = core.SaveTask(body, _USER.Id)
+if id == nil then
+    http_response_code(400)
+    die(json.stringify({ Error = reason }))
+end
+die(json.stringify({ Id = id }))
+?>
