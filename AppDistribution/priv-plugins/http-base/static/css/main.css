@@ -672,6 +672,208 @@ a.cp-icon-btn:hover {
     display: block;
 }
 
+.cp-icon-trash { --cp-icon: url('/img/icons/trash.svg'); }
+.cp-icon-forum { --cp-icon: url('/img/icons/forum.svg'); }
+.cp-icon-add { --cp-icon: url('/img/icons/add.svg'); }
+
+.cp-icon-btn.cp-danger:hover:not(:disabled) {
+    border-color: var(--nw-danger-surface-border);
+    background-color: var(--nw-danger-surface);
+    color: var(--nw-danger-text);
+}
+
+.cp-card {
+    margin: 0.5em 0 1.5em;
+    border: 1px solid var(--nw-border);
+    border-radius: 3px;
+}
+
+.cp-card > * {
+    padding: 0.5em 0.9em;
+    border-bottom: 1px solid var(--nw-border);
+}
+
+.cp-card > :last-child {
+    border-bottom: none;
+}
+
+.cp-card-head {
+    background-color: var(--nw-surface);
+}
+
+.cp-card > :not(.cp-card-head):nth-child(odd) {
+    background-color: var(--nw-inset);
+}
+
+.cp-row {
+    display: grid;
+    grid-template-columns: 16px minmax(10em, 1fr) auto 6.5em auto;
+    align-items: center;
+    gap: 0.5em 0.9em;
+}
+
+.cp-row > form {
+    display: none;
+}
+
+.cp-row-name {
+    display: grid;
+    gap: 0.3em;
+    min-width: 0;
+}
+
+.cp-row-name input {
+    width: 100%;
+    box-sizing: border-box;
+}
+
+.cp-row-name .cp-desc {
+    font-size: 0.9em;
+}
+
+.cp-card-head .cp-row-name {
+    grid-column: 1 / 3;
+}
+
+.cp-row-name .cp-title {
+    font-weight: 600;
+}
+
+.cp-mini {
+    display: flex;
+    align-items: center;
+    gap: 0.4em;
+    color: var(--nw-text-muted);
+    font-size: 0.9em;
+}
+
+.cp-mini input,
+.cp-mini select {
+    font-size: 1rem;
+}
+
+.cp-mini input[type=number] {
+    width: 4.5em;
+}
+
+.cp-row > .cp-icon {
+    color: var(--nw-text-muted);
+}
+
+.cp-count {
+    color: var(--nw-text-muted);
+    font-size: 0.9em;
+    white-space: nowrap;
+}
+
+.cp-adder > summary {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.4em;
+    cursor: pointer;
+    list-style: none;
+    color: var(--nw-text-muted);
+}
+
+.cp-adder > summary::-webkit-details-marker {
+    display: none;
+}
+
+.cp-adder > summary:hover,
+.cp-adder[open] > summary {
+    color: var(--nw-text);
+}
+
+.cp-adder > form {
+    margin-top: 0.8em;
+}
+
+.cp-adder-top {
+    margin: 0.5em 0 1em;
+}
+
+.cp-inline-form {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-end;
+    gap: 0.8em;
+}
+
+.cp-inline-form .cp-field {
+    flex: 1 1 12em;
+}
+
+.cp-inline-form .cp-field.cp-narrow {
+    flex: 0 0 6em;
+}
+
+.cp-inline-form .cp-field input {
+    width: 100%;
+    box-sizing: border-box;
+}
+
+.cp-empty {
+    color: var(--nw-text-muted);
+    font-style: italic;
+}
+
+.cp-perm {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 13em;
+    align-items: center;
+    gap: 0.4em 1.2em;
+}
+
+.cp-perm select {
+    width: 100%;
+}
+
+.cp-perm code {
+    font-size: 0.8em;
+    color: var(--nw-text-faint);
+}
+
+.cp-perm.cp-changed {
+    box-shadow: inset 3px 0 0 var(--nw-highlight);
+}
+
+.cp-sticky-actions {
+    position: sticky;
+    bottom: 0;
+    display: flex;
+    align-items: center;
+    gap: 1em;
+    padding: 0.7em 0;
+    border-top: 1px solid var(--nw-border);
+    background-color: var(--nw-content);
+}
+
+.cp-toasts {
+    position: fixed;
+    right: 16px;
+    bottom: calc(16px + env(safe-area-inset-bottom, 0px));
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    z-index: 9999;
+}
+
+.cp-toast {
+    max-width: 320px;
+    padding: 0.5em 0.8em;
+    border: 1px solid var(--nw-success-border);
+    border-radius: 3px;
+    background-color: var(--nw-success-surface);
+    color: var(--nw-success-text);
+    box-shadow: 0 4px 16px var(--nw-shadow-soft);
+}
+
+.cp-toast.cp-error {
+    border-color: var(--nw-danger-surface-border);
+    background-color: var(--nw-danger-surface);
+    color: var(--nw-danger-text);
+}
+
 @media (max-width: 760px) {
     .site-header,
     .site-nav,
@@ -726,5 +928,21 @@ a.cp-icon-btn:hover {
 
     .sidebar {
         width: 100%;
+    }
+
+    .cp-row {
+        grid-template-columns: 16px minmax(0, 1fr) auto;
+    }
+
+    .cp-row > .cp-count {
+        display: none;
+    }
+
+    .cp-row > .cp-actions {
+        grid-column: 2 / -1;
+    }
+
+    .cp-perm {
+        grid-template-columns: 1fr;
     }
 }

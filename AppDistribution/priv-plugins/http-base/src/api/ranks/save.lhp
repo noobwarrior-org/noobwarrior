@@ -1,7 +1,7 @@
 <?lua
 -- ////////////////////////////////////////////////////////////////////////////////
 -- noobWarrior
--- Plugin: Server Emulator Frontend
+-- Plugin: HTTP Server Base
 -- File: api/ranks/save.lhp
 -- Description: Creates or renames a rank in emu.roles.
 -- Started by: Hattozo
@@ -38,6 +38,10 @@ if name == nil or name:match("^%s*$") then
     fail("A rank needs a name.")
 end
 name = name:gsub("^%s+", ""):gsub("%s+$", "")
+
+if (originalRank == 0 or originalRank == 255) and rank ~= originalRank then
+    fail(string.format("Rank %d can be renamed but not renumbered.", originalRank))
+end
 
 local roles = reg.GetKeyValue("emu.roles") or {}
 

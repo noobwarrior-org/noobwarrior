@@ -1,0 +1,192 @@
+<?lua
+-- ////////////////////////////////////////////////////////////////////////////////
+-- noobWarrior
+-- Plugin: HTTP Server Base
+-- File: cp_ranks.lhp
+-- Description: The control panel's Ranks section: rank names and the minimum rank for each permission.
+-- Started by: Hattozo
+-- Started on: 12/5/2026
+-- ////////////////////////////////////////////////////////////////////////////////
+local function esc(v)
+    return (tostring(v or ""):gsub("[&<>\"']", {
+        ["&"] = "&amp;", ["<"] = "&lt;", [">"] = "&gt;", ["\""] = "&quot;", ["'"] = "&#39;"
+    }))
+end
+
+local GROUPS = {
+    { Title = "Access", Items = {
+        { "connect_to_server", "Join game servers" },
+        { "access.home", "Open the Home page" },
+        { "access.servers", "Open the Servers page" },
+        { "access.library", "Open the Library" },
+        { "access.control_panel", "Open the control panel" },
+    } },
+    { Title = "Game servers", Items = {
+        { "remote_start_server", "Start a game server by pressing Play" },
+    } },
+    { Title = "Forums", Items = {
+        { "forums.post", "Post threads and replies" },
+        { "forums.moderate", "Edit or delete other people's posts" },
+        { "forums.structure", "Manage forum categories and forums" },
+    } },
+    { Title = "Moderation", Items = {
+        { "ban", "Ban users" },
+        { "workshop.moderate", "Edit or delete other people's workshop uploads" },
+    } },
+    { Title = "Catalog uploads", Items = {
+        { "ugc.catalog.clothing", "Clothing" },
+        { "ugc.catalog.accessories", "Accessories" },
+        { "ugc.catalog.heads", "Heads" },
+        { "ugc.catalog.bundles", "Bundles" },
+        { "ugc.catalog.animations", "Avatar animations" },
+        { "ugc.catalog.emotes", "Emotes" },
+        { "ugc.catalog.other", "Anything else" },
+    } },
+    { Title = "Developer uploads", Items = {
+        { "ugc.dev.games", "Games and places" },
+        { "ugc.dev.badges", "Badges" },
+        { "ugc.dev.passes", "Game passes" },
+        { "ugc.dev.models", "Models" },
+        { "ugc.dev.meshes", "Meshes" },
+        { "ugc.dev.audio", "Audio" },
+        { "ugc.dev.video", "Video" },
+        { "ugc.dev.animations", "Game animations" },
+        { "ugc.dev.plugins", "Plugins" },
+        { "ugc.dev.other", "Anything else" },
+    } },
+    { Title = "Administration", Items = {
+        { "items.write", "Add and edit items, databases and plugins" },
+        { "federation.manage", "Manage federation peers" },
+        { "control_panel.execute", "Use the Lua shell, file system and emergency controls", "Gives access to the host machine" },
+        { "control_panel.ranks", "Edit ranks and permissions", "Lets someone give themselves anything" },
+    } },
+}
+
+if _GET["err"] then
+    echo('<p class="cp-flash cp-error">' .. esc(_GET["err"]) .. "</p>")
+end
+if _GET["msg"] then
+    echo('<p class="cp-flash">' .. esc(_GET["msg"]) .. "</p>")
+end
+
+local roles = reg.GetKeyValue("emu.roles") or {}
+table.sort(roles, function(a, b) return (a.rank or 0) < (b.rank or 0) end)
+
+local userCounts = {}
+local mdb = core.GetMasterDatabase()
+for _, row in ipairs(mdb and mdb:Query("SELECT Rank, COUNT(*) AS C FROM User WHERE Rank IS NOT NULL GROUP BY Rank;") or {}) do
+    userCounts[tonumber(row.Rank)] = tonumber(row.C)
+end
+
+echo([[<p class="cp-note">A rank is a number from 0 to 255, and higher ranks can do more. Rank 0 covers guests and anyone without an account.
+Rank 255 can always do everything, so a mistake here can't lock you out.</p>]])
+
+echo("<h3>Ranks</h3>")
+echo([[<div class="cp-table-wrap"><table class="cp-table">
+    <thead><tr><th>Rank</th><th>Name</th><th>Users</th><th></th></tr></thead><tbody>]])
+for _, role in ipairs(roles) do
+    local rank = tonumber(role.rank) or 0
+    local fixed = rank == 0 or rank == 255
+    local formId = "rank-" .. rank
+    local users = rank == 0 and '<span class="cp-sub">Guests</span>' or tostring(userCounts[rank] or 0)
+    echo(string.format([[<tr>
+        <td class="cp-num"><input type="number" form="%s" name="rank" min="0" max="255" value="%d" style="width: 5em;"%s></td>
+        <td><input type="text" form="%s" name="name" value="%s" maxlength="32" required aria-label="Rank name"></td>
+        <td>%s</td>
+        <td><div class="cp-actions">
+            <form id="%s" action="/v1/ranks/save" method="post"><input type="hidden" name="originalRank" value="%d"><button type="submit">Save</button></form>
+            <form action="/v1/ranks/delete" method="post" onsubmit="return confirm('Delete this rank?')"><input type="hidden" name="rank" value="%d">
+                <button type="submit" class="cp-icon-btn cp-danger" title="%s" aria-label="Delete"%s><span class="cp-icon cp-icon-trash" aria-hidden="true"></span></button></form>
+        </div></td>
+    </tr>]], formId, rank, fixed and ' readonly title="This rank can be renamed but not renumbered"' or "",
+        formId, esc(role.name), users, formId, rank, rank,
+        fixed and "This rank can't be deleted" or "Delete", fixed and " disabled" or ""))
+end
+echo([[<tr>
+    <td class="cp-num"><input type="number" form="rank-new" name="rank" min="0" max="255" placeholder="50" required style="width: 5em;" aria-label="New rank number"></td>
+    <td><input type="text" form="rank-new" name="name" placeholder="New rank name" maxlength="32" required aria-label="New rank name"></td>
+    <td></td>
+    <td><form id="rank-new" action="/v1/ranks/save" method="post"><button type="submit">Add rank</button></form></td>
+</tr></tbody></table></div>]])
+
+local function rankOptions(current)
+    local out, matched = {}, false
+    for _, role in ipairs(roles) do
+        local rank = tonumber(role.rank) or 0
+        if rank == current then matched = true end
+        out[#out + 1] = string.format('<option value="%d"%s>%s (%d)</option>', rank, rank == current and " selected" or "", esc(role.name), rank)
+    end
+    if not matched then
+        table.insert(out, 1, string.format('<option value="%d" selected>Unnamed (%d)</option>', current, current))
+    end
+    return table.concat(out)
+end
+
+local function permRow(key, label, warning)
+    local value = reg.GetKeyValue("emu.permissions." .. key)
+    if type(value) ~= "number" then return "" end
+    return string.format([[<div class="cp-perm">
+        <div>%s%s<span class="cp-sub"><code>%s</code></span></div>
+        <select name="perm:%s" data-initial="%d" aria-label="%s">%s</select>
+    </div>]], esc(label), warning and (' <span class="cp-badge cp-warn">' .. esc(warning) .. "</span>") or "",
+        esc(key), esc(key), value, esc(label), rankOptions(value))
+end
+
+echo('<h3 id="permissions">Permissions</h3>')
+echo('<p class="cp-note">Each action is allowed for the rank chosen and every rank above it.</p>')
+echo('<form id="perm-form" action="/v1/ranks/set-permission" method="post">')
+
+local listed = {}
+for _, group in ipairs(GROUPS) do
+    local rows = {}
+    for _, item in ipairs(group.Items) do
+        listed[item[1]] = true
+        local row = permRow(item[1], item[2], item[3])
+        if row ~= "" then rows[#rows + 1] = row end
+    end
+    if #rows > 0 then
+        echo(string.format('<div class="cp-card"><div class="cp-card-head"><strong>%s</strong></div>%s</div>', esc(group.Title), table.concat(rows)))
+    end
+end
+
+local others = {}
+local function collect(tbl, prefix)
+    for k, v in pairs(tbl) do
+        local name = prefix == "" and tostring(k) or (prefix .. "." .. tostring(k))
+        if type(v) == "table" then
+            collect(v, name)
+        elseif type(v) == "number" and not listed[name] then
+            others[#others + 1] = name
+        end
+    end
+end
+collect(reg.GetKeyValue("emu.permissions") or {}, "")
+table.sort(others)
+if #others > 0 then
+    local rows = {}
+    for _, key in ipairs(others) do
+        rows[#rows + 1] = permRow(key, key)
+    end
+    echo(string.format('<div class="cp-card"><div class="cp-card-head"><strong>Other</strong><span class="cp-sub">Added by plugins or by hand</span></div>%s</div>', table.concat(rows)))
+end
+?>
+<div class="cp-sticky-actions">
+    <button type="submit">Save permissions</button>
+    <span id="perm-status" class="cp-note"></span>
+</div>
+</form>
+<script>
+(function () {
+    var form = document.getElementById("perm-form");
+    var status = document.getElementById("perm-status");
+    form.addEventListener("change", function () {
+        var changed = 0;
+        form.querySelectorAll("select[data-initial]").forEach(function (select) {
+            var dirty = select.value !== select.dataset.initial;
+            select.closest(".cp-perm").classList.toggle("cp-changed", dirty);
+            if (dirty) changed++;
+        });
+        status.textContent = changed === 0 ? "" : changed + (changed === 1 ? " unsaved change" : " unsaved changes");
+    });
+})();
+</script>

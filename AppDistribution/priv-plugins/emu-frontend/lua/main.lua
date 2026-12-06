@@ -43,9 +43,9 @@ local sitemap = {
     
     ["/v1/settings/general"] = { Page = "/src/api/settings/general.lhp", Permission = "access.control_panel" },
 
-    ["/v1/ranks/save"] = { Page = "/src/api/ranks/save.lhp", Permission = "control_panel.ranks" },
-    ["/v1/ranks/delete"] = { Page = "/src/api/ranks/delete.lhp", Permission = "control_panel.ranks" },
-    ["/v1/ranks/set-permission"] = { Page = "/src/api/ranks/set_permission.lhp", Permission = "control_panel.ranks" },
+    ["/v1/ranks/save"] = { Page = "plugin://http-base@noobwarrior.org/src/api/ranks/save.lhp", Permission = "control_panel.ranks" },
+    ["/v1/ranks/delete"] = { Page = "plugin://http-base@noobwarrior.org/src/api/ranks/delete.lhp", Permission = "control_panel.ranks" },
+    ["/v1/ranks/set-permission"] = { Page = "plugin://http-base@noobwarrior.org/src/api/ranks/set_permission.lhp", Permission = "control_panel.ranks" },
 
     ["/v1/items/upload"] = { Page = "plugin://http-base@noobwarrior.org/src/api/items/upload.lhp", Permission = "items.write" },
     ["/v1/items/icon"] = { Page = "plugin://http-base@noobwarrior.org/src/api/items/icon.lhp", Permission = "items.write" },
@@ -55,12 +55,12 @@ local sitemap = {
     ["/v1/plugins/set"] = { Page = "plugin://http-base@noobwarrior.org/src/api/plugins/set.lhp", Permission = "control_panel.execute" },
     ["/v1/plugins/icon"] = { Page = "plugin://http-base@noobwarrior.org/src/api/plugins/icon.lhp", Permission = "items.write" },
 
-    ["/v1/forums/create-category"] = { Page = "/src/api/forums/create_category.lhp", Permission = "forums.structure" },
-    ["/v1/forums/update-category"] = { Page = "/src/api/forums/update_category.lhp", Permission = "forums.structure" },
-    ["/v1/forums/delete-category"] = { Page = "/src/api/forums/delete_category.lhp", Permission = "forums.structure" },
-    ["/v1/forums/create-forum"] = { Page = "/src/api/forums/create_forum.lhp", Permission = "forums.structure" },
-    ["/v1/forums/update-forum"] = { Page = "/src/api/forums/update_forum.lhp", Permission = "forums.structure" },
-    ["/v1/forums/delete-forum"] = { Page = "/src/api/forums/delete_forum.lhp", Permission = "forums.structure" },
+    ["/v1/forums/create-category"] = { Page = "plugin://http-base@noobwarrior.org/src/api/forums/create_category.lhp", Permission = "forums.structure" },
+    ["/v1/forums/update-category"] = { Page = "plugin://http-base@noobwarrior.org/src/api/forums/update_category.lhp", Permission = "forums.structure" },
+    ["/v1/forums/delete-category"] = { Page = "plugin://http-base@noobwarrior.org/src/api/forums/delete_category.lhp", Permission = "forums.structure" },
+    ["/v1/forums/create-forum"] = { Page = "plugin://http-base@noobwarrior.org/src/api/forums/create_forum.lhp", Permission = "forums.structure" },
+    ["/v1/forums/update-forum"] = { Page = "plugin://http-base@noobwarrior.org/src/api/forums/update_forum.lhp", Permission = "forums.structure" },
+    ["/v1/forums/delete-forum"] = { Page = "plugin://http-base@noobwarrior.org/src/api/forums/delete_forum.lhp", Permission = "forums.structure" },
     ["/v1/forums/create-thread"] = { Page = "/src/api/forums/create_thread.lhp", Permission = "forums.post" },
     ["/v1/forums/reply"] = { Page = "/src/api/forums/reply.lhp", Permission = "forums.post" },
     ["/v1/forums/edit-post"] = { Page = "/src/api/forums/edit_post.lhp", Permission = "forums.post" },

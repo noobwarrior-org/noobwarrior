@@ -1,0 +1,59 @@
+<?lua
+-- ////////////////////////////////////////////////////////////////////////////////
+-- noobWarrior
+-- Plugin: HTTP Server Base
+-- File: api/ranks/set_permission.lhp
+-- Description: Sets the minimum rank for emu.permissions.* keys, sent as perm:<name> fields.
+-- Started by: Hattozo
+-- Started on: 8/23/2026
+-- ////////////////////////////////////////////////////////////////////////////////
+local function enc(s)
+    return (tostring(s):gsub("[^%w%-_%.~]", function(c)
+        return string.format("%%%02X", string.byte(c))
+    end))
+end
+local function back(param, message)
+    header(string.format("Location: /control-panel?category=ranks&%s=%s#permissions", param, enc(message)))
+    http_response_code(302)
+    die("")
+end
+local function fail(message) back("err", message) end
+local function ok(message) back("msg", message) end
+
+if _SERVER.REQUEST_METHOD ~= "POST" then
+    http_response_code(405)
+    die("Request method needs to be POST")
+end
+
+local changes = {}
+for field, value in pairs(_POST) do
+    local permission = field:match("^perm:(.+)$")
+    if permission then
+        if not permission:match("^[%a_][%w_.]*$") or permission:find("%.%.") or permission:find("%.$") then
+            fail(string.format("\"%s\" is not a valid permission name.", permission))
+        end
+        local rank = tonumber(value)
+        if rank == nil or rank ~= math.floor(rank) or rank < 0 or rank > 255 then
+            fail("A rank must be a whole number between 0 and 255.")
+        end
+        local current = reg.GetKeyValue("emu.permissions." .. permission)
+        if type(current) ~= "number" then
+            fail(string.format("There is no permission named \"%s\".", permission))
+        end
+        if current ~= rank then
+            changes[#changes + 1] = { permission, rank }
+        end
+    end
+end
+
+if #changes == 0 then
+    ok("Nothing changed.")
+end
+
+for _, change in ipairs(changes) do
+    reg.SetKeyValue("emu.permissions." .. change[1], change[2])
+end
+reg.Save()
+ok(#changes == 1 and string.format("%s now needs rank %d.", changes[1][1], changes[1][2])
+    or string.format("Updated %d permissions.", #changes))
+?>

@@ -1,0 +1,105 @@
+<?lua
+-- ////////////////////////////////////////////////////////////////////////////////
+-- noobWarrior
+-- Plugin: HTTP Server Base
+-- File: cp_forums.lhp
+-- Description: The control panel's Forums section: categories and the forums inside them.
+-- Started by: Hattozo
+-- Started on: 12/5/2026
+-- ////////////////////////////////////////////////////////////////////////////////
+local function esc(v)
+    return (tostring(v or ""):gsub("[&<>\"']", {
+        ["&"] = "&amp;", ["<"] = "&lt;", [">"] = "&gt;", ["\""] = "&quot;", ["'"] = "&#39;"
+    }))
+end
+
+local function plural(n, word)
+    return string.format("%d %s%s", n, word, n == 1 and "" or "s")
+end
+
+local function nameCell(formId, kind, name, description)
+    return string.format([[<div class="cp-row-name">
+            <input type="text" form="%s" name="name" value="%s" maxlength="100" required aria-label="%s name">
+            <input type="text" form="%s" class="cp-desc" name="description" value="%s" placeholder="Description" aria-label="%s description">
+        </div>]], formId, esc(name), kind, formId, esc(description), kind)
+end
+
+local function priorityCell(formId, value)
+    return string.format('<label class="cp-mini">Priority <input type="number" form="%s" name="sortOrder" value="%d"></label>',
+        formId, tonumber(value) or 0)
+end
+
+local function actionsCell(formId, deleteFormId, blockedReason)
+    return string.format([[<div class="cp-actions">
+            <button type="submit" form="%s">Save</button>
+            <button type="submit" form="%s" class="cp-icon-btn cp-danger" title="%s" aria-label="Delete"%s><span class="cp-icon cp-icon-trash" aria-hidden="true"></span></button>
+        </div>]], formId, deleteFormId, esc(blockedReason or "Delete"), blockedReason and " disabled" or "")
+end
+
+local function createForm(action, okMsg, hidden, submitLabel)
+    return string.format([[<form class="cp-ajax cp-inline-form" action="%s" method="post" data-ok-msg="%s">%s
+            <div class="cp-field"><label>Name</label><input type="text" name="name" maxlength="100" required></div>
+            <div class="cp-field"><label>Description</label><input type="text" name="description"></div>
+            <div class="cp-field cp-narrow"><label>Priority</label><input type="number" name="sortOrder" value="0"></div>
+            <button type="submit">%s</button>
+        </form>]], action, okMsg, hidden or "", submitLabel)
+end
+
+local fdb = core.GetMasterDatabase()
+local categories = fdb and fdb:Query("SELECT Id, Name, Description, SortOrder FROM ForumCategory ORDER BY SortOrder DESC;") or {}
+?>
+<div id="forum-admin">
+<p class="cp-note">Categories group forums on the forums page. Higher priority shows first. A category or forum can only be deleted once it's empty.</p>
+
+<details class="cp-adder cp-adder-top">
+    <summary><span class="cp-icon cp-icon-add" aria-hidden="true"></span>New category</summary>
+    <?lua echo(createForm("/v1/forums/create-category", "Category created", nil, "Create category")) ?>
+</details>
+<?lua
+if #categories == 0 then
+    echo('<p class="cp-empty">No categories yet.</p>')
+end
+
+for _, category in ipairs(categories) do
+    local forums = fdb:QueryTyped("SELECT Id, Name, Description, SortOrder FROM Forum WHERE CategoryId = ? ORDER BY SortOrder DESC;", category.Id) or {}
+    local formId = "fa-c-" .. category.Id
+    local deleteId = "fa-cd-" .. category.Id
+
+    echo('<div class="cp-card">')
+    echo(string.format([[<div class="cp-card-head cp-row">
+        <form id="%s" class="cp-ajax" action="/v1/forums/update-category" method="post" data-ok-msg="Category saved"><input type="hidden" name="categoryId" value="%d"></form>
+        <form id="%s" class="cp-ajax" action="/v1/forums/delete-category" method="post" data-confirm="Delete the &quot;%s&quot; category?" data-ok-msg="Category deleted"><input type="hidden" name="categoryId" value="%d"></form>
+        %s %s <span class="cp-count">%s</span> %s
+    </div>]], formId, category.Id, deleteId, esc(category.Name), category.Id,
+        nameCell(formId, "Category", category.Name, category.Description),
+        priorityCell(formId, category.SortOrder),
+        plural(#forums, "forum"),
+        actionsCell(formId, deleteId, #forums > 0 and "Move or delete its forums first" or nil)))
+
+    for _, f in ipairs(forums) do
+        local threads = fdb:QueryTyped("SELECT COUNT(*) AS C FROM ForumThread WHERE ForumId = ?;", f.Id)[1].C
+        local fFormId = "fa-f-" .. f.Id
+        local fDeleteId = "fa-fd-" .. f.Id
+        echo(string.format([[<div class="cp-row">
+            <form id="%s" class="cp-ajax" action="/v1/forums/update-forum" method="post" data-ok-msg="Forum saved"><input type="hidden" name="forumId" value="%d"></form>
+            <form id="%s" class="cp-ajax" action="/v1/forums/delete-forum" method="post" data-confirm="Delete the &quot;%s&quot; forum?" data-ok-msg="Forum deleted"><input type="hidden" name="forumId" value="%d"></form>
+            <span class="cp-icon cp-icon-forum" aria-hidden="true"></span>
+            %s %s <span class="cp-count">%s</span> %s
+        </div>]], fFormId, f.Id, fDeleteId, esc(f.Name), f.Id,
+            nameCell(fFormId, "Forum", f.Name, f.Description),
+            priorityCell(fFormId, f.SortOrder),
+            plural(threads, "thread"),
+            actionsCell(fFormId, fDeleteId, threads > 0 and "Delete or move its threads first" or nil)))
+    end
+
+    echo(string.format([[<div><details class="cp-adder">
+        <summary><span class="cp-icon cp-icon-add" aria-hidden="true"></span>Add forum</summary>
+        %s
+    </details></div>]], createForm("/v1/forums/create-forum", "Forum created",
+        string.format('<input type="hidden" name="categoryId" value="%d">', category.Id), "Create forum")))
+    echo("</div>")
+end
+?>
+</div>
+<div id="cp-toasts" class="cp-toasts" aria-live="polite"></div>
+<script src="/js/forum-admin.js"></script>
