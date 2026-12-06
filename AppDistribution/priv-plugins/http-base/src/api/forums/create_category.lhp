@@ -46,6 +46,7 @@ db:QueryTyped(
 )
 db:MarkDirty()
 
+audit("forums.structure", name, string.format("Created the forum category \"%s\".", name))
 header("Location: /control-panel?category=forums")
 http_response_code(302)
 die("")

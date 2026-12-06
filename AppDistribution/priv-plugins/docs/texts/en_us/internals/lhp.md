@@ -59,6 +59,9 @@ Any other error is logged with the file's URL and returns `RenderResponse::LuaEr
 | `_SESSION` | Session data tied to the `NWSESSID` cookie. The session starts the first time the page touches it. |
 | `_USER` | The logged-in account, resolved from `.ROBLOSECURITY` with `core.ResolveSession`, or `nil`. |
 | `has_permission(name)` | `core.HasPermission` for `_USER`. |
+| `effective_rank(id, rank)` | The rank an account is treated as: a missing rank counts as 1, and `emu.ranks.owner_user_id` always counts as 255. |
+| `can_manage_user(id, rank)` | Whether `_USER` may ban or re-rank that account. True for anyone ranked below `_USER`. Rank 255 can manage anyone else, and nobody can manage their own account. |
+| `audit(action, target, summary)` | Adds an entry to the control panel's Audit Log, recorded as done by `_USER`. |
 | `header()`, `http_response_code()`, `setcookie()`, `session_destroy()` | Change the response, in the style of their PHP namesakes. |
 
 The page renders inside `pcall`. Its output is sent with the status code set by `header()` or `http_response_code()`, 200 by default.

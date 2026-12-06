@@ -34,7 +34,7 @@ if forumId == nil then
     die("Invalid forum")
 end
 
-local exists = db:QueryTyped("SELECT 1 FROM Forum WHERE Id = ?;", forumId)
+local exists = db:QueryTyped("SELECT Name FROM Forum WHERE Id = ?;", forumId)
 if not exists or not exists[1] then
     http_response_code(404)
     die("That forum does not exist")
@@ -51,6 +51,7 @@ end
 db:QueryTyped("DELETE FROM Forum WHERE Id = ?;", forumId)
 db:MarkDirty()
 
+audit("forums.structure", exists[1].Name, string.format("Deleted the forum \"%s\".", exists[1].Name))
 header("Location: /control-panel?category=forums")
 http_response_code(302)
 die("")

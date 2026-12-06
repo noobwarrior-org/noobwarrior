@@ -29,5 +29,6 @@ end
 if not _G.MASTERSERVER_FEDERATION.BanPeer(domain) then
     back("err", "Couldn't defederate " .. domain .. ".")
 end
+audit("federation.defederate", domain, "Defederated " .. domain .. ".")
 back("msg", "Defederated " .. domain .. ".")
 ?>

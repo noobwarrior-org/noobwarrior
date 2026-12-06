@@ -1,0 +1,115 @@
+<?lua
+-- ////////////////////////////////////////////////////////////////////////////////
+-- noobWarrior
+-- Plugin: HTTP Server Base
+-- File: cp_auditlog.lhp
+-- Description: The control panel's Audit Log: who did what with moderation and permission tools.
+-- Started by: Hattozo
+-- Started on: 12/5/2026
+-- ////////////////////////////////////////////////////////////////////////////////
+local function esc(v)
+    return (tostring(v or ""):gsub("[&<>\"']", {
+        ["&"] = "&amp;", ["<"] = "&lt;", [">"] = "&gt;", ["\""] = "&quot;", ["'"] = "&#39;"
+    }))
+end
+
+local function encodeUri(s)
+    return (tostring(s):gsub("[^%w%-_%.~]", function(c)
+        return string.format("%%%02X", string.byte(c))
+    end))
+end
+
+local TYPES = {
+    { Key = "bans", Label = "Bans", Prefixes = { "user.ban", "user.unban" } },
+    { Key = "users", Label = "User ranks", Prefixes = { "user.rank" } },
+    { Key = "ranks", Label = "Ranks and permissions", Prefixes = { "ranks.", "permissions." } },
+    { Key = "forums", Label = "Forums", Prefixes = { "forums." } },
+    { Key = "federation", Label = "Federation", Prefixes = { "federation." } },
+}
+
+local function typeOf(action)
+    for _, t in ipairs(TYPES) do
+        for _, prefix in ipairs(t.Prefixes) do
+            if action:sub(1, #prefix) == prefix then return t end
+        end
+    end
+end
+
+local PAGE_SIZE = 50
+local db = core.GetMasterDatabase()
+local filter = _GET["type"] or ""
+local query = _GET["q"] or ""
+local page = math.max(1, math.floor(tonumber(_GET["page"]) or 1))
+
+if db == nil then
+    echo('<p class="cp-empty">No master database is mounted.</p>')
+    return
+end
+
+local options = { '<option value="">Everything</option>' }
+for _, t in ipairs(TYPES) do
+    options[#options + 1] = string.format('<option value="%s"%s>%s</option>', t.Key, t.Key == filter and " selected" or "", t.Label)
+end
+echo(string.format([[<p class="cp-note">A record of bans, rank changes, permission edits, forum moderation and federation changes, newest first.</p>
+<form class="cp-inline-form cp-search" action="/control-panel" method="get" style="max-width: none;">
+    <input type="hidden" name="category" value="auditlog">
+    <select name="type" aria-label="Type">%s</select>
+    <input type="search" name="q" value="%s" placeholder="Search names and details" aria-label="Search">
+    <button type="submit">Filter</button>
+</form>]], table.concat(options), esc(query)))
+
+local where, params = {}, {}
+for _, t in ipairs(TYPES) do
+    if t.Key == filter then
+        local any = {}
+        for _, prefix in ipairs(t.Prefixes) do
+            any[#any + 1] = "Action LIKE ? ESCAPE '\\'"
+            params[#params + 1] = prefix:gsub("[%%_\\]", "\\%0") .. "%"
+        end
+        where[#where + 1] = "(" .. table.concat(any, " OR ") .. ")"
+    end
+end
+if query ~= "" then
+    local like = "%" .. query:gsub("[%%_\\]", "\\%0") .. "%"
+    where[#where + 1] = "(ActorName LIKE ? ESCAPE '\\' OR TargetName LIKE ? ESCAPE '\\' OR Summary LIKE ? ESCAPE '\\')"
+    params[#params + 1] = like
+    params[#params + 1] = like
+    params[#params + 1] = like
+end
+params[#params + 1] = PAGE_SIZE + 1
+params[#params + 1] = (page - 1) * PAGE_SIZE
+
+local rows = db:QueryTyped(string.format(
+    "SELECT CreatedAt, ActorName, Action, Summary FROM AuditLog %s ORDER BY Id DESC LIMIT ? OFFSET ?;",
+    #where > 0 and ("WHERE " .. table.concat(where, " AND ")) or ""), table.unpack(params)) or {}
+
+local hasMore = #rows > PAGE_SIZE
+if hasMore then rows[#rows] = nil end
+
+if #rows == 0 then
+    echo('<p class="cp-empty">' .. ((filter ~= "" or query ~= "") and "Nothing matches that filter." or "Nothing has been recorded yet.") .. "</p>")
+    return
+end
+
+echo([[<div class="cp-table-wrap"><table class="cp-table">
+    <thead><tr><th>When</th><th>Who</th><th>What</th></tr></thead><tbody>]])
+for _, row in ipairs(rows) do
+    local t = typeOf(row.Action or "")
+    echo(string.format('<tr><td class="cp-nowrap">%s</td><td>%s</td><td>%s%s</td></tr>',
+        os.date("%b %d, %Y %H:%M", tonumber(row.CreatedAt) or 0),
+        (row.ActorName or "") ~= "" and esc(row.ActorName) or '<span class="cp-sub">Unknown</span>',
+        t and ('<span class="cp-badge">' .. t.Label .. "</span> ") or "",
+        esc(row.Summary)))
+end
+echo("</tbody></table></div>")
+
+if page > 1 or hasMore then
+    local base = "/control-panel?category=auditlog"
+    if filter ~= "" then base = base .. "&type=" .. encodeUri(filter) end
+    if query ~= "" then base = base .. "&q=" .. encodeUri(query) end
+    echo('<div class="cp-actions">')
+    if page > 1 then echo(string.format('<a class="cp-link-btn" href="%s&page=%d">Newer</a>', esc(base), page - 1)) end
+    if hasMore then echo(string.format('<a class="cp-link-btn" href="%s&page=%d">Older</a>', esc(base), page + 1)) end
+    echo("</div>")
+end
+?>

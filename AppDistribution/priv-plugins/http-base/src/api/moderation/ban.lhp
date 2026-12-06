@@ -66,5 +66,7 @@ db:QueryTyped("DELETE FROM LoginSession WHERE UserId = ?;", target.Id)
 db:QueryTyped("DELETE FROM AuthTicket WHERE UserId = ?;", target.Id)
 db:MarkDirty()
 
-ok(string.format("Banned %s %s.", target.Name, hours and string.format("for %d day%s", hours // 24, hours == 24 and "" or "s") or "permanently"))
+local summary = string.format("Banned %s %s.", target.Name, hours and string.format("for %d day%s", hours // 24, hours == 24 and "" or "s") or "permanently")
+audit("user.ban", target.Name, reason ~= "" and (summary .. " Reason: " .. reason) or summary)
+ok(summary)
 ?>

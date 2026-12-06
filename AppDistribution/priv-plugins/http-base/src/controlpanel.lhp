@@ -38,6 +38,7 @@ local category_permissions = {
     filesystem    = "control_panel.execute",
     lua           = "control_panel.execute",
     logs          = "ban",
+    auditlog      = "ban",
     reports       = "ban",
     users         = "ban",
     bans          = "ban",
@@ -65,6 +66,7 @@ local button_names = {
     ["filesystem"] = "File System",
     ["lua"] = "Lua Shell",
     ["logs"] = "Logs",
+    ["auditlog"] = "Audit Log",
     ["reports"] = "Reports",
     ["users"] = "Users",
     ["bans"] = "Bans",
@@ -131,7 +133,7 @@ end
                         Name = "Moderation",
                         Buttons = {
                             "users",
-                            "logs",
+                            "auditlog",
                             "reports",
                             "bans",
                             "ranks",
@@ -252,6 +254,8 @@ end
             <?lua include("cp_users.lhp") ?>
         <?lua elseif _GET["category"] == "bans" then ?>
             <?lua include("cp_bans.lhp") ?>
+        <?lua elseif _GET["category"] == "auditlog" then ?>
+            <?lua include("cp_auditlog.lhp") ?>
         <?lua elseif _GET["category"] == "ranks" then ?>
             <?lua include("cp_ranks.lhp") ?>
         <?lua elseif _GET["category"] == "about" then ?>

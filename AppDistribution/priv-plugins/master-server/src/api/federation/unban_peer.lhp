@@ -27,5 +27,6 @@ if not domain or domain:match("^%s*$") then
 end
 
 _G.MASTERSERVER_FEDERATION.UnbanPeer(domain)
+audit("federation.refederate", domain, "Federated with " .. domain .. " again.")
 back("msg", "Federated with " .. domain .. " again.")
 ?>

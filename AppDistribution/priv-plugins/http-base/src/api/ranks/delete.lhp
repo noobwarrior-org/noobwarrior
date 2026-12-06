@@ -42,7 +42,7 @@ local updated = {}
 local found = false
 for _, role in ipairs(roles) do
     if role.rank == rank then
-        found = true
+        found = role.name or true
     else
         updated[#updated + 1] = { name = role.name, rank = role.rank }
     end
@@ -53,5 +53,6 @@ end
 
 reg.SetKeyValue("emu.roles", updated)
 reg.Save()
+audit("ranks.delete", tostring(found), string.format("Deleted rank %d \"%s\".", rank, tostring(found)))
 ok(string.format("Deleted rank %d. Any user still holding that number keeps it.", rank))
 ?>

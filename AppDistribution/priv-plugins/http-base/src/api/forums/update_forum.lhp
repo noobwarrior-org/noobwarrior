@@ -45,7 +45,7 @@ if #name > 100 then
     die("Forum name cannot be longer than 100 characters")
 end
 
-local exists = db:QueryTyped("SELECT 1 FROM Forum WHERE Id = ?;", forumId)
+local exists = db:QueryTyped("SELECT Name, Description, SortOrder FROM Forum WHERE Id = ?;", forumId)
 if not exists or not exists[1] then
     http_response_code(404)
     die("That forum does not exist")
@@ -58,6 +58,12 @@ else
 end
 db:MarkDirty()
 
+local before = exists[1]
+if before.Name ~= name then
+    audit("forums.structure", name, string.format("Renamed the forum \"%s\" to \"%s\".", before.Name, name))
+elseif tonumber(before.SortOrder) ~= sortOrder or (description ~= nil and description ~= before.Description) then
+    audit("forums.structure", name, string.format("Edited the forum \"%s\".", name))
+end
 header("Location: /control-panel?category=forums")
 http_response_code(302)
 die("")

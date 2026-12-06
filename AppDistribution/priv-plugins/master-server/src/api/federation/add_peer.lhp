@@ -30,5 +30,6 @@ local peer, err = _G.MASTERSERVER_FEDERATION.AddPeer(url)
 if not peer then
     back("err", "Couldn't add that server: " .. tostring(err or "unknown error"))
 end
+audit("federation.add", tostring(peer.Domain or url), "Added " .. tostring(peer.Domain or url) .. " as a peer.")
 back("msg", "Added " .. tostring(peer.Domain or url) .. ".")
 ?>

@@ -41,7 +41,7 @@ for field, value in pairs(_POST) do
             fail(string.format("There is no permission named \"%s\".", permission))
         end
         if current ~= rank then
-            changes[#changes + 1] = { permission, rank }
+            changes[#changes + 1] = { permission, rank, current }
         end
     end
 end
@@ -54,6 +54,9 @@ for _, change in ipairs(changes) do
     reg.SetKeyValue("emu.permissions." .. change[1], change[2])
 end
 reg.Save()
+for _, change in ipairs(changes) do
+    audit("permissions.edit", change[1], string.format("Changed %s from rank %d to rank %d.", change[1], change[3], change[2]))
+end
 ok(#changes == 1 and string.format("%s now needs rank %d.", changes[1][1], changes[1][2])
     or string.format("Updated %d permissions.", #changes))
 ?>

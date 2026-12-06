@@ -13,6 +13,7 @@ A few tables aren't items:
 | `Migration` | The name of every migration applied to the file. |
 | `LoginSession`, `AuthTicket` | Login sessions and one-time join tickets. Only the master database uses them. |
 | `UserBan` | Account bans, past and present. Only the master database uses it. |
+| `AuditLog` | The control panel's record of moderation and permission changes. Only the master database uses it. |
 | `FsNode` | Files stored inside the database. |
 
 `Meta` also has `OnlyEnableIfServerWithPlaceFromThisDatabaseIsRunning` and `TakeHigherPriorityIfServerWithPlaceFromThisDatabaseIsRunning`, seeded by the first migration. Nothing reads them yet.

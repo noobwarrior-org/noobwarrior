@@ -50,5 +50,6 @@ end
 
 db:QueryTyped("UPDATE UserBan SET LiftedAt = ?, LiftedBy = ? WHERE UserId = ? AND LiftedAt IS NULL;", os.time(), _USER.Id, target.Id)
 db:MarkDirty()
+audit("user.unban", target.Name, string.format("Unbanned %s.", target.Name))
 ok(string.format("Unbanned %s.", target.Name))
 ?>

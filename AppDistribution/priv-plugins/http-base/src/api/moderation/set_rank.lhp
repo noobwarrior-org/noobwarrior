@@ -54,7 +54,14 @@ if rank >= effective_rank(_USER.Id, _USER.Rank) and effective_rank(_USER.Id, _US
     fail("You can only give out ranks below your own.")
 end
 
+local oldRank = effective_rank(target.Id, target.Rank)
+local oldName = "Unnamed"
+for _, role in ipairs(reg.GetKeyValue("emu.roles") or {}) do
+    if role.rank == oldRank then oldName = role.name end
+end
+
 db:QueryTyped("UPDATE User SET Rank = ? WHERE Id = ?;", rank, target.Id)
+audit("user.rank", target.Name, string.format("Changed %s's rank from %s (%d) to %s (%d).", target.Name, oldName, oldRank, roleName, rank))
 db:MarkDirty()
 ok(string.format("%s is now %s (%d).", target.Name, roleName, rank))
 ?>

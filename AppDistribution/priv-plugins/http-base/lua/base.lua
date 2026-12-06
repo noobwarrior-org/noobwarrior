@@ -68,6 +68,19 @@ local function can_manage_user(actor, target_id, target_rank)
     return mine >= 255 or effective_rank(target_id, target_rank) < mine
 end
 
+local function audit(actor, action, target, summary)
+    local db = core.GetMasterDatabase()
+    if db == nil then return end
+    if actor ~= nil and actor.Id ~= nil then
+        db:QueryTyped("INSERT INTO AuditLog (ActorId, ActorName, Action, TargetName, Summary) VALUES (?, ?, ?, ?, ?);",
+            actor.Id, actor.Name or "", action, target or "", summary or "")
+    else
+        db:QueryTyped("INSERT INTO AuditLog (Action, TargetName, Summary) VALUES (?, ?, ?);",
+            action, target or "", summary or "")
+    end
+    db:MarkDirty()
+end
+
 local function url_decode(str)
     if str == nil then return nil end
     str = string.gsub(str, "+", " ")
@@ -337,6 +350,9 @@ function http_base.AttachToServer(srv, params)
                         return core.HasPermission(current_user, permission)
                     end,
                     ["effective_rank"] = effective_rank,
+                    ["audit"] = function(action, target, summary)
+                        audit(current_user, action, target, summary)
+                    end,
                     ["can_manage_user"] = function(target_id, target_rank)
                         return can_manage_user(current_user, target_id, target_rank)
                     end,

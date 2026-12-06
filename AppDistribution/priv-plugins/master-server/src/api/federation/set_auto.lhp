@@ -24,5 +24,6 @@ end
 local on = _POST["auto"] == "on"
 reg.SetKeyValue("master.federation.auto", on)
 reg.Save()
+audit("federation.auto", "", on and "Turned automatic federation on." or "Turned automatic federation off.")
 back("msg", on and "Automatic federation is on." or "Automatic federation is off.")
 ?>

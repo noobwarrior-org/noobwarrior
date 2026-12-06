@@ -36,6 +36,13 @@ local threadId = postRows[1].ThreadId
 local forumRows = db:QueryTyped("SELECT ForumId FROM ForumThread WHERE Id = ?;", threadId)
 local forumId = forumRows and forumRows[1] and forumRows[1].ForumId or nil
 
+local function auditModeration(verb)
+    if postRows[1].Poster == userId then return end
+    local info = db:QueryTyped("SELECT u.Name AS Poster, t.Subject AS Subject FROM ForumPost p LEFT JOIN User u ON u.Id = p.Poster LEFT JOIN ForumThread t ON t.Id = p.ThreadId WHERE p.Id = ?;", postId)
+    info = info and info[1] or {}
+    audit("forums.moderate", info.Poster or "", string.format("%s a post by %s in \"%s\".", verb, info.Poster or "a deleted user", info.Subject or "a deleted thread"))
+end
+auditModeration("Deleted")
 db:QueryTyped("DELETE FROM ForumPost WHERE Id = ?;", postId)
 
 -- If the thread is now empty, remove it as well.

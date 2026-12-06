@@ -54,10 +54,12 @@ end
 
 local updated = {}
 local replaced = false
+local oldName
 for _, role in ipairs(roles) do
     if originalRank ~= nil and role.rank == originalRank then
         updated[#updated + 1] = { name = name, rank = rank }
         replaced = true
+        oldName = role.name
     else
         updated[#updated + 1] = { name = role.name, rank = role.rank }
     end
@@ -69,5 +71,14 @@ end
 table.sort(updated, function(a, b) return (a.rank or 0) < (b.rank or 0) end)
 reg.SetKeyValue("emu.roles", updated)
 reg.Save()
+local summary
+if not replaced then
+    summary = string.format("Added rank %d \"%s\".", rank, name)
+elseif originalRank ~= rank then
+    summary = string.format("Moved rank \"%s\" from %d to %d and named it \"%s\".", tostring(oldName), originalRank, rank, name)
+else
+    summary = string.format("Renamed rank %d from \"%s\" to \"%s\".", rank, tostring(oldName), name)
+end
+audit("ranks.edit", name, summary)
 ok(string.format("Saved rank %d as \"%s\".", rank, name))
 ?>
