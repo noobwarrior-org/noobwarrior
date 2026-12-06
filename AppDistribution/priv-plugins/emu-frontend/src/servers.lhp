@@ -119,7 +119,7 @@ echo(string.format([[<link rel="stylesheet" href="/css/games.css">
 if #cards == 0 then
     local onDemand = reg.GetKeyValue("emu.servers.on_demand") == true and has_permission("remote_start_server")
     echo(string.format('<div class="gl-empty-box"><p>No game servers are running right now.</p><p class="gl-muted">%s</p><a class="cp-link-btn" href="/games">Browse games</a></div>',
-        onDemand and "Pick a game and press Play, and a server starts for it." or "When somebody hosts a game, its server shows up here."))
+        onDemand and "Pick a game and press Play!" or "When somebody hosts a game, its server shows up here."))
 else
     echo('<div class="gl-servers">' .. table.concat(cards) .. "</div>")
 end
