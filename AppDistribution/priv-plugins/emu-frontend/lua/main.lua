@@ -40,6 +40,10 @@ local sitemap = {
     ["/library/:id"] = "/src/asset_preview.lhp",
     ["/library/:id/"] = "/src/asset_preview.lhp",
     ["/library/:id/:name"] = "/src/asset_preview.lhp",
+    ["/games/:id"] = "/src/game_preview.lhp",
+    ["/games/:id/"] = "/src/game_preview.lhp",
+    ["/games/:id/:name"] = "/src/game_preview.lhp",
+    ["/item/:type/:id"] = "/src/item_preview.lhp",
     
     ["/v1/settings/general"] = { Page = "/src/api/settings/general.lhp", Permission = "access.control_panel" },
 
@@ -82,6 +86,8 @@ local sitemap = {
 
     ["/v1/items/upload"] = { Page = "plugin://http-base@noobwarrior.org/src/api/items/upload.lhp", Permission = "items.write" },
     ["/v1/items/icon"] = { Page = "plugin://http-base@noobwarrior.org/src/api/items/icon.lhp", Permission = "items.write" },
+    ["/v1/items/data"] = { Page = "plugin://http-base@noobwarrior.org/src/api/items/data.lhp", Permission = "items.write" },
+    ["/v1/items/inventory"] = "plugin://http-base@noobwarrior.org/src/api/items/inventory.lhp",
     ["/v1/databases/action"] = { Page = "plugin://http-base@noobwarrior.org/src/api/databases/action.lhp", Permission = "items.write" },
     ["/v1/databases/icon"] = { Page = "plugin://http-base@noobwarrior.org/src/api/databases/icon.lhp", Permission = "items.write" },
     ["/v1/databases/download"] = { Page = "plugin://http-base@noobwarrior.org/src/api/databases/download.lhp", Permission = "control_panel.execute" },

@@ -23,4 +23,5 @@ build-msvc-x86/
 AGENTS.md
 CLAUDE.md
 .claude/
+.agents/
 .godot/

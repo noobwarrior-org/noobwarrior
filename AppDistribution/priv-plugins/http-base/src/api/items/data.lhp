@@ -1,0 +1,93 @@
+<?lua
+-- ////////////////////////////////////////////////////////////////////////////////
+-- noobWarrior
+-- Plugin: HTTP Server Base
+-- File: api/items/data.lhp
+-- Description: Serves raw asset data for previewing (audio/video) or downloading.
+-- Started by: Hattozo
+-- Started on: 12/6/2026
+-- ////////////////////////////////////////////////////////////////////////////////
+local id = tonumber(_GET["id"])
+if id == nil then
+    http_response_code(400)
+    die("Missing id")
+end
+
+local version = tonumber(_GET["version"]) or 0
+local dbm = core.GetEmuDbManager()
+local targetDb = nil
+local dbName = _GET["db"]
+if dbName and dbName ~= "" then
+    for _, db in ipairs(dbm:GetMountedDatabases()) do
+        if db:GetFileName() == dbName then
+            targetDb = db
+            break
+        end
+    end
+end
+if targetDb == nil then
+    targetDb = dbm:GetFirstDbWhereItemExists(ItemType.Asset, id)
+end
+if targetDb == nil then
+    http_response_code(404)
+    die("Asset not found")
+end
+
+local res, bytes, _ = targetDb:RetrieveAssetData(id, version)
+if res ~= SqlResponse.Success or bytes == nil or #bytes == 0 then
+    http_response_code(404)
+    die("Asset data not found")
+end
+
+local mime = "application/octet-stream"
+local ext = "bin"
+
+if #bytes >= 4 then
+    local b1, b2, b3, b4 = bytes:byte(1, 4)
+    if b1 == 0x89 and b2 == 0x50 and b3 == 0x4E and b4 == 0x47 then
+        mime, ext = "image/png", "png"
+    elseif b1 == 0xFF and b2 == 0xD8 then
+        mime, ext = "image/jpeg", "jpg"
+    elseif b1 == 0x47 and b2 == 0x49 and b3 == 0x46 then
+        mime, ext = "image/gif", "gif"
+    elseif b1 == 0x42 and b2 == 0x4D then
+        mime, ext = "image/bmp", "bmp"
+    elseif b1 == 0x52 and b2 == 0x49 and b3 == 0x46 and b4 == 0x46 and #bytes >= 12 then
+        local kind = bytes:sub(9, 12)
+        if kind == "WEBP" then
+            mime, ext = "image/webp", "webp"
+        elseif kind == "WAVE" then
+            mime, ext = "audio/wav", "wav"
+        end
+    elseif bytes:sub(1, 4) == "OggS" then
+        mime, ext = "audio/ogg", "ogg"
+    elseif bytes:sub(1, 3) == "ID3" or (b1 == 0xFF and (b2 == 0xFB or b2 == 0xF3 or b2 == 0xF2)) then
+        mime, ext = "audio/mpeg", "mp3"
+    elseif bytes:sub(1, 4) == "fLaC" then
+        mime, ext = "audio/flac", "flac"
+    elseif b1 == 0x1A and b2 == 0x45 and b3 == 0xDF and b4 == 0xA3 then
+        mime, ext = "video/webm", "webm"
+    elseif #bytes >= 8 and bytes:sub(5, 8) == "ftyp" then
+        mime, ext = "video/mp4", "mp4"
+    elseif bytes:sub(1, 7) == "<roblox" then
+        mime, ext = "application/xml; charset=utf-8", "rbxmx"
+    elseif bytes:sub(1, 8) == "<roblox!" then
+        mime, ext = "application/octet-stream", "rbxm"
+    elseif bytes:sub(1, 7) == "version" then
+        mime, ext = "application/octet-stream", "mesh"
+    end
+end
+
+if _GET["download"] == "1" then
+    local summary = targetDb:GetAssetSummary(id)
+    local safeName = summary and summary.Name or ("asset-" .. tostring(id))
+    safeName = tostring(safeName):gsub("[^%w%-%._]+", "_"):gsub("^_+", ""):gsub("_+$", "")
+    if safeName == "" then safeName = "asset-" .. tostring(id) end
+    header(string.format('Content-Disposition: attachment; filename="%s.%s"', safeName, ext))
+end
+
+header("Content-Type: " .. mime)
+header("Cache-Control: max-age=300")
+http_response_code(200)
+die(bytes)
+?>

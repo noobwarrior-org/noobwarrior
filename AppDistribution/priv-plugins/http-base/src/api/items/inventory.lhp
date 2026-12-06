@@ -1,0 +1,120 @@
+<?lua
+-- ////////////////////////////////////////////////////////////////////////////////
+-- noobWarrior
+-- Plugin: HTTP Server Base
+-- File: api/items/inventory.lhp
+-- Description: Adds or removes an on-sale item from the logged-in user's inventory.
+-- Started by: Hattozo
+-- Started on: 12/6/2026
+-- ////////////////////////////////////////////////////////////////////////////////
+local master = core.GetMasterDatabase()
+if master == nil then
+    http_response_code(500)
+    die("No master database available")
+end
+
+if _USER == nil or _USER.Id == nil then
+    header("Location: /login")
+    http_response_code(302)
+    die("")
+end
+
+local function enc(s)
+    return (tostring(s or ""):gsub("[^%w%-_%.~]", function(c)
+        return string.format("%%%02X", string.byte(c))
+    end))
+end
+
+local function firstRow(rows)
+    return type(rows) == "table" and rows[1] or nil
+end
+
+local itemTypeName = _POST["itemType"] or "Asset"
+local id = tonumber(_POST["id"])
+local action = _POST["action"] == "remove" and "remove" or "add"
+local returnTo = _POST["returnTo"]
+if type(returnTo) ~= "string" or returnTo:sub(1, 1) ~= "/" or returnTo:sub(1, 2) == "//" then
+    returnTo = (itemTypeName == "Asset" and id) and ("/library/" .. tostring(id)) or "/"
+end
+
+local function redirectWith(key, msg)
+    local sep = returnTo:find("?", 1, true) and "&" or "?"
+    header("Location: " .. returnTo .. sep .. key .. "=" .. enc(msg))
+    http_response_code(302)
+    die("")
+end
+
+local colMap = {
+    Asset  = { col = "AssetId",  enum = ItemType.Asset },
+    Bundle = { col = "BundleId", enum = ItemType.Bundle },
+    Pass   = { col = "PassId",   enum = ItemType.Pass },
+    Set    = { col = "SetId",    enum = ItemType.Set },
+}
+
+local mapping = colMap[itemTypeName]
+if mapping == nil or id == nil or id <= 0 then
+    redirectWith("inv_err", "Invalid item.")
+end
+
+local userId = tonumber(_USER.Id)
+
+if action == "remove" then
+    master:QueryTyped(
+        string.format("DELETE FROM UserInventory WHERE Id = ? AND %s = ?;", mapping.col),
+        userId, id)
+    master:MarkDirty()
+    redirectWith("inv_msg", "Removed from your inventory.")
+end
+
+-- Verify item exists and is on-sale
+local dbm = core.GetEmuDbManager()
+local targetDb = nil
+local dbName = _POST["db"]
+if dbm and dbName and dbName ~= "" then
+    for _, db in ipairs(dbm:GetMountedDatabases()) do
+        if db:GetFileName() == dbName and db:DoesItemExist(mapping.enum, id) then
+            targetDb = db
+            break
+        end
+    end
+end
+if targetDb == nil and dbm then
+    targetDb = dbm:GetFirstDbWhereItemExists(mapping.enum, id)
+end
+if targetDb == nil then
+    redirectWith("inv_err", "Item not found.")
+end
+
+local isForSale = false
+if itemTypeName == "Asset" then
+    local aRow = firstRow(targetDb:QueryTyped('SELECT Public FROM "Asset" WHERE Id = ? LIMIT 1;', id))
+    local mRow = firstRow(targetDb:QueryTyped('SELECT CurrencyType, Price FROM "AssetMicrotransaction" WHERE Id = ? LIMIT 1;', id))
+    if (mRow and mRow.CurrencyType ~= nil and mRow.Price ~= nil) or (aRow and tonumber(aRow.Public) == 1) then
+        isForSale = true
+    end
+elseif itemTypeName == "Bundle" or itemTypeName == "Pass" then
+    local r = firstRow(targetDb:QueryTyped(string.format('SELECT IsForSale FROM "%s" WHERE Id = ? LIMIT 1;', itemTypeName), id))
+    if r and tonumber(r.IsForSale) == 1 then
+        isForSale = true
+    end
+elseif itemTypeName == "Set" then
+    isForSale = true
+end
+
+if not isForSale then
+    redirectWith("inv_err", "This item is not currently for sale.")
+end
+
+local existing = firstRow(master:QueryTyped(
+    string.format("SELECT 1 AS ok FROM UserInventory WHERE Id = ? AND %s = ? LIMIT 1;", mapping.col),
+    userId, id))
+
+if not existing then
+    master:QueryTyped(
+        string.format("INSERT INTO UserInventory (Id, %s, PurchasedTimestamp) VALUES (?, ?, unixepoch());", mapping.col),
+        userId, id)
+    master:MarkDirty()
+end
+
+redirectWith("inv_msg", "Added to your inventory.")
+?>

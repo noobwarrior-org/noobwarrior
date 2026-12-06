@@ -9,7 +9,7 @@
 -- Started by: Hattozo
 -- Started on: 6/26/2026
 -- ////////////////////////////////////////////////////////////////////////////////
-local ITEMS_PER_PAGE = 25
+local ITEMS_PER_PAGE = 24
 
 local ITEM_TYPES = {
     "Asset", "Badge", "Bundle", "DevProduct", "Group",
@@ -39,8 +39,9 @@ local ASSET_TYPES = {
     {90,"Eye Makeup","avatar"}
 }
 
-local ASSET_TYPE_CAT, CAT_TYPE_IDS = {}, { dev = {}, avatar = {} }
+local ASSET_TYPE_NAME, ASSET_TYPE_CAT, CAT_TYPE_IDS = {}, {}, { dev = {}, avatar = {} }
 for _, t in ipairs(ASSET_TYPES) do
+    ASSET_TYPE_NAME[t[1]] = t[2]
     ASSET_TYPE_CAT[t[1]] = t[3]
     table.insert(CAT_TYPE_IDS[t[3]], t[1])
 end
@@ -59,6 +60,11 @@ local function urlEncode(s)
     return (tostring(s):gsub("[^%w%-_%.~]", function(c)
         return string.format("%%%02X", string.byte(c))
     end))
+end
+
+local function slugify(s)
+    local slug = tostring(s or ""):gsub("[^%w]+", "-"):gsub("^%-+", ""):gsub("%-+$", "")
+    return slug ~= "" and slug or "unnamed"
 end
 
 local function blank(s) return s == nil or s:match("^%s*$") ~= nil end
@@ -104,7 +110,8 @@ for _, flash in ipairs({ { "msg", "ia-ok" }, { "err", "ia-err" } }) do
     end
 end
 
-local query = not blank(_GET["q"]) and _GET["q"] or nil
+local query = not blank(_GET["q"]) and _GET["q"]:match("^%s*(.-)%s*$") or nil
+local queryId = query and query:match("^%d+$") and tonumber(query) or nil
 
 local dbFilter = not blank(_GET["db"]) and _GET["db"] or nil
 local listDatabases, dbFilterLabel = databases, nil
@@ -124,10 +131,16 @@ if atype and (ASSET_TYPE_CAT[atype] == nil or (category and ASSET_TYPE_CAT[atype
     atype = nil
 end
 
+local hasActiveFilters = (query ~= nil) or (dbFilter ~= nil) or (category ~= nil) or (atype ~= nil)
+
 local conds, likeParam = {}, nil
 if query then
-    conds[#conds + 1] = "Name LIKE ? ESCAPE '\\'"
     likeParam = "%" .. query:gsub("[\\%%_]", "\\%0") .. "%"
+    if queryId then
+        conds[#conds + 1] = string.format("(Name LIKE ? ESCAPE '\\' OR Id = %d)", queryId)
+    else
+        conds[#conds + 1] = "Name LIKE ? ESCAPE '\\'"
+    end
 end
 if atype then
     conds[#conds + 1] = "Type = " .. atype
@@ -149,61 +162,77 @@ dbOptions = #dbOptions > 0 and table.concat(dbOptions) or '<option value="">(no 
 
 local extraFields = ""
 if isAsset then
-    extraFields = '<div class="ia-row"><label>Asset type <select name="assetType">'
+    extraFields = '<div class="ia-form-grid ia-cols-asset">'
+        .. '<label class="ia-field"><span>Asset type</span><select name="assetType">'
         .. assetTypeOptions(nil, nil, false)
-        .. '</select></label><label class="ia-wide">File <input type="file" name="file"></label></div>'
+        .. '</select></label>'
+        .. '<label class="ia-field"><span>File</span><input type="file" name="file"></label>'
+        .. '</div>'
 elseif itemType == "Bundle" then
-    extraFields = '<div class="ia-row"><label>Bundle type <input type="number" name="bundleType" value="1"></label></div>'
+    extraFields = '<div class="ia-form-grid ia-cols-1"><label class="ia-field"><span>Bundle type</span><input type="number" name="bundleType" value="1"></label></div>'
 elseif itemType == "Badge" then
-    extraFields = '<div class="ia-row"><label>Universe Id <input type="number" name="universeId" required></label></div>'
+    extraFields = '<div class="ia-form-grid ia-cols-1"><label class="ia-field"><span>Universe Id</span><input type="number" name="universeId" required></label></div>'
 elseif itemType == "DevProduct" then
-    extraFields = [[<div class="ia-row">
-        <label>Universe Id <input type="number" name="universeId" required></label>
-        <label>Currency type <input type="number" name="currencyType" value="1"></label>
-        <label>Price <input type="number" name="price" value="0"></label></div>]]
+    extraFields = [[<div class="ia-form-grid ia-cols-3">
+        <label class="ia-field"><span>Universe Id</span><input type="number" name="universeId" required></label>
+        <label class="ia-field"><span>Currency type</span><input type="number" name="currencyType" value="1"></label>
+        <label class="ia-field"><span>Price</span><input type="number" name="price" value="0"></label></div>]]
 elseif itemType == "Pass" then
-    extraFields = [[<div class="ia-row">
-        <label>Universe Id <input type="number" name="universeId" required></label>
-        <label>Price in Robux <input type="number" name="priceInRobux" value="0"></label></div>]]
+    extraFields = [[<div class="ia-form-grid ia-cols-2">
+        <label class="ia-field"><span>Universe Id</span><input type="number" name="universeId" required></label>
+        <label class="ia-field"><span>Price in Robux</span><input type="number" name="priceInRobux" value="0"></label></div>]]
 end
 
 echo(string.format([[
-<details class="ia-upload"><summary>Upload a new %s</summary>
+<details class="ia-upload"><summary><span>Upload a new %s</span></summary>
 <form class="ia-form" action="/v1/items/upload" method="post" enctype="multipart/form-data">
     <input type="hidden" name="itemType" value="%s">
-    <div class="ia-row">
-        <label>Database <select name="database" required>%s</select></label>
-        <label>Id <input type="number" name="id" placeholder="random" min="1"></label>
-        <label>Name <input type="text" name="name" maxlength="100"></label>
+    <div class="ia-form-grid ia-cols-base">
+        <label class="ia-field"><span>Database</span><select name="database" required>%s</select></label>
+        <label class="ia-field"><span>Id</span><input type="number" name="id" placeholder="random" min="1"></label>
+        <label class="ia-field"><span>Name</span><input type="text" name="name" maxlength="100" placeholder="%s name"></label>
     </div>
-    <div class="ia-row"><label class="ia-wide">Description <input type="text" name="description"></label></div>
+    <div class="ia-form-grid ia-cols-1">
+        <label class="ia-field"><span>Description</span><input type="text" name="description" placeholder="Optional description"></label>
+    </div>
     %s
-    <button type="submit" class="ia-btn ia-btn-primary">Upload</button>
-</form></details>]], esc(itemType), esc(itemType), dbOptions, extraFields))
+    <div class="ia-form-actions">
+        <button type="submit" class="ia-btn ia-btn-primary">Upload %s</button>
+    </div>
+</form></details>]], esc(itemType), esc(itemType), dbOptions, esc(itemType), extraFields, esc(itemType)))
 
 local dbFilterOptions = { option("", "All databases", dbFilter == nil) }
 for _, db in ipairs(databases) do
     dbFilterOptions[#dbFilterOptions + 1] = option(db:GetFileName(), dbLabel(db), dbFilter == db:GetFileName())
 end
 
+local clearLink = hasActiveFilters
+    and string.format('<a class="ia-btn ia-btn-ghost" href="/control-panel?category=items&item=%s">Reset</a>', esc(itemType))
+    or ""
+
 echo(string.format([[
 <form class="ia-filters" method="get">
     <input type="hidden" name="category" value="items">
     <input type="hidden" name="item" value="%s">
-    <input class="ia-search" type="text" name="q" value="%s" placeholder="Search %ss by name...">
-    <select name="db" onchange="this.form.submit()">%s</select>
-]], esc(itemType), esc(query or ""), esc(itemType), table.concat(dbFilterOptions)))
+    <div class="ia-search-row">
+        <input class="ia-search" type="text" name="q" value="%s" placeholder="Search %ss by name or ID...">
+        <button type="submit" class="ia-btn ia-btn-primary">Search</button>
+        %s
+    </div>
+    <div class="ia-select-row">
+        <select name="db" aria-label="Database" onchange="this.form.submit()">%s</select>
+]], esc(itemType), esc(query or ""), esc(itemType), clearLink, table.concat(dbFilterOptions)))
 
 if isAsset then
     echo(string.format([[
-    <select name="cat" onchange="this.form.submit()">%s%s%s</select>
-    <select name="atype" onchange="this.form.submit()">%s</select>
+        <select name="cat" aria-label="Category" onchange="this.form.submit()">%s%s%s</select>
+        <select name="atype" aria-label="Asset type" onchange="this.form.submit()">%s</select>
 ]], option("", "Any category", category == nil),
         option("dev", "Development Item", category == "dev"),
         option("avatar", "Avatar Item", category == "avatar"),
         assetTypeOptions(atype, category, true)))
 end
-echo('<button type="submit" class="ia-btn">Search</button></form>')
+echo('    </div>\n</form>')
 
 local page = math.max(1, tonumber(_GET["page"]) or 1)
 
@@ -217,6 +246,7 @@ end
 local totalPages = math.max(1, math.ceil(totalCount / ITEMS_PER_PAGE))
 page = math.min(page, totalPages)
 
+local selectCols = isAsset and "Id, Name, Type" or "Id, Name"
 local skip, remaining, rows = (page - 1) * ITEMS_PER_PAGE, ITEMS_PER_PAGE, {}
 for i, db in ipairs(listDatabases) do
     if remaining <= 0 then break end
@@ -224,10 +254,16 @@ for i, db in ipairs(listDatabases) do
         skip = skip - counts[i]
     else
         local result = runQuery(db, string.format(
-            'SELECT Id, Name FROM "%s"%s ORDER BY Id DESC LIMIT %d OFFSET %d;',
-            itemType, whereSql, remaining, skip)) or {}
+            'SELECT %s FROM "%s"%s ORDER BY Id DESC LIMIT %d OFFSET %d;',
+            selectCols, itemType, whereSql, remaining, skip)) or {}
         for _, row in ipairs(result) do
-            rows[#rows + 1] = { id = row.Id, name = row.Name, dbFile = db:GetFileName(), dbLabel = dbLabel(db) }
+            rows[#rows + 1] = {
+                id = row.Id,
+                name = row.Name or (itemType .. " #" .. tostring(row.Id)),
+                assetType = isAsset and tonumber(row.Type) or nil,
+                dbFile = db:GetFileName(),
+                dbLabel = dbLabel(db)
+            }
         end
         remaining = remaining - #result
         skip = 0
@@ -236,7 +272,11 @@ end
 
 local scope = dbFilter and ("in " .. esc(dbFilterLabel))
     or string.format("across %d database%s", #databases, #databases == 1 and "" or "s")
-echo(string.format('<p class="ia-count">%d%s %s%s %s - page %d of %d</p>',
+echo(string.format([[
+<div class="ia-bar">
+    <span class="ia-count"><b>%d</b>%s %s%s %s</span>
+    <span class="ia-page-info">Page %d of %d</span>
+</div>]],
     totalCount, whereSql ~= "" and " matching" or "",
     esc(itemType), totalCount == 1 and "" or "s", scope, page, totalPages))
 
@@ -248,15 +288,35 @@ end
 for _, row in ipairs(rows) do
     local icon = string.format('/v1/items/icon?db=%s&type=%s&id=%s',
         urlEncode(row.dbFile), urlEncode(itemType), urlEncode(row.id))
+    local previewUrl
+    if isAsset and row.assetType == 9 then
+        previewUrl = string.format('/games/%s/%s?db=%s',
+            urlEncode(row.id), slugify(row.name), urlEncode(row.dbFile))
+    elseif isAsset then
+        previewUrl = string.format('/library/%s/%s?db=%s',
+            urlEncode(row.id), slugify(row.name), urlEncode(row.dbFile))
+    else
+        previewUrl = string.format('/item/%s/%s?db=%s',
+            urlEncode(itemType), urlEncode(row.id), urlEncode(row.dbFile))
+    end
+    local badge = ""
+    if isAsset and row.assetType and ASSET_TYPE_NAME[row.assetType] then
+        badge = string.format('<span class="ia-type-badge">%s</span>', esc(ASSET_TYPE_NAME[row.assetType]))
+    end
     echo(string.format([[
-        <div class="ia-card">
-            <div class="ia-thumb"><img loading="lazy" src="%s" alt=""></div>
+        <a class="ia-card" href="%s">
+            <div class="ia-thumb">
+                <img loading="lazy" src="%s" alt="" onerror="this.parentElement.classList.add('ia-thumb-empty');this.remove();">
+                %s
+            </div>
             <div class="ia-meta">
                 <span class="ia-name" title="%s">%s</span>
-                <span class="ia-id">%s</span>
+                <span class="ia-id">#%s</span>
                 <span class="ia-db" title="%s">%s</span>
             </div>
-        </div>]], icon, esc(row.name), esc(row.name), esc(row.id), esc(row.dbLabel), esc(row.dbLabel)))
+        </a>]],
+        previewUrl, icon, badge,
+        esc(row.name), esc(row.name), esc(row.id), esc(row.dbLabel), esc(row.dbLabel)))
 end
 echo('</div>')
 

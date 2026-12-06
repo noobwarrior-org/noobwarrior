@@ -1,0 +1,636 @@
+/* ////////////////////////////////////////////////////////////////////////////////
+ * noobWarrior
+ * Plugin: HTTP Server Base
+ * File: item-preview.css
+ * Description: Item preview page styling.
+ * Started by: Hattozo
+ * Started on: 12/6/2026
+ * //////////////////////////////////////////////////////////////////////////////// */
+
+.ip-page,
+.ip-page *,
+.ip-page *::before,
+.ip-page *::after {
+    box-sizing: border-box;
+}
+
+.ip-page {
+    max-width: 980px;
+    margin: 0 auto;
+    padding: 4px 0 24px;
+}
+
+/* ===== Top bar ===== */
+.ip-topbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    margin-bottom: 14px;
+    font-size: 0.9em;
+}
+
+.ip-back {
+    color: var(--nw-text-muted);
+    text-decoration: none;
+    transition: color 0.12s ease;
+}
+
+.ip-back:hover {
+    color: var(--nw-text);
+}
+
+.ip-db-pill {
+    padding: 3px 10px;
+    border-radius: 999px;
+    background: var(--nw-surface);
+    border: 1px solid var(--nw-border);
+    color: var(--nw-text-muted);
+    font-size: 0.84em;
+}
+
+/* ===== Flash banners ===== */
+.ip-flash {
+    padding: 10px 14px;
+    border-radius: 6px;
+    margin: 0 0 14px;
+    font-size: 0.92em;
+}
+
+.ip-flash-ok {
+    background: var(--nw-success-surface);
+    border: 1px solid var(--nw-success-border);
+    color: var(--nw-success-text);
+}
+
+.ip-flash-err {
+    background: var(--nw-danger-surface);
+    border: 1px solid var(--nw-danger-surface-border);
+    color: var(--nw-danger-text);
+}
+
+/* ===== Main card ===== */
+.ip-card {
+    display: grid;
+    grid-template-columns: minmax(260px, 360px) minmax(0, 1fr);
+    gap: 28px;
+    background: var(--nw-surface);
+    border: 1px solid var(--nw-border);
+    border-radius: 8px;
+    padding: 24px;
+    align-items: start;
+}
+
+/* ===== Left column: square preview + audio/video + stats ===== */
+.ip-media-col {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    min-width: 0;
+}
+
+.ip-preview-box {
+    position: relative;
+    width: 100%;
+    aspect-ratio: 1 / 1;
+    background: var(--nw-surface-sunken);
+    border: 1px solid var(--nw-border);
+    border-radius: 6px;
+    overflow: hidden;
+}
+
+.ip-preview-box img {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    object-fit: contain;
+    display: block;
+}
+
+.ip-preview-empty::after {
+    content: "No preview";
+    position: absolute;
+    inset: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    color: var(--nw-text-faint);
+    font-size: 0.92em;
+}
+
+.ip-corner-badge {
+    position: absolute;
+    left: 10px;
+    bottom: 10px;
+    padding: 3px 8px;
+    border-radius: 4px;
+    font-size: 0.76em;
+    font-weight: 600;
+    background: rgba(15, 15, 15, 0.78);
+    color: #eaeaea;
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    pointer-events: none;
+}
+
+.ip-raw-btn {
+    position: absolute;
+    right: 10px;
+    bottom: 10px;
+    padding: 4px 10px;
+    border-radius: 4px;
+    font-size: 0.78em;
+    font-weight: 600;
+    background: rgba(20, 20, 20, 0.82);
+    color: #f0f0f0;
+    border: 1px solid rgba(255, 255, 255, 0.25);
+    text-decoration: none;
+    transition: background-color 0.12s ease, border-color 0.12s ease;
+}
+
+.ip-raw-btn:visited {
+    color: #f0f0f0;
+}
+
+.ip-raw-btn:hover {
+    background: rgba(40, 40, 40, 0.95);
+    border-color: rgba(255, 255, 255, 0.5);
+    color: #ffffff;
+}
+
+.ip-media-player audio,
+.ip-media-player video {
+    width: 100%;
+    display: block;
+    border-radius: 6px;
+}
+
+/* ===== Social bar (favorites + likes/dislikes) ===== */
+.ip-social-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 4px 2px;
+    font-size: 0.88em;
+}
+
+.ip-fav {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    color: var(--nw-accent);
+    font-weight: 600;
+}
+
+.ip-votes {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    font-size: 0.9em;
+}
+
+.ip-vote-up {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    color: var(--nw-success-text);
+}
+
+.ip-vote-down {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    color: var(--nw-danger-text);
+}
+
+.ip-vote-bar {
+    width: 72px;
+    height: 6px;
+    border-radius: 3px;
+    background: var(--nw-danger-surface-border);
+    overflow: hidden;
+}
+
+.ip-vote-fill {
+    height: 100%;
+    background: var(--nw-success);
+}
+
+.ip-stats {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 14px;
+    padding: 10px 12px;
+    background: var(--nw-inset);
+    border: 1px solid var(--nw-border);
+    border-radius: 6px;
+}
+
+.ip-stat {
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+}
+
+.ip-stat-val {
+    font-weight: bold;
+    font-size: 0.96em;
+    color: var(--nw-text);
+}
+
+.ip-stat-label {
+    font-size: 0.76em;
+    color: var(--nw-text-muted);
+}
+
+/* ===== Right column: header + top-right SVG icons + action bar + metadata ===== */
+.ip-info-col {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+}
+
+.ip-header {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 12px;
+    padding-bottom: 14px;
+    border-bottom: 1px solid var(--nw-divider);
+}
+
+.ip-header-text {
+    min-width: 0;
+}
+
+.ip-header h1 {
+    margin: 0 0 4px;
+    font-size: 1.85em;
+    font-weight: bold;
+    line-height: 1.2;
+    word-break: break-word;
+    color: var(--nw-text);
+}
+
+.ip-byline {
+    margin: 0;
+    font-size: 0.94em;
+    color: var(--nw-text-muted);
+}
+
+.ip-byline a {
+    color: var(--nw-info-text);
+    font-weight: 600;
+    text-decoration: none;
+}
+
+.ip-byline a:hover {
+    text-decoration: underline;
+}
+
+.ip-header-icons {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex: 0 0 auto;
+}
+
+.ip-icon-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 32px;
+    height: 32px;
+    padding: 0;
+    border-radius: 6px;
+    border: 1px solid var(--nw-border);
+    background: var(--nw-surface-raised);
+    color: var(--nw-text-muted);
+    cursor: pointer;
+    text-decoration: none;
+    transition: background-color 0.12s ease, color 0.12s ease, border-color 0.12s ease;
+}
+
+.ip-icon-btn:visited {
+    color: var(--nw-text-muted);
+}
+
+.ip-icon-btn:hover {
+    background: var(--nw-hover);
+    color: var(--nw-text);
+    border-color: var(--nw-divider-strong);
+}
+
+.ip-icon-btn .ip-ico-done {
+    display: none;
+}
+
+.ip-icon-btn.ip-copied {
+    color: var(--nw-success-text);
+    border-color: var(--nw-success-border);
+}
+
+.ip-icon-btn.ip-copied .ip-ico-default {
+    display: none;
+}
+
+.ip-icon-btn.ip-copied .ip-ico-done {
+    display: block;
+}
+
+/* ===== Price / Action bar ===== */
+.ip-action-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 14px;
+    padding: 16px 0;
+    border-bottom: 1px solid var(--nw-divider);
+}
+
+.ip-price-block {
+    display: flex;
+    align-items: baseline;
+    gap: 14px;
+}
+
+.ip-price-label {
+    font-size: 0.92em;
+    color: var(--nw-text-muted);
+    min-width: 96px;
+}
+
+.ip-price-val {
+    font-size: 1.25em;
+    font-weight: bold;
+    color: var(--nw-text);
+}
+
+.ip-price-free {
+    color: var(--nw-success-text);
+}
+
+.ip-price-off {
+    color: var(--nw-text-faint);
+    font-weight: 600;
+    font-size: 1.02em;
+}
+
+.ip-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+}
+
+.ip-actions form {
+    margin: 0;
+}
+
+.ip-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    padding: 9px 22px;
+    border-radius: 6px;
+    border: 1px solid var(--nw-border);
+    background: var(--nw-surface-raised);
+    color: var(--nw-text);
+    font-weight: 600;
+    font-size: 0.96em;
+    text-decoration: none;
+    cursor: pointer;
+    transition: background-color 0.12s ease, border-color 0.12s ease;
+}
+
+.ip-btn:hover {
+    background: var(--nw-hover);
+    color: var(--nw-text);
+}
+
+.ip-btn-primary {
+    background: var(--nw-success);
+    border-color: var(--nw-success);
+    color: #ffffff;
+    min-width: 140px;
+}
+
+.ip-btn-primary:visited {
+    color: #ffffff;
+}
+
+.ip-btn-primary:hover {
+    background: var(--nw-success-hover);
+    border-color: var(--nw-success-hover);
+    color: #ffffff;
+}
+
+.ip-btn-subtle {
+    padding: 6px 12px;
+    font-size: 0.85em;
+    color: var(--nw-text-muted);
+    background: transparent;
+}
+
+.ip-btn-subtle:hover {
+    color: var(--nw-danger-text);
+    border-color: var(--nw-danger-surface-border);
+    background: var(--nw-danger-surface);
+}
+
+.ip-owned-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 6px 12px;
+    border-radius: 6px;
+    background: var(--nw-success-surface);
+    border: 1px solid var(--nw-success-border);
+    color: var(--nw-success-text);
+    font-weight: 600;
+    font-size: 0.9em;
+}
+
+.ip-offsale-note {
+    font-size: 0.88em;
+    color: var(--nw-text-faint);
+    font-style: italic;
+}
+
+/* ===== Details definition list ===== */
+.ip-details {
+    display: grid;
+    grid-template-columns: 112px minmax(0, 1fr);
+    gap: 10px 16px;
+    margin: 16px 0 0;
+    font-size: 0.94em;
+}
+
+.ip-details dt {
+    color: var(--nw-text-muted);
+    font-weight: 600;
+}
+
+.ip-details dd {
+    margin: 0;
+    color: var(--nw-text);
+    min-width: 0;
+    word-break: break-word;
+}
+
+.ip-description {
+    white-space: pre-wrap;
+    line-height: 1.5;
+}
+
+.ip-muted {
+    color: var(--nw-text-faint);
+}
+
+/* ===== Secondary sections (Lua code / Related items) ===== */
+.ip-section {
+    margin-top: 22px;
+}
+
+.ip-section h2 {
+    margin: 0 0 12px;
+    font-size: 1.2em;
+    font-weight: bold;
+    color: var(--nw-text);
+}
+
+.ip-code {
+    margin: 0;
+    padding: 14px 16px;
+    background: var(--nw-surface-sunken);
+    border: 1px solid var(--nw-border);
+    border-radius: 8px;
+    overflow: auto;
+    max-height: 420px;
+    font-size: 0.86em;
+    line-height: 1.45;
+}
+
+.ip-code code {
+    border: none;
+    background: transparent;
+    padding: 0;
+}
+
+.ip-related-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
+    gap: 12px;
+}
+
+.ip-rel-card {
+    display: flex;
+    flex-direction: column;
+    background: var(--nw-surface);
+    border: 1px solid var(--nw-border);
+    border-radius: 8px;
+    overflow: hidden;
+    text-decoration: none;
+    color: inherit;
+    min-width: 0;
+    transition: border-color 0.14s ease, transform 0.14s ease;
+}
+
+.ip-rel-card:hover {
+    border-color: var(--nw-info);
+    transform: translateY(-2px);
+}
+
+.ip-rel-thumb {
+    position: relative;
+    width: 100%;
+    aspect-ratio: 1 / 1;
+    flex: 0 0 auto;
+    overflow: hidden;
+    background: var(--nw-surface-sunken);
+    border-bottom: 1px solid var(--nw-border);
+}
+
+.ip-rel-thumb img {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    object-fit: contain;
+    display: block;
+}
+
+.ip-rel-badge {
+    position: absolute;
+    right: 6px;
+    bottom: 6px;
+    padding: 2px 6px;
+    border-radius: 4px;
+    font-size: 0.68em;
+    font-weight: 600;
+    background: rgba(15, 15, 15, 0.78);
+    color: #e8e8e8;
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    pointer-events: none;
+}
+
+.ip-rel-meta {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    padding: 8px 9px;
+    min-width: 0;
+}
+
+.ip-rel-name {
+    font-size: 0.85em;
+    font-weight: bold;
+    color: var(--nw-text);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.ip-rel-card:hover .ip-rel-name {
+    color: var(--nw-info-text);
+}
+
+.ip-rel-id {
+    font-size: 0.74em;
+    font-family: ui-monospace, Menlo, Consolas, monospace;
+    color: var(--nw-text-muted);
+}
+
+/* ===== Error box ===== */
+.ip-error-box {
+    max-width: 560px;
+    margin: 36px auto;
+    padding: 24px;
+    text-align: center;
+    background: var(--nw-surface);
+    border: 1px solid var(--nw-border);
+    border-radius: 8px;
+}
+
+.ip-error-box h2 {
+    margin: 0 0 8px;
+}
+
+.ip-error-box p {
+    margin: 0;
+    color: var(--nw-text-muted);
+}
+
+@media (max-width: 720px) {
+    .ip-card {
+        grid-template-columns: 1fr;
+        gap: 20px;
+        padding: 16px;
+    }
+
+    .ip-details {
+        grid-template-columns: 92px minmax(0, 1fr);
+    }
+}

@@ -1,0 +1,60 @@
+<?lua
+-- ////////////////////////////////////////////////////////////////////////////////
+-- noobWarrior
+-- Plugin: Server Emulator Frontend
+-- File: item_preview.lhp
+-- Description: Standalone preview page for any EmuDb item (/item/:type/:id).
+-- Started by: Hattozo
+-- Started on: 12/6/2026
+-- ////////////////////////////////////////////////////////////////////////////////
+local function urlEncode(s)
+    return (tostring(s or ""):gsub("[^%w%-_%.~]", function(c)
+        return string.format("%%%02X", string.byte(c))
+    end))
+end
+
+local function slugify(s)
+    local slug = tostring(s or ""):gsub("[^%w]+", "-"):gsub("^%-+", ""):gsub("%-+$", "")
+    return slug ~= "" and slug or "unnamed"
+end
+
+previewItemType = _PARAMS["type"] or _GET["type"] or "Asset"
+previewItemId = tonumber(_PARAMS["id"] or _GET["id"])
+
+-- Redirect Universes (games) to their /games/:placeId/:name page
+if previewItemType == "Universe" and previewItemId then
+    local dbm = core.GetEmuDbManager()
+    local db = nil
+    if dbm then
+        local reqDb = _GET["db"]
+        if reqDb and reqDb ~= "" then
+            for _, candidate in ipairs(dbm:GetMountedDatabases()) do
+                if candidate:GetFileName() == reqDb and candidate:DoesItemExist(ItemType.Universe, previewItemId) then
+                    db = candidate
+                    break
+                end
+            end
+        end
+        if db == nil then
+            db = dbm:GetFirstDbWhereItemExists(ItemType.Universe, previewItemId)
+        end
+    end
+    if db then
+        local startPlaceId = db:GetStartPlaceIdForUniverse(previewItemId)
+        if startPlaceId and startPlaceId > 0 then
+            local summary = db:GetAssetSummary(startPlaceId)
+            local slug = slugify(summary and summary.Name or ("game-" .. tostring(startPlaceId)))
+            local qs = (_GET["db"] and _GET["db"] ~= "") and ("?db=" .. urlEncode(_GET["db"])) or ""
+            header("Location: /games/" .. tostring(startPlaceId) .. "/" .. slug .. qs)
+            http_response_code(302)
+            die("")
+        end
+    end
+end
+
+pageTitle = tostring(previewItemType) .. (previewItemId and (" #" .. tostring(previewItemId)) or " Preview")
+
+include("header.lhp")
+include("plugin://http-base@noobwarrior.org/src/item_preview.lhp")
+include("footer.lhp")
+?>

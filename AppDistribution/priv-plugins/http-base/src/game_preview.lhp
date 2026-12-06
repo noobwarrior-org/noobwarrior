@@ -1,0 +1,544 @@
+<link rel="stylesheet" href="/css/game-preview.css">
+<?lua
+-- ////////////////////////////////////////////////////////////////////////////////
+-- noobWarrior
+-- Plugin: HTTP Server Base
+-- File: src/game_preview.lhp
+-- Description: Classic Roblox-style game/place preview page (/games/:id/:name).
+-- Started by: Hattozo
+-- Started on: 12/6/2026
+-- ////////////////////////////////////////////////////////////////////////////////
+
+local GENRES = {
+    [0] = "All", [1] = "Building", [2] = "Horror", [3] = "Town and City",
+    [4] = "Military", [5] = "Comedy", [6] = "Medieval", [7] = "Adventure",
+    [8] = "Sci-Fi", [9] = "Naval", [10] = "FPS", [11] = "RPG",
+    [12] = "Sports", [13] = "Fighting", [14] = "Western", [15] = "All",
+}
+
+local GEAR_PERMISSIONS = {
+    [0] = "None",
+    [1] = "All Genres",
+    [2] = "Matching Genre",
+}
+
+local function esc(s)
+    if s == nil then return "" end
+    return (tostring(s):gsub("[&<>\"']", {
+        ["&"] = "&amp;", ["<"] = "&lt;", [">"] = "&gt;", ["\""] = "&quot;", ["'"] = "&#39;"
+    }))
+end
+
+local function urlEncode(s)
+    return (tostring(s or ""):gsub("[^%w%-_%.~]", function(c)
+        return string.format("%%%02X", string.byte(c))
+    end))
+end
+
+local function slugify(s)
+    local slug = tostring(s or ""):gsub("[^%w]+", "-"):gsub("^%-+", ""):gsub("%-+$", "")
+    return slug ~= "" and slug or "unnamed"
+end
+
+local function formatNumber(n)
+    n = tonumber(n)
+    if not n then return "0" end
+    local s = tostring(math.floor(n))
+    local sign = ""
+    if s:sub(1, 1) == "-" then sign, s = "-", s:sub(2) end
+    local formatted = s:reverse():gsub("(%d%d%d)", "%1,"):reverse():gsub("^,", "")
+    return sign .. formatted
+end
+
+local function formatDate(ts)
+    ts = tonumber(ts)
+    if not ts or ts <= 0 then return "-" end
+    return os.date("%m/%d/%Y", ts)
+end
+
+local function formatBytes(n)
+    n = tonumber(n)
+    if not n or n <= 0 then return nil end
+    local units, i = { "B", "KB", "MB", "GB" }, 1
+    while n >= 1024 and i < #units do
+        n = n / 1024
+        i = i + 1
+    end
+    return string.format(i == 1 and "%d %s" or "%.1f %s", n, units[i])
+end
+
+local function firstRow(rows)
+    return type(rows) == "table" and rows[1] or nil
+end
+
+local placeId = tonumber(previewPlaceId or _PARAMS["id"] or _GET["id"])
+if placeId == nil then
+    http_response_code(400)
+    echo('<div class="gp-error-box"><h2>Invalid Game</h2><p>No valid place ID was provided.</p></div>')
+    return
+end
+
+local dbm = core.GetEmuDbManager()
+local targetDb = previewDb
+local requestedDbName = _GET["db"]
+
+if targetDb == nil and dbm ~= nil then
+    if requestedDbName and requestedDbName ~= "" then
+        for _, candidate in ipairs(dbm:GetMountedDatabases()) do
+            if candidate:GetFileName() == requestedDbName and candidate:DoesItemExist(ItemType.Asset, placeId) then
+                targetDb = candidate
+                break
+            end
+        end
+    end
+    if targetDb == nil then
+        targetDb = dbm:GetFirstDbWhereItemExists(ItemType.Asset, placeId)
+    end
+end
+
+if targetDb == nil then
+    http_response_code(404)
+    echo(string.format('<div class="gp-error-box"><h2>Game Not Found</h2><p>Place #%s could not be found in any mounted database.</p></div>', esc(placeId)))
+    return
+end
+
+local place = firstRow(targetDb:QueryTyped('SELECT * FROM "Asset" WHERE Id = ? LIMIT 1;', placeId))
+if place == nil then
+    http_response_code(404)
+    echo(string.format('<div class="gp-error-box"><h2>Game Not Found</h2><p>Place #%s could not be found.</p></div>', esc(placeId)))
+    return
+end
+
+local dbFile = targetDb:GetFileName()
+local dbTitle = targetDb:GetTitle()
+if dbTitle == nil or dbTitle:match("^%s*$") then dbTitle = dbFile end
+
+local placeName = (place.Name and not tostring(place.Name):match("^%s*$"))
+    and place.Name or ("Place #" .. tostring(placeId))
+
+-- Resolve Universe if this place belongs to one
+local universeId = targetDb:GetUniverseIdForPlace(placeId)
+if (universeId == nil or universeId <= 0) and dbm then
+    universeId = dbm:GetUniverseIdForPlace(placeId)
+end
+local universe, universeMisc = nil, nil
+if universeId and universeId > 0 then
+    universe = firstRow(targetDb:QueryTyped('SELECT * FROM "Universe" WHERE Id = ? LIMIT 1;', universeId))
+    universeMisc = firstRow(targetDb:QueryTyped('SELECT * FROM "UniverseMisc" WHERE Id = ? LIMIT 1;', universeId))
+end
+
+-- Resolve creator
+local creatorName, creatorUrl = nil, nil
+local creatorUserId = tonumber(place.UserId or (universe and universe.UserId))
+local creatorGroupId = tonumber(place.GroupId or (universe and universe.GroupId))
+
+if creatorUserId and creatorUserId > 0 then
+    local uRow = firstRow(targetDb:QueryTyped("SELECT Name, DisplayName FROM User WHERE Id = ? LIMIT 1;", creatorUserId))
+    if not uRow and dbm then
+        local uDb = dbm:GetFirstDbWhereItemExists(ItemType.User, creatorUserId)
+        if uDb then
+            uRow = firstRow(uDb:QueryTyped("SELECT Name, DisplayName FROM User WHERE Id = ? LIMIT 1;", creatorUserId))
+        end
+    end
+    creatorName = (uRow and (uRow.Name or uRow.DisplayName)) or ("User #" .. tostring(creatorUserId))
+    creatorUrl = "/users/" .. tostring(creatorUserId) .. "/profile"
+elseif creatorGroupId and creatorGroupId > 0 then
+    local gRow = firstRow(targetDb:QueryTyped('SELECT Name FROM "Group" WHERE Id = ? LIMIT 1;', creatorGroupId))
+    if not gRow and dbm then
+        local gDb = dbm:GetFirstDbWhereItemExists(ItemType.Group, creatorGroupId)
+        if gDb then
+            gRow = firstRow(gDb:QueryTyped('SELECT Name FROM "Group" WHERE Id = ? LIMIT 1;', creatorGroupId))
+        end
+    end
+    creatorName = (gRow and gRow.Name) or ("Group #" .. tostring(creatorGroupId))
+    creatorUrl = "/item/Group/" .. tostring(creatorGroupId) .. "?db=" .. urlEncode(dbFile)
+end
+
+-- Place attributes, historical stats, thumbnails, and raw data
+local attrs = firstRow(targetDb:QueryTyped('SELECT * FROM "AssetPlaceAttributes" WHERE Id = ? LIMIT 1;', placeId))
+local historical = firstRow(targetDb:QueryTyped('SELECT * FROM "AssetHistorical" WHERE Id = ? LIMIT 1;', placeId))
+local canInspectData = has_permission("items.write")
+
+local hasData, dataSize = false, nil
+local blobRow = firstRow(targetDb:QueryTyped([[
+    SELECT LENGTH(b.Blob) AS sz
+    FROM AssetData d
+    INNER JOIN BlobStorage b ON b.Hash = d.DataHash
+    WHERE d.Id = ?
+    ORDER BY d.Version DESC LIMIT 1;
+]], placeId))
+if blobRow and tonumber(blobRow.sz) and tonumber(blobRow.sz) > 0 then
+    hasData = true
+    dataSize = tonumber(blobRow.sz)
+end
+
+-- Collect thumbnails (AssetPlaceThumbnail first, fallback to place icon)
+local thumbs = {}
+local thumbRows = targetDb:QueryTyped('SELECT Thumbnail FROM "AssetPlaceThumbnail" WHERE Id = ?;', placeId) or {}
+for _, tr in ipairs(thumbRows) do
+    if tonumber(tr.Thumbnail) then
+        thumbs[#thumbs + 1] = string.format('/v1/items/icon?db=%s&type=Asset&id=%s',
+            urlEncode(dbFile), urlEncode(tr.Thumbnail))
+    end
+end
+if #thumbs == 0 then
+    thumbs[1] = string.format('/v1/items/icon?db=%s&type=Asset&id=%s',
+        urlEncode(dbFile), urlEncode(placeId))
+end
+
+-- Badges, Passes, DevProducts for this Universe
+local badges, passes, devProducts = {}, {}, {}
+if universeId and universeId > 0 then
+    badges = targetDb:QueryTyped('SELECT Id, Name, Description, Awarded, Enabled FROM "Badge" WHERE UniverseId = ? ORDER BY Id DESC LIMIT 24;', universeId) or {}
+    passes = targetDb:QueryTyped('SELECT Id, Name, PriceInRobux, IsForSale FROM "Pass" WHERE UniverseId = ? ORDER BY Id DESC LIMIT 24;', universeId) or {}
+    devProducts = targetDb:QueryTyped('SELECT Id, Name, CurrencyType, Price FROM "DevProduct" WHERE UniverseId = ? ORDER BY Id DESC LIMIT 24;', universeId) or {}
+end
+
+-- Running servers for this place (only available when emulator global `emu` exists)
+local placeServers = {}
+if emu ~= nil and emu.GetRunningGameServers ~= nil then
+    local okSrv, allServers = pcall(function() return emu:GetRunningGameServers() end)
+    if okSrv and type(allServers) == "table" then
+        for _, srv in ipairs(allServers) do
+            if tonumber(srv.PlaceId) == placeId then
+                placeServers[#placeServers + 1] = srv
+            end
+        end
+    end
+end
+
+local tab = _GET["tab"]
+if tab ~= "store" and tab ~= "servers" then tab = "about" end
+
+local baseGameUrl = string.format('/games/%s/%s', urlEncode(placeId), slugify(placeName))
+local dbQs = (requestedDbName and requestedDbName ~= "") and ("db=" .. urlEncode(requestedDbName)) or ("db=" .. urlEncode(dbFile))
+local function tabUrl(t)
+    return baseGameUrl .. "?" .. dbQs .. "&tab=" .. t
+end
+
+local dataUrl = string.format('/v1/items/data?db=%s&id=%s', urlEncode(dbFile), urlEncode(placeId))
+
+local description = place.Description
+if (description == nil or tostring(description):match("^%s*$")) and universe then
+    description = universe.Description
+end
+
+local visits = (universe and tonumber(universe.Visits)) or 0
+local maxPlayers = (attrs and tonumber(attrs.MaxPlayers) and tonumber(attrs.MaxPlayers) > 0)
+    and tostring(attrs.MaxPlayers) or "50"
+local genre = (universeMisc and tonumber(universeMisc.Genre) and GENRES[tonumber(universeMisc.Genre)]) or "All"
+local allowedGear = (attrs and tonumber(attrs.GearGenrePermission) and GEAR_PERMISSIONS[tonumber(attrs.GearGenrePermission)]) or "None"
+
+local onDemand = (reg.GetKeyValue("emu.servers.on_demand") == true)
+local canStartOnDemand = onDemand and has_permission("remote_start_server")
+local canPlay = (#placeServers > 0) or canStartOnDemand
+
+local hostHeader = (_SERVER and _SERVER.HTTP_HOST) or ""
+local hostName, hostPort = hostHeader:match("^([^:]+):(%d+)$")
+if not hostName then
+    hostName = hostHeader ~= "" and hostHeader or "localhost"
+    hostPort = tonumber(reg.GetKeyValue("emu.https_port")) or tonumber(reg.GetKeyValue("emu.http_port")) or 8080
+else
+    hostPort = tonumber(hostPort)
+end
+
+local launchDescriptor = {
+    Emulator = { Ip = hostName, Port = hostPort },
+    PlaceId  = placeId,
+    ServerId = 0,
+}
+if _USER and _USER.Id then
+    launchDescriptor.Identity = {
+        UserId      = _USER.Id,
+        Name        = _USER.Name,
+        DisplayName = _USER.DisplayName or _USER.Name,
+    }
+end
+local launchUrl = "noobwarrior://join?descriptor=" .. urlEncode(json.stringify(launchDescriptor))
+
+local favCount = (historical and tonumber(historical.Favorites)) or 0
+local likes = (historical and tonumber(historical.Likes)) or 0
+local dislikes = (historical and tonumber(historical.Dislikes)) or 0
+local totalVotes = likes + dislikes
+local votePct = totalVotes > 0 and math.floor((likes / totalVotes) * 100 + 0.5) or 0
+local storeCount = #passes + #devProducts
+?>
+
+<div class="gp-page">
+    <!--
+    <div class="gp-topbar">
+        <?lua if canInspectData then ?>
+            <a class="gp-back" href="/control-panel?category=items&item=Asset">&larr; Back to Control Panel Items</a>
+        <?lua else ?>
+            <span></span>
+        <?lua end ?>
+        <span class="gp-db-pill"><?lua echo(esc(dbTitle)) ?></span>
+    </div>
+    -->
+
+    <div class="gp-hero">
+        <div class="gp-stage">
+            <img id="gp-stage-img" src="<?lua echo(thumbs[1]) ?>" alt="<?lua echo(esc(placeName)) ?>" onerror="this.parentElement.classList.add('gp-stage-empty');this.remove();">
+            <?lua if #thumbs > 1 then ?>
+                <button type="button" class="gp-nav gp-prev" aria-label="Previous image" onclick="gpStep(-1)">&lsaquo;</button>
+                <button type="button" class="gp-nav gp-next" aria-label="Next image" onclick="gpStep(1)">&rsaquo;</button>
+                <div class="gp-dots" id="gp-dots"></div>
+                <script>
+                (function() {
+                    const urls = [<?lua
+                        local jsUrls = {}
+                        for _, u in ipairs(thumbs) do jsUrls[#jsUrls + 1] = string.format("%q", u) end
+                        echo(table.concat(jsUrls, ","))
+                    ?>];
+                    let idx = 0;
+                    const img = document.getElementById("gp-stage-img");
+                    const dots = document.getElementById("gp-dots");
+                    function renderDots() {
+                        dots.innerHTML = urls.map((_, i) => '<span class="gp-dot' + (i === idx ? ' active' : '') + '"></span>').join('');
+                    }
+                    window.gpStep = function(delta) {
+                        idx = (idx + delta + urls.length) % urls.length;
+                        if (img) img.src = urls[idx];
+                        renderDots();
+                    };
+                    renderDots();
+                })();
+                </script>
+            <?lua end ?>
+        </div>
+
+        <div class="gp-side">
+            <div class="gp-header">
+                <div class="gp-header-text">
+                    <h1><?lua echo(esc(placeName)) ?></h1>
+                    <p class="gp-byline">
+                        <?lua if creatorName and creatorUrl then ?>
+                            By <a href="<?lua echo(esc(creatorUrl)) ?>"><?lua echo(esc(creatorName)) ?></a>
+                        <?lua elseif creatorName then ?>
+                            By <b><?lua echo(esc(creatorName)) ?></b>
+                        <?lua else ?>
+                            By <span class="gp-muted">Unknown</span>
+                        <?lua end ?>
+                    </p>
+                </div>
+
+                <div class="gp-header-icons">
+                    <button type="button" class="gp-icon-btn" title="Copy Place ID (<?lua echo(esc(placeId)) ?>)" aria-label="Copy Place ID"
+                        onclick="if(navigator.clipboard){navigator.clipboard.writeText('<?lua echo(esc(placeId)) ?>').then(()=>{const b=this;b.classList.add('gp-copied');setTimeout(()=>b.classList.remove('gp-copied'),1200);});}">
+                        <svg class="gp-ico-default" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5.5" y="5.5" width="8" height="8" rx="1.5"/><path d="M10.5 5.5V3.5a1 1 0 0 0-1-1h-6a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h2"/></svg>
+                        <svg class="gp-ico-done" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 8.5l3.2 3.2L13 4.8"/></svg>
+                    </button>
+                    <?lua if canInspectData and hasData then ?>
+                        <a class="gp-icon-btn" href="<?lua echo(dataUrl) ?>&download=1" title="Download place file" aria-label="Download place file">
+                            <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 2.5v7M5 6.5l3 3 3-3"/><path d="M2.5 10.5v2a1 1 0 0 0 1 1h9a1 1 0 0 0 1-1v-2"/></svg>
+                        </a>
+                    <?lua end ?>
+                </div>
+            </div>
+
+            <div class="gp-play-area">
+                <?lua if canPlay then ?>
+                    <a class="gp-play-btn" href="<?lua echo(esc(launchUrl)) ?>">
+                        <svg width="18" height="18" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M4 2.8v10.4L13 8z"/></svg>
+                        Play
+                    </a>
+                    <?lua if #placeServers > 0 then ?>
+                        <p class="gp-server-note"><?lua echo(string.format("%d active server%s running", #placeServers, #placeServers == 1 and "" or "s")) ?></p>
+                    <?lua else ?>
+                        <p class="gp-server-note">Starts a server on demand</p>
+                    <?lua end ?>
+                <?lua elseif onDemand and _USER == nil then ?>
+                    <a class="gp-play-btn" href="/login">
+                        <svg width="18" height="18" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M4 2.8v10.4L13 8z"/></svg>
+                        Log in to Play
+                    </a>
+                <?lua else ?>
+                    <p class="gp-closed-note">No game server is currently running for this place.</p>
+                <?lua end ?>
+            </div>
+
+            <div class="gp-social-row">
+                <span class="gp-fav" title="Favorites">
+                    <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round" aria-hidden="true"><path d="M8 1.6l1.9 3.9 4.3.6-3.1 3 .7 4.3L8 11.4l-3.8 2 .7-4.3-3.1-3 4.3-.6z"/></svg>
+                    <span><?lua echo(esc(formatNumber(favCount))) ?></span>
+                </span>
+                <div class="gp-votes" title="<?lua echo(string.format('%s likes, %s dislikes', formatNumber(likes), formatNumber(dislikes))) ?>">
+                    <span class="gp-vote-up">
+                        <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 7.5V14H2.5a1 1 0 0 1-1-1V8.5a1 1 0 0 1 1-1H5zm0 0L7.5 2a1.4 1.4 0 0 1 2 1.3L9 6h4.1a1.2 1.2 0 0 1 1.2 1.4l-.8 5.2a1.4 1.4 0 0 1-1.4 1.4H5"/></svg>
+                        <?lua echo(esc(formatNumber(likes))) ?>
+                    </span>
+                    <div class="gp-vote-bar"><div class="gp-vote-fill" style="width: <?lua echo(tostring(votePct)) ?>%;"></div></div>
+                    <span class="gp-vote-down">
+                        <?lua echo(esc(formatNumber(dislikes))) ?>
+                        <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11 8.5V2h2.5a1 1 0 0 1 1 1v4.5a1 1 0 0 1-1 1H11zm0 0L8.5 14a1.4 1.4 0 0 1-2-1.3L7 10H2.9a1.2 1.2 0 0 1-1.2-1.4l.8-5.2A1.4 1.4 0 0 1 3.9 2H11"/></svg>
+                    </span>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <div class="gp-tabs">
+        <a class="gp-tab<?lua echo(tab == 'about' and ' active' or '') ?>" href="<?lua echo(tabUrl('about')) ?>">About</a>
+        <a class="gp-tab<?lua echo(tab == 'store' and ' active' or '') ?>" href="<?lua echo(tabUrl('store')) ?>">
+            Store<?lua if storeCount > 0 then echo(string.format(' <span class="gp-tab-count">%d</span>', storeCount)) end ?>
+        </a>
+        <a class="gp-tab<?lua echo(tab == 'servers' and ' active' or '') ?>" href="<?lua echo(tabUrl('servers')) ?>">
+            Servers<?lua if #placeServers > 0 then echo(string.format(' <span class="gp-tab-count">%d</span>', #placeServers)) end ?>
+        </a>
+    </div>
+
+    <?lua if tab == "about" then ?>
+        <div class="gp-panel">
+            <h2 class="gp-section-label">Description</h2>
+            <p class="gp-description"><?lua
+                if description and not tostring(description):match("^%s*$") then
+                    echo(esc(description))
+                else
+                    echo('<span class="gp-muted">No description available.</span>')
+                end
+            ?></p>
+
+            <div class="gp-stats-strip">
+                <div class="gp-stat-cell">
+                    <span class="gp-stat-name">Visits</span>
+                    <span class="gp-stat-value"><?lua echo(esc(formatNumber(visits))) ?></span>
+                </div>
+                <div class="gp-stat-cell">
+                    <span class="gp-stat-name">Created</span>
+                    <span class="gp-stat-value"><?lua echo(esc(formatDate(place.Created))) ?></span>
+                </div>
+                <div class="gp-stat-cell">
+                    <span class="gp-stat-name">Updated</span>
+                    <span class="gp-stat-value"><?lua echo(esc(formatDate(place.Updated))) ?></span>
+                </div>
+                <div class="gp-stat-cell">
+                    <span class="gp-stat-name">Max Players</span>
+                    <span class="gp-stat-value"><?lua echo(esc(maxPlayers)) ?></span>
+                </div>
+                <div class="gp-stat-cell">
+                    <span class="gp-stat-name">Genre</span>
+                    <span class="gp-stat-value"><?lua echo(esc(genre)) ?></span>
+                </div>
+                <div class="gp-stat-cell">
+                    <span class="gp-stat-name">Allowed Gear</span>
+                    <span class="gp-stat-value"><?lua echo(esc(allowedGear)) ?></span>
+                </div>
+            </div>
+
+            <div class="gp-meta-footer">
+                <span>Place ID: <code><?lua echo(esc(placeId)) ?></code></span>
+                <?lua if universeId and universeId > 0 then ?>
+                    <span>Universe ID: <code><?lua echo(esc(universeId)) ?></code></span>
+                <?lua end ?>
+                <span>Database: <b><?lua echo(esc(dbTitle)) ?></b> <span class="gp-muted">(<?lua echo(esc(dbFile)) ?>)</span></span>
+                <?lua if dataSize then ?>
+                    <span>Size: <?lua echo(esc(formatBytes(dataSize))) ?></span>
+                <?lua end ?>
+            </div>
+        </div>
+
+        <?lua if #badges > 0 then ?>
+            <div class="gp-panel gp-subpanel">
+                <h2 class="gp-section-label">Badges</h2>
+                <div class="gp-badges-list">
+                    <?lua for _, b in ipairs(badges) do
+                        local bName = (b.Name and tostring(b.Name) ~= "") and b.Name or ("Badge #" .. tostring(b.Id))
+                        local bIcon = string.format('/v1/items/icon?db=%s&type=Badge&id=%s', urlEncode(dbFile), urlEncode(b.Id))
+                        local bUrl = string.format('/item/Badge/%s?db=%s', urlEncode(b.Id), urlEncode(dbFile))
+                    ?>
+                        <a class="gp-badge-row" href="<?lua echo(bUrl) ?>">
+                            <div class="gp-badge-thumb">
+                                <img loading="lazy" src="<?lua echo(bIcon) ?>" alt="" onerror="this.parentElement.classList.add('gp-stage-empty');this.remove();">
+                            </div>
+                            <div class="gp-badge-info">
+                                <b><?lua echo(esc(bName)) ?></b>
+                                <?lua if b.Description and tostring(b.Description) ~= "" then ?>
+                                    <p><?lua echo(esc(b.Description)) ?></p>
+                                <?lua end ?>
+                            </div>
+                            <?lua if tonumber(b.Awarded) then ?>
+                                <div class="gp-badge-stat">
+                                    <span><?lua echo(esc(formatNumber(b.Awarded))) ?></span>
+                                    <small>Won</small>
+                                </div>
+                            <?lua end ?>
+                        </a>
+                    <?lua end ?>
+                </div>
+            </div>
+        <?lua end ?>
+
+    <?lua elseif tab == "store" then ?>
+        <div class="gp-panel">
+            <?lua if storeCount == 0 then ?>
+                <p class="gp-empty">This game has no passes or developer products.</p>
+            <?lua else ?>
+                <?lua if #passes > 0 then ?>
+                    <h2 class="gp-section-label">Passes</h2>
+                    <div class="gp-store-grid">
+                        <?lua for _, p in ipairs(passes) do
+                            local pName = (p.Name and tostring(p.Name) ~= "") and p.Name or ("Pass #" .. tostring(p.Id))
+                            local pIcon = string.format('/v1/items/icon?db=%s&type=Pass&id=%s', urlEncode(dbFile), urlEncode(p.Id))
+                            local pUrl = string.format('/item/Pass/%s?db=%s', urlEncode(p.Id), urlEncode(dbFile))
+                            local pPrice = tonumber(p.IsForSale) == 1
+                                and ((tonumber(p.PriceInRobux) or 0) == 0 and "Free" or ("R$ " .. formatNumber(p.PriceInRobux)))
+                                or "Off Sale"
+                        ?>
+                            <a class="gp-store-card" href="<?lua echo(pUrl) ?>">
+                                <div class="gp-store-thumb">
+                                    <img loading="lazy" src="<?lua echo(pIcon) ?>" alt="" onerror="this.parentElement.classList.add('gp-stage-empty');this.remove();">
+                                </div>
+                                <div class="gp-store-meta">
+                                    <span class="gp-store-name" title="<?lua echo(esc(pName)) ?>"><?lua echo(esc(pName)) ?></span>
+                                    <span class="gp-store-price"><?lua echo(esc(pPrice)) ?></span>
+                                </div>
+                            </a>
+                        <?lua end ?>
+                    </div>
+                <?lua end ?>
+
+                <?lua if #devProducts > 0 then ?>
+                    <h2 class="gp-section-label" style="<?lua echo(#passes > 0 and 'margin-top: 20px;' or '') ?>">Developer Products</h2>
+                    <div class="gp-store-grid">
+                        <?lua for _, dp in ipairs(devProducts) do
+                            local dName = (dp.Name and tostring(dp.Name) ~= "") and dp.Name or ("Product #" .. tostring(dp.Id))
+                            local dIcon = string.format('/v1/items/icon?db=%s&type=DevProduct&id=%s', urlEncode(dbFile), urlEncode(dp.Id))
+                            local dUrl = string.format('/item/DevProduct/%s?db=%s', urlEncode(dp.Id), urlEncode(dbFile))
+                            local dPrice = (tonumber(dp.Price) or 0) == 0 and "Free" or ("R$ " .. formatNumber(dp.Price))
+                        ?>
+                            <a class="gp-store-card" href="<?lua echo(dUrl) ?>">
+                                <div class="gp-store-thumb">
+                                    <img loading="lazy" src="<?lua echo(dIcon) ?>" alt="" onerror="this.parentElement.classList.add('gp-stage-empty');this.remove();">
+                                </div>
+                                <div class="gp-store-meta">
+                                    <span class="gp-store-name" title="<?lua echo(esc(dName)) ?>"><?lua echo(esc(dName)) ?></span>
+                                    <span class="gp-store-price"><?lua echo(esc(dPrice)) ?></span>
+                                </div>
+                            </a>
+                        <?lua end ?>
+                    </div>
+                <?lua end ?>
+            <?lua end ?>
+        </div>
+
+    <?lua elseif tab == "servers" then ?>
+        <div class="gp-panel">
+            <h2 class="gp-section-label">Running Servers</h2>
+            <?lua if #placeServers == 0 then ?>
+                <p class="gp-empty">No game servers are currently running for this place.</p>
+            <?lua else ?>
+                <div class="gp-servers-list">
+                    <?lua for _, srv in ipairs(placeServers) do ?>
+                        <div class="gp-server-row">
+                            <div>
+                                <b><?lua echo(esc(srv.Ip or "127.0.0.1")) ?>:<?lua echo(esc(tostring(srv.Port or "?"))) ?></b>
+                                <span class="gp-muted"> &middot; PID <?lua echo(esc(tostring(srv.Pid or "?"))) ?> &middot; v<?lua echo(esc(srv.Version or "?")) ?></span>
+                            </div>
+                            <span class="gp-server-status">Online</span>
+                        </div>
+                    <?lua end ?>
+                </div>
+            <?lua end ?>
+        </div>
+    <?lua end ?>
+</div>

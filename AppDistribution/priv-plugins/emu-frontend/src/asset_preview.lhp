@@ -3,59 +3,64 @@
 -- noobWarrior
 -- Plugin: Server Emulator Frontend
 -- File: asset_preview.lhp
--- Description:
+-- Description: Standalone Roblox-style asset preview page (/library/:id/:name).
 -- Started by: Hattozo
 -- Started on: 6/26/2026
 -- ////////////////////////////////////////////////////////////////////////////////
-pageTitle = "Asset Preview"
-include("header.lhp")
-?>
-
-<?lua
 local function urlEncode(s)
-    return (tostring(s):gsub("[^%w%-_%.~]", function(c)
+    return (tostring(s or ""):gsub("[^%w%-_%.~]", function(c)
         return string.format("%%%02X", string.byte(c))
     end))
 end
 
-local id = _PARAMS["id"]
-if not id then
-    die("Id cannot be empty")
+local function slugify(s)
+    local slug = tostring(s or ""):gsub("[^%w]+", "-"):gsub("^%-+", ""):gsub("%-+$", "")
+    return slug ~= "" and slug or "unnamed"
 end
-local db = core.GetEmuDbManager():GetFirstDbWhereItemExists(ItemType.Asset, id)
-if db == nil then
-    http_response_code(404)
-    die("404 not found")
-end
-local summary = db:GetAssetSummary(id)
-if summary == nil then
-    http_response_code(404)
-    die("404 not found")
-end
-local urlName = urlEncode(string.gsub(summary.Name, " ", "-"))
-if id ~= nil and _PARAMS["name"] ~= urlName then
-    header("Location: /library/" .. id .. "/" .. urlName)
-    http_response_code(302)
-    die("")
-end
-?>
 
-<div class="asset-preview-card">
-    <div class="asset-preview-left">
-        <?lua
-        local icon = string.format('/v1/items/icon?db=%s&type=%s&id=%s',
-            urlEncode(db:GetFileName()), "Asset", urlEncode(id))
-        echo("<img src=\""..icon.."\">")
-        ?>
-    </div>
-    <div class="asset-preview-right">
-        <?lua
-        echo("<h1>"..summary.Name.."</h1>")
-        if summary.UserId then
-            echo("<p>By "..summary.UserId.."</p>")
+local id = tonumber(_PARAMS["id"])
+local dbm = core.GetEmuDbManager()
+local db = nil
+
+if id and dbm then
+    local reqDb = _GET["db"]
+    if reqDb and reqDb ~= "" then
+        for _, candidate in ipairs(dbm:GetMountedDatabases()) do
+            if candidate:GetFileName() == reqDb and candidate:DoesItemExist(ItemType.Asset, id) then
+                db = candidate
+                break
+            end
         end
-        ?>
-    </div>
-</div>
+    end
+    if db == nil then
+        db = dbm:GetFirstDbWhereItemExists(ItemType.Asset, id)
+    end
+end
 
-<?lua include("footer.lhp") ?>
+local summary = (db and id) and db:GetAssetSummary(id) or nil
+if summary ~= nil then
+    local expectedSlug = slugify(summary.Name)
+    local qs = (_GET["db"] and _GET["db"] ~= "") and ("?db=" .. urlEncode(_GET["db"])) or ""
+    if tonumber(summary.Type) == 9 then
+        header("Location: /games/" .. tostring(id) .. "/" .. expectedSlug .. qs)
+        http_response_code(302)
+        die("")
+    end
+    if _PARAMS["name"] ~= expectedSlug then
+        header("Location: /library/" .. tostring(id) .. "/" .. expectedSlug .. qs)
+        http_response_code(302)
+        die("")
+    end
+    pageTitle = summary.Name
+else
+    pageTitle = "Asset Preview"
+end
+
+previewItemType = "Asset"
+previewItemId = id
+previewDb = db
+
+include("header.lhp")
+include("plugin://http-base@noobwarrior.org/src/item_preview.lhp")
+include("footer.lhp")
+?>

@@ -1,0 +1,63 @@
+<?lua
+-- ////////////////////////////////////////////////////////////////////////////////
+-- noobWarrior
+-- Plugin: Server Emulator Frontend
+-- File: game_preview.lhp
+-- Description: Standalone Roblox-style game/place preview page (/games/:id/:name).
+-- Started by: Hattozo
+-- Started on: 12/6/2026
+-- ////////////////////////////////////////////////////////////////////////////////
+local function urlEncode(s)
+    return (tostring(s or ""):gsub("[^%w%-_%.~]", function(c)
+        return string.format("%%%02X", string.byte(c))
+    end))
+end
+
+local function slugify(s)
+    local slug = tostring(s or ""):gsub("[^%w]+", "-"):gsub("^%-+", ""):gsub("%-+$", "")
+    return slug ~= "" and slug or "unnamed"
+end
+
+local id = tonumber(_PARAMS["id"])
+local dbm = core.GetEmuDbManager()
+local db = nil
+
+if id and dbm then
+    local reqDb = _GET["db"]
+    if reqDb and reqDb ~= "" then
+        for _, candidate in ipairs(dbm:GetMountedDatabases()) do
+            if candidate:GetFileName() == reqDb and candidate:DoesItemExist(ItemType.Asset, id) then
+                db = candidate
+                break
+            end
+        end
+    end
+    if db == nil then
+        db = dbm:GetFirstDbWhereItemExists(ItemType.Asset, id)
+    end
+end
+
+local summary = (db and id) and db:GetAssetSummary(id) or nil
+if summary ~= nil then
+    local expectedSlug = slugify(summary.Name)
+    if _PARAMS["name"] ~= expectedSlug then
+        local qsParts = {}
+        if _GET["db"] and _GET["db"] ~= "" then qsParts[#qsParts + 1] = "db=" .. urlEncode(_GET["db"]) end
+        if _GET["tab"] and _GET["tab"] ~= "" then qsParts[#qsParts + 1] = "tab=" .. urlEncode(_GET["tab"]) end
+        local qs = #qsParts > 0 and ("?" .. table.concat(qsParts, "&")) or ""
+        header("Location: /games/" .. tostring(id) .. "/" .. expectedSlug .. qs)
+        http_response_code(302)
+        die("")
+    end
+    pageTitle = summary.Name
+else
+    pageTitle = "Game Preview"
+end
+
+previewPlaceId = id
+previewDb = db
+
+include("header.lhp")
+include("plugin://http-base@noobwarrior.org/src/game_preview.lhp")
+include("footer.lhp")
+?>

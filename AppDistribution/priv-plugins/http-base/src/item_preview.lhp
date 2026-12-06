@@ -1,0 +1,641 @@
+<link rel="stylesheet" href="/css/item-preview.css">
+<?lua
+-- ////////////////////////////////////////////////////////////////////////////////
+-- noobWarrior
+-- Plugin: HTTP Server Base
+-- File: src/item_preview.lhp
+-- Description: Roblox-style item preview page for Assets and all other EmuDb items.
+-- Started by: Hattozo
+-- Started on: 12/6/2026
+-- ////////////////////////////////////////////////////////////////////////////////
+
+local ITEM_TYPE_MAP = {
+    Asset = ItemType.Asset,
+    Badge = ItemType.Badge,
+    Bundle = ItemType.Bundle,
+    DevProduct = ItemType.DevProduct,
+    Group = ItemType.Group,
+    Outfit = ItemType.Outfit,
+    Pass = ItemType.Pass,
+    Set = ItemType.Set,
+    Universe = ItemType.Universe,
+    User = ItemType.User,
+}
+
+local INVENTORY_COL = {
+    Asset  = "AssetId",
+    Bundle = "BundleId",
+    Pass   = "PassId",
+    Set    = "SetId",
+}
+
+local ASSET_TYPE_INFO = {
+    [1] = {"Image", "Development Item"}, [2] = {"T-Shirt", "Avatar Item"},
+    [3] = {"Audio", "Development Item"}, [4] = {"Mesh", "Development Item"},
+    [5] = {"Lua", "Development Item"}, [8] = {"Hat", "Avatar Item"},
+    [9] = {"Place", "Development Item"}, [10] = {"Model", "Development Item"},
+    [11] = {"Shirt", "Avatar Item"}, [12] = {"Pants", "Avatar Item"},
+    [13] = {"Decal", "Development Item"}, [17] = {"Head", "Avatar Item"},
+    [18] = {"Face", "Avatar Item"}, [19] = {"Gear", "Avatar Item"},
+    [21] = {"Badge", "Development Item"}, [24] = {"Animation", "Development Item"},
+    [27] = {"Torso", "Avatar Item"}, [28] = {"Right Arm", "Avatar Item"},
+    [29] = {"Left Arm", "Avatar Item"}, [30] = {"Left Leg", "Avatar Item"},
+    [31] = {"Right Leg", "Avatar Item"}, [32] = {"Package", "Avatar Item"},
+    [34] = {"Gamepass", "Development Item"}, [38] = {"Plugin", "Development Item"},
+    [40] = {"MeshPart", "Development Item"}, [41] = {"Hair Accessory", "Avatar Item"},
+    [42] = {"Face Accessory", "Avatar Item"}, [43] = {"Neck Accessory", "Avatar Item"},
+    [44] = {"Shoulder Accessory", "Avatar Item"}, [45] = {"Front Accessory", "Avatar Item"},
+    [46] = {"Back Accessory", "Avatar Item"}, [47] = {"Waist Accessory", "Avatar Item"},
+    [48] = {"Climb Animation", "Avatar Item"}, [49] = {"Death Animation", "Avatar Item"},
+    [50] = {"Fall Animation", "Avatar Item"}, [51] = {"Idle Animation", "Avatar Item"},
+    [52] = {"Jump Animation", "Avatar Item"}, [53] = {"Run Animation", "Avatar Item"},
+    [54] = {"Swim Animation", "Avatar Item"}, [55] = {"Walk Animation", "Avatar Item"},
+    [56] = {"Pose Animation", "Avatar Item"}, [57] = {"Ear Accessory", "Avatar Item"},
+    [58] = {"Eye Accessory", "Avatar Item"}, [61] = {"Emote Animation", "Avatar Item"},
+    [62] = {"Video", "Development Item"}, [64] = {"T-Shirt Accessory", "Avatar Item"},
+    [65] = {"Shirt Accessory", "Avatar Item"}, [66] = {"Pants Accessory", "Avatar Item"},
+    [67] = {"Jacket Accessory", "Avatar Item"}, [68] = {"Sweater Accessory", "Avatar Item"},
+    [69] = {"Shorts Accessory", "Avatar Item"}, [70] = {"Left Shoe Accessory", "Avatar Item"},
+    [71] = {"Right Shoe Accessory", "Avatar Item"}, [72] = {"Dress Skirt Accessory", "Avatar Item"},
+    [73] = {"Font Family", "Development Item"}, [76] = {"Eyebrow Accessory", "Avatar Item"},
+    [77] = {"Eyelash Accessory", "Avatar Item"}, [78] = {"Mood Animation", "Avatar Item"},
+    [79] = {"Dynamic Head", "Avatar Item"}, [88] = {"Face Makeup", "Avatar Item"},
+    [89] = {"Lip Makeup", "Avatar Item"}, [90] = {"Eye Makeup", "Avatar Item"},
+}
+
+local function esc(s)
+    if s == nil then return "" end
+    return (tostring(s):gsub("[&<>\"']", {
+        ["&"] = "&amp;", ["<"] = "&lt;", [">"] = "&gt;", ["\""] = "&quot;", ["'"] = "&#39;"
+    }))
+end
+
+local function urlEncode(s)
+    return (tostring(s or ""):gsub("[^%w%-_%.~]", function(c)
+        return string.format("%%%02X", string.byte(c))
+    end))
+end
+
+local function slugify(s)
+    local slug = tostring(s or ""):gsub("[^%w]+", "-"):gsub("^%-+", ""):gsub("%-+$", "")
+    return slug ~= "" and slug or "unnamed"
+end
+
+local function formatNumber(n)
+    n = tonumber(n)
+    if not n then return "0" end
+    local s = tostring(math.floor(n))
+    local sign = ""
+    if s:sub(1, 1) == "-" then sign, s = "-", s:sub(2) end
+    local formatted = s:reverse():gsub("(%d%d%d)", "%1,"):reverse():gsub("^,", "")
+    return sign .. formatted
+end
+
+local function formatDate(ts)
+    ts = tonumber(ts)
+    if not ts or ts <= 0 then return nil end
+    return os.date("%b %d, %Y", ts)
+end
+
+local function formatBytes(n)
+    n = tonumber(n)
+    if not n or n <= 0 then return nil end
+    local units, i = { "B", "KB", "MB", "GB" }, 1
+    while n >= 1024 and i < #units do
+        n = n / 1024
+        i = i + 1
+    end
+    return string.format(i == 1 and "%d %s" or "%.1f %s", n, units[i])
+end
+
+local function firstRow(rows)
+    return type(rows) == "table" and rows[1] or nil
+end
+
+local itemTypeName = previewItemType or _PARAMS["type"] or _GET["type"] or "Asset"
+local itemTypeEnum = ITEM_TYPE_MAP[itemTypeName]
+local id = tonumber(previewItemId or _PARAMS["id"] or _GET["id"])
+
+if itemTypeEnum == nil or id == nil then
+    http_response_code(400)
+    echo('<div class="ip-error-box"><h2>Invalid Item</h2><p>The requested item type or ID is invalid.</p></div>')
+    return
+end
+
+local dbm = core.GetEmuDbManager()
+local targetDb = previewDb
+local requestedDbName = _GET["db"]
+
+if targetDb == nil and dbm ~= nil then
+    if requestedDbName and requestedDbName ~= "" then
+        for _, candidate in ipairs(dbm:GetMountedDatabases()) do
+            if candidate:GetFileName() == requestedDbName and candidate:DoesItemExist(itemTypeEnum, id) then
+                targetDb = candidate
+                break
+            end
+        end
+    end
+    if targetDb == nil then
+        targetDb = dbm:GetFirstDbWhereItemExists(itemTypeEnum, id)
+    end
+end
+
+if targetDb == nil then
+    http_response_code(404)
+    echo(string.format('<div class="ip-error-box"><h2>Item Not Found</h2><p>%s #%s could not be found in any mounted database.</p></div>',
+        esc(itemTypeName), esc(id)))
+    return
+end
+
+local row = firstRow(targetDb:QueryTyped(string.format('SELECT * FROM "%s" WHERE Id = ? LIMIT 1;', itemTypeName), id))
+if row == nil then
+    http_response_code(404)
+    echo(string.format('<div class="ip-error-box"><h2>Item Not Found</h2><p>%s #%s could not be found.</p></div>',
+        esc(itemTypeName), esc(id)))
+    return
+end
+
+local dbFile = targetDb:GetFileName()
+local dbTitle = targetDb:GetTitle()
+if dbTitle == nil or dbTitle:match("^%s*$") then dbTitle = dbFile end
+
+local itemName = row.Name
+if itemName == nil or tostring(itemName):match("^%s*$") then
+    itemName = itemTypeName .. " #" .. tostring(id)
+end
+
+local isAsset = (itemTypeName == "Asset")
+local assetTypeId = isAsset and tonumber(row.Type) or nil
+local assetTypeMeta = assetTypeId and ASSET_TYPE_INFO[assetTypeId] or nil
+local displayType = assetTypeMeta and assetTypeMeta[1] or itemTypeName
+local displayCategory = assetTypeMeta and assetTypeMeta[2] or nil
+
+-- Resolve creator (User or Group)
+local creatorName, creatorUrl = nil, nil
+local creatorUserId = tonumber(row.UserId or row.OwnerId)
+local creatorGroupId = tonumber(row.GroupId)
+
+if creatorUserId and creatorUserId > 0 then
+    local uRow = firstRow(targetDb:QueryTyped("SELECT Name, DisplayName FROM User WHERE Id = ? LIMIT 1;", creatorUserId))
+    if not uRow and dbm then
+        local uDb = dbm:GetFirstDbWhereItemExists(ItemType.User, creatorUserId)
+        if uDb then
+            uRow = firstRow(uDb:QueryTyped("SELECT Name, DisplayName FROM User WHERE Id = ? LIMIT 1;", creatorUserId))
+        end
+    end
+    creatorName = (uRow and (uRow.Name or uRow.DisplayName)) or ("User #" .. tostring(creatorUserId))
+    creatorUrl = "/users/" .. tostring(creatorUserId) .. "/profile"
+elseif creatorGroupId and creatorGroupId > 0 then
+    local gRow = firstRow(targetDb:QueryTyped('SELECT Name FROM "Group" WHERE Id = ? LIMIT 1;', creatorGroupId))
+    if not gRow and dbm then
+        local gDb = dbm:GetFirstDbWhereItemExists(ItemType.Group, creatorGroupId)
+        if gDb then
+            gRow = firstRow(gDb:QueryTyped('SELECT Name FROM "Group" WHERE Id = ? LIMIT 1;', creatorGroupId))
+        end
+    end
+    creatorName = (gRow and gRow.Name) or ("Group #" .. tostring(creatorGroupId))
+    creatorUrl = "/item/Group/" .. tostring(creatorGroupId) .. "?db=" .. urlEncode(dbFile)
+end
+
+-- Gather extra Asset metadata (historical, microtransaction, versions/data)
+local historical, microtx, versionCount, dataSize = nil, nil, 0, nil
+local canInspectData = has_permission("items.write")
+local hasData = false
+
+if isAsset then
+    historical = firstRow(targetDb:QueryTyped("SELECT * FROM AssetHistorical WHERE Id = ? LIMIT 1;", id))
+    microtx = firstRow(targetDb:QueryTyped("SELECT * FROM AssetMicrotransaction WHERE Id = ? LIMIT 1;", id))
+    local vRow = firstRow(targetDb:QueryTyped("SELECT COUNT(*) AS c FROM AssetData WHERE Id = ?;", id))
+    if vRow then
+        versionCount = tonumber(vRow.c) or 0
+    end
+    local blobRow = firstRow(targetDb:QueryTyped([[
+        SELECT LENGTH(b.Blob) AS sz
+        FROM AssetData d
+        INNER JOIN BlobStorage b ON b.Hash = d.DataHash
+        WHERE d.Id = ?
+        ORDER BY d.Version DESC LIMIT 1;
+    ]], id))
+    if blobRow and tonumber(blobRow.sz) and tonumber(blobRow.sz) > 0 then
+        hasData = true
+        dataSize = tonumber(blobRow.sz)
+    end
+end
+
+-- Determine sale state, price display, and inventory ownership
+local isForSale = false
+local isFree = false
+local priceLabel = "Off Sale"
+local showPriceBar = (INVENTORY_COL[itemTypeName] ~= nil) or (itemTypeName == "DevProduct")
+
+if isAsset then
+    if microtx and microtx.CurrencyType ~= nil and microtx.Price ~= nil then
+        local p = tonumber(microtx.Price) or 0
+        local c = tonumber(microtx.CurrencyType) or 1
+        isForSale = true
+        if p == 0 then
+            isFree = true
+            priceLabel = "Free"
+        elseif c == 2 then
+            priceLabel = formatNumber(p) .. " Tix"
+        else
+            priceLabel = "R$ " .. formatNumber(p)
+        end
+    elseif tonumber(row.Public) == 1 then
+        isForSale = true
+        isFree = true
+        priceLabel = "Free"
+    end
+elseif itemTypeName == "Bundle" or itemTypeName == "Pass" then
+    if tonumber(row.IsForSale) == 1 then
+        local p = tonumber(row.PriceInRobux) or 0
+        isForSale = true
+        if p == 0 then
+            isFree = true
+            priceLabel = "Free"
+        else
+            priceLabel = "R$ " .. formatNumber(p)
+        end
+    end
+elseif itemTypeName == "Set" then
+    isForSale = true
+    isFree = true
+    priceLabel = "Free"
+elseif itemTypeName == "DevProduct" then
+    local p = tonumber(row.Price) or 0
+    local c = tonumber(row.CurrencyType) or 1
+    if p == 0 then
+        isFree = true
+        priceLabel = "Free"
+    elseif c == 2 then
+        priceLabel = formatNumber(p) .. " Tix"
+    else
+        priceLabel = "R$ " .. formatNumber(p)
+    end
+end
+
+local isOwned = false
+local invCol = INVENTORY_COL[itemTypeName]
+if invCol and _USER and _USER.Id then
+    local master = core.GetMasterDatabase()
+    if master then
+        local ownedRow = firstRow(master:QueryTyped(
+            string.format("SELECT 1 AS ok FROM UserInventory WHERE Id = ? AND %s = ? LIMIT 1;", invCol),
+            tonumber(_USER.Id), id))
+        isOwned = (ownedRow ~= nil)
+    end
+end
+
+-- Favorites & voting bar + extra stats
+local favCount, likeCount, dislikeCount = nil, nil, nil
+local extraStats = {}
+
+if isAsset and historical then
+    favCount = tonumber(historical.Favorites)
+    likeCount = tonumber(historical.Likes)
+    dislikeCount = tonumber(historical.Dislikes)
+    if tonumber(historical.Sales) then extraStats[#extraStats + 1] = { "Sales", formatNumber(historical.Sales) } end
+elseif itemTypeName == "Bundle" then
+    favCount = tonumber(row.Historical_Favorites)
+    if tonumber(row.Historical_Sales) then extraStats[#extraStats + 1] = { "Sales", formatNumber(row.Historical_Sales) } end
+elseif itemTypeName == "Pass" then
+    likeCount = tonumber(row.Historical_Likes)
+    dislikeCount = tonumber(row.Historical_Dislikes)
+elseif itemTypeName == "Badge" then
+    if tonumber(row.Awarded) then extraStats[#extraStats + 1] = { "Awarded", formatNumber(row.Awarded) } end
+    if tonumber(row.AwardedYesterday) then extraStats[#extraStats + 1] = { "Yesterday", formatNumber(row.AwardedYesterday) } end
+elseif itemTypeName == "Universe" then
+    if tonumber(row.Visits) then extraStats[#extraStats + 1] = { "Visits", formatNumber(row.Visits) } end
+elseif itemTypeName == "Set" then
+    if tonumber(row.Historical_Subscribers) then extraStats[#extraStats + 1] = { "Subscribers", formatNumber(row.Historical_Subscribers) } end
+elseif itemTypeName == "User" then
+    if tonumber(row.PlaceVisits) then extraStats[#extraStats + 1] = { "Place Visits", formatNumber(row.PlaceVisits) } end
+    if tonumber(row.Historical_FriendCount) then extraStats[#extraStats + 1] = { "Friends", formatNumber(row.Historical_FriendCount) } end
+    if tonumber(row.Historical_FollowersCount) then extraStats[#extraStats + 1] = { "Followers", formatNumber(row.Historical_FollowersCount) } end
+end
+
+-- Build metadata rows (ID is shown once here)
+local details = {}
+local function addDetail(label, val, isHtml)
+    if val ~= nil and tostring(val) ~= "" then
+        details[#details + 1] = { label = label, val = val, html = isHtml == true }
+    end
+end
+
+addDetail("Type", displayType)
+if displayCategory then addDetail("Category", displayCategory) end
+addDetail("ID", string.format('<code>%s</code>', esc(id)), true)
+addDetail("Database", string.format('%s <span class="ip-muted">(%s)</span>', esc(dbTitle), esc(dbFile)), true)
+
+if isAsset then
+    if versionCount > 0 then
+        local verStr = string.format("%d version%s", versionCount, versionCount == 1 and "" or "s")
+        if dataSize then verStr = verStr .. " (" .. formatBytes(dataSize) .. ")" end
+        addDetail("Data", verStr)
+    end
+    if microtx and tonumber(microtx.LimitedType) and tonumber(microtx.LimitedType) > 0 then
+        local lim = tonumber(microtx.LimitedType) == 2 and "Limited Unique" or "Limited"
+        if tonumber(microtx.Remaining) then
+            lim = lim .. " (" .. formatNumber(microtx.Remaining) .. " remaining)"
+        end
+        addDetail("Edition", lim)
+    end
+elseif itemTypeName == "Badge" then
+    if row.UniverseId then
+        addDetail("Universe", string.format('<a href="/item/Universe/%s?db=%s">#%s</a>',
+            urlEncode(row.UniverseId), urlEncode(dbFile), esc(row.UniverseId)), true)
+    end
+    if row.Enabled ~= nil then addDetail("Status", tonumber(row.Enabled) == 1 and "Enabled" or "Disabled") end
+elseif itemTypeName == "Pass" or itemTypeName == "DevProduct" then
+    if row.UniverseId then
+        addDetail("Universe", string.format('<a href="/item/Universe/%s?db=%s">#%s</a>',
+            urlEncode(row.UniverseId), urlEncode(dbFile), esc(row.UniverseId)), true)
+    end
+elseif itemTypeName == "Bundle" then
+    if tonumber(row.IsLimitedUnique) == 1 then
+        addDetail("Edition", "Limited Unique")
+    elseif tonumber(row.IsLimited) == 1 then
+        addDetail("Edition", "Limited")
+    end
+elseif itemTypeName == "Universe" then
+    if row.StartPlaceId then
+        addDetail("Start Place", string.format('<a href="/games/%s?db=%s">#%s</a>',
+            urlEncode(row.StartPlaceId), urlEncode(dbFile), esc(row.StartPlaceId)), true)
+    end
+    if row.Active ~= nil then addDetail("Active", tonumber(row.Active) == 1 and "Yes" or "No") end
+elseif itemTypeName == "Group" then
+    if tonumber(row.Funds) then addDetail("Funds", "R$ " .. formatNumber(row.Funds)) end
+    if row.Shout and tostring(row.Shout) ~= "" then addDetail("Shout", row.Shout) end
+elseif itemTypeName == "User" then
+    if row.DisplayName and row.DisplayName ~= "" then addDetail("Display Name", row.DisplayName) end
+    if row.Status and row.Status ~= "" then addDetail("Status", row.Status) end
+    local joined = formatDate(row.JoinDate)
+    if joined then addDetail("Joined", joined) end
+end
+
+local createdStr = formatDate(row.Created)
+local updatedStr = formatDate(row.Updated)
+if createdStr then addDetail("Created", createdStr) end
+if updatedStr then addDetail("Updated", updatedStr) end
+
+local description = row.Description or row.Bio
+
+local iconUrl = string.format('/v1/items/icon?db=%s&type=%s&id=%s',
+    urlEncode(dbFile), urlEncode(itemTypeName), urlEncode(id))
+local dataUrl = string.format('/v1/items/data?db=%s&id=%s',
+    urlEncode(dbFile), urlEncode(id))
+
+local currentPath = isAsset
+    and string.format('/library/%s/%s?db=%s', urlEncode(id), slugify(itemName), urlEncode(dbFile))
+    or string.format('/item/%s/%s?db=%s', urlEncode(itemTypeName), urlEncode(id), urlEncode(dbFile))
+
+-- Optional Lua source preview
+local luaSource = nil
+if isAsset and assetTypeId == 5 and canInspectData and hasData then
+    local dRes, dBytes = targetDb:RetrieveAssetData(id, 0)
+    if dRes == SqlResponse.Success and dBytes and #dBytes > 0 and not dBytes:find("%z") then
+        if #dBytes > 32768 then
+            luaSource = dBytes:sub(1, 32768) .. "\n-- ... truncated (" .. formatBytes(#dBytes) .. " total) ..."
+        else
+            luaSource = dBytes
+        end
+    end
+end
+
+-- Included / Related items strip
+local relatedTitle, relatedItems = nil, {}
+if itemTypeName == "Bundle" then
+    local q = targetDb:QueryTyped([[
+        SELECT a.Id, a.Name, a.Type FROM BundleAsset ba
+        INNER JOIN Asset a ON a.Id = ba.AssetId
+        WHERE ba.Id = ? LIMIT 12;
+    ]], id)
+    if q and #q > 0 then relatedTitle, relatedItems = "Included Items", q end
+elseif itemTypeName == "Outfit" then
+    local q = targetDb:QueryTyped([[
+        SELECT a.Id, a.Name, a.Type FROM OutfitItem oi
+        INNER JOIN Asset a ON a.Id = oi.AssetId
+        WHERE oi.Id = ? LIMIT 12;
+    ]], id)
+    if q and #q > 0 then relatedTitle, relatedItems = "Outfit Items", q end
+elseif itemTypeName == "Set" then
+    local q = targetDb:QueryTyped([[
+        SELECT a.Id, a.Name, a.Type FROM SetAsset sa
+        INNER JOIN Asset a ON a.Id = sa.AssetId
+        WHERE sa.Id = ? LIMIT 12;
+    ]], id)
+    if q and #q > 0 then relatedTitle, relatedItems = "Set Assets", q end
+elseif isAsset and assetTypeId then
+    local q = targetDb:QueryTyped(
+        'SELECT Id, Name, Type FROM "Asset" WHERE Type = ? AND Id != ? ORDER BY Id DESC LIMIT 6;',
+        assetTypeId, id)
+    if q and #q > 0 then
+        relatedTitle = "Recommended Items"
+        relatedItems = q
+    end
+end
+?>
+
+<div class="ip-page">
+    <!--
+    <div class="ip-topbar">
+        <?lua if canInspectData then ?>
+            <a class="ip-back" href="/control-panel?category=items&item=<?lua echo(urlEncode(itemTypeName)) ?>">&larr; Back to Control Panel Items</a>
+        <?lua else ?>
+            <span></span>
+        <?lua end ?>
+        <span class="ip-db-pill"><?lua echo(esc(dbTitle)) ?></span>
+    </div>
+    -->
+
+    <?lua if _GET["inv_msg"] then ?>
+        <p class="ip-flash ip-flash-ok"><?lua echo(esc(_GET["inv_msg"])) ?></p>
+    <?lua elseif _GET["inv_err"] then ?>
+        <p class="ip-flash ip-flash-err"><?lua echo(esc(_GET["inv_err"])) ?></p>
+    <?lua end ?>
+
+    <div class="ip-card">
+        <div class="ip-media-col">
+            <div class="ip-preview-box">
+                <img src="<?lua echo(iconUrl) ?>" alt="<?lua echo(esc(itemName)) ?>" onerror="this.parentElement.classList.add('ip-preview-empty');this.remove();">
+                <span class="ip-corner-badge"><?lua echo(esc(displayType)) ?></span>
+                <a class="ip-raw-btn" href="<?lua echo(iconUrl) ?>" target="_blank" rel="noopener" title="Open image in new tab">2D</a>
+            </div>
+
+            <?lua if isAsset and assetTypeId == 3 and canInspectData and hasData then ?>
+                <div class="ip-media-player">
+                    <audio controls preload="none" src="<?lua echo(dataUrl) ?>"></audio>
+                </div>
+            <?lua elseif isAsset and assetTypeId == 62 and canInspectData and hasData then ?>
+                <div class="ip-media-player">
+                    <video controls preload="metadata" src="<?lua echo(dataUrl) ?>"></video>
+                </div>
+            <?lua end ?>
+
+            <?lua if favCount ~= nil or likeCount ~= nil or dislikeCount ~= nil then
+                local likes = likeCount or 0
+                local dislikes = dislikeCount or 0
+                local totalVotes = likes + dislikes
+                local pct = totalVotes > 0 and math.floor((likes / totalVotes) * 100 + 0.5) or 0
+            ?>
+                <div class="ip-social-row">
+                    <?lua if favCount ~= nil then ?>
+                        <span class="ip-fav" title="Favorites">
+                            <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round" aria-hidden="true"><path d="M8 1.6l1.9 3.9 4.3.6-3.1 3 .7 4.3L8 11.4l-3.8 2 .7-4.3-3.1-3 4.3-.6z"/></svg>
+                            <span><?lua echo(esc(formatNumber(favCount))) ?></span>
+                        </span>
+                    <?lua else ?>
+                        <span></span>
+                    <?lua end ?>
+                    <?lua if likeCount ~= nil or dislikeCount ~= nil then ?>
+                        <div class="ip-votes" title="<?lua echo(string.format('%s likes, %s dislikes', formatNumber(likes), formatNumber(dislikes))) ?>">
+                            <span class="ip-vote-up">
+                                <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 7.5V14H2.5a1 1 0 0 1-1-1V8.5a1 1 0 0 1 1-1H5zm0 0L7.5 2a1.4 1.4 0 0 1 2 1.3L9 6h4.1a1.2 1.2 0 0 1 1.2 1.4l-.8 5.2a1.4 1.4 0 0 1-1.4 1.4H5"/></svg>
+                                <?lua echo(esc(formatNumber(likes))) ?>
+                            </span>
+                            <div class="ip-vote-bar"><div class="ip-vote-fill" style="width: <?lua echo(tostring(pct)) ?>%;"></div></div>
+                            <span class="ip-vote-down">
+                                <?lua echo(esc(formatNumber(dislikes))) ?>
+                                <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11 8.5V2h2.5a1 1 0 0 1 1 1v4.5a1 1 0 0 1-1 1H11zm0 0L8.5 14a1.4 1.4 0 0 1-2-1.3L7 10H2.9a1.2 1.2 0 0 1-1.2-1.4l.8-5.2A1.4 1.4 0 0 1 3.9 2H11"/></svg>
+                            </span>
+                        </div>
+                    <?lua end ?>
+                </div>
+            <?lua end ?>
+
+            <?lua if #extraStats > 0 then ?>
+                <div class="ip-stats">
+                    <?lua for _, st in ipairs(extraStats) do ?>
+                        <div class="ip-stat">
+                            <span class="ip-stat-val"><?lua echo(esc(st[2])) ?></span>
+                            <span class="ip-stat-label"><?lua echo(esc(st[1])) ?></span>
+                        </div>
+                    <?lua end ?>
+                </div>
+            <?lua end ?>
+        </div>
+
+        <div class="ip-info-col">
+            <div class="ip-header">
+                <div class="ip-header-text">
+                    <h1><?lua echo(esc(itemName)) ?></h1>
+                    <p class="ip-byline">
+                        <?lua if creatorName and creatorUrl then ?>
+                            By <a href="<?lua echo(esc(creatorUrl)) ?>"><?lua echo(esc(creatorName)) ?></a>
+                        <?lua elseif creatorName then ?>
+                            By <b><?lua echo(esc(creatorName)) ?></b>
+                        <?lua else ?>
+                            By <span class="ip-muted">Unknown</span>
+                        <?lua end ?>
+                    </p>
+                </div>
+
+                <div class="ip-header-icons">
+                    <button type="button" class="ip-icon-btn" title="Copy ID (<?lua echo(esc(id)) ?>)" aria-label="Copy ID"
+                        onclick="if(navigator.clipboard){navigator.clipboard.writeText('<?lua echo(esc(id)) ?>').then(()=>{const b=this;b.classList.add('ip-copied');setTimeout(()=>b.classList.remove('ip-copied'),1200);});}">
+                        <svg class="ip-ico-default" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5.5" y="5.5" width="8" height="8" rx="1.5"/><path d="M10.5 5.5V3.5a1 1 0 0 0-1-1h-6a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h2"/></svg>
+                        <svg class="ip-ico-done" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 8.5l3.2 3.2L13 4.8"/></svg>
+                    </button>
+                    <?lua if isAsset and canInspectData and hasData then ?>
+                        <a class="ip-icon-btn" href="<?lua echo(dataUrl) ?>&download=1" title="Download asset data" aria-label="Download asset data">
+                            <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 2.5v7M5 6.5l3 3 3-3"/><path d="M2.5 10.5v2a1 1 0 0 0 1 1h9a1 1 0 0 0 1-1v-2"/></svg>
+                        </a>
+                    <?lua end ?>
+                </div>
+            </div>
+
+            <?lua if showPriceBar then ?>
+                <div class="ip-action-bar">
+                    <div class="ip-price-block">
+                        <span class="ip-price-label">Price</span>
+                        <span class="ip-price-val<?lua echo(isFree and ' ip-price-free' or (not isForSale and ' ip-price-off' or '')) ?>"><?lua echo(esc(priceLabel)) ?></span>
+                    </div>
+
+                    <div class="ip-actions">
+                        <?lua if invCol and isOwned then ?>
+                            <span class="ip-owned-pill">
+                                <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 8.5l3.2 3.2L13 4.8"/></svg>
+                                Owned
+                            </span>
+                            <form action="/v1/items/inventory" method="post">
+                                <input type="hidden" name="itemType" value="<?lua echo(esc(itemTypeName)) ?>">
+                                <input type="hidden" name="id" value="<?lua echo(esc(id)) ?>">
+                                <input type="hidden" name="db" value="<?lua echo(esc(dbFile)) ?>">
+                                <input type="hidden" name="action" value="remove">
+                                <input type="hidden" name="returnTo" value="<?lua echo(esc(currentPath)) ?>">
+                                <button type="submit" class="ip-btn ip-btn-subtle">Remove</button>
+                            </form>
+                        <?lua elseif invCol and isForSale then ?>
+                            <?lua if _USER then ?>
+                                <form action="/v1/items/inventory" method="post">
+                                    <input type="hidden" name="itemType" value="<?lua echo(esc(itemTypeName)) ?>">
+                                    <input type="hidden" name="id" value="<?lua echo(esc(id)) ?>">
+                                    <input type="hidden" name="db" value="<?lua echo(esc(dbFile)) ?>">
+                                    <input type="hidden" name="action" value="add">
+                                    <input type="hidden" name="returnTo" value="<?lua echo(esc(currentPath)) ?>">
+                                    <button type="submit" class="ip-btn ip-btn-primary"><?lua echo(isFree and "Get" or "Buy") ?></button>
+                                </form>
+                            <?lua else ?>
+                                <a class="ip-btn ip-btn-primary" href="/login"><?lua echo(isFree and "Get" or "Buy") ?></a>
+                            <?lua end ?>
+                        <?lua elseif invCol then ?>
+                            <span class="ip-offsale-note">This item is not currently for sale.</span>
+                        <?lua end ?>
+                    </div>
+                </div>
+            <?lua end ?>
+
+            <dl class="ip-details">
+                <?lua for _, d in ipairs(details) do ?>
+                    <dt><?lua echo(esc(d.label)) ?></dt>
+                    <dd><?lua echo(d.html and d.val or esc(d.val)) ?></dd>
+                <?lua end ?>
+                <dt>Description</dt>
+                <dd class="ip-description"><?lua
+                    if description and not tostring(description):match("^%s*$") then
+                        echo(esc(description))
+                    else
+                        echo('<span class="ip-muted">No description available.</span>')
+                    end
+                ?></dd>
+            </dl>
+        </div>
+    </div>
+
+    <?lua if luaSource then ?>
+        <div class="ip-section">
+            <h2>Source Preview</h2>
+            <pre class="ip-code"><code><?lua echo(esc(luaSource)) ?></code></pre>
+        </div>
+    <?lua end ?>
+
+    <?lua if relatedTitle and #relatedItems > 0 then ?>
+        <div class="ip-section">
+            <h2><?lua echo(esc(relatedTitle)) ?></h2>
+            <div class="ip-related-grid">
+                <?lua for _, r in ipairs(relatedItems) do
+                    local rName = (r.Name and tostring(r.Name) ~= "") and r.Name or ("Asset #" .. tostring(r.Id))
+                    local rIcon = string.format('/v1/items/icon?db=%s&type=Asset&id=%s', urlEncode(dbFile), urlEncode(r.Id))
+                    local rTypeNum = tonumber(r.Type)
+                    local rUrl = (rTypeNum == 9)
+                        and string.format('/games/%s/%s?db=%s', urlEncode(r.Id), slugify(rName), urlEncode(dbFile))
+                        or string.format('/library/%s/%s?db=%s', urlEncode(r.Id), slugify(rName), urlEncode(dbFile))
+                    local rTypeInfo = rTypeNum and ASSET_TYPE_INFO[rTypeNum]
+                ?>
+                    <a class="ip-rel-card" href="<?lua echo(rUrl) ?>">
+                        <div class="ip-rel-thumb">
+                            <img loading="lazy" src="<?lua echo(rIcon) ?>" alt="" onerror="this.parentElement.classList.add('ip-preview-empty');this.remove();">
+                            <?lua if rTypeInfo then ?>
+                                <span class="ip-rel-badge"><?lua echo(esc(rTypeInfo[1])) ?></span>
+                            <?lua end ?>
+                        </div>
+                        <div class="ip-rel-meta">
+                            <span class="ip-rel-name" title="<?lua echo(esc(rName)) ?>"><?lua echo(esc(rName)) ?></span>
+                            <span class="ip-rel-id">#<?lua echo(esc(r.Id)) ?></span>
+                        </div>
+                    </a>
+                <?lua end ?>
+            </div>
+        </div>
+    <?lua end ?>
+</div>

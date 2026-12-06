@@ -1,0 +1,66 @@
+<?lua
+-- ////////////////////////////////////////////////////////////////////////////////
+-- noobWarrior
+-- Plugin: Master Server
+-- File: asset_preview.lhp
+-- Description: Standalone asset preview page (/library/:id/:name).
+-- Started by: Hattozo
+-- Started on: 12/6/2026
+-- ////////////////////////////////////////////////////////////////////////////////
+local function urlEncode(s)
+    return (tostring(s or ""):gsub("[^%w%-_%.~]", function(c)
+        return string.format("%%%02X", string.byte(c))
+    end))
+end
+
+local function slugify(s)
+    local slug = tostring(s or ""):gsub("[^%w]+", "-"):gsub("^%-+", ""):gsub("%-+$", "")
+    return slug ~= "" and slug or "unnamed"
+end
+
+local id = tonumber(_PARAMS["id"])
+local dbm = core.GetEmuDbManager()
+local db = nil
+
+if id and dbm then
+    local reqDb = _GET["db"]
+    if reqDb and reqDb ~= "" then
+        for _, candidate in ipairs(dbm:GetMountedDatabases()) do
+            if candidate:GetFileName() == reqDb and candidate:DoesItemExist(ItemType.Asset, id) then
+                db = candidate
+                break
+            end
+        end
+    end
+    if db == nil then
+        db = dbm:GetFirstDbWhereItemExists(ItemType.Asset, id)
+    end
+end
+
+local summary = (db and id) and db:GetAssetSummary(id) or nil
+if summary ~= nil then
+    local expectedSlug = slugify(summary.Name)
+    local qs = (_GET["db"] and _GET["db"] ~= "") and ("?db=" .. urlEncode(_GET["db"])) or ""
+    if tonumber(summary.Type) == 9 then
+        header("Location: /games/" .. tostring(id) .. "/" .. expectedSlug .. qs)
+        http_response_code(302)
+        die("")
+    end
+    if _PARAMS["name"] ~= expectedSlug then
+        header("Location: /library/" .. tostring(id) .. "/" .. expectedSlug .. qs)
+        http_response_code(302)
+        die("")
+    end
+    pageTitle = summary.Name
+else
+    pageTitle = "Asset Preview"
+end
+
+previewItemType = "Asset"
+previewItemId = id
+previewDb = db
+
+include("header.lhp")
+include("plugin://http-base@noobwarrior.org/src/item_preview.lhp")
+include("footer.lhp")
+?>
