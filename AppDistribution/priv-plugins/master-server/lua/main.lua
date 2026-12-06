@@ -397,6 +397,12 @@ local sitemap = {
     ["/v1/databases/download"] = { Page = "plugin://http-base@noobwarrior.org/src/api/databases/download.lhp", Permission = "control_panel.execute" },
     ["/v1/plugins/set"] = { Page = "plugin://http-base@noobwarrior.org/src/api/plugins/set.lhp", Permission = "control_panel.execute" },
     ["/v1/plugins/icon"] = { Page = "plugin://http-base@noobwarrior.org/src/api/plugins/icon.lhp", Permission = "items.write" },
+    ["/v1/reports/create"] = { Page = "plugin://http-base@noobwarrior.org/src/api/reports/create.lhp", Permission = "report" },
+    ["/v1/emergency/lockdown"] = { Page = "plugin://http-base@noobwarrior.org/src/api/emergency/lockdown.lhp", Permission = "emergency" },
+    ["/v1/emergency/takedown"] = { Page = "plugin://http-base@noobwarrior.org/src/api/emergency/takedown.lhp", Permission = "emergency" },
+    ["/v1/emergency/purge"] = { Page = "plugin://http-base@noobwarrior.org/src/api/emergency/purge.lhp", Permission = "emergency" },
+    ["/v1/emergency/signout-all"] = { Page = "plugin://http-base@noobwarrior.org/src/api/emergency/signout_all.lhp", Permission = "emergency" },
+    ["/v1/reports/close"] = { Page = "plugin://http-base@noobwarrior.org/src/api/reports/close.lhp", Permission = "ban" },
     ["/v1/moderation/ban"] = { Page = "plugin://http-base@noobwarrior.org/src/api/moderation/ban.lhp", Permission = "ban" },
     ["/v1/moderation/unban"] = { Page = "plugin://http-base@noobwarrior.org/src/api/moderation/unban.lhp", Permission = "ban" },
     ["/v1/moderation/set-rank"] = { Page = "plugin://http-base@noobwarrior.org/src/api/moderation/set_rank.lhp", Permission = "users.rank" },
@@ -451,7 +457,8 @@ local sitemap = {
 
 master = http_base.CreateServer({
     Name = "MasterServer",
-    Sitemap = sitemap
+    Sitemap = sitemap,
+    OfflinePage = "/src/offline.lhp"
 })
 master:MountVolume("/", "/static") -- also mount our own static directory alongside the shared http server's
 if reg.GetKeyValue("master.autostart") then

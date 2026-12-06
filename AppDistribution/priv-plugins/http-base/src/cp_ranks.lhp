@@ -32,6 +32,8 @@ local GROUPS = {
     { Title = "Moderation", Items = {
         { "ban", "Ban and unban users" },
         { "users.rank", "Change other users' ranks" },
+        { "report", "Report posts and other users" },
+        { "emergency", "Use the Emergency page: lockdowns, takedowns and purges", "Can take the site offline" },
         { "workshop.moderate", "Edit or delete other people's workshop uploads" },
     } },
     { Title = "Catalog uploads", Items = {

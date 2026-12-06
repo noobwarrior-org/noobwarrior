@@ -8,6 +8,16 @@
 -- ////////////////////////////////////////////////////////////////////////////////
 print("hello from base.lua")
 _G.HTTP_BASE_VER = "0.1"
+
+-- Shared by the report form, the report endpoint and the control panel's Reports queue.
+_G.REPORT_REASONS = {
+    { Key = "spam", Label = "Spam or advertising" },
+    { Key = "harassment", Label = "Harassment or hate" },
+    { Key = "inappropriate", Label = "Inappropriate content" },
+    { Key = "cheating", Label = "Cheating or exploiting" },
+    { Key = "impersonation", Label = "Impersonation" },
+    { Key = "other", Label = "Something else" },
+}
 local http_base = {}
 
 local SESSION_COOKIE = "NWSESSID"
@@ -80,6 +90,9 @@ local function audit(actor, action, target, summary)
     end
     db:MarkDirty()
 end
+
+-- Pages that stay reachable during a lockdown, so staff can still sign in.
+local LOCKDOWN_EXEMPT = { ["/login"] = true, ["/v1/login"] = true, ["/logout"] = true, ["/v1/logout"] = true }
 
 local function url_decode(str)
     if str == nil then return nil end
@@ -234,6 +247,9 @@ function http_base.AttachToServer(srv, params)
         normalize_sitemap(params.Sitemap)
         -- warn_about_unguarded_endpoints(params.Sitemap) annoying
     end
+    if params.OfflinePage then
+        params.OfflinePage = url.ResolveFromCaller(params.OfflinePage)
+    end
     srv.OnRequest:Connect(function(req)
         local get_tbl = {}
         local post_tbl = {}
@@ -286,6 +302,18 @@ function http_base.AttachToServer(srv, params)
                     and "You must be logged in to do this."
                     or "Your rank is not high enough to do this.")
                 return
+            end
+
+            local lockdown = reg.GetKeyValue("lockdown.mode")
+            if (lockdown == "offline" or (lockdown == "readonly" and (req.Method or "GET") ~= "GET"))
+                and not LOCKDOWN_EXEMPT[uri_without_params]
+                and not core.HasPermission(current_user, "emergency") then
+                if params.OfflinePage == nil then
+                    req:AddHeader("Content-Type", "text/html")
+                    req:SendError(503, "This site is temporarily unavailable.")
+                    return
+                end
+                sitemap_entry = { Page = params.OfflinePage }
             end
             local session_tbl = {}
             local session_id = nil

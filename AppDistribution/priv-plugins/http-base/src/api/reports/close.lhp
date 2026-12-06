@@ -1,0 +1,57 @@
+<?lua
+-- ////////////////////////////////////////////////////////////////////////////////
+-- noobWarrior
+-- Plugin: HTTP Server Base
+-- File: api/reports/close.lhp
+-- Description: Marks a report as resolved (acted on) or dismissed (nothing wrong).
+-- Started by: Hattozo
+-- Started on: 12/5/2026
+-- ////////////////////////////////////////////////////////////////////////////////
+local function enc(s)
+    return (tostring(s):gsub("[^%w%-_%.~]", function(c)
+        return string.format("%%%02X", string.byte(c))
+    end))
+end
+local function back(param, message)
+    header(string.format("Location: /control-panel?category=reports&%s=%s", param, enc(message)))
+    http_response_code(302)
+    die("")
+end
+
+if _SERVER.REQUEST_METHOD ~= "POST" then
+    http_response_code(405)
+    die("Request method needs to be POST")
+end
+
+local db = core.GetMasterDatabase()
+local reportId = tonumber(_POST["reportId"])
+local status = ({ resolve = "resolved", dismiss = "dismissed" })[_POST["action"] or ""]
+if db == nil or reportId == nil or status == nil then
+    back("err", "That isn't a valid report action.")
+end
+
+local report = db:QueryTyped("SELECT TargetType, TargetUserId, TargetName, Reason, Status FROM Report WHERE Id = ?;", reportId)
+report = report and report[1]
+if report == nil then
+    back("err", "That report doesn't exist.")
+end
+if report.TargetUserId == _USER.Id then
+    back("err", "That report is about you, so another moderator has to handle it.")
+end
+if report.Status ~= "open" then
+    back("err", "That report was already closed.")
+end
+
+db:QueryTyped("UPDATE Report SET Status = ?, ClosedAt = ?, ClosedById = ?, ClosedByName = ? WHERE Id = ?;",
+    status, os.time(), _USER.Id, _USER.Name or "", reportId)
+db:MarkDirty()
+
+local reasonLabel = report.Reason
+for _, r in ipairs(_G.REPORT_REASONS) do
+    if r.Key == report.Reason then reasonLabel = r.Label:lower() end
+end
+local what = report.TargetType == "post" and ("a post by " .. report.TargetName) or report.TargetName
+local summary = string.format("%s a report against %s for %s.", status == "resolved" and "Resolved" or "Dismissed", what, reasonLabel)
+audit("reports." .. (status == "resolved" and "resolve" or "dismiss"), report.TargetName, summary)
+back("msg", summary)
+?>

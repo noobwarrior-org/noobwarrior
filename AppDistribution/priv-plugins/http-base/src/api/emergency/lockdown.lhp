@@ -1,0 +1,62 @@
+<?lua
+-- ////////////////////////////////////////////////////////////////////////////////
+-- noobWarrior
+-- Plugin: HTTP Server Base
+-- File: api/emergency/lockdown.lhp
+-- Description: Puts the websites into read-only or offline mode, and pauses sign-ups.
+-- Started by: Hattozo
+-- Started on: 12/5/2026
+-- ////////////////////////////////////////////////////////////////////////////////
+local function enc(s)
+    return (tostring(s):gsub("[^%w%-_%.~]", function(c)
+        return string.format("%%%02X", string.byte(c))
+    end))
+end
+local function back(param, message)
+    header(string.format("Location: /control-panel?category=emergency&%s=%s", param, enc(message)))
+    http_response_code(302)
+    die("")
+end
+local function fail(message) back("err", message) end
+local function ok(message) back("msg", message) end
+
+if _SERVER.REQUEST_METHOD ~= "POST" then
+    http_response_code(405)
+    die("Request method needs to be POST")
+end
+
+local LABELS = { off = "normal", readonly = "read-only", offline = "offline" }
+local mode = _POST["mode"]
+if LABELS[mode] == nil then
+    fail("Pick a site status.")
+end
+local message = (_POST["message"] or ""):gsub("%c", " "):gsub("^%s+", ""):gsub("%s+$", "")
+if #message > 300 then
+    fail("Keep the message under 300 characters.")
+end
+local pause = _POST["pause_signups"] == "1"
+
+local changes = {}
+if reg.GetKeyValue("lockdown.mode") ~= mode then
+    changes[#changes + 1] = "set the site to " .. LABELS[mode]
+end
+if (reg.GetKeyValue("lockdown.message") or "") ~= message then
+    changes[#changes + 1] = message == "" and "cleared the visitor message" or ("set the visitor message to \"" .. message .. "\"")
+end
+if (reg.GetKeyValue("lockdown.pause_signups") == true) ~= pause then
+    changes[#changes + 1] = pause and "paused sign-ups" or "reopened sign-ups"
+end
+if #changes == 0 then
+    ok("Nothing changed.")
+end
+
+reg.SetKeyValue("lockdown.mode", mode)
+reg.SetKeyValue("lockdown.message", message)
+reg.SetKeyValue("lockdown.pause_signups", pause)
+reg.Save()
+
+local summary = table.concat(changes, ", ")
+summary = summary:sub(1, 1):upper() .. summary:sub(2) .. "."
+audit("emergency.lockdown", "", summary)
+ok(summary)
+?>

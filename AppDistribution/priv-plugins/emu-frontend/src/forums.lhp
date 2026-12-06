@@ -82,24 +82,25 @@ if threadId ~= nil then
             if post.Edited ~= nil then
                 edited = "<br><small>edited " .. forumDate(post.Edited) .. "</small>"
             end
-            local actions = ""
-            if me ~= nil and me.Id == post.PosterId then
-                actions = string.format([[
-                    <div class="forum-post-actions">
-                        <a href="/forums/edit-post?post=%d">edit</a> |
-                        <form action="/v1/forums/delete-post" method="post" onsubmit="return confirm('Delete this post?');">
+            local links = {}
+            if me ~= nil and (me.Id == post.PosterId or has_permission("forums.moderate")) then
+                links[#links + 1] = string.format('<a href="/forums/edit-post?post=%d">edit</a>', post.Id)
+                links[#links + 1] = string.format([[<form action="/v1/forums/delete-post" method="post" onsubmit="return confirm('Delete this post?');">
                             <input type="hidden" name="postId" value="%d" />
                             <button type="submit">delete</button>
-                        </form>
-                    </div>
-                ]], post.Id, post.Id)
+                        </form>]], post.Id)
             end
+            if me ~= nil and me.Id ~= post.PosterId and has_permission("report") then
+                links[#links + 1] = string.format('<a href="/report?type=post&amp;id=%d&amp;back=%s">report</a>', post.Id,
+                    forumEsc("/forums?thread=" .. threadId .. "%26page=" .. page .. "%23post-" .. post.Id))
+            end
+            local actions = #links > 0 and ('<div class="forum-post-actions">' .. table.concat(links, " | ") .. "</div>") or ""
             echo(string.format([[
-                <tr>
+                <tr id="post-%d">
                     <td class="forum-post-cell" style="width: 180px;">%s<br><small>%s</small></td>
                     <td class="forum-post-cell"><div class="forum-post-content">%s%s</div>%s</td>
                 </tr>
-            ]], forumUserLink(post.PosterId, post.PosterName), forumDate(post.Created), body, edited, actions))
+            ]], post.Id, forumUserLink(post.PosterId, post.PosterName), forumDate(post.Created), body, edited, actions))
         end
         echo("</table>")
 

@@ -1,0 +1,126 @@
+<?lua
+-- ////////////////////////////////////////////////////////////////////////////////
+-- noobWarrior
+-- Plugin: HTTP Server Base
+-- File: cp_emergency.lhp
+-- Description: The control panel's Emergency page: lockdowns, takedowns, purges and signing everyone out.
+-- Started by: Hattozo
+-- Started on: 12/5/2026
+-- ////////////////////////////////////////////////////////////////////////////////
+local function esc(v)
+    return (tostring(v or ""):gsub("[&<>\"']", {
+        ["&"] = "&amp;", ["<"] = "&lt;", [">"] = "&gt;", ["\""] = "&quot;", ["'"] = "&#39;"
+    }))
+end
+
+if _GET["err"] then
+    echo('<p class="cp-flash cp-error">' .. esc(_GET["err"]) .. "</p>")
+end
+if _GET["msg"] then
+    echo('<p class="cp-flash">' .. esc(_GET["msg"]) .. "</p>")
+end
+
+local db = core.GetMasterDatabase()
+local mode = reg.GetKeyValue("lockdown.mode") or "off"
+local message = reg.GetKeyValue("lockdown.message") or ""
+local paused = reg.GetKeyValue("lockdown.pause_signups") == true
+
+echo('<p class="cp-note">Tools for acting fast during a raid, or when something illegal is posted. Everything here goes in the <a href="/control-panel?category=auditlog&amp;type=emergency">Audit Log</a>.</p>')
+
+-- Site status
+local STATUS = {
+    { "off", "Normal", "Everything works as usual." },
+    { "readonly", "Read-only", "Visitors can browse, but can't post, reply or change anything." },
+    { "offline", "Offline", "Visitors see a notice in place of the site. Staff can still sign in." },
+}
+local current = ({ off = '<span class="cp-badge cp-on">Normal</span>', readonly = '<span class="cp-badge cp-warn">Read-only</span>',
+    offline = '<span class="cp-badge cp-warn">Offline</span>' })[mode] or esc(mode)
+local radios = {}
+for _, s in ipairs(STATUS) do
+    radios[#radios + 1] = string.format('<label class="cp-check"><input type="radio" name="mode" value="%s"%s> <span><strong>%s</strong><span class="cp-sub">%s</span></span></label>',
+        s[1], s[1] == mode and " checked" or "", s[2], s[3])
+end
+echo(string.format([[<div class="cp-card">
+    <div class="cp-card-head"><strong>Site status</strong> %s%s</div>
+    <form action="/v1/emergency/lockdown" method="post" class="cp-form" style="max-width: none;">
+        <div class="cp-field">%s</div>
+        <div class="cp-field"><label for="lockdown-message">Message for visitors</label><input id="lockdown-message" type="text" name="message" maxlength="300" value="%s" placeholder="Optional, e.g. We'll be back within the hour."></div>
+        <label class="cp-check"><input type="checkbox" name="pause_signups" value="1"%s> Pause sign-ups</label>
+        <div class="cp-actions"><button type="submit">Save</button></div>
+        <p class="cp-note" style="margin: 0;">This only affects the websites. Game servers keep running, and anyone with the Emergency permission keeps full access.</p>
+    </form>
+</div>]], current, paused and ' <span class="cp-badge cp-warn">Sign-ups paused</span>' or "",
+    table.concat(radios), esc(message), paused and " checked" or ""))
+
+-- Take down a post
+echo([[<div class="cp-card">
+    <div class="cp-card-head"><strong>Take down a post</strong><span class="cp-sub">Removes the post, and the copy kept in any report about it. Use this for illegal content.</span></div>
+    <form action="/v1/emergency/takedown" method="post" class="cp-form" style="max-width: none;" onsubmit="return confirm('Remove this post? This can\'t be undone.')">
+        <div class="cp-inline-form">
+            <div class="cp-field"><label for="takedown-post">Post link or number</label><input id="takedown-post" type="text" name="post" required placeholder="/forums?thread=4#post-12"></div>
+            <div class="cp-field"><label for="takedown-reason">Reason</label><input id="takedown-reason" type="text" name="reason" maxlength="300"></div>
+        </div>
+        <label class="cp-check"><input type="checkbox" name="ban" value="1"> Also ban the author permanently</label>
+        <div class="cp-actions"><button type="submit">Take down</button></div>
+    </form>
+</div>]])
+
+-- Purge an account
+echo([[<div class="cp-card">
+    <div class="cp-card-head"><strong>Purge an account</strong><span class="cp-sub">Removes every forum post they made, clears their bio and status, and signs them out.</span></div>
+    <form action="/v1/emergency/purge" method="post" class="cp-form" style="max-width: none;" onsubmit="return confirm('Purge this account? This can\'t be undone.')">
+        <div class="cp-inline-form">
+            <div class="cp-field"><label for="purge-user">Username</label><input id="purge-user" type="text" name="username" required></div>
+            <div class="cp-field"><label for="purge-reason">Reason</label><input id="purge-reason" type="text" name="reason" maxlength="300"></div>
+        </div>
+        <label class="cp-check"><input type="checkbox" name="ban" value="1" checked> Also ban them permanently</label>
+        <div class="cp-actions"><button type="submit">Purge</button></div>
+    </form>
+</div>]])
+
+-- New accounts
+if db then
+    local since = os.time() - 86400
+    local rows = db:QueryTyped([[SELECT u.Id, u.Name, u.JoinDate, u.Rank,
+            (SELECT COUNT(*) FROM ForumPost p WHERE p.Poster = u.Id) AS Posts,
+            EXISTS (SELECT 1 FROM UserBan b WHERE b.UserId = u.Id AND b.LiftedAt IS NULL AND (b.ExpiresAt IS NULL OR b.ExpiresAt > ?)) AS Banned
+        FROM User u WHERE u.JoinDate >= ? ORDER BY u.JoinDate DESC LIMIT 200;]], os.time(), since) or {}
+    local body
+    if #rows == 0 then
+        body = '<p class="cp-empty" style="margin: 0;">No accounts were created in the last 24 hours.</p>'
+    else
+        local trs = {}
+        for _, r in ipairs(rows) do
+            local manageable = can_manage_user(r.Id, r.Rank)
+            trs[#trs + 1] = string.format('<tr><td class="cp-num"><input type="checkbox" name="u:%d" value="1" aria-label="Select %s"%s></td><td>%s</td><td class="cp-nowrap">%s</td><td>%d</td><td>%s</td></tr>',
+                r.Id, esc(r.Name), manageable and "" or " disabled", esc(r.Name),
+                os.date("%b %d, %H:%M", tonumber(r.JoinDate) or 0), tonumber(r.Posts) or 0,
+                r.Banned == 1 and '<span class="cp-badge cp-warn">Banned</span>' or "")
+        end
+        body = string.format([[<form action="/v1/emergency/purge" method="post" onsubmit="return confirm('Ban and purge the selected accounts? This can\'t be undone.')">
+            <div class="cp-table-wrap" style="margin-top: 0;"><table class="cp-table">
+                <thead><tr><th></th><th>Account</th><th>Joined</th><th>Posts</th><th></th></tr></thead><tbody>%s</tbody></table></div>
+            <input type="hidden" name="ban" value="1">
+            <div class="cp-inline-form">
+                <div class="cp-field"><label for="bulk-reason">Reason</label><input id="bulk-reason" type="text" name="reason" maxlength="300" placeholder="e.g. Raid"></div>
+                <button type="submit">Ban and purge selected</button>
+            </div>
+        </form>]], table.concat(trs))
+    end
+    echo(string.format([[<div class="cp-card">
+        <div class="cp-card-head"><strong>New accounts</strong><span class="cp-sub">Accounts created in the last 24 hours. Raids usually come from these.</span></div>
+        <div>%s</div>
+    </div>]], body))
+
+    -- Sign everyone out
+    local sessions = db:QueryTyped("SELECT COUNT(*) AS C FROM LoginSession WHERE UserId != ?;", _USER.Id)
+    sessions = sessions and sessions[1] and sessions[1].C or 0
+    echo(string.format([[<div class="cp-card">
+        <div class="cp-perm">
+            <div><strong>Sign everyone out</strong><span class="cp-sub">%s Use this if accounts may have been taken over.</span></div>
+            <form action="/v1/emergency/signout-all" method="post" onsubmit="return confirm('Sign everyone else out?')"><button type="submit">Sign everyone out</button></form>
+        </div>
+    </div>]], sessions == 0 and "Nobody else is signed in right now."
+        or string.format("Ends %d other login session%s, including other staff.", sessions, sessions == 1 and "" or "s")))
+end
+?>

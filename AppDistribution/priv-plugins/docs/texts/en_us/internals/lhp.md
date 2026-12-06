@@ -65,3 +65,8 @@ Any other error is logged with the file's URL and returns `RenderResponse::LuaEr
 | `header()`, `http_response_code()`, `setcookie()`, `session_destroy()` | Change the response, in the style of their PHP namesakes. |
 
 The page renders inside `pcall`. Its output is sent with the status code set by `header()` or `http_response_code()`, 200 by default.
+
+## Lockdown
+The control panel's Emergency page sets `lockdown.mode`. In `readonly` mode, http-base answers any request other than a GET with the site's offline page, and in `offline` mode it does that for every request. Staff with the `emergency` permission are never blocked, and neither are the login and logout pages.
+
+A site names its offline page with `OfflinePage` in the table it passes to `AttachToServer` or `CreateServer`. Without one, visitors get a plain 503. Native handlers don't go through http-base, so game clients keep working during a lockdown.

@@ -1,0 +1,66 @@
+<?lua
+-- ////////////////////////////////////////////////////////////////////////////////
+-- noobWarrior
+-- Plugin: HTTP Server Base
+-- File: api/emergency/takedown.lhp
+-- Description: Removes one forum post straight away, every copy of it, and optionally bans its author.
+-- Started by: Hattozo
+-- Started on: 12/5/2026
+-- ////////////////////////////////////////////////////////////////////////////////
+local function enc(s)
+    return (tostring(s):gsub("[^%w%-_%.~]", function(c)
+        return string.format("%%%02X", string.byte(c))
+    end))
+end
+local function back(param, message)
+    header(string.format("Location: /control-panel?category=emergency&%s=%s", param, enc(message)))
+    http_response_code(302)
+    die("")
+end
+local function fail(message) back("err", message) end
+local function ok(message) back("msg", message) end
+
+if _SERVER.REQUEST_METHOD ~= "POST" then
+    http_response_code(405)
+    die("Request method needs to be POST")
+end
+include("plugin://http-base@noobwarrior.org/src/api/emergency/common.lhp")
+
+local db = core.GetMasterDatabase()
+if db == nil then
+    fail("No master database is mounted.")
+end
+
+local input = _POST["post"] or ""
+local postId = tonumber(input) or tonumber(input:match("post%-(%d+)")) or tonumber(input:match("[?&]post=(%d+)"))
+if postId == nil then
+    fail("Paste a link to the post, or its number.")
+end
+
+local post = db:QueryTyped("SELECT p.Id, u.Id AS UserId, u.Name AS Name, u.Rank AS Rank FROM ForumPost p JOIN User u ON u.Id = p.Poster WHERE p.Id = ?;", postId)
+post = post and post[1]
+if post == nil then
+    fail(string.format("There is no post %d.", postId))
+end
+
+local reason = EmergencyCleanReason(_POST["reason"])
+local banAuthor = _POST["ban"] == "1"
+if banAuthor and post.UserId == _USER.Id then
+    fail("You can't ban yourself, so nothing was removed.")
+end
+if banAuthor and not can_manage_user(post.UserId, post.Rank) then
+    fail(string.format("%s's rank is too high for you to ban, so nothing was removed.", post.Name))
+end
+
+EmergencyRemovePost(db, postId)
+local summary = string.format("Took down post %d by %s", postId, post.Name)
+if banAuthor then
+    EmergencyBan(db, post.UserId, reason)
+    summary = summary .. " and banned them permanently"
+end
+summary = summary .. "."
+db:MarkDirty()
+
+audit("emergency.takedown", post.Name, reason ~= "" and (summary .. " Reason: " .. reason) or summary)
+ok(summary)
+?>

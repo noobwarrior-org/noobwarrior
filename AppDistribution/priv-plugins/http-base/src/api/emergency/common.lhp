@@ -1,0 +1,51 @@
+<?lua
+-- ////////////////////////////////////////////////////////////////////////////////
+-- noobWarrior
+-- Plugin: HTTP Server Base
+-- File: api/emergency/common.lhp
+-- Description: Shared by the takedown and purge endpoints. Not routed on its own.
+-- Started by: Hattozo
+-- Started on: 12/5/2026
+-- ////////////////////////////////////////////////////////////////////////////////
+
+-- Removing illegal content has to remove every copy, including the one a report kept.
+function EmergencyRemovePost(db, postId)
+    local post = db:QueryTyped("SELECT ThreadId FROM ForumPost WHERE Id = ?;", postId)
+    post = post and post[1]
+    if post == nil then return false end
+    db:QueryTyped("DELETE FROM ForumPost WHERE Id = ?;", postId)
+    local left = db:QueryTyped("SELECT COUNT(*) AS C FROM ForumPost WHERE ThreadId = ?;", post.ThreadId)
+    if left and left[1] and left[1].C == 0 then
+        db:QueryTyped("DELETE FROM ForumThread WHERE Id = ?;", post.ThreadId)
+    end
+    db:QueryTyped("UPDATE Report SET Excerpt = '[removed]' WHERE TargetType = 'post' AND TargetId = ?;", postId)
+    db:QueryTyped("UPDATE Report SET Status = 'resolved', ClosedAt = ?, ClosedById = ?, ClosedByName = ? WHERE TargetType = 'post' AND TargetId = ? AND Status = 'open';",
+        os.time(), _USER.Id, _USER.Name or "", postId)
+    return true
+end
+
+function EmergencyBan(db, userId, reason)
+    local now = os.time()
+    db:QueryTyped("UPDATE UserBan SET LiftedAt = ?, LiftedBy = ? WHERE UserId = ? AND LiftedAt IS NULL;", now, _USER.Id, userId)
+    db:QueryTyped("INSERT INTO UserBan (UserId, Reason, CreatedAt, BannedBy) VALUES (?, ?, ?, ?);", userId, reason, now, _USER.Id)
+    db:QueryTyped("DELETE FROM LoginSession WHERE UserId = ?;", userId)
+    db:QueryTyped("DELETE FROM AuthTicket WHERE UserId = ?;", userId)
+end
+
+-- Returns how many posts were removed.
+function EmergencyPurge(db, user, ban, reason)
+    local posts = db:QueryTyped("SELECT Id FROM ForumPost WHERE Poster = ?;", user.Id) or {}
+    for _, p in ipairs(posts) do
+        EmergencyRemovePost(db, p.Id)
+    end
+    db:QueryTyped("UPDATE User SET Bio = NULL, Status = NULL WHERE Id = ?;", user.Id)
+    if ban then
+        EmergencyBan(db, user.Id, reason)
+    end
+    return #posts
+end
+
+function EmergencyCleanReason(text)
+    return ((text or ""):gsub("%c", " "):gsub("^%s+", ""):gsub("%s+$", ""):sub(1, 300))
+end
+?>

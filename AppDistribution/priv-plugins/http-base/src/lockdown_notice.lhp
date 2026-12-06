@@ -1,0 +1,28 @@
+<?lua
+-- ////////////////////////////////////////////////////////////////////////////////
+-- noobWarrior
+-- Plugin: HTTP Server Base
+-- File: lockdown_notice.lhp
+-- Description: What visitors see when the site is offline, or when they try to change something while it's read-only.
+-- Started by: Hattozo
+-- Started on: 12/5/2026
+-- ////////////////////////////////////////////////////////////////////////////////
+http_response_code(503)
+local function esc(v)
+    return (tostring(v or ""):gsub("[&<>\"']", {
+        ["&"] = "&amp;", ["<"] = "&lt;", [">"] = "&gt;", ["\""] = "&quot;", ["'"] = "&#39;"
+    }))
+end
+local readonly = reg.GetKeyValue("lockdown.mode") == "readonly"
+local message = reg.GetKeyValue("lockdown.message") or ""
+
+echo(readonly and "<h1>Read-only for now</h1>" or "<h1>Temporarily unavailable</h1>")
+echo(readonly and "<p>The site is read-only right now, so that couldn't be saved. You can still browse.</p>"
+    or "<p>The site is down for now. Please check back later.</p>")
+if message ~= "" then
+    echo('<div class="cp-quote">' .. esc(message) .. "</div>")
+end
+if readonly then
+    echo('<p><a href="javascript:history.back()">Go back</a></p>')
+end
+?>

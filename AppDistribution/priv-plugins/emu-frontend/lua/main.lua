@@ -43,6 +43,13 @@ local sitemap = {
     
     ["/v1/settings/general"] = { Page = "/src/api/settings/general.lhp", Permission = "access.control_panel" },
 
+    ["/report"] = "/src/report.lhp",
+    ["/v1/reports/create"] = { Page = "plugin://http-base@noobwarrior.org/src/api/reports/create.lhp", Permission = "report" },
+    ["/v1/emergency/lockdown"] = { Page = "plugin://http-base@noobwarrior.org/src/api/emergency/lockdown.lhp", Permission = "emergency" },
+    ["/v1/emergency/takedown"] = { Page = "plugin://http-base@noobwarrior.org/src/api/emergency/takedown.lhp", Permission = "emergency" },
+    ["/v1/emergency/purge"] = { Page = "plugin://http-base@noobwarrior.org/src/api/emergency/purge.lhp", Permission = "emergency" },
+    ["/v1/emergency/signout-all"] = { Page = "plugin://http-base@noobwarrior.org/src/api/emergency/signout_all.lhp", Permission = "emergency" },
+    ["/v1/reports/close"] = { Page = "plugin://http-base@noobwarrior.org/src/api/reports/close.lhp", Permission = "ban" },
     ["/v1/moderation/ban"] = { Page = "plugin://http-base@noobwarrior.org/src/api/moderation/ban.lhp", Permission = "ban" },
     ["/v1/moderation/unban"] = { Page = "plugin://http-base@noobwarrior.org/src/api/moderation/unban.lhp", Permission = "ban" },
     ["/v1/moderation/set-rank"] = { Page = "plugin://http-base@noobwarrior.org/src/api/moderation/set_rank.lhp", Permission = "users.rank" },
@@ -72,4 +79,5 @@ local sitemap = {
 
 http_base.AttachToServer(emu, {
     Sitemap = sitemap,
+    OfflinePage = "/src/offline.lhp",
 })

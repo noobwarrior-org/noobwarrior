@@ -1,0 +1,83 @@
+<?lua
+-- ////////////////////////////////////////////////////////////////////////////////
+-- noobWarrior
+-- Plugin: HTTP Server Base
+-- File: api/reports/create.lhp
+-- Description: Files a report against a forum post or an account for moderators to review.
+-- Started by: Hattozo
+-- Started on: 12/5/2026
+-- ////////////////////////////////////////////////////////////////////////////////
+local function enc(s)
+    return (tostring(s):gsub("[^%w%-_%.~]", function(c)
+        return string.format("%%%02X", string.byte(c))
+    end))
+end
+
+local targetType = _POST["type"] == "user" and "user" or "post"
+local targetId = tonumber(_POST["id"])
+local back = _POST["back"] or ""
+if not back:match("^/[^/\]") then back = "/" end
+
+local function fail(message)
+    header(string.format("Location: /report?type=%s&id=%s&back=%s&err=%s", targetType, enc(targetId or ""), enc(back), enc(message)))
+    http_response_code(302)
+    die("")
+end
+
+if _SERVER.REQUEST_METHOD ~= "POST" then
+    http_response_code(405)
+    die("Request method needs to be POST")
+end
+
+local db = core.GetMasterDatabase()
+if db == nil or targetId == nil then
+    fail("There's nothing to report.")
+end
+
+local reason
+for _, r in ipairs(_G.REPORT_REASONS) do
+    if r.Key == _POST["reason"] then reason = r.Key end
+end
+if reason == nil then
+    fail("Pick a reason.")
+end
+
+local details = (_POST["details"] or ""):gsub("^%s+", ""):gsub("%s+$", "")
+if #details > 1000 then
+    fail("Keep the details under 1000 characters.")
+end
+
+local target
+if targetType == "post" then
+    target = db:QueryTyped("SELECT u.Id AS UserId, u.Name AS Name, p.Content AS Excerpt FROM ForumPost p JOIN User u ON u.Id = p.Poster WHERE p.Id = ?;", targetId)
+else
+    target = db:QueryTyped("SELECT Id AS UserId, Name, '' AS Excerpt FROM User WHERE Id = ?;", targetId)
+end
+target = target and target[1]
+if target == nil then
+    fail("That no longer exists.")
+end
+if target.UserId == _USER.Id then
+    fail("You can't report yourself.")
+end
+
+local open = db:QueryTyped("SELECT TargetType, TargetId FROM Report WHERE ReporterId = ? AND Status = 'open';", _USER.Id) or {}
+for _, row in ipairs(open) do
+    if row.TargetType == targetType and row.TargetId == targetId then
+        fail("You've already reported this. A moderator will look at it.")
+    end
+end
+if #open >= 10 then
+    fail("You have 10 reports waiting for a moderator. Try again once some are reviewed.")
+end
+
+db:QueryTyped([[INSERT INTO Report (ReporterId, ReporterName, TargetType, TargetId, TargetUserId, TargetName, Excerpt, Reason, Details)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?);]],
+    _USER.Id, _USER.Name or "", targetType, targetId, target.UserId, target.Name or "",
+    (target.Excerpt or ""):sub(1, 2000), reason, details)
+db:MarkDirty()
+
+header("Location: /report?done=1&back=" .. enc(back))
+http_response_code(302)
+die("")
+?>

@@ -1,0 +1,42 @@
+<?lua
+-- ////////////////////////////////////////////////////////////////////////////////
+-- noobWarrior
+-- Plugin: HTTP Server Base
+-- File: api/emergency/signout_all.lhp
+-- Description: Ends every login session except the current one.
+-- Started by: Hattozo
+-- Started on: 12/5/2026
+-- ////////////////////////////////////////////////////////////////////////////////
+local function enc(s)
+    return (tostring(s):gsub("[^%w%-_%.~]", function(c)
+        return string.format("%%%02X", string.byte(c))
+    end))
+end
+local function back(param, message)
+    header(string.format("Location: /control-panel?category=emergency&%s=%s", param, enc(message)))
+    http_response_code(302)
+    die("")
+end
+local function fail(message) back("err", message) end
+local function ok(message) back("msg", message) end
+
+if _SERVER.REQUEST_METHOD ~= "POST" then
+    http_response_code(405)
+    die("Request method needs to be POST")
+end
+
+local db = core.GetMasterDatabase()
+if db == nil then
+    fail("No master database is mounted.")
+end
+
+local count = db:QueryTyped("SELECT COUNT(*) AS C FROM LoginSession WHERE UserId != ?;", _USER.Id)
+count = count and count[1] and count[1].C or 0
+db:QueryTyped("DELETE FROM LoginSession WHERE UserId != ?;", _USER.Id)
+db:QueryTyped("DELETE FROM AuthTicket WHERE UserId != ?;", _USER.Id)
+db:MarkDirty()
+
+local summary = string.format("Signed everyone else out (%d session%s).", count, count == 1 and "" or "s")
+audit("emergency.signout", "", summary)
+ok(summary)
+?>

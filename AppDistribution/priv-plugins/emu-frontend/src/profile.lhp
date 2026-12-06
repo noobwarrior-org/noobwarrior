@@ -27,6 +27,10 @@ local displayname = userRow["DisplayName"]
 local bio = userRow["Bio"]
 local joindate = userRow["JoinDate"]
 
+local function pesc(v)
+    return (tostring(v or ""):gsub("[&<>\"']", { ["&"] = "&amp;", ["<"] = "&lt;", [">"] = "&gt;", ["\""] = "&quot;", ["'"] = "&#39;" }))
+end
+
 if bio == nil or bio == "" then
     bio = "This user has not set their bio. That's pretty lame."
 end
@@ -49,7 +53,7 @@ table, th, td {
 
 <table style="width: 420px;">
     <tr>
-        <th colspan="2" style="font-size: 16pt;"><?lua echo(displayname) ?>'s Profile</th>
+        <th colspan="2" style="font-size: 16pt;"><?lua echo(pesc(displayname)) ?>'s Profile</th>
     </tr>
     <tr>
         <th colspan="2">Offline</th>
@@ -61,14 +65,14 @@ table, th, td {
         <th colspan="2">Bio</th>
     </tr>
     <tr>
-        <td colspan="2" style="text-align: center;"><?lua echo(bio) ?></td>
+        <td colspan="2" style="text-align: center;"><?lua echo(pesc(bio)) ?></td>
     </tr>
     <tr>
         <th colspan="2">Information</th>
     </tr>
     <tr>
         <td>Username</td>
-        <td>@<?lua echo(name) ?></td>
+        <td>@<?lua echo(pesc(name)) ?></td>
     </tr>
     <tr>
         <td>Date Joined</td>
@@ -80,6 +84,12 @@ table, th, td {
         </td>
     </tr>
 </table>
+
+<?lua
+if _USER ~= nil and _USER.Id ~= id and has_permission("report") then
+    echo(string.format('<p style="width: 420px; text-align: right;"><a href="/report?type=user&amp;id=%d&amp;back=%%2Fusers%%2F%d%%2Fprofile">Report this account</a></p>', id, id))
+end
+?>
 
 <?lua
 if _G.MASTERSERVER_FEDERATION ~= nil and _G.MASTERSERVER_FULL_IDENTITY ~= nil then

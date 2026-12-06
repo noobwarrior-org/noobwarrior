@@ -1,0 +1,121 @@
+<?lua
+-- ////////////////////////////////////////////////////////////////////////////////
+-- noobWarrior
+-- Plugin: HTTP Server Base
+-- File: cp_reports.lhp
+-- Description: The control panel's Reports queue: posts and accounts players flagged for moderators.
+-- Started by: Hattozo
+-- Started on: 12/5/2026
+-- ////////////////////////////////////////////////////////////////////////////////
+local function esc(v)
+    return (tostring(v or ""):gsub("[&<>\"']", {
+        ["&"] = "&amp;", ["<"] = "&lt;", [">"] = "&gt;", ["\""] = "&quot;", ["'"] = "&#39;"
+    }))
+end
+
+local function encodeUri(s)
+    return (tostring(s):gsub("[^%w%-_%.~]", function(c)
+        return string.format("%%%02X", string.byte(c))
+    end))
+end
+
+local profileUrl = cpProfileUrl or function(id) return "/users/" .. id .. "/profile" end
+
+local reasonLabels = {}
+for _, r in ipairs(_G.REPORT_REASONS) do reasonLabels[r.Key] = r.Label end
+
+if _GET["err"] then
+    echo('<p class="cp-flash cp-error">' .. esc(_GET["err"]) .. "</p>")
+end
+if _GET["msg"] then
+    echo('<p class="cp-flash">' .. esc(_GET["msg"]) .. "</p>")
+end
+
+local db = core.GetMasterDatabase()
+if db == nil then
+    echo('<p class="cp-empty">No master database is mounted.</p>')
+    return
+end
+
+local showClosed = _GET["show"] == "closed"
+local openCount = (db:QueryTyped("SELECT COUNT(*) AS C FROM Report WHERE Status = 'open';") or {})[1]
+openCount = openCount and openCount.C or 0
+
+echo(string.format([[<p class="cp-note">Reports come from players flagging forum posts and profiles. Resolve a report once you've acted on it, or dismiss it if nothing was wrong.</p>
+<div class="cp-actions cp-tabs">
+    <a class="cp-link-btn%s" href="/control-panel?category=reports">Open (%d)</a>
+    <a class="cp-link-btn%s" href="/control-panel?category=reports&show=closed">Closed</a>
+</div>]], showClosed and "" or " cp-current", openCount, showClosed and " cp-current" or ""))
+
+local rows = db:QueryTyped(showClosed
+    and "SELECT * FROM Report WHERE Status != 'open' ORDER BY ClosedAt DESC LIMIT 100;"
+    or "SELECT * FROM Report WHERE Status = 'open' ORDER BY CreatedAt ASC LIMIT 100;") or {}
+
+if #rows == 0 then
+    echo('<p class="cp-empty">' .. (showClosed and "No reports have been closed yet." or "Nothing to review.") .. "</p>")
+    return
+end
+
+local canBan = has_permission("ban")
+for _, r in ipairs(rows) do
+    local name = esc(r.TargetName)
+    local title = r.TargetType == "post" and ("Post by " .. name) or ("Account " .. name)
+
+    local meta = { "Reported by " .. esc(r.ReporterName ~= "" and r.ReporterName or "unknown"), os.date("%b %d, %Y %H:%M", tonumber(r.CreatedAt) or 0) }
+    if not showClosed and r.TargetUserId then
+        local others = db:QueryTyped("SELECT COUNT(*) AS C FROM Report WHERE TargetUserId = ? AND Status = 'open' AND Id != ?;", r.TargetUserId, r.Id)
+        others = others and others[1] and others[1].C or 0
+        if others > 0 then
+            meta[#meta + 1] = string.format('<span class="cp-badge cp-warn">%d more open about %s</span>', others, name)
+        end
+    end
+
+    local body = {}
+    if r.TargetType == "post" then
+        body[#body + 1] = '<div class="cp-quote">' .. esc(r.Excerpt) .. "</div>"
+    end
+    if (r.Details or "") ~= "" then
+        body[#body + 1] = '<p class="cp-report-details"><strong>Details:</strong> ' .. esc(r.Details) .. "</p>"
+    end
+
+    local links = {}
+    if r.TargetType == "post" then
+        local post = db:QueryTyped("SELECT ThreadId FROM ForumPost WHERE Id = ?;", r.TargetId)
+        if post and post[1] then
+            links[#links + 1] = string.format('<a class="cp-link-btn" href="/forums?thread=%d#post-%d">View post</a>', post[1].ThreadId, r.TargetId)
+        else
+            links[#links + 1] = '<span class="cp-badge">Post deleted</span>'
+        end
+    end
+    if r.TargetUserId then
+        local user = db:QueryTyped("SELECT Id, Name, Rank FROM User WHERE Id = ?;", r.TargetUserId)
+        user = user and user[1]
+        if user then
+            links[#links + 1] = string.format('<a class="cp-link-btn" href="%s">View profile</a>', esc(profileUrl(user.Id, user.Name)))
+            if canBan and can_manage_user(user.Id, user.Rank) then
+                links[#links + 1] = string.format('<a class="cp-link-btn" href="/control-panel?category=users&q=%s&ban=%d">Ban %s</a>', encodeUri(user.Name), user.Id, esc(user.Name))
+            end
+        end
+    end
+
+    local status
+    if showClosed then
+        status = string.format('<span class="cp-badge%s">%s</span> <span class="cp-sub">by %s, %s</span>',
+            r.Status == "resolved" and " cp-on" or "", r.Status == "resolved" and "Resolved" or "Dismissed",
+            esc(r.ClosedByName or "unknown"), os.date("%b %d, %Y %H:%M", tonumber(r.ClosedAt) or 0))
+    elseif r.TargetUserId == _USER.Id then
+        status = '<span class="cp-sub">This report is about you, so another moderator has to handle it.</span>'
+    else
+        status = string.format([[<form action="/v1/reports/close" method="post"><input type="hidden" name="reportId" value="%d"><input type="hidden" name="action" value="resolve"><button type="submit">Resolve</button></form>
+            <form action="/v1/reports/close" method="post"><input type="hidden" name="reportId" value="%d"><input type="hidden" name="action" value="dismiss"><button type="submit">Dismiss</button></form>]], r.Id, r.Id)
+    end
+
+    echo(string.format([[<div class="cp-card">
+        <div class="cp-card-head"><span class="cp-badge cp-warn">%s</span> <strong>%s</strong><span class="cp-sub">%s</span></div>
+        %s
+        <div class="cp-report-foot"><div class="cp-actions">%s</div><div class="cp-actions">%s</div></div>
+    </div>]], esc(reasonLabels[r.Reason] or r.Reason), title, table.concat(meta, " &middot; "),
+        #body > 0 and ("<div>" .. table.concat(body) .. "</div>") or "",
+        table.concat(links), status))
+end
+?>

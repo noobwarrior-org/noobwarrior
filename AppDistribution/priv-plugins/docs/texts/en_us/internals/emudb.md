@@ -14,6 +14,7 @@ A few tables aren't items:
 | `LoginSession`, `AuthTicket` | Login sessions and one-time join tickets. Only the master database uses them. |
 | `UserBan` | Account bans, past and present. Only the master database uses it. |
 | `AuditLog` | The control panel's record of moderation and permission changes. Only the master database uses it. |
+| `Report` | Forum posts and accounts that players reported, with a copy of the post as it was. Only the master database uses it. |
 | `FsNode` | Files stored inside the database. |
 
 `Meta` also has `OnlyEnableIfServerWithPlaceFromThisDatabaseIsRunning` and `TakeHigherPriorityIfServerWithPlaceFromThisDatabaseIsRunning`, seeded by the first migration. Nothing reads them yet.

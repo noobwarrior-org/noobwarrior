@@ -1,4 +1,9 @@
 <?lua
+if reg.GetKeyValue("lockdown.pause_signups") == true then
+    http_response_code(503)
+    die("Sign-ups are paused right now")
+end
+
 local username = _POST["username"]
 local password = _POST["password"]
 local iam13   = _POST["iam13"]

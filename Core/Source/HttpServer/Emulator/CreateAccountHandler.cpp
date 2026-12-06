@@ -81,6 +81,11 @@ void CreateAccountHandler::OnRequest(evhttp_request *req, void *userdata) {
         evhttp_send_error(req, HTTP_FORBIDDEN, "Registration is disabled on this server");
         return;
     }
+    if (Registry* reg = mEmu->GetCore()->GetRegistry();
+        reg != nullptr && reg->GetKeyValue<bool>("lockdown.pause_signups").value_or(false)) {
+        evhttp_send_error(req, 503, "Sign-ups are paused right now");
+        return;
+    }
 
     EmuDb* masterDb = mEmu->GetCore()->GetEmuDbManager()->GetMasterDatabase();
     if (masterDb == nullptr || masterDb->Fail()) {

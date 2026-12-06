@@ -1,0 +1,6 @@
+<?lua
+pageTitle = "Temporarily unavailable"
+include("header.lhp")
+include("plugin://http-base@noobwarrior.org/src/lockdown_notice.lhp")
+include("footer.lhp")
+?>

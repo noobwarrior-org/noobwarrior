@@ -42,7 +42,7 @@ local category_permissions = {
     reports       = "ban",
     users         = "ban",
     bans          = "ban",
-    emergency     = "control_panel.execute",
+    emergency     = "emergency",
     ranks         = "control_panel.ranks",
 }
 
@@ -256,6 +256,10 @@ end
             <?lua include("cp_bans.lhp") ?>
         <?lua elseif _GET["category"] == "auditlog" then ?>
             <?lua include("cp_auditlog.lhp") ?>
+        <?lua elseif _GET["category"] == "reports" then ?>
+            <?lua include("cp_reports.lhp") ?>
+        <?lua elseif _GET["category"] == "emergency" then ?>
+            <?lua include("cp_emergency.lhp") ?>
         <?lua elseif _GET["category"] == "ranks" then ?>
             <?lua include("cp_ranks.lhp") ?>
         <?lua elseif _GET["category"] == "about" then ?>

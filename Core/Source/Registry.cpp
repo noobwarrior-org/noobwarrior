@@ -44,6 +44,13 @@ RegistryResponse Registry::Open() {
     SetKeyComment("gui.color_scheme", "Whether the desktop app uses light or dark colors: \"system\", \"light\" or \"dark\"");
     SetKeyValueIfNotSet("emu.web_style", "");
     SetKeyComment("emu.web_style", "Style for the server emulator website: \"\" for the default look, \"app\" to match gui.theme, or a plugin style id such as \"plugin/style\"");
+    SetKeyValueIfNotSet("lockdown.mode", "off");
+    SetKeyComment("lockdown.mode", "Emergency lockdown for the websites, set from the control panel's Emergency page. \"off\" is normal, \"readonly\" lets visitors browse but not post or change anything, and \"offline\" shows them a notice instead of the site. Staff with emu.permissions.emergency are never locked out, and game servers keep running either way.");
+    SetKeyValueIfNotSet("lockdown.message", "");
+    SetKeyComment("lockdown.message", "Shown to visitors during a lockdown.");
+    SetKeyValueIfNotSet("lockdown.pause_signups", false);
+    SetKeyComment("lockdown.pause_signups", "If true, nobody can create an account on either website. Unlike emu.auth.allow_registration, this is a temporary switch for raids.");
+
     SetKeyValueIfNotSet("emu.web_background", "");
     SetKeyComment("emu.web_background", "Image shown behind the server emulator website, as a URL the browser can load (e.g. \"/img/bg.png\"). Leave \"\" for the plain look");
     SetKeyValueIfNotSet("emu.web_background_mode", "cover");
@@ -401,6 +408,12 @@ RegistryResponse Registry::Open() {
 
     SetKeyValueIfNotSet("emu.permissions.ban", 100);
     SetKeyComment("emu.permissions.ban", "What rank is able to ban and unban users? Only rank 255 can ban someone at or above their own rank.");
+
+    SetKeyValueIfNotSet("emu.permissions.emergency", 100);
+    SetKeyComment("emu.permissions.emergency", "What rank is able to use the control panel's Emergency page: lock the websites down, pause sign-ups, take down posts, purge accounts and sign everyone out? Staff at this rank also keep full access during a lockdown.");
+
+    SetKeyValueIfNotSet("emu.permissions.report", 1);
+    SetKeyComment("emu.permissions.report", "What rank is able to report forum posts and other users to moderators?");
 
     SetKeyValueIfNotSet("emu.permissions.users.rank", 200);
     SetKeyComment("emu.permissions.users.rank", "What rank is able to change other users' ranks? Only rank 255 can change the rank of someone at or above their own rank, or give out a rank at or above their own.");

@@ -896,6 +896,29 @@ a.cp-link-btn.cp-current {
     flex: 1 1 12em;
 }
 
+.cp-quote {
+    margin: 0;
+    padding: 0.4em 0.8em;
+    border-left: 3px solid var(--nw-divider-strong);
+    color: var(--nw-text-soft);
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    max-height: 12em;
+    overflow-y: auto;
+}
+
+.cp-report-details {
+    margin: 0.6em 0 0;
+}
+
+.cp-report-foot {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: center;
+    gap: 0.5em;
+}
+
 .cp-toasts {
     position: fixed;
     right: 16px;

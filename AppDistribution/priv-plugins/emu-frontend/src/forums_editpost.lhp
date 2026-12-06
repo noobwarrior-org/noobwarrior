@@ -32,7 +32,7 @@ else
     if post == nil then
         http_response_code(404)
         echo("<p>That post does not exist.</p>")
-    elseif me == nil or me.Id ~= post.Poster then
+    elseif me == nil or (me.Id ~= post.Poster and not has_permission("forums.moderate")) then
         http_response_code(403)
         echo("<p>You can only edit your own posts.</p>")
     else

@@ -1,0 +1,80 @@
+<?lua
+-- ////////////////////////////////////////////////////////////////////////////////
+-- noobWarrior
+-- Plugin: HTTP Server Base
+-- File: api/emergency/purge.lhp
+-- Description: Removes everything one or more accounts posted, clears their profiles, and optionally bans them.
+-- Started by: Hattozo
+-- Started on: 12/5/2026
+-- ////////////////////////////////////////////////////////////////////////////////
+local function enc(s)
+    return (tostring(s):gsub("[^%w%-_%.~]", function(c)
+        return string.format("%%%02X", string.byte(c))
+    end))
+end
+local function back(param, message)
+    header(string.format("Location: /control-panel?category=emergency&%s=%s", param, enc(message)))
+    http_response_code(302)
+    die("")
+end
+local function fail(message) back("err", message) end
+local function ok(message) back("msg", message) end
+
+if _SERVER.REQUEST_METHOD ~= "POST" then
+    http_response_code(405)
+    die("Request method needs to be POST")
+end
+include("plugin://http-base@noobwarrior.org/src/api/emergency/common.lhp")
+
+local db = core.GetMasterDatabase()
+if db == nil then
+    fail("No master database is mounted.")
+end
+
+local ids = {}
+for field in pairs(_POST) do
+    local id = tonumber(field:match("^u:(%d+)$"))
+    if id then ids[#ids + 1] = id end
+end
+local username = (_POST["username"] or ""):gsub("^%s+", ""):gsub("%s+$", "")
+if username ~= "" then
+    local row = db:QueryTyped("SELECT Id FROM User WHERE Name = ? COLLATE NOCASE;", username)
+    if not (row and row[1]) then
+        fail(string.format("There is no account named %s.", username))
+    end
+    ids[#ids + 1] = row[1].Id
+end
+if #ids == 0 then
+    fail("Pick at least one account.")
+end
+
+local ban = _POST["ban"] == "1"
+local reason = EmergencyCleanReason(_POST["reason"])
+local users = {}
+for _, id in ipairs(ids) do
+    local row = db:QueryTyped("SELECT Id, Name, Rank FROM User WHERE Id = ?;", id)
+    row = row and row[1]
+    if row == nil then
+        fail("One of those accounts no longer exists, so nothing was changed.")
+    end
+    if row.Id == _USER.Id then
+        fail("You can't purge your own account, so nothing was changed.")
+    end
+    if not can_manage_user(row.Id, row.Rank) then
+        fail(string.format("%s's rank is too high for you, so nothing was changed.", row.Name))
+    end
+    users[#users + 1] = row
+end
+
+local names = {}
+for _, user in ipairs(users) do
+    local removed = EmergencyPurge(db, user, ban, reason)
+    names[#names + 1] = user.Name
+    local summary = string.format("Purged %s, removing %d post%s%s.", user.Name, removed, removed == 1 and "" or "s",
+        ban and " and banning them permanently" or "")
+    audit("emergency.purge", user.Name, reason ~= "" and (summary .. " Reason: " .. reason) or summary)
+end
+db:MarkDirty()
+
+ok(#users == 1 and string.format("Purged %s.", names[1]) or string.format("Purged %d accounts: %s.", #users, table.concat(names, ", ")))
+?>
