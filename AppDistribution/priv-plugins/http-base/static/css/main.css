@@ -1313,3 +1313,17 @@ a.cp-link-btn.cp-current {
         grid-template-columns: 1fr;
     }
 }
+
+.cp-card > .cp-shell-body {
+    padding: 0.4em;
+    background-color: #16181d;
+}
+
+.cp-shell-term {
+    height: 65vh;
+}
+
+.cp-shell-card[hidden],
+#shell-login[hidden] {
+    display: none;
+}

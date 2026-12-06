@@ -450,10 +450,10 @@ RegistryResponse Registry::Open() {
     SetKeyComment("emu.permissions.workshop.moderate", "What rank is able to edit or delete somebody else's master server workshop upload?");
 
     SetKeyValueIfNotSet("emu.permissions.control_panel.execute", 255);
-    SetKeyComment("emu.permissions.control_panel.execute", "What rank is able to use the control panel sections that run code or touch files on the machine hosting the server - the Lua shell, the file system browser and the emergency controls? This is host access rather than game administration, so it defaults to the highest rank.");
+    SetKeyComment("emu.permissions.control_panel.execute", "What rank is able to use the control panel sections that run code or touch files on the machine hosting the server - Luau in the shell, the file system browser and the emergency controls? This is host access rather than game administration, so it defaults to the highest rank.");
 
     SetKeyValueIfNotSet("emu.permissions.shell", 200);
-    SetKeyComment("emu.permissions.shell", "What rank is able to sign in to the shell over SSH? What they can run once they're in still depends on each command's own permission, like emu.permissions.control_panel.execute for Luau.");
+    SetKeyComment("emu.permissions.shell", "What rank is able to use the shell, over SSH or in the control panel? What they can run once they're in still depends on each command's own permission, like emu.permissions.control_panel.execute for Luau.");
 
     SetKeyValueIfNotSet("emu.permissions.control_panel.ranks", 255);
     SetKeyComment("emu.permissions.control_panel.ranks", "What rank is able to edit the rank list in emu.roles and the permissions in emu.permissions? Anybody with this can grant themselves anything, so it defaults to the highest rank.");

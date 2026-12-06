@@ -34,7 +34,7 @@ return {
                     library("core", {
                         "BuildAvatarFetchJson", "ConsoleAdded", "DeleteLogFile", "GetEmuDbManager", "GetInstallDataDir",
                         "GetLogFiles", "GetMasterDatabase", "GetPermissionRank", "GetPluginDataDir", "GetPluginIcon", "GetPlugins",
-                        "GetUserDataDir", "GetVersion", "HasPermission", "ReadLogFile", "ResolveSession", "SetPluginSelected"
+                        "GetUserDataDir", "GetVersion", "HasPermission", "MintShellTicket", "ReadLogFile", "ResolveSession", "SetPluginSelected"
                     }),
                     library("crypto", { "GenerateEd25519", "Sign", "Verify" }),
                     library("hash", { "GenerateToken", "HashPassword", "Sha256", "VerifyPassword" }),

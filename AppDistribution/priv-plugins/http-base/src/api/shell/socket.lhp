@@ -1,0 +1,16 @@
+<?lua
+-- ////////////////////////////////////////////////////////////////////////////////
+-- noobWarrior
+-- Plugin: HTTP Server Base
+-- File: api/shell/socket.lhp
+-- Description: The shell's WebSocket. The ticket says who the shell runs as.
+-- Started by: Hattozo
+-- Started on: 12/6/2026
+-- ////////////////////////////////////////////////////////////////////////////////
+local opened, reason = open_shell(_GET["ticket"] or "")
+if not opened then
+    header("Content-Type: text/plain")
+    http_response_code(403)
+    echo(reason)
+end
+?>

@@ -408,6 +408,8 @@ local sitemap = {
     ["/v1/logs/read"] = { Page = "plugin://http-base@noobwarrior.org/src/api/logs/read.lhp", Permission = "control_panel.execute" },
     ["/v1/logs/download"] = { Page = "plugin://http-base@noobwarrior.org/src/api/logs/download.lhp", Permission = "control_panel.execute" },
     ["/v1/logs/delete"] = { Page = "plugin://http-base@noobwarrior.org/src/api/logs/delete.lhp", Permission = "control_panel.execute" },
+    ["/v1/shell/ticket"] = { Page = "plugin://http-base@noobwarrior.org/src/api/shell/ticket.lhp", Permission = "shell" },
+    ["/v1/shell/socket"] = { Page = "plugin://http-base@noobwarrior.org/src/api/shell/socket.lhp", Permission = "shell" },
     ["/v1/styles/save"] = { Page = "plugin://http-base@noobwarrior.org/src/api/styles/save.lhp", Permission = "items.write" },
     ["/v1/styles/background"] = "plugin://http-base@noobwarrior.org/src/api/styles/background.lhp",
     ["/v1/banners/save"] = { Page = "plugin://http-base@noobwarrior.org/src/api/banners/save.lhp", Permission = "items.write" },

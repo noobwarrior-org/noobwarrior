@@ -31,6 +31,7 @@
 #include <NoobWarrior/HttpServer/Emulator/AuthUtil.h>
 #include <NoobWarrior/PluginManager.h>
 #include <NoobWarrior/FileSystem/VirtualFileSystem.h>
+#include <NoobWarrior/Shell/WebShell.h>
 #ifdef NOOBWARRIOR_SSH_SERVER
 #include <NoobWarrior/Shell/SshServer.h>
 #endif
@@ -206,6 +207,8 @@ Core::Core(Init init) :
         (GetRegistry() == nullptr || GetRegistry()->GetKeyValue<bool>("emu.autostart").value_or(true)))
         StartServerEmulator();
 
+    mWebShell = new WebShell(this);
+
 #ifdef NOOBWARRIOR_SSH_SERVER
     mSshServer = new SshServer(this);
     // Follows the emulator's autostart flag, so a --no-shell script doesn't take the port either.
@@ -223,7 +226,8 @@ Core::Core(Init init) :
 Core::~Core() {
     UnregisterCoreInstance(this);
 
-    // Its consoles hold commands that plugins registered, so it goes before the plugins and Lua do.
+    // Their consoles hold commands that plugins registered, so they go before the plugins and Lua do.
+    NOOBWARRIOR_FREE_PTR(mWebShell)
 #ifdef NOOBWARRIOR_SSH_SERVER
     NOOBWARRIOR_FREE_PTR(mSshServer)
 #endif
@@ -332,6 +336,10 @@ ServerEmulator *Core::GetServerEmulator() {
 
 SshServer *Core::GetSshServer() {
     return mSshServer;
+}
+
+WebShell *Core::GetWebShell() {
+    return mWebShell;
 }
 
 MasterKeychain *Core::GetMasterKeychain() {

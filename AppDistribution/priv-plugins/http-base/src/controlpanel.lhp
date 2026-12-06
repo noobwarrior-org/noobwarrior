@@ -36,7 +36,7 @@ local category_permissions = {
     email         = "items.write",
     taskscheduler = "items.write",
     filesystem    = "control_panel.execute",
-    lua           = "control_panel.execute",
+    shell         = "shell",
     logs          = "control_panel.execute",
     auditlog      = "ban",
     reports       = "ban",
@@ -64,7 +64,7 @@ local button_names = {
     ["email"] = "Email",
     ["taskscheduler"] = "Task Scheduler",
     ["filesystem"] = "File System",
-    ["lua"] = "Lua Shell",
+    ["shell"] = "Shell",
     ["logs"] = "Logs",
     ["auditlog"] = "Audit Log",
     ["reports"] = "Reports",
@@ -126,7 +126,7 @@ end
                             "email",
                             "taskscheduler",
                             "filesystem",
-                            "lua",
+                            "shell",
                             "logs"
                         }
                     },
@@ -263,6 +263,8 @@ end
             <?lua include("cp_styles.lhp") ?>
         <?lua elseif _GET["category"] == "banners" then ?>
             <?lua include("cp_banners.lhp") ?>
+        <?lua elseif _GET["category"] == "shell" then ?>
+            <?lua include("cp_shell.lhp") ?>
         <?lua elseif _GET["category"] == "logs" then ?>
             <?lua include("cp_logs.lhp") ?>
         <?lua elseif _GET["category"] == "emergency" then ?>

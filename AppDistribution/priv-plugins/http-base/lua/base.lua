@@ -434,6 +434,11 @@ function http_base.AttachToServer(srv, params)
                     ["can_manage_user"] = function(target_id, target_rank)
                         return can_manage_user(current_user, target_id, target_rank)
                     end,
+                    -- Turns this request into a shell for whoever the ticket was made for. Nothing
+                    -- can be sent on the request once it has worked.
+                    ["open_shell"] = function(ticket)
+                        return req:OpenShell(tostring(ticket or ""))
+                    end,
                     ["_REQUEST"] = {},
                     ["_ENV"] = {},
                     ["session_destroy"] = session_destroy,

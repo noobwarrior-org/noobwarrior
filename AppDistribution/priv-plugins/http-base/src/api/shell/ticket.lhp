@@ -1,0 +1,24 @@
+<?lua
+-- ////////////////////////////////////////////////////////////////////////////////
+-- noobWarrior
+-- Plugin: HTTP Server Base
+-- File: api/shell/ticket.lhp
+-- Description: Checks the user's password again and hands back a one-time ticket for the shell's
+--              socket, so a stolen session cookie isn't enough to open a shell.
+-- Started by: Hattozo
+-- Started on: 12/6/2026
+-- ////////////////////////////////////////////////////////////////////////////////
+header("Content-Type: application/json")
+header("Cache-Control: no-store")
+if _SERVER["REQUEST_METHOD"] ~= "POST" or _USER == nil then
+    http_response_code(400)
+    die(json.stringify({ Error = "Sign in and send your password to open the shell." }))
+end
+
+local ticket, reason = core.MintShellTicket(_USER.Name, _POST["password"] or "")
+if ticket == nil then
+    http_response_code(403)
+    die(json.stringify({ Error = reason }))
+end
+die(json.stringify({ Ticket = ticket }))
+?>

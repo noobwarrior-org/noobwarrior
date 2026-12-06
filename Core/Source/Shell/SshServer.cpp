@@ -25,6 +25,7 @@
 //              libssh is only ever polled without waiting, so a slow client can't hold up the loop.
 #include <NoobWarrior/Shell/SshServer.h>
 #include <NoobWarrior/Shell/LineEditor.h>
+#include <NoobWarrior/Shell/TerminalStream.h>
 #include <NoobWarrior/Console/Console.h>
 #include <NoobWarrior/NoobWarrior.h>
 #include <NoobWarrior/EmuDb/EmuDbManager.h>
@@ -49,48 +50,6 @@ using namespace NoobWarrior;
 using Clock = std::chrono::steady_clock;
 
 namespace {
-// Console output headed for an SSH channel. On a terminal, "\n" alone only moves down a line, so it
-// becomes "\r\n" there.
-class ChannelStreamBuf : public std::streambuf {
-public:
-    explicit ChannelStreamBuf(std::function<void(std::string_view)> send) : mSend(std::move(send)) {}
-
-    bool TranslateNewlines { false };
-protected:
-    int_type overflow(int_type ch) override {
-        if (traits_type::eq_int_type(ch, traits_type::eof()))
-            return traits_type::not_eof(ch);
-        Append(traits_type::to_char_type(ch));
-        return ch;
-    }
-
-    std::streamsize xsputn(const char *text, std::streamsize count) override {
-        for (std::streamsize i = 0; i < count; i++)
-            Append(text[i]);
-        return count;
-    }
-
-    int sync() override {
-        if (!mBuffer.empty()) {
-            std::string out = std::move(mBuffer);
-            mBuffer.clear();
-            mSend(out);
-        }
-        return 0;
-    }
-private:
-    void Append(char c) {
-        if (c == '\n' && TranslateNewlines && (mBuffer.empty() || mBuffer.back() != '\r'))
-            mBuffer += '\r';
-        mBuffer += c;
-        if (mBuffer.size() >= 64 * 1024)
-            sync();
-    }
-
-    std::function<void(std::string_view)> mSend;
-    std::string mBuffer;
-};
-
 std::string AddressToString(const sockaddr *address) {
     char text[64] {};
     if (address->sa_family == AF_INET)
@@ -125,7 +84,7 @@ struct SshServer::Channel {
     std::string EarlyInput;
     std::string Input;
 
-    std::unique_ptr<ChannelStreamBuf> OutBuf;
+    std::unique_ptr<TerminalStreamBuf> OutBuf;
     std::unique_ptr<std::ostream> Out;
     std::unique_ptr<Console> Shell;
     std::unique_ptr<LineEditor> Editor;
@@ -379,7 +338,7 @@ ssh_channel OnChannelOpen(ssh_session session, void *self) {
     ssh_set_channel_callbacks(handle, &channel->Callbacks);
 
     SshServer::Channel *raw = channel.get();
-    channel->OutBuf = std::make_unique<ChannelStreamBuf>([raw](std::string_view text) { raw->Send(text); });
+    channel->OutBuf = std::make_unique<TerminalStreamBuf>([raw](std::string_view text) { raw->Send(text); });
     channel->Out = std::make_unique<std::ostream>(channel->OutBuf.get());
     connection->Channels.push_back(std::move(channel));
     connection->HadChannel = true;

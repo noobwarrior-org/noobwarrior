@@ -1,5 +1,5 @@
 # Shell
-The shell is the command line you get in `noobwarrior-cli` and over SSH. Everything it runs goes through a `Console` (`Console/Console.h`), and each place that offers a shell makes its own: the CLI makes one for its terminal, and the SSH server makes one per session.
+The shell is the command line you get in `noobwarrior-cli`, over SSH and in the control panel. Everything it runs goes through a `Console` (`Console/Console.h`), and each place that offers a shell makes its own: the CLI makes one for its terminal, the SSH server one per session, and the control panel one per open terminal.
 
 # Consoles
 A console reads one line at a time through `SubmitLine()` and writes to whatever `std::ostream` it was given. It doesn't read input itself, so the program hosting it decides where lines come from. The CLI hands over lines from a thread reading stdin, and the SSH server hands over lines from the network.
@@ -15,7 +15,7 @@ A terminal on the other end of an SSH connection sends each key as it's pressed 
 
 It never needs to know how long the prompt is. Every redraw moves the cursor left by however far it is into the line, rewrites the line and clears what's left over. A line wider than the terminal can redraw wrongly, since the editor doesn't know the terminal's width.
 
-The editor only deals in bytes in and bytes out, so the browser terminal can use it too.
+The editor only deals in bytes in and bytes out, so the SSH server and the control panel both use it.
 
 # The SSH server
 `SshServer` (`Shell/SshServer.h`) uses libssh 0.12. It's left out of Android builds. Core starts it when `shell.ssh.enabled` is set and the emulator is set to start (so `--no-shell` scripts don't start it). It listens on `shell.ssh.address` and `shell.ssh.port`, 2222 by default.
@@ -45,3 +45,20 @@ When a console stops, the server finishes sending its output, then sends an exit
 
 ## Host key
 The first start makes an Ed25519 key at `<userdata>/ssh/host_ed25519_key`. Every start logs its SHA256 fingerprint, which people can compare with what their client shows the first time it connects. Deleting the file makes a new key, and every client will warn that the key changed.
+
+# The shell in the control panel
+The control panel's Shell section is the same shell in an [xterm.js](https://xtermjs.org/) terminal, which `http-base` ships in `static/vendor/xterm/` so it works without internet access. It's on both the emulator's site and the master server's, since both use `http-base`'s control panel.
+
+## Opening one
+The user confirms their password first. The page posts it to `/v1/shell/ticket`, which calls `core.MintShellTicket()`. That checks the password, bans and `emu.permissions.shell` the same way the SSH server does, and returns a ticket that opens one shell and expires after 60 seconds. Someone holding a stolen session cookie still can't get a shell without the password.
+
+The page then opens a WebSocket to `/v1/shell/socket?ticket=...`. That route also needs a signed-in session, and its page calls `open_shell(ticket)`. That reaches `OpenShell` on the request in `RootHandler`, which hands the request to `WebShell::Open()` (`Shell/WebShell.h`). `WebShell` uses libevent's own WebSocket support (`evws_new_session`). It also refuses a handshake whose `Origin` doesn't match its `Host`, since browsers send cookies with WebSocket handshakes from any site.
+
+Upgrading frees the request on the spot. `RootHandler` marks the request as answered, and after that `AddHeader`, `RemoveHeader` and the reply functions do nothing, so the rest of the page can't touch freed memory.
+
+## Talking to it
+The browser sends keys as text messages, exactly as xterm.js reports them. They go through a `LineEditor` into the console, like an SSH session with a terminal. Output goes back as binary messages, because a flush can split a UTF-8 character and a text message has to be whole UTF-8. xterm.js decodes the bytes itself.
+
+`exit` or Ctrl+D closes the socket with code 1000. If the browser stops reading and 4 MB of output is waiting, the shell is closed. At most 16 can be open at once.
+
+A command can stop the HTTP server the socket belongs to, which frees the socket while that command is still running. The session is marked busy while it handles a message, and is only removed once the message is done.

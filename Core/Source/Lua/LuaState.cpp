@@ -35,6 +35,7 @@
 #include <NoobWarrior/HttpServer/Emulator/ServerEmulator.h>
 #include <NoobWarrior/HttpServer/Emulator/AvatarAppearance.h>
 #include <NoobWarrior/HttpServer/Emulator/AuthUtil.h>
+#include <NoobWarrior/Shell/WebShell.h>
 #include <NoobWarrior/EmuDb/UserRank.h>
 #include <NoobWarrior/FileSystem/VirtualFileSystem.h>
 #include <NoobWarrior/FileSystem/OverlayFileSystem.h>
@@ -1265,6 +1266,23 @@ int LuaState::Open() {
             rank = tbl.get_or("Rank", kUserRankGuest);
         }
         return AuthUtil::HasPermission(mCore->GetRegistry(), userId, rank, permission);
+    });
+    // Checks the password again before the control panel opens a shell, and hands back a one-time
+    // ticket for the socket. Returns nil and a reason when the answer is no.
+    coreLib.set_function("MintShellTicket", [this](const std::string &name, const std::string &password)
+                                                -> std::tuple<sol::optional<std::string>, std::string> {
+        EmuDb *db = mCore->GetEmuDbManager()->GetMasterDatabase();
+        std::optional<AuthUtil::SessionUser> user = AuthUtil::CheckPassword(db, name, password);
+        if (!user.has_value())
+            return { sol::nullopt, "That password is wrong." };
+        if (std::optional<AuthUtil::UserBan> ban = AuthUtil::GetActiveBan(db, user->id))
+            return { sol::nullopt, AuthUtil::BanMessage(*ban) };
+        if (!AuthUtil::HasPermission(mCore->GetRegistry(), *user, "shell"))
+            return { sol::nullopt, "Your rank isn't high enough to use the shell." };
+        std::string ticket = mCore->GetWebShell()->MintTicket(*user);
+        if (ticket.empty())
+            return { sol::nullopt, "Couldn't make a ticket for the shell." };
+        return { ticket, "" };
     });
     coreLib.set_function("GetPermissionRank", [this](sol::this_state state, const std::string &permission) -> sol::object {
         std::optional<int64_t> floor = AuthUtil::PermissionFloor(mCore->GetRegistry(), permission);

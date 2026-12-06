@@ -25,10 +25,12 @@
 #include <NoobWarrior/NoobWarrior.h>
 #include <NoobWarrior/HttpServer/Base/RootHandler.h>
 #include <NoobWarrior/HttpServer/Base/HttpServer.h>
+#include <NoobWarrior/Shell/WebShell.h>
 
 #include <cstring>
 #include <map>
 #include <optional>
+#include <tuple>
 #include <string>
 #include <vector>
 
@@ -148,10 +150,15 @@ void RootHandler::OnRequest(evhttp_request* req, void *userdata) {
     }
     reqTbl["Method"] = method_str;
 
-    reqTbl["AddHeader"] = [req](sol::table self, std::string key, std::string val) {
+    // A shell upgrade frees the request, so headers are left alone once it's been answered.
+    reqTbl["AddHeader"] = [req, &sentReply](sol::table self, std::string key, std::string val) {
+        if (sentReply)
+            return;
         evhttp_add_header(evhttp_request_get_output_headers(req), key.c_str(), val.c_str());
     };
-    reqTbl["RemoveHeader"] = [req](sol::table self, std::string key) {
+    reqTbl["RemoveHeader"] = [req, &sentReply](sol::table self, std::string key) {
+        if (sentReply)
+            return;
         // evhttp keeps duplicates, so remove every existing entry for this key.
         evkeyvalq* outHeaders = evhttp_request_get_output_headers(req);
         while (evhttp_remove_header(outHeaders, key.c_str()) == 0) {}
@@ -180,6 +187,26 @@ void RootHandler::OnRequest(evhttp_request* req, void *userdata) {
             return;
         evhttp_send_error(req, error, reason ? reason->c_str() : nullptr);
         sentReply = true;
+    };
+    // Turns the request into the control panel's shell. The page checks who's asking first.
+    reqTbl["OpenShell"] = [this, req, &sentReply](sol::table self, std::string ticket) -> std::tuple<bool, std::string> {
+        if (sentReply)
+            return { false, "This request was already answered." };
+        switch (mServer->GetCore()->GetWebShell()->Open(req, ticket)) {
+        case WebShell::OpenResult::Opened:
+            sentReply = true;
+            return { true, "" };
+        case WebShell::OpenResult::NotWebSocket:
+            sentReply = true;
+            return { false, "This address only takes WebSocket connections." };
+        case WebShell::OpenResult::WrongOrigin:
+            return { false, "The shell can only be opened from this site's own pages." };
+        case WebShell::OpenResult::TooManySessions:
+            return { false, "Too many shells are open. Close one and try again." };
+        case WebShell::OpenResult::BadTicket:
+        default:
+            return { false, "That shell ticket is wrong or has expired. Confirm your password again." };
+        }
     };
     if (method == EVHTTP_REQ_POST) {
         struct evbuffer *buf = evhttp_request_get_input_buffer(req);

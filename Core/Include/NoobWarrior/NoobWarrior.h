@@ -65,6 +65,7 @@
 
 namespace NoobWarrior {
 class SshServer;
+class WebShell;
 struct Init {
     int         ArgCount        {};
     char**      ArgVec          {};
@@ -181,6 +182,7 @@ public:
     ServerEmulator *GetServerEmulator();
     // nullptr in builds without SSH, like Android's.
     SshServer *GetSshServer();
+    WebShell *GetWebShell();
 
     MasterKeychain* GetMasterKeychain();
     EmuKeychain* GetEmuKeychain();
@@ -327,6 +329,7 @@ private:
 
     ServerEmulator*                 mServerEmulator;
     SshServer*                      mSshServer { nullptr };
+    WebShell*                       mWebShell { nullptr };
 
     MasterKeychain*                 mMasterKeychain;
     EmuKeychain*                    mEmuKeychain;

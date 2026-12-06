@@ -19,6 +19,7 @@ Functions for reaching noobWarrior's own systems: its folders, its databases and
 | [ResolveSession](/api/luau/libraries/core/ResolveSession) | Looks up the account behind a login session token. |
 | [HasPermission](/api/luau/libraries/core/HasPermission) | Checks whether an account's rank allows something. |
 | [GetPermissionRank](/api/luau/libraries/core/GetPermissionRank) | Returns the lowest rank that has a permission. |
+| [MintShellTicket](/api/luau/libraries/core/MintShellTicket) | Checks a password and returns a one-time ticket for opening the shell. |
 | [BuildAvatarFetchJson](/api/luau/libraries/core/BuildAvatarFetchJson) | Builds a user's avatar description in the format Roblox clients expect. |
 
 # Events
