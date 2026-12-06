@@ -110,7 +110,7 @@ static std::string FileNameFromContentDisposition(const std::string &header) {
 
 // 8/30/26: This is old as shit. Does this even work anymore?? Do we even need this??
 int Core::DownloadAssets(DownloadAssetArgs args) {
-    if (args.OutStream == nullptr) args.OutStream = &std::cout;
+    if (args.OutStream == nullptr) args.OutStream = &std::cerr;
     if (!std::filesystem::is_directory(args.OutDir)) {
         OutEx(args.OutStream, "AssetRequest", "Failed to download assets: Directory \"{}\" doesn't exist", args.OutDir);
         return -1;

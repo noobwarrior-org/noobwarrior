@@ -29,6 +29,7 @@
 #include <NoobWarrior/Lua/LuaScript.h>
 #include <NoobWarrior/Lua/Lhp.h>
 
+#include <chrono>
 #include <vector>
 #include <unordered_set>
 #include <unordered_map>
@@ -47,6 +48,11 @@ public:
     bool Opened();
 
     lua_State* Get();
+
+    // Stops whatever Luau is running with an error once it has run for longer than limit, until
+    // ClearTimeLimit(). Only checked at function calls and loop iterations.
+    void SetTimeLimit(std::chrono::milliseconds limit);
+    void ClearTimeLimit();
     Lhp *GetLhp();
     Core *GetCore();
 

@@ -66,8 +66,6 @@ int main(int argc, char* argv[]) {
     init.InstallDataRelativePath = "";
     // A script runs its commands and exits, so it shouldn't take the emulator's ports from a running instance.
     init.AutoStartServerEmulator = startShell;
-    // Scripts read the commands' output from stdout, so log lines only go to the log file.
-    NoobWarrior::gLog_PrintToStdOut = startShell;
     NoobWarrior::Core core(init);
     if (core.Fail()) {
         std::cerr << "noobWarrior failed to start." << std::endl;

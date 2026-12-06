@@ -1086,6 +1086,73 @@ TEST(Console, PromptShowsSignedInUser) {
 }
 
 
+TEST(Console, LuauPrintsExpressions) {
+    ASSERT_NE(sCore, nullptr);
+    std::ostringstream out;
+    Console console(sCore, &out, nullptr);
+    console.SubmitLine("lua 1 + 1");
+    console.SubmitLine("lua {a = 1, b = \"x\"}");
+    EXPECT_NE(out.str().find("2\n"), std::string::npos);
+    EXPECT_NE(out.str().find("a = 1"), std::string::npos);
+    EXPECT_EQ(console.GetFailedCount(), 0);
+}
+
+TEST(Console, LuauPromptKeepsGlobalsAndReadsBlocks) {
+    ASSERT_NE(sCore, nullptr);
+    std::ostringstream out;
+    Console console(sCore, &out, nullptr);
+    console.SubmitLine("lua");
+    console.SubmitLine("function sq(n)");
+    console.SubmitLine("    return n * n");
+    console.SubmitLine("end");
+    console.SubmitLine("base = 7");
+    console.SubmitLine("sq(base)");
+    console.SubmitLine("print('hi', base)");
+    EXPECT_NE(out.str().find("49\n"), std::string::npos);
+    EXPECT_NE(out.str().find("hi\t7\n"), std::string::npos);
+    console.SubmitLine("exit");
+    console.SubmitLine("help");
+    EXPECT_NE(out.str().find("lua - "), std::string::npos);
+    EXPECT_EQ(console.GetFailedCount(), 0);
+}
+
+TEST(Console, LuauErrorsAreReportedAndCounted) {
+    ASSERT_NE(sCore, nullptr);
+    std::ostringstream out;
+    Console console(sCore, &out, nullptr);
+    console.SubmitLine("lua error('boom')");
+    console.SubmitLine("lua )");
+    EXPECT_NE(out.str().find("boom"), std::string::npos);
+    EXPECT_EQ(console.GetFailedCount(), 2);
+}
+
+TEST(Console, LuauStopsRunawayCode) {
+    ASSERT_NE(sCore, nullptr);
+    sCore->GetRegistry()->SetKeyValue("shell.lua_time_limit", static_cast<int64_t>(1));
+    std::ostringstream out;
+    Console console(sCore, &out, nullptr);
+    auto started = std::chrono::steady_clock::now();
+    console.SubmitLine("lua while true do end");
+    auto took = std::chrono::steady_clock::now() - started;
+    EXPECT_NE(out.str().find("ran for too long"), std::string::npos);
+    EXPECT_LT(took, std::chrono::seconds(5));
+    console.SubmitLine("lua 40 + 2");
+    EXPECT_NE(out.str().find("42\n"), std::string::npos);
+    sCore->GetRegistry()->SetKeyValue("shell.lua_time_limit", static_cast<int64_t>(10));
+}
+
+TEST(Console, LuauNeedsHostAccess) {
+    ASSERT_NE(sCore, nullptr);
+    std::ostringstream out;
+    bool ran = false;
+    auto console = MakeTestConsole(out, ran);
+    console->SetUser(TestUser(1));
+    console->SubmitLine("lua 1 + 1");
+    EXPECT_NE(out.str().find("isn't high enough to use lua"), std::string::npos);
+    EXPECT_EQ(out.str().find("2\n"), std::string::npos);
+}
+
+
 int main(int argc, char** argv) {
     #if defined(_WIN32)
         _putenv("GTEST_COLOR=yes");

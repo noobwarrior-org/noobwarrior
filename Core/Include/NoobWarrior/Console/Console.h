@@ -33,6 +33,8 @@
 #include <istream>
 #include <memory>
 #include <optional>
+#include <functional>
+#include <vector>
 
 namespace NoobWarrior {
 class Core;
@@ -52,8 +54,17 @@ public:
 
     // A non-interactive console prints no welcome text or prompts, for running scripts.
     void SetInteractive(bool interactive);
-    // How many lines named a command that doesn't exist or that the user may not run.
+    // How many lines named a command that doesn't exist or that the user may not run, or failed some other way.
     int GetFailedCount() const;
+    void MarkFailed();
+
+    // A mode takes over the console's input until it's popped, like the Luau prompt.
+    struct InputMode {
+        std::function<std::string()> Prompt;
+        std::function<void(const std::string &line)> OnLine;
+    };
+    void PushMode(InputMode mode);
+    void PopMode();
 
     // Who the console runs commands as. A console starts out as the host: someone at the machine
     // itself, who may run anything. Giving it a user makes every command check that user's rank.
@@ -94,5 +105,6 @@ private:
     bool mOwningInStream { false };
     bool mOwningOutStream { false };
     std::optional<AuthUtil::SessionUser> mUser;
+    std::vector<InputMode> mModes;
 };
 }

@@ -44,6 +44,9 @@ RegistryResponse Registry::Open() {
     SetKeyComment("gui.color_scheme", "Whether the desktop app uses light or dark colors: \"system\", \"light\" or \"dark\"");
     SetKeyValueIfNotSet("emu.web_style", "");
     SetKeyComment("emu.web_style", "Style for the server emulator website: \"\" for the default look, \"app\" to match gui.theme, or a plugin style id such as \"plugin/style\"");
+    SetKeyValueIfNotSet("shell.lua_time_limit", 10);
+    SetKeyComment("shell.lua_time_limit", "How many seconds Luau typed into the shell may run before it's stopped, so a mistake like an endless loop can't freeze the servers. 0 removes the limit.");
+
     SetKeyValueIfNotSet("lockdown.mode", "off");
     SetKeyComment("lockdown.mode", "Emergency lockdown for the websites, set from the control panel's Emergency page. \"off\" is normal, \"readonly\" lets visitors browse but not post or change anything, and \"offline\" shows them a notice instead of the site. Staff with emu.permissions.emergency are never locked out, and game servers keep running either way.");
     SetKeyValueIfNotSet("lockdown.message", "");

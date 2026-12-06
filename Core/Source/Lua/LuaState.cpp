@@ -47,6 +47,7 @@
 
 #include <lua.h>
 #include <luacode.h>
+#include <lualib.h>
 #include <sol/sol.hpp>
 
 #include <curl/curl.h>
@@ -1532,6 +1533,27 @@ bool LuaState::Opened() {
 
 lua_State* LuaState::Get() {
     return lua_state();
+}
+
+static bool sDeadlineActive = false;
+static std::chrono::steady_clock::time_point sDeadline;
+
+static void StopAtDeadline(lua_State *L, int gc) {
+    if (gc >= 0 || !sDeadlineActive || std::chrono::steady_clock::now() < sDeadline)
+        return;
+    sDeadlineActive = false;
+    luaL_errorL(L, "Stopped because it ran for too long");
+}
+
+void LuaState::SetTimeLimit(std::chrono::milliseconds limit) {
+    sDeadline = std::chrono::steady_clock::now() + limit;
+    sDeadlineActive = true;
+    lua_callbacks(lua_state())->interrupt = StopAtDeadline;
+}
+
+void LuaState::ClearTimeLimit() {
+    sDeadlineActive = false;
+    lua_callbacks(lua_state())->interrupt = nullptr;
 }
 
 Lhp *LuaState::GetLhp() {

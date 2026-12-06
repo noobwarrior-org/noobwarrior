@@ -31,7 +31,7 @@
 using namespace NoobWarrior;
 
 std::mutex NoobWarrior::gLog_Mutex;
-bool NoobWarrior::gLog_PrintToStdOut = true;
+bool NoobWarrior::gLog_PrintToConsole = true;
 
 #ifdef __ANDROID__
 namespace {
@@ -48,7 +48,7 @@ struct LogcatStreambuf : public std::streambuf {
     }
 };
 static LogcatStreambuf sLogcatBuf;
-static struct LogcatInstall { LogcatInstall() { std::cout.rdbuf(&sLogcatBuf); } } sInstall;
+static struct LogcatInstall { LogcatInstall() { std::cout.rdbuf(&sLogcatBuf); std::cerr.rdbuf(&sLogcatBuf); } } sInstall;
 } // namespace
 #endif
 

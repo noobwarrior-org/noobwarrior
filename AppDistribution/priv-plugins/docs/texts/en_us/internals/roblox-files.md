@@ -67,7 +67,7 @@ cmake --build build --target NoobWarrior.RoundTripPlace NoobWarrior.DiffPlace No
 
 Before merging any change to the format code, run `RoundTripPlace` over every place you have, and check that the places Roblox ships come back byte for byte identical.
 
-The format code also compiles without the rest of Core, which is the fastest way to try a change. The test program has to define `NoobWarrior::gLog_Mutex` and `gLog_PrintToStdOut` itself:
+The format code also compiles without the rest of Core, which is the fastest way to try a change. The test program has to define `NoobWarrior::gLog_Mutex` and `gLog_PrintToConsole` itself:
 
 ```sh
 clang++ -std=c++23 -O1 -o harness.exe harness.cpp -ICore/Include \

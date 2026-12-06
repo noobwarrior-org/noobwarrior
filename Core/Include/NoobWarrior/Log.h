@@ -34,7 +34,7 @@
 
 namespace NoobWarrior {
 extern std::mutex gLog_Mutex;
-extern bool gLog_PrintToStdOut;
+extern bool gLog_PrintToConsole;
 
 inline std::filesystem::path (*gLog_ResolveLogPath)() { nullptr };
 
@@ -49,10 +49,10 @@ template <typename... Args>
 void OutTo(std::ostream *stream, const std::filesystem::path &logPath, std::string_view category, std::string_view fmt, Args...args) {
     std::lock_guard<std::mutex> lock(gLog_Mutex);
     std::string fmtStr = Date::GetCurrentTimeAsString() + " " + std::vformat("[NoobWarrior::{}] ", std::make_format_args(category)) + std::vformat(fmt, std::make_format_args(args...));
-    if (stream != &std::cout || gLog_PrintToStdOut) {
+    if (stream != &std::cerr || gLog_PrintToConsole) {
         *stream << fmtStr << std::endl;
-        if (stream != &std::cout && gLog_PrintToStdOut)
-            std::cout << fmtStr << std::endl;
+        if (stream != &std::cerr && gLog_PrintToConsole)
+            std::cerr << fmtStr << std::endl;
     }
     if (logPath.empty())
         return;
@@ -69,6 +69,6 @@ void OutEx(std::ostream *stream, std::string_view category, std::string_view fmt
 
 template <typename... Args>
 void Out(std::string_view category, std::string_view fmt, Args...args) {
-    OutEx(&std::cout, category, fmt, std::forward<Args>(args)...);
+    OutEx(&std::cerr, category, fmt, std::forward<Args>(args)...);
 }
 }

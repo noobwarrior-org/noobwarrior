@@ -150,7 +150,7 @@ public:
 
     template <typename... Args>
     void Out(std::string_view category, std::string_view fmt, Args...args) {
-        OutEx(&std::cout, category, fmt, std::forward<Args>(args)...);
+        OutEx(&std::cerr, category, fmt, std::forward<Args>(args)...);
     }
 
 

@@ -26,6 +26,7 @@
 #include <NoobWarrior/Console/Command/HelpCommand.h>
 #include <NoobWarrior/Console/Command/ExitCommand.h>
 #include <NoobWarrior/Console/Command/StudioCommand.h>
+#include <NoobWarrior/Console/Command/LuaCommand.h>
 #include <NoobWarrior/NoobWarrior.h>
 #include <sstream>
 
@@ -54,6 +55,9 @@ Console::Console(Core* core, std::ostream* out, std::istream* in) :
 
     RegisterCommand("studio", std::make_unique<StudioCommand>(), "Launches Roblox Studio.", "control_panel.execute");
     RegisterAlias("studio", "launch-studio");
+
+    RegisterCommand("lua", std::make_unique<LuaCommand>(), "Runs Luau, or opens a Luau prompt when given nothing.", "control_panel.execute");
+    RegisterAlias("lua", "luau");
 
     mCore->GetConsoleAddedSignal()->Fire(this);
 }
@@ -90,6 +94,10 @@ void Console::Start() {
 void Console::Prompt() {
     if (!mInteractive || !mRunning)
         return;
+    if (!mModes.empty()) {
+        *mOut << mModes.back().Prompt() << std::flush;
+        return;
+    }
     if (mUser.has_value())
         *mOut << mUser->name;
     *mOut << "> " << std::flush;
@@ -98,6 +106,13 @@ void Console::Prompt() {
 void Console::SubmitLine(const std::string &line) {
     if (!mRunning)
         return;
+    if (!mModes.empty()) {
+        // Copied first, since the handler may pop its own mode.
+        auto onLine = mModes.back().OnLine;
+        onLine(line);
+        Prompt();
+        return;
+    }
 
     CommandContext ctx(this);
     std::istringstream words(line);
@@ -128,6 +143,19 @@ void Console::SetInteractive(bool interactive) {
 
 int Console::GetFailedCount() const {
     return mFailed;
+}
+
+void Console::MarkFailed() {
+    mFailed++;
+}
+
+void Console::PushMode(InputMode mode) {
+    mModes.push_back(std::move(mode));
+}
+
+void Console::PopMode() {
+    if (!mModes.empty())
+        mModes.pop_back();
 }
 
 void Console::SetUser(const AuthUtil::SessionUser &user) {

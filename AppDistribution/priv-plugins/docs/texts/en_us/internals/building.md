@@ -74,7 +74,9 @@ Six tests fail on a clean tree. They aren't caused by whatever you're changing:
 - `XmlAppendSemantics.RoutesServerScripts`
 
 # Trying changes
-`noobwarrior-cli` runs the same servers as the desktop app, so either one works for anything served over HTTP. Its build doesn't copy the plugins, so run it from a folder that has them, such as `build/QtGui/`. `--no-shell` is for batch scripts. It runs the commands from stdin with no prompts or log lines, doesn't start the emulator, and exits with 1 if any command failed.
+`noobwarrior-cli` runs the same servers as the desktop app, so either one works for anything served over HTTP. Its build doesn't copy the plugins, so run it from a folder that has them, such as `build/QtGui/`. `--no-shell` is for batch scripts. It runs the commands from stdin with no prompts, doesn't start the emulator, and exits with 1 if any command failed. Like everything else, its log lines go to stderr, so stdout carries only what the commands print.
+
+Typing `lua` in the shell opens a Luau prompt with the same libraries plugins get, such as `core` and `reg`. It prints the value of anything you type, reads more lines until a block like `function ... end` is finished, and keeps your globals until the session ends. `lua <code>` runs a single line instead. Code is stopped after `shell.lua_time_limit` seconds (10 by default) so an endless loop can't freeze the servers. Using it needs the `control_panel.execute` permission.
 
 The desktop app's build copies `AppDistribution/` beside it. After editing a plugin, rebuild, or copy the changed files into `build/QtGui/priv-plugins/` by hand.
 
