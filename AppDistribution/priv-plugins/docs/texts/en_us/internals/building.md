@@ -74,7 +74,7 @@ Six tests fail on a clean tree. They aren't caused by whatever you're changing:
 - `XmlAppendSemantics.RoutesServerScripts`
 
 # Trying changes
-Use the desktop app, not `noobwarrior-cli`, to work on anything served over HTTP. The command-line app doesn't run the event loop while it waits for input, so its servers never answer.
+`noobwarrior-cli` runs the same servers as the desktop app, so either one works for anything served over HTTP. Its build doesn't copy the plugins, so run it from a folder that has them, such as `build/QtGui/`. `--no-shell` is for batch scripts. It runs the commands from stdin with no prompts or log lines, doesn't start the emulator, and exits with 1 if any command failed.
 
 The desktop app's build copies `AppDistribution/` beside it. After editing a plugin, rebuild, or copy the changed files into `build/QtGui/priv-plugins/` by hand.
 

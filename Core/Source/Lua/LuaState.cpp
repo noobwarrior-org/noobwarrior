@@ -944,11 +944,23 @@ int LuaState::Open() {
     cmdCtxType["Args"] = sol::property([](CommandContext& ctx) {
         return ctx.Args;
     });
+    cmdCtxType["HasPermission"] = [](CommandContext& ctx, const std::string &permission) {
+        return ctx.GetConsole() != nullptr && ctx.GetConsole()->HasPermission(permission);
+    };
+    // nil for the host at the machine itself, otherwise { Id, Name, DisplayName, Rank }.
+    cmdCtxType["User"] = sol::property([](CommandContext& ctx, sol::this_state state) -> sol::object {
+        if (ctx.GetConsole() == nullptr || !ctx.GetConsole()->GetUser().has_value())
+            return sol::lua_nil;
+        const AuthUtil::SessionUser &user = *ctx.GetConsole()->GetUser();
+        return sol::make_object(state, sol::state_view(state).create_table_with(
+            "Id", user.id, "Name", user.name, "DisplayName", user.displayName, "Rank", user.rank));
+    });
 
     auto consoleType = new_usertype<Console>("Console");
-    consoleType["RegisterCommand"] = [](Console& console, std::string name, sol::protected_function func, std::string desc) {
+    consoleType["RegisterCommand"] = [](Console& console, std::string name, sol::protected_function func, std::string desc,
+                                        sol::optional<std::string> permission) {
         auto cmd = std::make_unique<FuncCommand>(func);
-        console.RegisterCommand(name, std::move(cmd), desc);
+        console.RegisterCommand(name, std::move(cmd), desc, permission.value_or(""));
     };
 
     auto netClientType = new_usertype<LuaNetClient>("NetClient");

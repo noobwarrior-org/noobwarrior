@@ -26,6 +26,8 @@
 
 #include <gtest/gtest.h>
 #include <NoobWarrior.hpp>
+#include <NoobWarrior/Console/Console.h>
+#include <NoobWarrior/Console/Command/FuncCommand.h>
 #include <NoobWarrior/HttpServer/Emulator/AuthUtil.h>
 #include <NoobWarrior/HttpServer/Emulator/ServerEmulator.h>
 #include <NoobWarrior/Keychain/Keychain.h>
@@ -987,6 +989,102 @@ TEST(PluginStyleLoading, StyleFilesRunWithoutGlobals) {
     EXPECT_TRUE(styles[0].WebStylesheets.at("emu").starts_with("plugin://styletest"));
     EXPECT_TRUE(styles[0].WebStylesheets.at("emu").ends_with("/web/emu.css"));
 }
+
+// A console starts out as the host at the machine itself, and checks a signed-in user's rank.
+static std::unique_ptr<Console> MakeTestConsole(std::ostringstream &out, bool &ran) {
+    auto console = std::make_unique<Console>(sCore, &out, nullptr);
+    console->RegisterCommand("secret", std::make_unique<FuncCommand>([&ran](CommandContext &) { ran = true; }),
+                             "Host-only test command.", "control_panel.execute");
+    console->RegisterAlias("secret", "hidden");
+    return console;
+}
+
+static AuthUtil::SessionUser TestUser(int64_t rank) {
+    AuthUtil::SessionUser user;
+    user.id = 424242;
+    user.name = "consoletester";
+    user.displayName = "consoletester";
+    user.rank = rank;
+    return user;
+}
+
+TEST(Console, HostCanRunEverything) {
+    ASSERT_NE(sCore, nullptr);
+    std::ostringstream out;
+    bool ran = false;
+    auto console = MakeTestConsole(out, ran);
+    EXPECT_TRUE(console->IsHost());
+    console->SubmitLine("secret");
+    EXPECT_TRUE(ran);
+    EXPECT_EQ(console->GetFailedCount(), 0);
+}
+
+TEST(Console, UserRankIsChecked) {
+    ASSERT_NE(sCore, nullptr);
+    std::ostringstream out;
+    bool ran = false;
+    auto console = MakeTestConsole(out, ran);
+    console->SetUser(TestUser(1));
+    EXPECT_FALSE(console->IsHost());
+    console->SubmitLine("secret");
+    console->SubmitLine("hidden");
+    EXPECT_FALSE(ran);
+    EXPECT_EQ(console->GetFailedCount(), 2);
+    EXPECT_NE(out.str().find("isn't high enough"), std::string::npos);
+
+    console->SetUser(TestUser(255));
+    console->SubmitLine("secret");
+    EXPECT_TRUE(ran);
+}
+
+TEST(Console, HelpListsOnlyUsableCommands) {
+    ASSERT_NE(sCore, nullptr);
+    std::ostringstream out;
+    bool ran = false;
+    auto console = MakeTestConsole(out, ran);
+    console->SetUser(TestUser(1));
+    console->SubmitLine("help");
+    EXPECT_NE(out.str().find("help - "), std::string::npos);
+    EXPECT_EQ(out.str().find("secret - "), std::string::npos);
+    EXPECT_EQ(out.str().find("studio - "), std::string::npos);
+}
+
+TEST(Console, ScriptModeIsQuiet) {
+    ASSERT_NE(sCore, nullptr);
+    std::ostringstream out;
+    bool ran = false;
+    auto console = MakeTestConsole(out, ran);
+    console->SetInteractive(false);
+    console->Start();
+    console->SubmitLine("");
+    console->SubmitLine("secret");
+    EXPECT_TRUE(ran);
+    EXPECT_EQ(out.str().find("Shell"), std::string::npos);
+    EXPECT_EQ(out.str().find("> "), std::string::npos);
+}
+
+TEST(Console, UnknownCommandsCountAsFailures) {
+    ASSERT_NE(sCore, nullptr);
+    std::ostringstream out;
+    bool ran = false;
+    auto console = MakeTestConsole(out, ran);
+    console->SubmitLine("nosuchcommand");
+    console->SubmitLine("   ");
+    EXPECT_EQ(console->GetFailedCount(), 1);
+    EXPECT_NE(out.str().find("Command nosuchcommand not found"), std::string::npos);
+}
+
+TEST(Console, PromptShowsSignedInUser) {
+    ASSERT_NE(sCore, nullptr);
+    std::ostringstream out;
+    bool ran = false;
+    auto console = MakeTestConsole(out, ran);
+    console->SetUser(TestUser(1));
+    console->Start();
+    EXPECT_NE(out.str().find("Signed in as consoletester."), std::string::npos);
+    EXPECT_NE(out.str().find("consoletester> "), std::string::npos);
+}
+
 
 int main(int argc, char** argv) {
     #if defined(_WIN32)

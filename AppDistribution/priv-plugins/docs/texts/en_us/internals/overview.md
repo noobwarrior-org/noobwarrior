@@ -54,7 +54,7 @@ The keychains store credentials in the operating system's credential store, with
 The destructor stops the emulator, unloads plugins, writes the keychains back, unmounts databases and closes the registry.
 
 # The event loop
-`Core` has no thread of its own. All HTTP serving and async I/O runs inside `Core::ProcessEvents()`, which the host program has to keep calling: `QtGui/Application.cpp` calls it from a `QTimer`, and `NoGui` from its console loop. The command-line app doesn't call it while waiting for console input, so its web server accepts connections but never answers. Use the desktop app to work on the website.
+`Core` has no thread of its own. All HTTP serving and async I/O runs inside `Core::ProcessEvents()`, which the host program has to keep calling: `QtGui/Application.cpp` calls it from a `QTimer`. `NoGui` calls it in a loop and reads console input on a separate thread, handing each line back with `Core::RunOnEventLoop()`.
 
 Background threads send work back to the event loop with `Core::RunOnEventLoop()`. The event-loop thread owns the libevent servers, the Luau state and the SQLite connections, so anything touching those has to run there.
 

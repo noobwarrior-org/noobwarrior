@@ -52,7 +52,7 @@ Console::Console(Core* core, std::ostream* out, std::istream* in) :
     RegisterCommand("exit", std::make_unique<ExitCommand>(), "Stops the console.");
     RegisterAlias("exit", "quit");
 
-    RegisterCommand("studio", std::make_unique<StudioCommand>(), "Launches Roblox Studio.");
+    RegisterCommand("studio", std::make_unique<StudioCommand>(), "Launches Roblox Studio.", "control_panel.execute");
     RegisterAlias("studio", "launch-studio");
 
     mCore->GetConsoleAddedSignal()->Fire(this);
@@ -68,38 +68,104 @@ Console::~Console() {
 }
 
 int Console::Exec() {
-    *mOut << "\x1b[33mnoobWarrior v"
-            NOOBWARRIOR_VERSION
-            " \x1b[35mShell\n\x1b[36mType \"help\" for commands. Type \"about\" to see credits. Type \"exit\" to quit.\x1b[0m\n";
-    while (mRunning) {
-        *mOut << "> ";
-        std::string input;
-
-        std::getline(*mIn, input);
-
-        CommandContext ctx(this);
-        std::istringstream words(input);
-        std::string cmdName;
-        words >> cmdName;
-        for (std::string word; words >> word;)
-            ctx.Args.push_back(word);
-        if (mCommands.contains(cmdName))
-            mCommands[cmdName]->Main(ctx);
-        else if (mAliases.contains(cmdName) && mCommands.contains(mAliases[cmdName]))
-            mCommands[mAliases[cmdName]]->Main(ctx);
-        else
-            *mOut << "Command " << cmdName << " not found" << std::endl;
-    }
+    Start();
+    std::string input;
+    while (mRunning && std::getline(*mIn, input))
+        SubmitLine(input);
+    mRunning = false;
     return 0;
+}
+
+void Console::Start() {
+    if (mInteractive) {
+        *mOut << "\x1b[33mnoobWarrior v"
+                NOOBWARRIOR_VERSION
+                " \x1b[35mShell\n\x1b[36mType \"help\" for commands. Type \"about\" to see credits. Type \"exit\" to quit.\x1b[0m\n";
+        if (mUser.has_value())
+            *mOut << "\x1b[36mSigned in as " << mUser->name << ".\x1b[0m\n";
+    }
+    Prompt();
+}
+
+void Console::Prompt() {
+    if (!mInteractive || !mRunning)
+        return;
+    if (mUser.has_value())
+        *mOut << mUser->name;
+    *mOut << "> " << std::flush;
+}
+
+void Console::SubmitLine(const std::string &line) {
+    if (!mRunning)
+        return;
+
+    CommandContext ctx(this);
+    std::istringstream words(line);
+    std::string cmdName;
+    words >> cmdName;
+    for (std::string word; words >> word;)
+        ctx.Args.push_back(word);
+    if (!mCommands.contains(cmdName) && mAliases.contains(cmdName))
+        cmdName = mAliases[cmdName];
+    if (mCommands.contains(cmdName)) {
+        if (CanUse(cmdName))
+            mCommands[cmdName]->Main(ctx);
+        else {
+            *mOut << "Your rank isn't high enough to use " << cmdName << "." << std::endl;
+            mFailed++;
+        }
+    } else if (!cmdName.empty()) {
+        *mOut << "Command " << cmdName << " not found" << std::endl;
+        mFailed++;
+    }
+
+    Prompt();
+}
+
+void Console::SetInteractive(bool interactive) {
+    mInteractive = interactive;
+}
+
+int Console::GetFailedCount() const {
+    return mFailed;
+}
+
+void Console::SetUser(const AuthUtil::SessionUser &user) {
+    mUser = user;
+}
+
+const std::optional<AuthUtil::SessionUser>& Console::GetUser() const {
+    return mUser;
+}
+
+bool Console::IsHost() const {
+    return !mUser.has_value();
+}
+
+bool Console::HasPermission(const std::string &permission) const {
+    if (IsHost())
+        return true;
+    return AuthUtil::HasPermission(mCore->GetRegistry(), *mUser, permission);
+}
+
+bool Console::CanUse(const std::string &commandName) const {
+    auto it = mPermissions.find(commandName);
+    return it == mPermissions.end() || it->second.empty() || HasPermission(it->second);
+}
+
+bool Console::IsRunning() const {
+    return mRunning;
 }
 
 void Console::Stop() {
     mRunning = false;
 }
 
-void Console::RegisterCommand(const std::string &name, std::unique_ptr<Command> cmd, const std::string &desc) {
+void Console::RegisterCommand(const std::string &name, std::unique_ptr<Command> cmd, const std::string &desc,
+                              const std::string &permission) {
     mCommands[name] = std::move(cmd);
     mDescriptions[name] = !desc.empty() ? desc : "No description available.";
+    mPermissions[name] = permission;
 }
 
 void Console::RegisterAlias(const std::string &name, const std::string &alias) {

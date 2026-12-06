@@ -24,6 +24,7 @@
 // Description:
 #pragma once
 #include <NoobWarrior/Console/Command/Command.h>
+#include <NoobWarrior/HttpServer/Emulator/AuthUtil.h>
 
 #include <string>
 #include <unordered_map>
@@ -31,6 +32,7 @@
 #include <ostream>
 #include <istream>
 #include <memory>
+#include <optional>
 
 namespace NoobWarrior {
 class Core;
@@ -39,10 +41,32 @@ public:
     Console(Core* core, std::ostream* out = nullptr, std::istream* in = nullptr);
     ~Console();
 
+    // Blocks, reading lines from the input stream until it closes or the console stops.
     int Exec();
 
+    // For hosts that run their own event loop: Start() prints the welcome text and first prompt,
+    // then each line of input goes to SubmitLine() as it arrives.
+    void Start();
+    void SubmitLine(const std::string &line);
+    bool IsRunning() const;
+
+    // A non-interactive console prints no welcome text or prompts, for running scripts.
+    void SetInteractive(bool interactive);
+    // How many lines named a command that doesn't exist or that the user may not run.
+    int GetFailedCount() const;
+
+    // Who the console runs commands as. A console starts out as the host: someone at the machine
+    // itself, who may run anything. Giving it a user makes every command check that user's rank.
+    void SetUser(const AuthUtil::SessionUser &user);
+    const std::optional<AuthUtil::SessionUser>& GetUser() const;
+    bool IsHost() const;
+    bool HasPermission(const std::string &permission) const;
+    bool CanUse(const std::string &commandName) const;
+
     void Stop();
-    void RegisterCommand(const std::string &name, std::unique_ptr<Command> command, const std::string &desc = "");
+    // permission is an emu.permissions.* name the user needs to run the command, or "" for anyone.
+    void RegisterCommand(const std::string &name, std::unique_ptr<Command> command, const std::string &desc = "",
+                         const std::string &permission = "");
     void RegisterAlias(const std::string &name, const std::string &alias);
 
     Core* GetCore();
@@ -57,12 +81,18 @@ protected:
     std::unordered_map<std::string, std::unique_ptr<Command>> mCommands;
     std::unordered_map<std::string, std::string> mAliases;
     std::unordered_map<std::string, std::string> mDescriptions;
+    std::unordered_map<std::string, std::string> mPermissions;
 private:
+    void Prompt();
+
     bool mRunning;
+    bool mInteractive { true };
+    int mFailed { 0 };
     Core* mCore;
     std::ostream* mOut;
     std::istream* mIn;
-    bool mOwningInStream;
-    bool mOwningOutStream;
+    bool mOwningInStream { false };
+    bool mOwningOutStream { false };
+    std::optional<AuthUtil::SessionUser> mUser;
 };
 }

@@ -33,7 +33,8 @@ void HelpCommand::Main(CommandContext& ctx) {
 
     std::vector<std::string> cmdNames;
     for (auto &[cmdName, cmd] : cmds) {
-        cmdNames.push_back(cmdName);
+        if (ctx.GetConsole()->CanUse(cmdName))
+            cmdNames.push_back(cmdName);
     }
     std::stable_sort(cmdNames.begin(), cmdNames.end());
 
