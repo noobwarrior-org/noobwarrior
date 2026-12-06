@@ -1,0 +1,60 @@
+<?lua
+-- ////////////////////////////////////////////////////////////////////////////////
+-- noobWarrior
+-- Plugin: HTTP Server Base
+-- File: api/moderation/set_rank.lhp
+-- Description: Changes an account's rank.
+-- Started by: Hattozo
+-- Started on: 12/5/2026
+-- ////////////////////////////////////////////////////////////////////////////////
+local function enc(s)
+    return (tostring(s):gsub("[^%w%-_%.~]", function(c)
+        return string.format("%%%02X", string.byte(c))
+    end))
+end
+local returnTo = _POST["return"] == "bans" and "bans" or "users"
+local function back(param, message)
+    header(string.format("Location: /control-panel?category=%s&%s=%s", returnTo, param, enc(message)))
+    http_response_code(302)
+    die("")
+end
+local function fail(message) back("err", message) end
+local function ok(message) back("msg", message) end
+
+if _SERVER.REQUEST_METHOD ~= "POST" then
+    http_response_code(405)
+    die("Request method needs to be POST")
+end
+
+local db = core.GetMasterDatabase()
+if db == nil then
+    fail("No master database is mounted.")
+end
+
+local userId = tonumber(_POST["userId"])
+local target = userId and db:QueryTyped("SELECT Id, Name, Rank FROM User WHERE Id = ?;", userId)
+target = target and target[1]
+if target == nil then
+    fail("That user doesn't exist.")
+end
+if not can_manage_user(target.Id, target.Rank) then
+    fail(target.Id == _USER.Id and "You can't do that to your own account."
+        or string.format("%s's rank is too high for you to do that.", target.Name))
+end
+
+local rank = tonumber(_POST["rank"])
+local roleName
+for _, role in ipairs(reg.GetKeyValue("emu.roles") or {}) do
+    if role.rank == rank then roleName = role.name end
+end
+if roleName == nil then
+    fail("Pick one of the ranks listed on the Ranks page.")
+end
+if rank >= effective_rank(_USER.Id, _USER.Rank) and effective_rank(_USER.Id, _USER.Rank) < 255 then
+    fail("You can only give out ranks below your own.")
+end
+
+db:QueryTyped("UPDATE User SET Rank = ? WHERE Id = ?;", rank, target.Id)
+db:MarkDirty()
+ok(string.format("%s is now %s (%d).", target.Name, roleName, rank))
+?>

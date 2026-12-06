@@ -43,6 +43,9 @@ local sitemap = {
     
     ["/v1/settings/general"] = { Page = "/src/api/settings/general.lhp", Permission = "access.control_panel" },
 
+    ["/v1/moderation/ban"] = { Page = "plugin://http-base@noobwarrior.org/src/api/moderation/ban.lhp", Permission = "ban" },
+    ["/v1/moderation/unban"] = { Page = "plugin://http-base@noobwarrior.org/src/api/moderation/unban.lhp", Permission = "ban" },
+    ["/v1/moderation/set-rank"] = { Page = "plugin://http-base@noobwarrior.org/src/api/moderation/set_rank.lhp", Permission = "users.rank" },
     ["/v1/ranks/save"] = { Page = "plugin://http-base@noobwarrior.org/src/api/ranks/save.lhp", Permission = "control_panel.ranks" },
     ["/v1/ranks/delete"] = { Page = "plugin://http-base@noobwarrior.org/src/api/ranks/delete.lhp", Permission = "control_panel.ranks" },
     ["/v1/ranks/set-permission"] = { Page = "plugin://http-base@noobwarrior.org/src/api/ranks/set_permission.lhp", Permission = "control_panel.ranks" },

@@ -1,0 +1,92 @@
+<?lua
+-- ////////////////////////////////////////////////////////////////////////////////
+-- noobWarrior
+-- Plugin: HTTP Server Base
+-- File: cp_bans.lhp
+-- Description: The control panel's Bans section: active bans and past ones.
+-- Started by: Hattozo
+-- Started on: 12/5/2026
+-- ////////////////////////////////////////////////////////////////////////////////
+local function esc(v)
+    return (tostring(v or ""):gsub("[&<>\"']", {
+        ["&"] = "&amp;", ["<"] = "&lt;", [">"] = "&gt;", ["\""] = "&quot;", ["'"] = "&#39;"
+    }))
+end
+
+local function when(ts)
+    return ts and os.date("%b %d, %Y %H:%M", tonumber(ts)) or ""
+end
+
+if _GET["err"] then
+    echo('<p class="cp-flash cp-error">' .. esc(_GET["err"]) .. "</p>")
+end
+if _GET["msg"] then
+    echo('<p class="cp-flash">' .. esc(_GET["msg"]) .. "</p>")
+end
+
+local db = core.GetMasterDatabase()
+if db == nil then
+    echo('<p class="cp-empty">No master database is mounted.</p>')
+    return
+end
+
+local now = os.time()
+local showAll = _GET["show"] == "all"
+local activeOnly = "b.LiftedAt IS NULL AND (b.ExpiresAt IS NULL OR b.ExpiresAt > ?)"
+
+echo(string.format([[<p class="cp-note">To ban someone, find them on the <a href="/control-panel?category=users">Users</a> page.</p>
+<div class="cp-actions cp-tabs">
+    <a class="cp-link-btn%s" href="/control-panel?category=bans">Active</a>
+    <a class="cp-link-btn%s" href="/control-panel?category=bans&show=all">All</a>
+</div>]], showAll and "" or " cp-current", showAll and " cp-current" or ""))
+
+local rows = db:QueryTyped(string.format([[
+    SELECT b.UserId, b.Reason, b.CreatedAt, b.ExpiresAt, b.LiftedAt, u.Name AS UserName, u.Rank AS UserRank,
+        bb.Name AS BannedByName, lb.Name AS LiftedByName, (%s) AS Active,
+        EXISTS (SELECT 1 FROM UserBan n WHERE n.UserId = b.UserId AND n.Id > b.Id AND n.CreatedAt = b.LiftedAt) AS Replaced
+    FROM UserBan b
+    JOIN User u ON u.Id = b.UserId
+    LEFT JOIN User bb ON bb.Id = b.BannedBy
+    LEFT JOIN User lb ON lb.Id = b.LiftedBy
+    %s
+    ORDER BY b.CreatedAt DESC, b.Id DESC
+    LIMIT 200;]], activeOnly, showAll and "" or ("WHERE " .. activeOnly)),
+    table.unpack(showAll and { now } or { now, now })) or {}
+
+if #rows == 0 then
+    echo('<p class="cp-empty">' .. (showAll and "Nobody has been banned yet." or "Nobody is banned right now.") .. "</p>")
+    return
+end
+
+echo([[<div class="cp-table-wrap"><table class="cp-table">
+    <thead><tr><th>User</th><th>Reason</th><th>Banned</th><th>Ends</th><th></th></tr></thead><tbody>]])
+for _, row in ipairs(rows) do
+    local ends
+    if row.Replaced == 1 then
+        ends = '<span class="cp-badge">Replaced</span> ' .. when(row.LiftedAt)
+    elseif row.LiftedAt then
+        ends = '<span class="cp-badge">Lifted</span> ' .. when(row.LiftedAt)
+            .. (row.LiftedByName and ('<span class="cp-sub">by ' .. esc(row.LiftedByName) .. "</span>") or "")
+    elseif row.Active ~= 1 then
+        ends = '<span class="cp-badge">Expired</span> ' .. when(row.ExpiresAt)
+    elseif row.ExpiresAt then
+        ends = when(row.ExpiresAt)
+    else
+        ends = '<span class="cp-badge cp-warn">Permanent</span>'
+    end
+
+    local action = ""
+    if row.Active == 1 and can_manage_user(row.UserId, row.UserRank) then
+        action = string.format([[<form action="/v1/moderation/unban" method="post">
+            <input type="hidden" name="userId" value="%d"><input type="hidden" name="return" value="bans">
+            <button type="submit">Unban</button></form>]], row.UserId)
+    end
+
+    echo(string.format("<tr><td>%s</td><td>%s</td><td>%s%s</td><td>%s</td><td>%s</td></tr>",
+        esc(row.UserName),
+        (row.Reason or "") ~= "" and esc(row.Reason) or '<span class="cp-empty">No reason given</span>',
+        when(row.CreatedAt), row.BannedByName and ('<span class="cp-sub">by ' .. esc(row.BannedByName) .. "</span>") or "",
+        ends, action))
+end
+echo("</tbody></table></div>")
+?>

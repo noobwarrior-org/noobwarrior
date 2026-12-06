@@ -72,3 +72,10 @@ A permission is a registry key under `emu.permissions` holding the lowest rank a
 - A permission with no registry key is denied, so a typo fails closed.
 
 Luau pages use the same checks through [core.HasPermission](/api/luau/libraries/core/HasPermission).
+
+# Bans
+A ban is a row in the master database's `UserBan` table. A permanent ban has no `ExpiresAt`, and unbanning sets `LiftedAt`. Rows are never deleted, so the control panel's Bans page can show past bans too.
+
+`ResolveSessionUser()` skips any account with an active ban, so a ban ends every session at once: on the website, on the master server and when joining games. Both native login handlers also check `GetActiveBan()` and refuse with `BanMessage()`, which says how long is left and why. The master server's Lua login makes the same check.
+
+Bans and rank changes follow the rank ladder. You can't act on your own account or on anyone at or above your rank, and you can't give out a rank at or above your own. Rank 255 is exempt from both rules. Changing ranks needs the `users.rank` permission, and banning needs `ban`.

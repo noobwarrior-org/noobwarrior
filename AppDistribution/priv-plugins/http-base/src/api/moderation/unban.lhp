@@ -1,0 +1,54 @@
+<?lua
+-- ////////////////////////////////////////////////////////////////////////////////
+-- noobWarrior
+-- Plugin: HTTP Server Base
+-- File: api/moderation/unban.lhp
+-- Description: Lifts every active ban on an account.
+-- Started by: Hattozo
+-- Started on: 12/5/2026
+-- ////////////////////////////////////////////////////////////////////////////////
+local function enc(s)
+    return (tostring(s):gsub("[^%w%-_%.~]", function(c)
+        return string.format("%%%02X", string.byte(c))
+    end))
+end
+local returnTo = _POST["return"] == "bans" and "bans" or "users"
+local function back(param, message)
+    header(string.format("Location: /control-panel?category=%s&%s=%s", returnTo, param, enc(message)))
+    http_response_code(302)
+    die("")
+end
+local function fail(message) back("err", message) end
+local function ok(message) back("msg", message) end
+
+if _SERVER.REQUEST_METHOD ~= "POST" then
+    http_response_code(405)
+    die("Request method needs to be POST")
+end
+
+local db = core.GetMasterDatabase()
+if db == nil then
+    fail("No master database is mounted.")
+end
+
+local userId = tonumber(_POST["userId"])
+local target = userId and db:QueryTyped("SELECT Id, Name, Rank FROM User WHERE Id = ?;", userId)
+target = target and target[1]
+if target == nil then
+    fail("That user doesn't exist.")
+end
+if not can_manage_user(target.Id, target.Rank) then
+    fail(target.Id == _USER.Id and "You can't do that to your own account."
+        or string.format("%s's rank is too high for you to do that.", target.Name))
+end
+
+local active = db:QueryTyped("SELECT COUNT(*) AS C FROM UserBan WHERE UserId = ? AND LiftedAt IS NULL AND (ExpiresAt IS NULL OR ExpiresAt > ?);",
+    target.Id, os.time())
+if (active and active[1] and active[1].C or 0) == 0 then
+    fail(string.format("%s isn't banned.", target.Name))
+end
+
+db:QueryTyped("UPDATE UserBan SET LiftedAt = ?, LiftedBy = ? WHERE UserId = ? AND LiftedAt IS NULL;", os.time(), _USER.Id, target.Id)
+db:MarkDirty()
+ok(string.format("Unbanned %s.", target.Name))
+?>

@@ -1,0 +1,166 @@
+<?lua
+-- ////////////////////////////////////////////////////////////////////////////////
+-- noobWarrior
+-- Plugin: HTTP Server Base
+-- File: cp_users.lhp
+-- Description: The control panel's Users section: find accounts, change their rank, ban them.
+-- Started by: Hattozo
+-- Started on: 12/5/2026
+-- ////////////////////////////////////////////////////////////////////////////////
+local function esc(v)
+    return (tostring(v or ""):gsub("[&<>\"']", {
+        ["&"] = "&amp;", ["<"] = "&lt;", [">"] = "&gt;", ["\""] = "&quot;", ["'"] = "&#39;"
+    }))
+end
+
+local function encodeUri(s)
+    return (tostring(s):gsub("[^%w%-_%.~]", function(c)
+        return string.format("%%%02X", string.byte(c))
+    end))
+end
+
+local PAGE_SIZE = 50
+local db = core.GetMasterDatabase()
+local now = os.time()
+local myRank = effective_rank(_USER.Id, _USER.Rank)
+local canRank = has_permission("users.rank")
+local canBan = has_permission("ban")
+local query = _GET["q"] or ""
+local page = math.max(1, math.floor(tonumber(_GET["page"]) or 1))
+
+local roles = reg.GetKeyValue("emu.roles") or {}
+table.sort(roles, function(a, b) return (a.rank or 0) < (b.rank or 0) end)
+local function roleName(rank)
+    for _, role in ipairs(roles) do
+        if role.rank == rank then return role.name end
+    end
+    return "Unnamed"
+end
+
+local function listUrl(extra)
+    local url = "/control-panel?category=users"
+    if query ~= "" then url = url .. "&q=" .. encodeUri(query) end
+    if page > 1 then url = url .. "&page=" .. page end
+    return url .. (extra or "")
+end
+
+if _GET["err"] then
+    echo('<p class="cp-flash cp-error">' .. esc(_GET["err"]) .. "</p>")
+end
+if _GET["msg"] then
+    echo('<p class="cp-flash">' .. esc(_GET["msg"]) .. "</p>")
+end
+
+if db == nil then
+    echo('<p class="cp-empty">No master database is mounted.</p>')
+    return
+end
+
+local banTarget = tonumber(_GET["ban"])
+banTarget = banTarget and db:QueryTyped("SELECT Id, Name, Rank FROM User WHERE Id = ?;", banTarget)
+banTarget = banTarget and banTarget[1]
+if banTarget and canBan and can_manage_user(banTarget.Id, banTarget.Rank) then
+    echo(string.format([[<div class="cp-card">
+        <div class="cp-card-head"><strong>Ban %s</strong></div>
+        <form action="/v1/moderation/ban" method="post" class="cp-inline-form">
+            <input type="hidden" name="userId" value="%d">
+            <div class="cp-field"><label for="ban-reason">Reason</label><input id="ban-reason" type="text" name="reason" maxlength="300" placeholder="Shown to them when they try to log in"></div>
+            <div class="cp-field" style="flex: 0 0 auto;"><label for="ban-length">Length</label>
+                <select id="ban-length" name="duration">
+                    <option value="24">1 day</option>
+                    <option value="72">3 days</option>
+                    <option value="168" selected>7 days</option>
+                    <option value="720">30 days</option>
+                    <option value="permanent">Permanent</option>
+                </select></div>
+            <div class="cp-actions"><button type="submit">Ban</button><a class="cp-link-btn" href="%s">Cancel</a></div>
+        </form>
+        <p class="cp-note" style="margin: 0;">They're signed out everywhere straight away.</p>
+    </div>]], esc(banTarget.Name), banTarget.Id, esc(listUrl())))
+end
+
+echo(string.format([[<form class="cp-inline-form cp-search" action="/control-panel" method="get">
+    <input type="hidden" name="category" value="users">
+    <input type="search" name="q" value="%s" placeholder="Search by username" aria-label="Search by username">
+    <button type="submit">Search</button>
+</form>]], esc(query)))
+
+local pattern = "%" .. query:gsub("[%%_\\]", "\\%0") .. "%"
+local rows = db:QueryTyped([[
+    SELECT u.Id, u.Name, u.DisplayName, u.JoinDate, u.Rank, b.Reason AS BanReason, b.ExpiresAt AS BanExpires,
+        (b.Id IS NOT NULL) AS Banned
+    FROM User u
+    LEFT JOIN UserBan b ON b.Id = (
+        SELECT Id FROM UserBan WHERE UserId = u.Id AND LiftedAt IS NULL AND (ExpiresAt IS NULL OR ExpiresAt > ?)
+        ORDER BY ExpiresAt IS NULL DESC, ExpiresAt DESC LIMIT 1)
+    WHERE u.Name LIKE ? ESCAPE '\'
+    ORDER BY u.Id
+    LIMIT ? OFFSET ?;]], now, pattern, PAGE_SIZE + 1, (page - 1) * PAGE_SIZE) or {}
+
+local hasMore = #rows > PAGE_SIZE
+if hasMore then rows[#rows] = nil end
+
+if #rows == 0 then
+    echo('<p class="cp-empty">' .. (query ~= "" and "No usernames match that search." or "There are no accounts yet.") .. "</p>")
+    return
+end
+
+local function rankCell(row, rank, manageable)
+    if not (canRank and manageable) then
+        return string.format("%s <span class=\"cp-sub\">%d</span>", esc(roleName(rank)), rank)
+    end
+    local formId = "user-rank-" .. row.Id
+    local options = {}
+    for _, role in ipairs(roles) do
+        local r = tonumber(role.rank) or 0
+        if r < myRank or myRank >= 255 or r == rank then
+            options[#options + 1] = string.format('<option value="%d"%s>%s (%d)</option>', r, r == rank and " selected" or "", esc(role.name), r)
+        end
+    end
+    return string.format([[<form id="%s" action="/v1/moderation/set-rank" method="post"><input type="hidden" name="userId" value="%d"></form>
+        <div class="cp-actions"><select form="%s" name="rank" aria-label="Rank for %s">%s</select><button type="submit" form="%s">Save</button></div>]],
+        formId, row.Id, formId, esc(row.Name), table.concat(options), formId)
+end
+
+echo([[<div class="cp-table-wrap"><table class="cp-table">
+    <thead><tr><th>User</th><th>Rank</th><th>Status</th><th></th></tr></thead><tbody>]])
+for _, row in ipairs(rows) do
+    local rank = effective_rank(row.Id, row.Rank)
+    local manageable = can_manage_user(row.Id, row.Rank)
+
+    local who = esc(row.Name)
+    if row.Id == _USER.Id then who = who .. ' <span class="cp-badge">You</span>' end
+    local details = {}
+    if (row.DisplayName or "") ~= "" and row.DisplayName ~= row.Name then details[#details + 1] = esc(row.DisplayName) end
+    details[#details + 1] = "#" .. row.Id
+    if tonumber(row.JoinDate) then details[#details + 1] = "joined " .. os.date("%b %d, %Y", tonumber(row.JoinDate)) end
+
+    local status = ""
+    if row.Banned == 1 then
+        local length = row.BanExpires and ("until " .. os.date("%b %d, %Y %H:%M", tonumber(row.BanExpires))) or "permanently"
+        status = '<span class="cp-badge cp-warn">Banned</span> ' .. length
+        if (row.BanReason or "") ~= "" then status = status .. '<span class="cp-sub">' .. esc(row.BanReason) .. "</span>" end
+    end
+
+    local action = ""
+    if canBan and manageable then
+        if row.Banned == 1 then
+            action = string.format('<form action="/v1/moderation/unban" method="post"><input type="hidden" name="userId" value="%d"><button type="submit">Unban</button></form>', row.Id)
+        else
+            action = string.format('<a class="cp-link-btn" href="%s">Ban</a>', esc(listUrl("&ban=" .. row.Id)))
+        end
+    end
+
+    echo(string.format("<tr><td>%s<span class=\"cp-sub\">%s</span></td><td>%s</td><td>%s</td><td>%s</td></tr>",
+        who, table.concat(details, " &middot; "), rankCell(row, rank, manageable), status, action))
+end
+echo("</tbody></table></div>")
+
+if page > 1 or hasMore then
+    local base = "/control-panel?category=users" .. (query ~= "" and ("&q=" .. encodeUri(query)) or "")
+    echo('<div class="cp-actions">')
+    if page > 1 then echo(string.format('<a class="cp-link-btn" href="%s&page=%d">Previous</a>', esc(base), page - 1)) end
+    if hasMore then echo(string.format('<a class="cp-link-btn" href="%s&page=%d">Next</a>', esc(base), page + 1)) end
+    echo("</div>")
+end
+?>

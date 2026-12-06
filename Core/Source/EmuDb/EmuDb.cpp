@@ -65,6 +65,7 @@
 #include "migrations/v20.sql.inc.cpp"
 #include "migrations/v21.sql.inc.cpp"
 #include "migrations/v22.sql.inc.cpp"
+#include "migrations/v23.sql.inc.cpp"
 
 using namespace NoobWarrior;
 
@@ -316,6 +317,8 @@ bool EmuDb::MigrateToLatestVersion() {
 	MIGRATE(v21)
 	/* V22: added the per-universe voice-chat opt-in to UniverseMisc */
 	MIGRATE(v22)
+	/* V23: added UserBan for banning accounts from the control panel */
+	MIGRATE(v23)
 
 	/* !!! When you append a MIGRATE() above, bump kLatestMigrationName below to match. It is what
 	   IsSchemaUpToDate() checks, and a read-only database is refused when it lacks that migration. !!! */
@@ -340,7 +343,7 @@ bool EmuDb::MigrateToLatestVersion() {
 
 // The newest migration this build knows about. Kept beside the MIGRATE() list in
 // MigrateToLatestVersion() so the two are edited together.
-static const char *kLatestMigrationName = "v22";
+static const char *kLatestMigrationName = "v23";
 
 bool EmuDb::IsSchemaUpToDate() {
 	Statement stmt(this, "SELECT 1 FROM Migration WHERE Version = ?;");

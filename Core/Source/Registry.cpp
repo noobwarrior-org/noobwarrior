@@ -400,7 +400,10 @@ RegistryResponse Registry::Open() {
     SetKeyComment("emu.permissions.connect_to_server", "What rank is able to connect to your server? By default, this is set to \"guest\" for convenience reasons.");
 
     SetKeyValueIfNotSet("emu.permissions.ban", 100);
-    SetKeyComment("emu.permissions.ban", "What rank is able to ban users?");
+    SetKeyComment("emu.permissions.ban", "What rank is able to ban and unban users? Only rank 255 can ban someone at or above their own rank.");
+
+    SetKeyValueIfNotSet("emu.permissions.users.rank", 200);
+    SetKeyComment("emu.permissions.users.rank", "What rank is able to change other users' ranks? Only rank 255 can change the rank of someone at or above their own rank, or give out a rank at or above their own.");
 
     SetKeyValueIfNotSet("emu.permissions.forums.post", 1);
     SetKeyComment("emu.permissions.forums.post", "What rank is able to create forum threads and reply to them?");

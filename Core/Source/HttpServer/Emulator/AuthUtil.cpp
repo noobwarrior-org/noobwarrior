@@ -38,8 +38,10 @@
 #include <openssl/core_names.h>
 #include <openssl/evp.h>
 
+#include <algorithm>
 #include <charconv>
 #include <format>
+#include <ctime>
 
 namespace NoobWarrior {
 namespace AuthUtil {
@@ -253,7 +255,9 @@ std::optional<SessionUser> ResolveSessionUser(EmuDb *master, const std::string &
     Statement stmt = master->PrepareStatement(
         "SELECT u.Id, u.Name, u.DisplayName, COALESCE(u.Rank, -1) FROM LoginSession s "
         "JOIN User u ON u.Id = s.UserId "
-        "WHERE s.Token = ? AND (? <= 0 OR (unixepoch() - s.LastUsedTimestamp) < ?);"
+        "WHERE s.Token = ? AND (? <= 0 OR (unixepoch() - s.LastUsedTimestamp) < ?) "
+        "AND NOT EXISTS (SELECT 1 FROM UserBan b WHERE b.UserId = u.Id AND b.LiftedAt IS NULL "
+        "AND (b.ExpiresAt IS NULL OR b.ExpiresAt > unixepoch()));"
     );
     stmt.Bind(1, token);
     stmt.Bind(2, ttlSeconds);
@@ -281,6 +285,42 @@ std::optional<SessionUser> ResolveSessionUser(EmuDb *master, const std::string &
         master->MarkDirty();
 
     return user;
+}
+
+static constexpr const char *kActiveBanCondition =
+    "LiftedAt IS NULL AND (ExpiresAt IS NULL OR ExpiresAt > unixepoch())";
+
+std::optional<UserBan> GetActiveBan(EmuDb *db, int64_t userId) {
+    if (db == nullptr || db->Fail())
+        return std::nullopt;
+    Statement stmt = db->PrepareStatement(std::format(
+        "SELECT Id, Reason, CreatedAt, ExpiresAt FROM UserBan WHERE UserId = ? AND {} "
+        "ORDER BY ExpiresAt IS NULL DESC, ExpiresAt DESC LIMIT 1;", kActiveBanCondition));
+    stmt.Bind(1, userId);
+    if (stmt.Step() != SQLITE_ROW)
+        return std::nullopt;
+
+    UserBan ban;
+    ban.id = stmt.GetInt64FromColumnIndex(0);
+    ban.reason = stmt.GetStringFromColumnIndex(1);
+    ban.createdAt = stmt.GetInt64FromColumnIndex(2);
+    if (!stmt.IsColumnIndexNull(3))
+        ban.expiresAt = stmt.GetInt64FromColumnIndex(3);
+    return ban;
+}
+
+std::string BanMessage(const UserBan &ban) {
+    std::string length = "permanently";
+    if (ban.expiresAt.has_value()) {
+        const int64_t remaining = *ban.expiresAt - static_cast<int64_t>(std::time(nullptr));
+        const int64_t hours = std::max<int64_t>(1, (remaining + 3599) / 3600);
+        length = hours < 48 ? std::format("for {} more hour{}", hours, hours == 1 ? "" : "s")
+                            : std::format("for {} more days", (hours + 23) / 24);
+    }
+    std::string message = "This account is banned " + length + ".";
+    if (!ban.reason.empty())
+        message += " Reason: " + ban.reason;
+    return message;
 }
 
 static bool SessionExistsIn(EmuDb *db, const std::string &token) {
@@ -515,9 +555,10 @@ std::optional<int64_t> CreateLocalAccount(EmuDb *master, const std::string &name
 bool DeleteLocalAccount(EmuDb *master, int64_t id) {
     if (master == nullptr || master->Fail())
         return false;
-    for (const char *sql : {"DELETE FROM User WHERE Id = ?;",
-                            "DELETE FROM LoginSession WHERE UserId = ?;",
-                            "DELETE FROM AuthTicket WHERE UserId = ?;"}) {
+    for (const char *sql : {"DELETE FROM LoginSession WHERE UserId = ?;",
+                            "DELETE FROM AuthTicket WHERE UserId = ?;",
+                            "DELETE FROM UserBan WHERE UserId = ?;",
+                            "DELETE FROM User WHERE Id = ?;"}) {
         Statement stmt = master->PrepareStatement(sql);
         stmt.Bind(1, id);
         stmt.Step();

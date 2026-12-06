@@ -130,6 +130,20 @@ std::optional<SessionUser> DecodeGuestTicket(const std::string &ticket);
 std::string EncodeFederatedTicket(const SessionUser &user);
 std::optional<SessionUser> DecodeFederatedTicket(const std::string &ticket);
 
+// ---- Bans ----
+
+struct UserBan {
+    int64_t id {0};
+    std::string reason;
+    int64_t createdAt {0};
+    std::optional<int64_t> expiresAt; // nullopt means permanent
+};
+
+// The ban keeping this account out right now, if any. Lifted and expired bans don't count.
+std::optional<UserBan> GetActiveBan(EmuDb *db, int64_t userId);
+// What a banned account is told when it tries to log in.
+std::string BanMessage(const UserBan &ban);
+
 // ---- Permissions ----
 //
 // A permission is a name under the emu.permissions.* registry tree holding the minimum rank that may

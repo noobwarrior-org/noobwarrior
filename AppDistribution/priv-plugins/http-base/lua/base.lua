@@ -52,6 +52,22 @@ function http_base.GetFileExtension(filePath)
     return string.sub(filePath, 1 - pos)
 end
 
+-- Same as AuthUtil::EffectiveRank: a missing rank is the default member rank, and
+-- emu.ranks.owner_user_id is always 255.
+local function effective_rank(user_id, rank)
+    local owner = tonumber(reg.GetKeyValue("emu.ranks.owner_user_id"))
+    if owner ~= nil and owner ~= 0 and user_id == owner then return 255 end
+    rank = tonumber(rank)
+    if rank == nil or rank < 0 then return 1 end
+    return math.min(rank, 255)
+end
+
+local function can_manage_user(actor, target_id, target_rank)
+    if actor == nil or actor.Id == nil or actor.Id == target_id then return false end
+    local mine = effective_rank(actor.Id, actor.Rank)
+    return mine >= 255 or effective_rank(target_id, target_rank) < mine
+end
+
 local function url_decode(str)
     if str == nil then return nil end
     str = string.gsub(str, "+", " ")
@@ -319,6 +335,10 @@ function http_base.AttachToServer(srv, params)
                     ["_USER"] = current_user,
                     ["has_permission"] = function(permission)
                         return core.HasPermission(current_user, permission)
+                    end,
+                    ["effective_rank"] = effective_rank,
+                    ["can_manage_user"] = function(target_id, target_rank)
+                        return can_manage_user(current_user, target_id, target_rank)
                     end,
                     ["_REQUEST"] = {},
                     ["_ENV"] = {},

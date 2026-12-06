@@ -30,7 +30,8 @@ local GROUPS = {
         { "forums.structure", "Manage forum categories and forums" },
     } },
     { Title = "Moderation", Items = {
-        { "ban", "Ban users" },
+        { "ban", "Ban and unban users" },
+        { "users.rank", "Change other users' ranks" },
         { "workshop.moderate", "Edit or delete other people's workshop uploads" },
     } },
     { Title = "Catalog uploads", Items = {
@@ -74,8 +75,9 @@ table.sort(roles, function(a, b) return (a.rank or 0) < (b.rank or 0) end)
 
 local userCounts = {}
 local mdb = core.GetMasterDatabase()
-for _, row in ipairs(mdb and mdb:Query("SELECT Rank, COUNT(*) AS C FROM User WHERE Rank IS NOT NULL GROUP BY Rank;") or {}) do
-    userCounts[tonumber(row.Rank)] = tonumber(row.C)
+for _, row in ipairs(mdb and mdb:Query("SELECT Id, Rank FROM User;") or {}) do
+    local rank = effective_rank(row.Id, row.Rank)
+    userCounts[rank] = (userCounts[rank] or 0) + 1
 end
 
 echo([[<p class="cp-note">A rank is a number from 0 to 255, and higher ranks can do more. Rank 0 covers guests and anyone without an account.

@@ -12,6 +12,7 @@ A few tables aren't items:
 | `BlobStorage` | Every piece of binary content, keyed by its SHA-256 hash. |
 | `Migration` | The name of every migration applied to the file. |
 | `LoginSession`, `AuthTicket` | Login sessions and one-time join tickets. Only the master database uses them. |
+| `UserBan` | Account bans, past and present. Only the master database uses it. |
 | `FsNode` | Files stored inside the database. |
 
 `Meta` also has `OnlyEnableIfServerWithPlaceFromThisDatabaseIsRunning` and `TakeHigherPriorityIfServerWithPlaceFromThisDatabaseIsRunning`, seeded by the first migration. Nothing reads them yet.

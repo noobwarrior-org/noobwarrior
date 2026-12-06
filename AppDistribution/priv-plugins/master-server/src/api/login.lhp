@@ -29,6 +29,27 @@ if not hash.VerifyPassword(password, row.PasswordHash, row.PasswordSalt) then
     die("Invalid username or password")
 end
 
+local ban = masterDb:QueryTyped(
+    "SELECT Reason, ExpiresAt FROM UserBan WHERE UserId = ? AND LiftedAt IS NULL AND (ExpiresAt IS NULL OR ExpiresAt > ?) " ..
+    "ORDER BY ExpiresAt IS NULL DESC, ExpiresAt DESC LIMIT 1;",
+    row.Id, os.time()
+)
+if ban and ban[1] then
+    local length = "permanently"
+    if ban[1].ExpiresAt then
+        local hours = math.max(1, math.ceil((ban[1].ExpiresAt - os.time()) / 3600))
+        length = hours < 48 and string.format("for %d more hour%s", hours, hours == 1 and "" or "s")
+            or string.format("for %d more days", math.ceil(hours / 24))
+    end
+    local message = "This account is banned " .. length .. "."
+    if (ban[1].Reason or "") ~= "" then
+        message = message .. " Reason: " .. ban[1].Reason
+    end
+    header("Location: /login?err=" .. message:gsub("[^%w%-_%.~]", function(c) return string.format("%%%02X", string.byte(c)) end))
+    http_response_code(302)
+    die("")
+end
+
 local token = hash.GenerateToken()
 masterDb:QueryTyped(
     "INSERT INTO LoginSession (Token, UserId, Ip, Device) VALUES (?, ?, ?, ?);",

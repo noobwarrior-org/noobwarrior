@@ -112,6 +112,17 @@ void EmuLoginHandler::OnRequest(evhttp_request *req, void *userdata) {
         return;
     }
 
+    if (std::optional<AuthUtil::UserBan> ban = AuthUtil::GetActiveBan(db, userId)) {
+        char *message = evhttp_encode_uri(AuthUtil::BanMessage(*ban).c_str());
+        evhttp_add_header(evhttp_request_get_output_headers(req), "Location",
+            std::format("/login?err={}", message != nullptr ? message : "").c_str());
+        free(message);
+        evbuffer *reply = evbuffer_new();
+        evhttp_send_reply(req, 302, "Found", reply);
+        evbuffer_free(reply);
+        return;
+    }
+
     const char* peerAddress = "";
     uint16_t peerPort {};
     evhttp_connection* conn = evhttp_request_get_connection(req);

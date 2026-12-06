@@ -155,6 +155,11 @@ void LoginHandler::OnRequest(evhttp_request *req, void *userdata) {
         return;
     }
 
+    if (std::optional<AuthUtil::UserBan> ban = AuthUtil::GetActiveBan(masterDb, userId)) {
+        evhttp_send_error(req, HTTP_FORBIDDEN, AuthUtil::BanMessage(*ban).c_str());
+        return;
+    }
+
     const char* peerAddress = "";
     uint16_t peerPort {};
     evhttp_connection* conn = evhttp_request_get_connection(req);

@@ -12,6 +12,11 @@ include("header.lhp")
 ?>
 
 <h1>Login</h1>
+<?lua
+if _GET["err"] then
+    echo('<p class="cp-flash cp-error">' .. _GET["err"]:gsub("[&<>\"']", { ["&"] = "&amp;", ["<"] = "&lt;", [">"] = "&gt;", ["\""] = "&quot;", ["'"] = "&#39;" }) .. "</p>")
+end
+?>
 
 <form action="/v1/login" method="post">
     <div class="container">
