@@ -29,6 +29,10 @@
 #include <QApplication>
 #include <QSystemTrayIcon>
 
+#include <optional>
+
+class QLocalServer;
+
 namespace NoobWarrior {
 class Application : public QApplication {
 public:
@@ -47,6 +51,9 @@ public:
     void DownloadAndInstallEngine(const Engine &engine, std::function<void(bool)> callback);
     void LaunchEngine(EngineStartParameters params);
     void ConnectToServer(const std::string &ip, uint16_t port);
+    // Opens a noobwarrior://join link from a website: signs in with its launch ticket, or the usual way
+    // when it has none, then joins the place, starting a server for it if the emulator allows that.
+    void HandleLaunchUrl(const QString &url);
     void ShowSystemNotification(const QString &title, const QString &message);
     void ApplyStyle();
 private:
@@ -66,6 +73,14 @@ private:
     void PromptMasterLogin(const std::string &ip, uint16_t port, bool passwordBased, bool allowGuests,
                            const QString &title, const QString &tagline);
     void DoConnect(const std::string &ip, uint16_t port, const std::string &sessionToken);
+    // Joins one place: its running server, or a Player whose join starts one on demand.
+    void JoinPlace(const std::string &ip, uint16_t port, const std::string &sessionToken, int64_t placeId);
+
+    // One app per data folder. Returns false when another one is already running, after handing it
+    // this launch's join link (if any) to open.
+    bool ClaimInstance(const QString &launchUrl);
+    // Makes noobwarrior:// links open this copy of the app, for the current user only.
+    void RegisterUrlScheme();
 
     Init mInit {};
     Core *mCore;
@@ -74,6 +89,9 @@ private:
     QMenu *mTrayMenu;
     std::string mAppliedStyleKey;
     Qt::ColorScheme mRequestedColorScheme { Qt::ColorScheme::Unknown };
+    QLocalServer *mInstanceServer { nullptr };
+    // Set while a join link goes through the usual connect flow, so DoConnect joins this place.
+    std::optional<int64_t> mJoinPlaceId;
 };
 extern Application *gApp;
 }

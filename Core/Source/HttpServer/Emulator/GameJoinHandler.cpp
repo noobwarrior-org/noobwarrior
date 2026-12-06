@@ -236,10 +236,11 @@ bool GameJoinHandler::StartServerForJoiner(evhttp_request *req, int64_t placeId,
         return false;
     }
 
-    // The server has to be an engine the client can play on.
+    // The server runs the era the game asks for (see ServerEmulator::ChooseEraForPlace). Android only
+    // has 749 clients, so they always get a 749 server.
     const char *userAgent = evhttp_find_header(evhttp_request_get_input_headers(req), "User-Agent");
     const int serverEra = userAgent != nullptr && std::string_view(userAgent).find("Android") != std::string_view::npos
-        ? 749 : 574;
+        ? 749 : mEmu->ChooseEraForPlace(placeId).value_or(574);
     if (!mEmu->EnsureGameServer(placeId, &refusal, serverEra, true))
         return false;
     mLastServerStart[joiner] = now;

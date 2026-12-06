@@ -1,0 +1,77 @@
+<?lua
+-- ////////////////////////////////////////////////////////////////////////////////
+-- noobWarrior
+-- Plugin: HTTP Server Base
+-- File: play.lhp
+-- Description: Where Play and Join buttons go. It makes a one-time launch ticket for the signed-in player
+--              and opens the desktop app with a noobwarrior://join link, which joins the place and makes
+--              the emulator start a server for it if none is running. Only a POST makes a ticket, so
+--              another site can't make one for a visitor.
+-- Started by: Hattozo
+-- Started on: 12/6/2026
+-- ////////////////////////////////////////////////////////////////////////////////
+include("plugin://http-base@noobwarrior.org/src/games_common.lhp")
+local esc = games.esc
+header("Cache-Control: no-store")
+header("Referrer-Policy: no-referrer")
+
+echo('<link rel="stylesheet" href="/css/games.css">')
+
+local placeId = tonumber(_POST["place"] or _GET["place"] or "")
+placeId = placeId and math.floor(placeId) or nil
+if placeId == nil or placeId <= 0 then
+    http_response_code(400)
+    echo("<h1>Play</h1><p>Pick a game to play from the <a href=\"/games\">Games</a> page.</p>")
+    return
+end
+
+local dbm = core.GetEmuDbManager()
+local db = dbm and dbm:GetFirstDbWhereItemExists(ItemType.Asset, placeId)
+local rows = db and db:QueryTyped("SELECT Name FROM Asset WHERE Id = ?;", placeId)
+local name = type(rows) == "table" and rows[1] and rows[1].Name or ("Place " .. placeId)
+
+if _SERVER.REQUEST_METHOD ~= "POST" then
+    -- A bookmarked or shared /play link: ask before opening anything.
+    echo(string.format([[<div class="gl-launch">
+    <h1>Play %s</h1>
+    %s
+</div>]], esc(name), games.play_form(placeId, "Play", "gl-join gl-join-big")))
+    return
+end
+
+if games.needs_login() then
+    header("Location: /login")
+    http_response_code(302)
+    die("")
+end
+
+-- Signed in on a server that checks accounts: a ticket lets the app join as this player without
+-- asking for their password again. Without one, the app signs in the usual way.
+local ticket = nil
+if _USER and _USER.Id and _USER.Id > 0 and reg.GetKeyValue("emu.auth.enabled") == true and emu ~= nil then
+    ticket = emu:MintLaunchTicket(_USER.Id, placeId)
+    if ticket == nil then
+        http_response_code(429)
+        echo([[<div class="gl-launch"><h1>Slow down</h1><p>You've opened a lot of join links in the last two minutes. Wait a moment and press Play again.</p></div>]])
+        return
+    end
+end
+
+local link = games.join_link(placeId, ticket)
+echo(string.format([[<div class="gl-launch">
+    <h1>Opening noobWarrior</h1>
+    <p>Joining <strong>%s</strong>. Your browser may ask whether to open noobWarrior.</p>
+    <p><a class="gl-join gl-join-big" id="gl-open" href="%s">Open noobWarrior</a></p>
+    <div class="gl-launch-help">
+        <p>Nothing happened? noobWarrior needs to be installed. Get it at <a href="https://noobwarrior.org">https://noobwarrior.org</a></p>
+        <p>If it's already open and nothing happened for a while, %s</p>
+    </div>
+</div>
+<script>
+(function () {
+    var link = document.getElementById('gl-open').href;
+    setTimeout(function () { window.location.href = link; }, 150);
+})();
+</script>]], esc(name), esc(link),
+    ticket and ("the link may have expired after two minutes. " .. games.play_form(placeId, "Try again", "cp-link-btn")) or "press Open noobWarrior again."))
+?>

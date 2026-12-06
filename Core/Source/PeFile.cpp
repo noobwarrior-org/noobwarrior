@@ -357,6 +357,17 @@ Machine ReadMachine(const std::filesystem::path &path) {
     }
 }
 
+int64_t ReadBuildTime(const std::filesystem::path &path) {
+    PeReader pe(path);
+    if (!pe.IsOpen()) return 0;
+    uint32_t peOffset = 0;
+    if (!ReadPeOffset(pe, peOffset)) return 0;
+    // Machine (2 bytes) and NumberOfSections (2 bytes) come before TimeDateStamp.
+    uint32_t stamp = 0;
+    if (!pe.ReadInt(peOffset + 8, stamp)) return 0;
+    return static_cast<int64_t>(stamp);
+}
+
 std::string ReadProductVersion(const std::filesystem::path &path) {
     PeReader pe(path);
     if (!pe.IsOpen()) return "";

@@ -26,6 +26,7 @@ return {
             page("email", "Email", "email.md"),
             page("avatars", "Avatars", "avatars.md"),
             page("registration", "Registration and invites", "registration.md"),
+            page("joining", "Joining from the website", "joining.md"),
             page("roblox_files", "Roblox files", "roblox-files.md")
         }
     }

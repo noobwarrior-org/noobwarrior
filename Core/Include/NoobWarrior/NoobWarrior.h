@@ -261,6 +261,15 @@ public:
                          std::optional<int64_t> placeId);
 
     void ConnectToServerEmulator(const std::string &ip, uint16_t port, std::function<void(ServerEmulatorConnectFailReason, std::vector<EngineStartParameters>)> callback, const std::string &sessionToken = "");
+    /* Gets ready to join one place on an emulator: its running server for the place if there is one,
+     * otherwise a Player launch for the place, whose join makes the emulator start a server on demand.
+     * callback gets an error message, or the parameters for LaunchEngine. Runs off the calling thread. */
+    void PrepareJoin(const std::string &ip, uint16_t port, int64_t placeId, const std::string &sessionToken,
+                     std::function<void(std::string, std::optional<EngineStartParameters>)> callback);
+    /* Trades a website's one-time launch ticket for a login session on that emulator (see
+     * LaunchTicketHandler). Blocking, so call it off the event loop. */
+    std::optional<std::string> RedeemLaunchTicket(const std::string &ip, uint16_t port, const std::string &ticket,
+                                                  std::string *error = nullptr);
 
     /* Logs into a remote host emulator's website (POST /v1/login) and returns the .ROBLOSECURITY token
      * from the Set-Cookie response, or std::nullopt on failure. Used before ConnectToServerEmulator
@@ -315,6 +324,9 @@ protected:
                                              const EngineStartParameters &params);
     void AutocreateCert();
 private:
+    // The game servers an emulator lists, as launch parameters for a Player. Blocking.
+    ServerEmulatorConnectFailReason QueryGameServers(const std::string &ip, uint16_t port, const std::string &sessionToken,
+                                                     std::vector<EngineStartParameters> &paramsList, bool &connectedToSelf);
     Response                        mInitResponse;
 
     event_base*                     mEventBase;

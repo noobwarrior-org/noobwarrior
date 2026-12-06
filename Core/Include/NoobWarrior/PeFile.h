@@ -24,6 +24,7 @@
 // Description: Reads metadata out of Windows PE executables without any Win32 API, so a binary can
 //              be inspected identically on every host OS.
 #pragma once
+#include <cstdint>
 #include <filesystem>
 #include <string>
 
@@ -40,4 +41,7 @@ Machine ReadMachine(const std::filesystem::path &path);
 // The ProductVersion string from the PE's version resource, e.g. "0.463.0.417004".
 // Empty if the file has no usable version resource.
 std::string ReadProductVersion(const std::filesystem::path &path);
+
+// When the linker built it, from the COFF header's TimeDateStamp. 0 if it can't be read.
+int64_t ReadBuildTime(const std::filesystem::path &path);
 }

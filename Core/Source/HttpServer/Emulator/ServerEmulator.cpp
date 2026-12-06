@@ -26,6 +26,7 @@
 #include <openssl/sha.h>
 
 #include <NoobWarrior/HttpServer/Emulator/ServerEmulator.h>
+#include <NoobWarrior/PeFile.h>
 #include <NoobWarrior/HttpServer/Emulator/ClientSettingsHandler.h>
 #include <NoobWarrior/NoobWarrior.h>
 #include <NoobWarrior/EmuDb/EmuDbManager.h>
@@ -164,6 +165,7 @@ ServerEmulator::ServerEmulator(Core *core) : HttpServer(core, "ServerEmulator"),
     mAvatarSetHandler(this),
     mAvatarCatalogHandler(this),
     mAvatarThumbnailHandler(this),
+    mLaunchTicketHandler(this),
     mCurrentUserHandler(this),
     mRequestAuthHandler(),
     mStudioEditHandler(),
@@ -453,6 +455,8 @@ void ServerEmulator::SetupHandlers() {
     SetRequestHandler("/emu/v1/avatar/mine", &mAvatarSetHandler);
     SetRequestHandler("/emu/v1/avatar/catalog", &mAvatarCatalogHandler);
     SetRequestHandler("/emu/v1/avatar/thumbnail", &mAvatarThumbnailHandler);
+    SetRequestHandler("/emu/v1/launch/redeem", &mLaunchTicketHandler);
+    SetRequestHandler("/emu/v1/place-engine", &mLaunchTicketHandler);
 
     SetRequestHandler("/universal-app-configuration/v1/behaviors/studio/content", &mUniversalAppConfigStudioHandler);
 
@@ -2072,6 +2076,58 @@ std::optional<std::string> ServerEmulator::GetPrimaryAvatar() const {
     if (mPrimaryAvatarJson.empty())
         return std::nullopt;
     return mPrimaryAvatarJson;
+}
+
+std::optional<int> ServerEmulator::ChooseEraForPlace(int64_t placeId) {
+    EmuDb *db = mCore->GetEmuDbManager()->GetFirstDbWhereItemExists(ItemType::Asset, placeId);
+    if (db == nullptr)
+        return std::nullopt;
+    Statement stmt = db->PrepareStatement(
+        "SELECT a.EngineEra, u.EngineEra, a.EngineDate, u.EngineDate, a.Updated, a.Created FROM Asset a "
+        "LEFT JOIN Universe u ON u.Id = (SELECT Id FROM UniversePlace WHERE PlaceId = a.Id LIMIT 1) "
+        "OR u.StartPlaceId = a.Id WHERE a.Id = ? LIMIT 1;");
+    if (stmt.Fail())
+        return std::nullopt;
+    stmt.Bind(1, placeId);
+    if (stmt.Step() != SQLITE_ROW)
+        return std::nullopt;
+    for (int col : {0, 1})
+        if (!stmt.IsColumnIndexNull(col) && stmt.GetIntFromColumnIndex(col) > 0)
+            return stmt.GetIntFromColumnIndex(col);
+    int64_t date = 0;
+    for (int col : {2, 3, 4, 5}) {
+        if (!stmt.IsColumnIndexNull(col) && stmt.GetInt64FromColumnIndex(col) > 0) {
+            date = stmt.GetInt64FromColumnIndex(col);
+            break;
+        }
+    }
+    if (date <= 0)
+        return std::nullopt;
+
+    // Newer clients keep old APIs far longer than old clients gain new ones, so the oldest engine
+    // that is at least as new as the game is the safest pick.
+    std::optional<std::pair<int64_t, int>> newEnough, newest;
+    for (const Engine &engine : mCore->GetInstalledEngines()) {
+        if (!CanHostGameServer(engine))
+            continue;
+        const int era = ParseEraVersion(engine.Version);
+        const int64_t built = Pe::ReadBuildTime(engine.FilePath);
+        if (era < 0 || built <= 0)
+            continue;
+        if (built >= date && (!newEnough || built < newEnough->first))
+            newEnough = std::make_pair(built, era);
+        if (!newest || built > newest->first)
+            newest = std::make_pair(built, era);
+    }
+    if (newEnough)
+        return newEnough->second;
+    if (newest)
+        return newest->second;
+    return std::nullopt;
+}
+
+std::string ServerEmulator::MintLaunchTicket(int64_t userId, int64_t placeId) {
+    return mLaunchTicketHandler.Mint(userId, placeId);
 }
 
 std::vector<unsigned char> ServerEmulator::GetPrimaryHeadshot(int64_t userId) const {

@@ -472,6 +472,7 @@ target_sources(NoobWarrior.Core PRIVATE
     Source/HttpServer/Emulator/AvatarSetHandler.cpp
     Source/HttpServer/Emulator/AvatarCatalogHandler.cpp
     Source/HttpServer/Emulator/AvatarThumbnailHandler.cpp
+    Source/HttpServer/Emulator/LaunchTicketHandler.cpp
     Source/HttpServer/Emulator/CurrentUserHandler.cpp
     Source/HttpServer/Emulator/RequestAuthHandler.cpp
     Source/HttpServer/Emulator/GameIconHandler.cpp

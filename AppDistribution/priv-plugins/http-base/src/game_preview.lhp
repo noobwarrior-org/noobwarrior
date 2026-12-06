@@ -234,28 +234,6 @@ local onDemand = (reg.GetKeyValue("emu.servers.on_demand") == true)
 local canStartOnDemand = onDemand and has_permission("remote_start_server")
 local canPlay = (#placeServers > 0) or canStartOnDemand
 
-local hostHeader = (_SERVER and _SERVER.HTTP_HOST) or ""
-local hostName, hostPort = hostHeader:match("^([^:]+):(%d+)$")
-if not hostName then
-    hostName = hostHeader ~= "" and hostHeader or "localhost"
-    hostPort = tonumber(reg.GetKeyValue("emu.https_port")) or tonumber(reg.GetKeyValue("emu.http_port")) or 8080
-else
-    hostPort = tonumber(hostPort)
-end
-
-local launchDescriptor = {
-    Emulator = { Ip = hostName, Port = hostPort },
-    PlaceId  = placeId,
-    ServerId = 0,
-}
-if _USER and _USER.Id then
-    launchDescriptor.Identity = {
-        UserId      = _USER.Id,
-        Name        = _USER.Name,
-        DisplayName = _USER.DisplayName or _USER.Name,
-    }
-end
-local launchUrl = "noobwarrior://join?descriptor=" .. urlEncode(json.stringify(launchDescriptor))
 
 local favCount = (historical and tonumber(historical.Favorites)) or 0
 local likes = (historical and tonumber(historical.Likes)) or 0
@@ -339,10 +317,13 @@ local storeCount = #passes + #devProducts
 
             <div class="gp-play-area">
                 <?lua if canPlay then ?>
-                    <a class="gp-play-btn" href="<?lua echo(esc(launchUrl)) ?>">
-                        <svg width="18" height="18" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M4 2.8v10.4L13 8z"/></svg>
-                        Play
-                    </a>
+                    <form class="gp-play-form" action="/play" method="post">
+                        <input type="hidden" name="place" value="<?lua echo(string.format("%d", placeId)) ?>">
+                        <button type="submit" class="gp-play-btn">
+                            <svg width="18" height="18" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M4 2.8v10.4L13 8z"/></svg>
+                            Play
+                        </button>
+                    </form>
                     <?lua if #placeServers > 0 then ?>
                         <p class="gp-server-note"><?lua echo(string.format("%d active server%s running", #placeServers, #placeServers == 1 and "" or "s")) ?></p>
                     <?lua else ?>

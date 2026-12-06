@@ -577,6 +577,7 @@ void ItemDialog::Asset_AddFields_Place() {
     attrForm->addRow(gearGroup);
 
     mContentLayout->addRow(mAsset_Place_AttributesGroup);
+    mContentLayout->addRow(MakeEngineGroup("Asset"));
 }
 
 void ItemDialog::Asset_RenumberPendingDataRows() {
@@ -623,6 +624,8 @@ void ItemDialog::Asset_SetVisibilityOfAssetTypeWidgets(Roblox::AssetType type) {
     mContentLayout->setRowVisible(mImageIdInput, type == Roblox::AssetType::Place);
     mContentLayout->setRowVisible(mAsset_Place_ThumbnailFrame, type == Roblox::AssetType::Place);
     mContentLayout->setRowVisible(mAsset_Place_AttributesGroup, type == Roblox::AssetType::Place);
+    if (mEngineGroup != nullptr)
+        mContentLayout->setRowVisible(mEngineGroup, type == Roblox::AssetType::Place);
 
     // The media preview frame may not exist yet (this runs once during the asset-type setup, before
     // Asset_AddFields_MediaPreview builds it); guard accordingly.
@@ -894,6 +897,8 @@ bool ItemDialog::Asset_OnSave() {
 
     // Persist place-specific settings (only relevant for Place assets).
     if (mAsset_AssetTypeInput->currentData().value<Roblox::AssetType>() == Roblox::AssetType::Place) {
+        if (!SaveEngineFields("Asset", newId))
+            return false;
         int64_t maxPlayers = mAsset_Place_MaxPlayersInput->text().toLongLong();
         bool allowDirectAccess = mAsset_Place_AllowDirectAccessInput->isChecked();
         int gearGenrePermission = mAsset_Place_GearGenreInput->currentData().toInt();

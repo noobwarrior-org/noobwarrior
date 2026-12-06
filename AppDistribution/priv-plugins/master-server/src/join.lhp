@@ -34,21 +34,10 @@ local displayName  = _SESSION.User.DisplayName or username
 local fullId       = _G.MASTERSERVER_FULL_IDENTITY(username)
 local onlineUserId = _G.MASTERSERVER_ONLINE_USER_ID(fullId)
 
-local descriptor = {
-    Emulator = { Ip = emu, Port = port },
-    PlaceId  = placeId,
-    ServerId = serverId,
-    Identity = {
-        UserId      = onlineUserId,
-        Name        = username,
-        DisplayName = displayName,
-        FullId      = fullId,
-    },
-}
-
-local descriptorJson = json.stringify(descriptor)
-
-local launchUrl = "noobwarrior://join?descriptor=" .. _G.MASTERSERVER_URL_ENCODE(descriptorJson)
+-- The app signs in to that emulator itself, with a saved login or a prompt, so the link names only
+-- the emulator and the place.
+local launchUrl = string.format("noobwarrior://join?v=2&host=%s&port=%d&place=%d",
+    _G.MASTERSERVER_URL_ENCODE(emu), port, placeId or 0)
 local gameName  = _G.MASTERSERVER_RESOLVE_PLACE_NAME(placeId)
 ?>
 
@@ -59,9 +48,7 @@ local gameName  = _G.MASTERSERVER_RESOLVE_PLACE_NAME(placeId)
 
 <p><a class="join-button" href="<?lua echo(_G.MASTERSERVER_HTML_ESCAPE(launchUrl)) ?>">Launch noobWarrior</a></p>
 
-<p class="server-list-empty">If nothing happens, the noobWarrior launcher /
-   <code>noobwarrior://</code> protocol handler isn't installed yet. The join descriptor
-   below is everything needed to launch by hand.</p>
-<pre><?lua echo(_G.MASTERSERVER_HTML_ESCAPE(descriptorJson)) ?></pre>
+<p class="server-list-empty">If nothing happens, open noobWarrior once so your browser knows to send
+   games to it, then press the button again.</p>
 
 <?lua include("footer.lhp") ?>

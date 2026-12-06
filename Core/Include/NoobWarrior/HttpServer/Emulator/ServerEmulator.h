@@ -55,6 +55,7 @@
 #include "AvatarSetHandler.h"
 #include "AvatarCatalogHandler.h"
 #include "AvatarThumbnailHandler.h"
+#include "LaunchTicketHandler.h"
 #include "CurrentUserHandler.h"
 #include "RequestAuthHandler.h"
 #include "StudioEditHandler.h"
@@ -212,6 +213,17 @@ public:
     /* A game server's player list, from the server-status plugin. A server started on demand that
      * has been empty for emu.servers.idle_shutdown_secs is stopped here. Event-loop thread. */
     void ReportGameServerPlayers(int64_t placeId, const std::vector<int64_t> &playerIds);
+
+    /* A one-time ticket the website hands to the desktop app in a noobwarrior:// link, which the app
+     * trades at /emu/v1/launch/redeem for a login session as this account. "" if the account has too
+     * many unused ones. See LaunchTicketHandler. */
+    std::string MintLaunchTicket(int64_t userId, int64_t placeId);
+
+    /* The engine era a place's game servers run on: the EngineEra its place or universe pins, otherwise
+     * the oldest installed engine that can host servers and was built on or after the game's date
+     * (EngineDate, else the place's Updated date), or the newest one when none is that new. nullopt
+     * when nothing says, such as no installed engine with a readable build date. */
+    std::optional<int> ChooseEraForPlace(int64_t placeId);
 
     static constexpr int64_t kRemoteIdBase = int64_t{1} << 52;
     static bool IsRemoteId(int64_t id) { return id >= kRemoteIdBase; }
@@ -430,6 +442,7 @@ private:
     AvatarSetHandler mAvatarSetHandler;
     AvatarCatalogHandler mAvatarCatalogHandler;
     AvatarThumbnailHandler mAvatarThumbnailHandler;
+    LaunchTicketHandler mLaunchTicketHandler;
     CurrentUserHandler mCurrentUserHandler;
     RequestAuthHandler mRequestAuthHandler;
     StudioEditHandler mStudioEditHandler;

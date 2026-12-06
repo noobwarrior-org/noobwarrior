@@ -72,6 +72,10 @@ protected:
 
     // Adds a styled, full-width section heading to the content form to visually group fields.
     QLabel *AddSectionHeader(const QString &title);
+    // The Engine rows a universe and a place share: which engine era their game servers run on, pinned
+    // or picked from a date (see ServerEmulator::ChooseEraForPlace). table is "Universe" or "Asset".
+    QGroupBox *MakeEngineGroup(const std::string &table);
+    bool SaveEngineFields(const std::string &table, int64_t id);
     void RebuildSectionList();
 
     void AddOwnedItemFields();
@@ -173,6 +177,10 @@ protected:
     QLineEdit* mAsset_RemainingInput;
 
     QGroupBox* mAsset_Place_AttributesGroup;
+    QGroupBox* mEngineGroup { nullptr };
+    QComboBox* mEngine_EraInput { nullptr };
+    QCheckBox* mEngine_DateCheck { nullptr };
+    QDateEdit* mEngine_DateInput { nullptr };
     QLineEdit* mAsset_Place_MaxPlayersInput;
     QCheckBox* mAsset_Place_AllowDirectAccessInput;
     QComboBox* mAsset_Place_GearGenreInput;

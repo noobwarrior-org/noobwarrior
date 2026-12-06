@@ -1,28 +1,128 @@
 <?lua
+-- ////////////////////////////////////////////////////////////////////////////////
+-- noobWarrior
+-- Plugin: Server Emulator Frontend
+-- File: servers.lhp
+-- Description: The game servers running now, as cards: which game, who's in it and how long it's
+--              been up, with a button to join.
+-- Started by: Hattozo
+-- Started on: 12/6/2026
+-- ////////////////////////////////////////////////////////////////////////////////
 pageTitle = "Servers"
 include("header.lhp")
-?>
+include("plugin://http-base@noobwarrior.org/src/games_common.lhp")
+local esc = games.esc
 
-<h1>Servers</h1>
+local servers = games.servers()
+table.sort(servers, function(a, b)
+    if (a.Players or -1) ~= (b.Players or -1) then return (a.Players or -1) > (b.Players or -1) end
+    return (tonumber(a.FirstSeen) or 0) < (tonumber(b.FirstSeen) or 0)
+end)
 
-<?lua
-local servers = emu:GetRunningGameServers()
-if #servers == 0 then
-    echo("<p>No game servers are currently running.</p>")
-else
-    echo("<ul>")
-    for _, server in ipairs(servers) do
-        echo(string.format(
-            "<li>PID %d &mdash; %s:%s &mdash; place %s &mdash; v%s</li>",
-            server.Pid,
-            server.Ip or "?",
-            tostring(server.Port or "?"),
-            tostring(server.PlaceId or "?"),
-            server.Version or "?"
-        ))
+-- Names for the games and the players in them.
+local dbm = core.GetEmuDbManager()
+local gameByPlace = {}
+local function gameFor(placeId)
+    placeId = tonumber(placeId)
+    if placeId == nil then return nil end
+    if gameByPlace[placeId] == nil then
+        local db = dbm and dbm:GetFirstDbWhereItemExists(ItemType.Asset, placeId)
+        local rows = db and db:QueryTyped([[SELECT a.Name, u.Id AS UniverseId, u.Name AS UniverseName FROM Asset a
+            LEFT JOIN UniversePlace up ON up.PlaceId = a.Id LEFT JOIN Universe u ON u.Id = up.Id OR u.StartPlaceId = a.Id
+            WHERE a.Id = ? LIMIT 1;]], placeId)
+        local row = type(rows) == "table" and rows[1] or nil
+        gameByPlace[placeId] = {
+            PlaceId = placeId,
+            Name = row and ((row.UniverseName and row.UniverseName ~= "") and row.UniverseName or row.Name) or ("Place " .. placeId),
+            Db = db and db:GetFileName() or "",
+            Known = row ~= nil,
+            HasIcon = row ~= nil and games.has_icon(placeId),
+            UniverseId = row and row.UniverseId or nil,
+        }
     end
-    echo("</ul>")
+    return gameByPlace[placeId]
 end
-?>
 
-<?lua include("footer.lhp") ?>
+local master = core.GetMasterDatabase()
+local function playerName(id)
+    if id < 0 then return "Guest " .. tostring(-1 - id) end
+    local rows = master and master:QueryTyped("SELECT Name FROM User WHERE Id = ?;", id)
+    return type(rows) == "table" and rows[1] and rows[1].Name or ("Player " .. id)
+end
+
+local staff = has_permission("access.control_panel")
+local needsLogin = games.needs_login()
+local totalPlayers = 0
+local cards = {}
+for _, srv in ipairs(servers) do
+    totalPlayers = totalPlayers + (srv.Players or 0)
+    local game = gameFor(srv.PlaceId)
+    local players
+    if srv.Players == nil then
+        players = '<span class="gl-muted">Starting up</span>'
+    elseif srv.Players == 0 then
+        players = '<span class="gl-muted">Nobody here yet</span>'
+    else
+        local faces = {}
+        for i, id in ipairs(srv.PlayerIds) do
+            if i > 8 then break end
+            local name = playerName(id)
+            faces[#faces + 1] = string.format('<span class="gl-face" title="%s"><span>%s</span>%s</span>', esc(name), esc(name:sub(1, 1):upper()),
+                id > 0 and string.format('<img src="/emu-thumbnail?assetId=%d&amp;type=AvatarHeadShot" alt="" loading="lazy" onerror="this.remove()">', id) or "")
+        end
+        if #srv.PlayerIds > 8 then
+            faces[#faces + 1] = string.format('<span class="gl-face gl-face-more">+%d</span>', #srv.PlayerIds - 8)
+        end
+        players = string.format('<span class="gl-faces">%s</span><span class="gl-live"><span class="gl-dot"></span>%d playing</span>',
+            table.concat(faces), srv.Players)
+    end
+
+    local badges = {}
+    if srv.StudioHosted then badges[#badges + 1] = '<span class="gl-badge">Studio team test</span>' end
+    if srv.Version and srv.Version ~= "" then badges[#badges + 1] = '<span class="gl-badge">' .. esc(srv.Version) .. "</span>" end
+
+    local join
+    if game == nil then
+        join = ""
+    elseif needsLogin then
+        join = '<a class="gl-join" href="/login">Log in to join</a>'
+    else
+        join = games.play_form(game.PlaceId, "Join")
+    end
+
+    cards[#cards + 1] = string.format([[<article class="gl-server">
+    <a class="gl-server-thumb" href="%s">%s<img src="/emu-thumbnail?assetId=%s&amp;type=GameThumbnail" alt="" loading="lazy" data-icon="%s" onerror="if (this.dataset.icon) { this.src = this.dataset.icon; this.dataset.icon = ''; } else { this.remove(); }"></a>
+    <div class="gl-server-body">
+        <div class="gl-server-top">
+            <a class="gl-title" href="%s">%s</a>
+            <span class="gl-muted">Up %s</span>
+        </div>
+        <div class="gl-server-players">%s</div>
+        <div class="gl-server-foot">
+            <span class="gl-badges">%s%s</span>
+            %s
+        </div>
+    </div>
+</article>]], game and esc(games.url(game)) or "#", games.tile(game and game.Name or "?"),
+        tostring(tonumber(srv.PlaceId) or 0), (game and game.HasIcon) and games.icon(game) or "", game and esc(games.url(game)) or "#", esc(game and game.Name or "Unknown place"),
+        games.ago(srv.FirstSeen), players, table.concat(badges),
+        staff and string.format('<span class="gl-muted gl-staff">PID %s &middot; %s:%s</span>', esc(srv.Pid), esc(srv.Ip or "?"), esc(srv.Port or "?")) or "",
+        join)
+end
+
+echo(string.format([[<link rel="stylesheet" href="/css/games.css">
+<div class="gl-head">
+    <h1>Servers</h1>
+    <span class="gl-muted">%s</span>
+</div>]], #servers == 0 and "" or string.format("%d server%s &middot; %d playing", #servers, #servers == 1 and "" or "s", totalPlayers)))
+
+if #cards == 0 then
+    local onDemand = reg.GetKeyValue("emu.servers.on_demand") == true and has_permission("remote_start_server")
+    echo(string.format('<div class="gl-empty-box"><p>No game servers are running right now.</p><p class="gl-muted">%s</p><a class="cp-link-btn" href="/games">Browse games</a></div>',
+        onDemand and "Pick a game and press Play, and a server starts for it." or "When somebody hosts a game, its server shows up here."))
+else
+    echo('<div class="gl-servers">' .. table.concat(cards) .. "</div>")
+end
+
+include("footer.lhp")
+?>

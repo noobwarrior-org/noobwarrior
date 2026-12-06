@@ -85,7 +85,7 @@ if (NOOBWARRIOR_TARGET_NOGUI)
 endif()
 
 if (NOOBWARRIOR_TARGET_QTGUI)
-    find_package(Qt6 COMPONENTS Core Widgets Multimedia MultimediaWidgets REQUIRED)
+    find_package(Qt6 COMPONENTS Core Widgets Multimedia MultimediaWidgets Network REQUIRED)
 
     add_subdirectory(QtShared)
     add_subdirectory(QtGui)

@@ -1,0 +1,104 @@
+<?lua
+-- ////////////////////////////////////////////////////////////////////////////////
+-- noobWarrior
+-- Plugin: Server Emulator Frontend
+-- File: games.lhp
+-- Description: Every game on this server, as cards, with how many people are playing each.
+-- Started by: Hattozo
+-- Started on: 12/6/2026
+-- ////////////////////////////////////////////////////////////////////////////////
+pageTitle = "Games"
+include("header.lhp")
+include("plugin://http-base@noobwarrior.org/src/games_common.lhp")
+local esc = games.esc
+
+local SORTS = {
+    { "popular", "Popular" },
+    { "updated", "Recently updated" },
+    { "name", "Name" },
+}
+local sort = "popular"
+for _, s in ipairs(SORTS) do
+    if _GET["sort"] == s[1] then sort = s[1] end
+end
+local query = tostring(_GET["q"] or ""):gsub("^%s+", ""):gsub("%s+$", "")
+
+local list = games.list()
+local total = #list
+if query ~= "" then
+    local needle = query:lower()
+    local kept = {}
+    for _, g in ipairs(list) do
+        if g.Name:lower():find(needle, 1, true) then kept[#kept + 1] = g end
+    end
+    list = kept
+end
+table.sort(list, function(a, b)
+    if sort == "name" then
+        return a.Name:lower() < b.Name:lower()
+    elseif sort == "updated" then
+        if a.Updated ~= b.Updated then return a.Updated > b.Updated end
+    else
+        if a.Players ~= b.Players then return a.Players > b.Players end
+        if a.Servers ~= b.Servers then return a.Servers > b.Servers end
+        if a.Visits ~= b.Visits then return a.Visits > b.Visits end
+    end
+    return a.Name:lower() < b.Name:lower()
+end)
+
+local PER_PAGE = 24
+local pages = math.max(1, math.ceil(#list / PER_PAGE))
+local page = math.min(pages, math.max(1, math.floor(tonumber(_GET["page"]) or 1)))
+
+local sortLinks = {}
+for _, s in ipairs(SORTS) do
+    sortLinks[#sortLinks + 1] = string.format('<a class="cp-link-btn%s" href="/games?sort=%s%s">%s</a>',
+        s[1] == sort and " cp-current" or "", s[1], query ~= "" and ("&amp;q=" .. esc(games.enc(query))) or "", s[2])
+end
+
+local cards = {}
+for i = (page - 1) * PER_PAGE + 1, math.min(#list, page * PER_PAGE) do
+    local g = list[i]
+    local creator = games.creator(g)
+    local live
+    if g.Players > 0 then
+        live = string.format('<span class="gl-live"><span class="gl-dot"></span>%s playing</span>', games.number(g.Players))
+    elseif g.Servers > 0 then
+        live = string.format('<span class="gl-live gl-live-idle"><span class="gl-dot"></span>%d server%s up</span>', g.Servers, g.Servers == 1 and "" or "s")
+    else
+        live = g.Visits > 0 and string.format('<span class="gl-muted">%s visits</span>', games.number(g.Visits)) or '<span class="gl-muted">No servers</span>'
+    end
+    cards[#cards + 1] = string.format([[<a class="gl-card" href="%s">
+    <span class="gl-thumb">%s%s</span>
+    <span class="gl-body">
+        <span class="gl-title">%s</span>
+        <span class="gl-muted">%s</span>
+        %s
+    </span>
+</a>]], esc(games.url(g)), games.tile(g.Name),
+        g.HasIcon and string.format('<img src="%s" alt="" loading="lazy" onerror="this.remove()">', games.icon(g)) or "", esc(g.Name),
+        creator and ("By " .. esc(creator.Name)) or "&nbsp;", live)
+end
+
+echo(string.format([[<link rel="stylesheet" href="/css/games.css">
+<div class="gl-head">
+    <h1>Games</h1>
+    <form class="gl-search" method="get" action="/games">
+        <input type="hidden" name="sort" value="%s">
+        <input type="search" name="q" value="%s" placeholder="Search games" aria-label="Search games">
+        <button type="submit">Search</button>
+    </form>
+</div>
+<div class="gl-toolbar">%s <span class="gl-muted">%s</span></div>]], sort, esc(query), table.concat(sortLinks, " "),
+    query ~= "" and string.format("%d of %d games match", #list, total) or string.format("%d game%s", total, total == 1 and "" or "s")))
+
+if #cards == 0 then
+    echo(query ~= "" and '<p class="gl-empty">No games have a name like that.</p>'
+        or '<p class="gl-empty">There are no games on this server yet. Places in a mounted database show up here.</p>')
+else
+    echo('<div class="gl-grid">' .. table.concat(cards) .. "</div>")
+    echo(games.pager(page, pages, "/games?sort=" .. sort .. (query ~= "" and ("&amp;q=" .. esc(games.enc(query))) or "")))
+end
+
+include("footer.lhp")
+?>

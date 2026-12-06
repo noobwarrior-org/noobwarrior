@@ -1,0 +1,15 @@
+<?lua
+-- ////////////////////////////////////////////////////////////////////////////////
+-- noobWarrior
+-- Plugin: Server Emulator Frontend
+-- File: play.lhp
+-- Description: Puts http-base's /play page, which opens the desktop app to join a game, in this site's
+--              header and footer.
+-- Started by: Hattozo
+-- Started on: 12/6/2026
+-- ////////////////////////////////////////////////////////////////////////////////
+pageTitle = "Play"
+include("header.lhp")
+include("plugin://http-base@noobwarrior.org/src/play.lhp")
+include("footer.lhp")
+?>

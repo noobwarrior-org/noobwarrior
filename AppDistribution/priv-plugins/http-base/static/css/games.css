@@ -1,0 +1,318 @@
+/* noobWarrior - HTTP Server Base
+   games.css: the Games and Servers pages, game cards and server cards. */
+
+.gl-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 0.5em 1em;
+}
+
+.gl-search {
+    display: flex;
+    gap: 0.4em;
+}
+
+.gl-search input[type=search] {
+    width: 16em;
+}
+
+.gl-toolbar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5em;
+    margin: 0 0 1.2em;
+}
+
+.gl-muted {
+    color: var(--nw-text-muted);
+    font-size: 0.9em;
+}
+
+.gl-empty {
+    color: var(--nw-text-muted);
+    font-style: italic;
+}
+
+.gl-empty-box {
+    padding: 2em 1em;
+    border: 1px dashed var(--nw-border);
+    border-radius: 6px;
+    text-align: center;
+}
+
+.gl-empty-box p {
+    margin: 0 0 0.6em;
+}
+
+/* Square fallback shown under a picture that's missing or still loading. */
+.gl-thumb,
+.gl-server-thumb {
+    position: relative;
+    display: block;
+    overflow: hidden;
+    background-color: var(--nw-inset);
+}
+
+.gl-thumb img,
+.gl-server-thumb img {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+}
+
+.gl-thumb-fallback {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background-color: var(--nw-inset);
+    color: var(--nw-text-faint);
+    font-size: 2.6em;
+    font-weight: 700;
+}
+
+/* Games */
+
+.gl-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(11em, 1fr));
+    gap: 1em;
+}
+
+.gl-card,
+.gl-card:visited {
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    border: 1px solid var(--nw-border);
+    border-radius: 6px;
+    background-color: var(--nw-surface);
+    color: var(--nw-text);
+    text-decoration: none;
+    transition: transform 0.1s ease, border-color 0.1s ease;
+}
+
+.gl-card:hover {
+    border-color: var(--nw-text-muted);
+    transform: translateY(-2px);
+    color: var(--nw-text);
+}
+
+.gl-card .gl-thumb {
+    aspect-ratio: 1;
+    border-bottom: 1px solid var(--nw-border);
+}
+
+.gl-body {
+    display: grid;
+    gap: 0.2em;
+    padding: 0.6em 0.7em 0.7em;
+}
+
+.gl-title {
+    overflow: hidden;
+    font-weight: 600;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.gl-live {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.4em;
+    color: var(--nw-success-text);
+    font-size: 0.9em;
+    font-weight: 600;
+}
+
+.gl-live-idle {
+    color: var(--nw-text-muted);
+}
+
+.gl-dot {
+    width: 0.55em;
+    height: 0.55em;
+    border-radius: 50%;
+    background-color: currentColor;
+}
+
+.gl-pager {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.7em;
+    margin: 1.5em 0 0.5em;
+}
+
+/* Servers */
+
+.gl-servers {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(21em, 1fr));
+    gap: 1em;
+}
+
+.gl-server {
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    border: 1px solid var(--nw-border);
+    border-radius: 6px;
+    background-color: var(--nw-surface);
+}
+
+.gl-server-thumb {
+    aspect-ratio: 16 / 9;
+    border-bottom: 1px solid var(--nw-border);
+}
+
+.gl-server-body {
+    display: grid;
+    gap: 0.7em;
+    padding: 0.8em 0.9em 0.9em;
+}
+
+.gl-server-top {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 0.8em;
+}
+
+.gl-server-top .gl-title {
+    font-size: 1.1em;
+}
+
+.gl-server-players {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.6em;
+    min-height: 2em;
+}
+
+.gl-faces {
+    display: flex;
+}
+
+.gl-face {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 30px;
+    height: 30px;
+    margin-right: -6px;
+    overflow: hidden;
+    border: 2px solid var(--nw-surface);
+    border-radius: 3px;
+    background-color: var(--nw-inset);
+    color: var(--nw-text-muted);
+    font-size: 0.8em;
+    font-weight: 600;
+}
+
+.gl-face img {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+}
+
+.gl-face-more {
+    margin-right: 0;
+    font-size: 0.75em;
+}
+
+.gl-server-foot {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5em;
+}
+
+.gl-badges {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.4em;
+}
+
+.gl-badge {
+    padding: 0.1em 0.5em;
+    border: 1px solid var(--nw-border);
+    border-radius: 3px;
+    color: var(--nw-text-muted);
+    font-size: 0.8em;
+}
+
+.gl-staff {
+    font-size: 0.8em;
+}
+
+.gl-play-form {
+    margin: 0 0 0 auto;
+}
+
+.gl-join,
+a.gl-join:visited {
+    display: inline-block;
+    padding: 0.35em 1.2em;
+    border: none;
+    border-radius: 4px;
+    background-color: var(--nw-accent);
+    color: var(--nw-on-accent);
+    font: inherit;
+    font-weight: 600;
+    text-decoration: none;
+    cursor: pointer;
+}
+
+.gl-join:hover {
+    background-color: var(--nw-accent-pressed);
+    color: var(--nw-on-accent);
+}
+
+.gl-join-big {
+    padding: 0.6em 2em;
+    font-size: 1.1em;
+}
+
+/* The /play page */
+
+.gl-launch {
+    max-width: 36em;
+}
+
+.gl-launch .gl-play-form {
+    margin: 0;
+}
+
+.gl-launch-help {
+    margin-top: 2em;
+    padding: 0.8em 1em;
+    border: 1px solid var(--nw-border);
+    border-radius: 6px;
+    background-color: var(--nw-surface);
+    color: var(--nw-text-muted);
+}
+
+.gl-launch-help p {
+    margin: 0 0 0.5em;
+}
+
+.gl-launch-help p:last-child {
+    margin: 0;
+}
+
+.gl-launch-help .gl-play-form {
+    display: inline;
+}

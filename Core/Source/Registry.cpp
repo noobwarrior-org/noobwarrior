@@ -91,6 +91,9 @@ RegistryResponse Registry::Open() {
     SetKeyValueIfNotSet("allow_multiple_instances", false);
     SetKeyComment("allow_multiple_instances", "If true, lets more than one copy of " NOOBWARRIOR_BRAND " run at once instead of blocking the second one. Only enable this if you know what you're doing!");
 
+    SetKeyValueIfNotSet("gui.handle_join_links", true);
+    SetKeyComment("gui.handle_join_links", "If true, the desktop app registers itself for noobwarrior:// links when it starts, so Play buttons on websites open it. Portable copies never register.");
+
     SetKeyValueIfNotSet("internet.roblox.asset_delivery", "https://assetdelivery.roblox.com/v1/asset/?id={}");
     SetKeyValueIfNotSet("internet.roblox.asset_details", "https://economy.roblox.com/v2/assets/{}/details");
     SetKeyValueIfNotSet("internet.roblox.asset_batch_details", "https://develop.roblox.com/v1/assets?assetIds={}");

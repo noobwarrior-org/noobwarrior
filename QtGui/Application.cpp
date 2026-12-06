@@ -53,12 +53,21 @@
 #include <QStyleFactory>
 #include <QStyleHints>
 #include <QSystemTrayIcon>
-#include <QSharedMemory>
+#include <QCryptographicHash>
+#include <QLocalServer>
+#include <QLocalSocket>
+#include <QProcess>
+#include <QSettings>
+#include <QStandardPaths>
+#include <QUrl>
+#include <QUrlQuery>
 
 #include <curl/curl.h>
 #include <event.h>
 #include <nlohmann/json.hpp>
 
+#include <algorithm>
+#include <cctype>
 #include <chrono>
 #include <format>
 #include <optional>
@@ -99,14 +108,23 @@ int Application::Run() {
 #endif
     ApplyStyle();
 
-    // Only one instance may run at a time, unless allow_multiple_instances is set
-    QSharedMemory sharedMemory("noobWarrior");
+    // A join link from a website arrives as an argument when the browser starts the app for it.
+    QString launchUrl;
+    for (const QString &arg : arguments())
+        if (arg.startsWith("noobwarrior:", Qt::CaseInsensitive))
+            launchUrl = arg;
+
+    // Only one instance may run per data folder, unless allow_multiple_instances is set. Another
+    // launch hands its join link to the running one instead.
     bool allowMultiple = mCore->GetRegistry() != nullptr &&
         mCore->GetRegistry()->GetKeyValue<bool>("allow_multiple_instances").value_or(false);
-    if (!allowMultiple && !sharedMemory.create(1)) {
-        QMessageBox::critical(nullptr, "Error", "Another instance is already running!");
+    if (!allowMultiple && !ClaimInstance(launchUrl))
         return 0;
-    }
+    if (!mInit.Portable && (mCore->GetRegistry() == nullptr ||
+        mCore->GetRegistry()->GetKeyValue<bool>("gui.handle_join_links").value_or(true)))
+        RegisterUrlScheme();
+    if (!launchUrl.isEmpty())
+        QTimer::singleShot(0, this, [this, launchUrl]() { HandleLaunchUrl(launchUrl); });
 
     QTimer* evTimer = new QTimer(this);
     evTimer->setTimerType(Qt::CoarseTimer);
@@ -622,7 +640,176 @@ void Application::ConnectWithMaster(const std::string &ip, uint16_t port, const 
     }).detach();
 }
 
+bool Application::ClaimInstance(const QString &launchUrl) {
+    // Keyed by the data folder, so a portable copy and the installed app don't count as each other.
+    const QString dataDir = QString::fromStdString(mCore->GetUserDataDir().string());
+    const QString name = QString("noobWarrior-%1").arg(
+        QString(QCryptographicHash::hash(dataDir.toUtf8(), QCryptographicHash::Sha1).toHex().left(16)));
+
+    QLocalSocket probe;
+    probe.connectToServer(name);
+    if (probe.waitForConnected(500)) {
+        probe.write((launchUrl.isEmpty() ? QString("show") : launchUrl).toUtf8() + "\n");
+        probe.waitForBytesWritten(1000);
+        probe.disconnectFromServer();
+        return false;
+    }
+
+    QLocalServer::removeServer(name); // a crashed instance can leave its socket behind
+    mInstanceServer = new QLocalServer(this);
+    mInstanceServer->setSocketOptions(QLocalServer::UserAccessOption);
+    if (!mInstanceServer->listen(name)) {
+        mCore->Out("QtApplication", "Couldn't listen for other launches: {}", mInstanceServer->errorString().toStdString());
+        return true;
+    }
+    connect(mInstanceServer, &QLocalServer::newConnection, this, [this]() {
+        while (QLocalSocket *socket = mInstanceServer->nextPendingConnection()) {
+            connect(socket, &QLocalSocket::disconnected, socket, &QObject::deleteLater);
+            connect(socket, &QLocalSocket::readyRead, this, [this, socket]() {
+                if (!socket->canReadLine())
+                    return;
+                const QString message = QString::fromUtf8(socket->readLine(4096)).trimmed();
+                if (message.startsWith("noobwarrior:", Qt::CaseInsensitive)) {
+                    HandleLaunchUrl(message);
+                } else if (mLauncher != nullptr) {
+                    mLauncher->activateWindow();
+                    mLauncher->raise();
+                } else {
+                    mLauncher = new Launcher();
+                    mLauncher->setAttribute(Qt::WA_DeleteOnClose);
+                    connect(mLauncher, &QDialog::destroyed, [this]() { mLauncher = nullptr; });
+                    mLauncher->show();
+                }
+            });
+        }
+    });
+    return true;
+}
+
+void Application::RegisterUrlScheme() {
+    const QString exe = QDir::toNativeSeparators(applicationFilePath());
+#if defined(Q_OS_WIN)
+    QSettings classes("HKEY_CURRENT_USER\\Software\\Classes\\noobwarrior", QSettings::NativeFormat);
+    classes.setValue("Default", "URL:noobWarrior join link");
+    classes.setValue("URL Protocol", "");
+    classes.setValue("DefaultIcon/Default", QString("\"%1\",0").arg(exe));
+    classes.setValue("shell/open/command/Default", QString("\"%1\" \"%2\"").arg(exe, "%1"));
+#elif defined(Q_OS_LINUX)
+    const QString appsDir = QStandardPaths::writableLocation(QStandardPaths::ApplicationsLocation);
+    QDir().mkpath(appsDir);
+    QFile desktop(appsDir + "/noobwarrior-join.desktop");
+    if (desktop.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+        desktop.write(QString("[Desktop Entry]\nType=Application\nName=noobWarrior\nExec=\"%1\" %u\n"
+                              "MimeType=x-scheme-handler/noobwarrior;\nNoDisplay=true\nTerminal=false\n").arg(exe).toUtf8());
+        desktop.close();
+        QProcess::startDetached("xdg-mime", {"default", "noobwarrior-join.desktop", "x-scheme-handler/noobwarrior"});
+    }
+#endif
+}
+
+void Application::HandleLaunchUrl(const QString &url) {
+    const QUrl link(url);
+    const QUrlQuery query(link);
+    std::string ip;
+    int port = 0;
+    int64_t placeId = 0;
+    std::string ticket;
+
+    if (query.hasQueryItem("descriptor")) {
+        // The first link format: a JSON descriptor. Any identity in it is ignored; nothing in a link
+        // decides who joins.
+        nlohmann::json d = nlohmann::json::parse(query.queryItemValue("descriptor", QUrl::FullyDecoded).toStdString(), nullptr, false);
+        if (d.is_object() && d.contains("Emulator") && d["Emulator"].is_object()) {
+            ip = d["Emulator"].value("Ip", std::string());
+            port = d["Emulator"].value("Port", 0);
+        }
+        if (d.is_object())
+            placeId = d.value("PlaceId", static_cast<int64_t>(0));
+    } else {
+        ip = query.queryItemValue("host", QUrl::FullyDecoded).toStdString();
+        port = query.queryItemValue("port").toInt();
+        placeId = query.queryItemValue("place").toLongLong();
+        ticket = query.queryItemValue("ticket").toStdString();
+    }
+
+    const bool hostOk = !ip.empty() && ip.size() <= 253 && std::all_of(ip.begin(), ip.end(), [](unsigned char c) {
+        return std::isalnum(c) || c == '.' || c == '-' || c == ':' || c == '[' || c == ']';
+    });
+    const bool ticketOk = ticket.size() <= 128 && std::all_of(ticket.begin(), ticket.end(), [](unsigned char c) {
+        return std::isxdigit(c);
+    });
+    if (link.host() != "join" || !hostOk || port <= 0 || port > 65535 || placeId <= 0 || !ticketOk) {
+        QMessageBox::critical(nullptr, "Can't Join", "That join link isn't complete. Press Play on the website again.");
+        return;
+    }
+
+    if (ticket.empty()) {
+        // No ticket, as from a server whose website doesn't sign players in: connect the usual way,
+        // with a saved login or a login prompt, and join the place at the end of it.
+        mJoinPlaceId = placeId;
+        ConnectToServer(ip, static_cast<uint16_t>(port));
+        return;
+    }
+
+    auto *dialog = new LoadingDialog(nullptr);
+    dialog->setAttribute(Qt::WA_DeleteOnClose);
+    dialog->setModal(false);
+    dialog->SetText(QString("Signing in to %1...").arg(QString::fromStdString(ip)));
+    dialog->show();
+    QPointer<LoadingDialog> dialogPtr(dialog);
+    QPointer<Application> self(this);
+    Core *core = mCore;
+    const uint16_t emuPort = static_cast<uint16_t>(port);
+    std::thread([self, dialogPtr, core, ip, emuPort, ticket, placeId]() {
+        std::string error;
+        std::optional<std::string> token = core->RedeemLaunchTicket(ip, emuPort, ticket, &error);
+        QTimer::singleShot(0, qApp, [self, dialogPtr, ip, emuPort, token, error, placeId]() {
+            if (dialogPtr)
+                dialogPtr->close();
+            if (!self)
+                return;
+            if (!token) {
+                QMessageBox::critical(nullptr, "Can't Join", QString::fromStdString(error));
+                return;
+            }
+            self->JoinPlace(ip, emuPort, *token, placeId);
+        });
+    }).detach();
+}
+
+void Application::JoinPlace(const std::string &ip, uint16_t port, const std::string &sessionToken, int64_t placeId) {
+    auto *dialog = new LoadingDialog(nullptr);
+    dialog->setAttribute(Qt::WA_DeleteOnClose);
+    dialog->setModal(false);
+    dialog->SetText(QString("Joining place %1 on %2...").arg(QString::number(placeId), QString::fromStdString(ip)));
+    dialog->show();
+    auto cancelled = std::make_shared<bool>(false);
+    QPointer<LoadingDialog> dialogPtr(dialog);
+    connect(dialog, &QWidget::destroyed, [cancelled]() { *cancelled = true; });
+
+    QPointer<Application> self(this);
+    mCore->PrepareJoin(ip, port, placeId, sessionToken, [self, dialogPtr, cancelled](std::string error, std::optional<EngineStartParameters> params) {
+        QTimer::singleShot(0, qApp, [self, dialogPtr, cancelled, error, params]() {
+            if (*cancelled || !self)
+                return;
+            if (dialogPtr)
+                dialogPtr->close();
+            if (!params) {
+                QMessageBox::critical(nullptr, "Can't Join", QString::fromStdString(error));
+                return;
+            }
+            self->LaunchEngine(*params);
+        });
+    });
+}
+
 void Application::DoConnect(const std::string &ip, uint16_t port, const std::string &sessionToken) {
+    if (mJoinPlaceId) {
+        const int64_t placeId = *mJoinPlaceId;
+        mJoinPlaceId.reset();
+        JoinPlace(ip, port, sessionToken, placeId);
+        return;
+    }
     auto *dialog = new LoadingDialog(nullptr);
     dialog->setAttribute(Qt::WA_DeleteOnClose);
     dialog->setModal(false);

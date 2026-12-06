@@ -51,5 +51,6 @@ return {
     ["docs.internals.email"] = "Email",
     ["docs.internals.avatars"] = "Avatars",
     ["docs.internals.registration"] = "Registration and invites",
+    ["docs.internals.joining"] = "Joining from the website",
     ["docs.internals.roblox_files"] = "Roblox files"
 }

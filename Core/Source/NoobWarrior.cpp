@@ -492,21 +492,20 @@ bool Core::IsServerEmulatorRunning() {
     return mServerEmulator->IsRunning();
 }
 
-void Core::ConnectToServerEmulator(const std::string &ip, uint16_t port, std::function<void(ServerEmulatorConnectFailReason, std::vector<EngineStartParameters>)> callback, const std::string &sessionToken) {
-    std::thread([=, this]() {
+ServerEmulatorConnectFailReason Core::QueryGameServers(const std::string &ip, uint16_t port, const std::string &sessionToken,
+                                                       std::vector<EngineStartParameters> &paramsList, bool &connectedToSelfOut) {
+    {
         cpr::Response response = cpr::Get(
             cpr::Url{"https://" + ip + ":" + std::to_string(port) + "/emu/v1/running-game-servers"},
             cpr::Timeout{std::chrono::seconds(10)},
             cpr::VerifySsl{false}); // Because players will be logging into server emulators with self-signed certificates most of the time.
 
         if (response.error.code != cpr::ErrorCode::OK) {
-            callback(ServerEmulatorConnectFailReason::TimedOut, {});
-            return;
+            return ServerEmulatorConnectFailReason::TimedOut;
         }
 
         if (response.status_code == 404) {
-            callback(ServerEmulatorConnectFailReason::EndpointNotFound, {});
-            return;
+            return ServerEmulatorConnectFailReason::EndpointNotFound;
         }
 
         std::string remoteEmulatorId;
@@ -523,13 +522,12 @@ void Core::ConnectToServerEmulator(const std::string &ip, uint16_t port, std::fu
                 ip, port);
         }
 
-        std::vector<EngineStartParameters> paramsList;
+        connectedToSelfOut = connectedToSelf;
         nlohmann::json json;
         try {
             json = nlohmann::json::parse(response.text);
         } catch (nlohmann::json::exception &e) {
-            callback(ServerEmulatorConnectFailReason::JsonFailed, {});
-            return;
+            return ServerEmulatorConnectFailReason::JsonFailed;
         }
         Out("ConnectToServerEmulator", "{}", json.dump());
 
@@ -592,8 +590,95 @@ void Core::ConnectToServerEmulator(const std::string &ip, uint16_t port, std::fu
             paramsList.push_back(params);
         }
 
-        callback(ServerEmulatorConnectFailReason::None, paramsList);
+        return ServerEmulatorConnectFailReason::None;
+    }
+}
+
+void Core::ConnectToServerEmulator(const std::string &ip, uint16_t port, std::function<void(ServerEmulatorConnectFailReason, std::vector<EngineStartParameters>)> callback, const std::string &sessionToken) {
+    std::thread([=, this]() {
+        std::vector<EngineStartParameters> paramsList;
+        bool connectedToSelf = false;
+        ServerEmulatorConnectFailReason reason = QueryGameServers(ip, port, sessionToken, paramsList, connectedToSelf);
+        callback(reason, reason == ServerEmulatorConnectFailReason::None ? paramsList : std::vector<EngineStartParameters>{});
     }).detach();
+}
+
+void Core::PrepareJoin(const std::string &ip, uint16_t port, int64_t placeId, const std::string &sessionToken,
+                       std::function<void(std::string, std::optional<EngineStartParameters>)> callback) {
+    std::thread([=, this]() {
+        std::vector<EngineStartParameters> servers;
+        bool connectedToSelf = false;
+        switch (QueryGameServers(ip, port, sessionToken, servers, connectedToSelf)) {
+        case ServerEmulatorConnectFailReason::None:
+            break;
+        case ServerEmulatorConnectFailReason::TimedOut:
+            return callback(std::format("Couldn't reach the server at {}:{}.", ip, port), std::nullopt);
+        case ServerEmulatorConnectFailReason::EndpointNotFound:
+            return callback(std::format("{}:{} isn't a noobWarrior server emulator.", ip, port), std::nullopt);
+        default:
+            return callback(std::format("{}:{} sent a game server list that couldn't be read.", ip, port), std::nullopt);
+        }
+
+        for (EngineStartParameters &server : servers)
+            if (server.PlaceId == placeId)
+                return callback("", server);
+
+        // No server for the place yet. A Player that asks to join it makes the emulator start one if it
+        // allows that, in the era the emulator chooses for the place, so ask it which.
+        int era = 574;
+        cpr::Response eraRes = cpr::Get(
+            cpr::Url{"https://" + ip + ":" + std::to_string(port) + "/emu/v1/place-engine"},
+            cpr::Parameters{{"placeId", std::to_string(placeId)}},
+            cpr::Timeout{std::chrono::seconds(5)}, cpr::VerifySsl{false});
+        if (eraRes.status_code == 200) {
+            nlohmann::json j = nlohmann::json::parse(eraRes.text, nullptr, false);
+            if (j.is_object() && j.contains("Era") && j["Era"].is_number_integer())
+                era = j["Era"].get<int>();
+        }
+        Engine want {};
+        want.Side = EngineSide::Client;
+        want.Version = std::format("0.{}.0", era);
+        std::optional<Engine> client = ResolveInstalledEngine(want);
+        if (!client.has_value())
+            return callback("No Roblox Player is installed to join with. Install one in Settings, under Installation.", std::nullopt);
+        EngineStartParameters params {};
+        params.Engine = *client;
+        params.Engine.Side = EngineSide::Client;
+        params.Ip = ip;
+        params.PlaceId = placeId;
+        if (!sessionToken.empty())
+            params.SessionToken = sessionToken;
+        if (!IsLoopbackOrEmpty(ip) && !connectedToSelf) {
+            params.RemoteEmulatorHost = ip;
+            params.RemoteEmulatorPort = port;
+            if (!sessionToken.empty())
+                params.RemoteEmulatorSessionToken = sessionToken;
+        }
+        callback("", params);
+    }).detach();
+}
+
+std::optional<std::string> Core::RedeemLaunchTicket(const std::string &ip, uint16_t port, const std::string &ticket,
+                                                    std::string *error) {
+    cpr::Response response = cpr::Post(
+        cpr::Url{"https://" + ip + ":" + std::to_string(port) + "/emu/v1/launch/redeem"},
+        cpr::Header{{"Content-Type", "application/json"}},
+        cpr::Body{nlohmann::json{{"Ticket", ticket}}.dump()},
+        cpr::Timeout{std::chrono::seconds(10)},
+        cpr::VerifySsl{false}); // emulators usually present self-signed certificates
+    if (response.error.code != cpr::ErrorCode::OK) {
+        if (error) *error = std::format("Couldn't reach the server at {}:{}.", ip, port);
+        return std::nullopt;
+    }
+    nlohmann::json json = nlohmann::json::parse(response.text, nullptr, false);
+    if (response.status_code != 200 || !json.is_object() || !json.contains("Token") || !json["Token"].is_string()) {
+        if (error)
+            *error = json.is_object() && json.contains("Error") && json["Error"].is_string()
+                ? json["Error"].get<std::string>()
+                : std::format("The server refused the join link (HTTP {}).", response.status_code);
+        return std::nullopt;
+    }
+    return json["Token"].get<std::string>();
 }
 
 std::optional<std::string> Core::LoginToRemoteHost(const std::string &ip, uint16_t port,

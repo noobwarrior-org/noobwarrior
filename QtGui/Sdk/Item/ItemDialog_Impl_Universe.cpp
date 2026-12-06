@@ -89,6 +89,8 @@ void ItemDialog::Universe_AddFields() {
 
     mUniverse_StartPlaceId = startPlaceId;
 
+    mContentLayout->addRow(MakeEngineGroup("Universe"));
+
     AddSectionHeader("Statistics");
 
     mUniverse_VisitsInput = new QLineEdit();
@@ -442,6 +444,8 @@ bool ItemDialog::Universe_OnSave() {
         QMessageBox::critical(this, "Failed to Save Changes", QString("Saving changes to the database failed.\nLast error message: %1").arg(QString::fromStdString(db->GetLastErrorMsg())), QMessageBox::Ok);
         return false;
     }
+    if (!SaveEngineFields("Universe", id))
+        return false;
 
     int64_t favorites = mUniverse_FavoritesInput->text().toLongLong();
     int64_t likes = mUniverse_LikesInput->text().toLongLong();

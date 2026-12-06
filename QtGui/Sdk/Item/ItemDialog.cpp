@@ -32,6 +32,11 @@
 #include <QScrollBar>
 
 #include <random>
+#include <set>
+#include <format>
+
+#include <NoobWarrior/Engine.h>
+#include "Application.h"
 
 #include <QRegularExpressionValidator>
 
@@ -515,4 +520,95 @@ std::optional<int64_t> ItemDialog::CreateImageAssetFromFile(const QString &fileP
 
 EmuDb* ItemDialog::GetDatabase() {
     return mDb;
+}
+
+QGroupBox *ItemDialog::MakeEngineGroup(const std::string &table) {
+    std::optional<int> era;
+    std::optional<int64_t> date;
+    if (mId.has_value()) {
+        Statement stmt = GetDatabase()->PrepareStatement(std::format("SELECT EngineEra, EngineDate FROM {} WHERE Id = ?;", table));
+        stmt.Bind(1, mId.value());
+        if (!stmt.Fail() && stmt.Step() == SQLITE_ROW) {
+            if (!stmt.IsColumnIndexNull(0) && stmt.GetIntFromColumnIndex(0) > 0)
+                era = stmt.GetIntFromColumnIndex(0);
+            if (!stmt.IsColumnIndexNull(1) && stmt.GetInt64FromColumnIndex(1) > 0)
+                date = stmt.GetInt64FromColumnIndex(1);
+        }
+    }
+
+    mEngineGroup = new QGroupBox("Engine");
+    auto *form = new QFormLayout(mEngineGroup);
+
+    // The eras anybody is likely to have, plus whatever is installed here and whatever is already set.
+    std::set<int> eras {463, 574, 749};
+    for (const Engine &engine : gApp->GetCore()->GetInstalledEngines())
+        if (int e = ParseEraVersion(engine.Version); e > 0)
+            eras.insert(e);
+    if (era.has_value())
+        eras.insert(*era);
+    mEngine_EraInput = new QComboBox();
+    mEngine_EraInput->addItem("Automatic, from the date", 0);
+    for (int e : eras)
+        mEngine_EraInput->addItem(QString("0.%1").arg(e), e);
+    mEngine_EraInput->setCurrentIndex(std::max(0, mEngine_EraInput->findData(era.value_or(0))));
+    form->addRow("Era", mEngine_EraInput);
+
+    auto *dateRow = new QWidget();
+    auto *dateLayout = new QHBoxLayout(dateRow);
+    dateLayout->setContentsMargins(0, 0, 0, 0);
+    mEngine_DateCheck = new QCheckBox("Set a date");
+    mEngine_DateInput = new QDateEdit();
+    mEngine_DateInput->setCalendarPopup(true);
+    mEngine_DateInput->setDisplayFormat("yyyy-MM-dd");
+    mEngine_DateInput->setDate(date.has_value() ? QDateTime::fromSecsSinceEpoch(*date).date() : QDate::currentDate());
+    mEngine_DateCheck->setChecked(date.has_value());
+    mEngine_DateInput->setEnabled(date.has_value());
+    connect(mEngine_DateCheck, &QCheckBox::toggled, mEngine_DateInput, &QWidget::setEnabled);
+    dateLayout->addWidget(mEngine_DateCheck);
+    dateLayout->addWidget(mEngine_DateInput, 1);
+    form->addRow("Date", dateRow);
+
+    auto *note = new QLabel("With the era on Automatic, game servers run the oldest installed engine built on or after "
+                            "the date. Without a date, the place's Updated date is used. A place's own setting wins "
+                            "over its universe's.");
+    note->setWordWrap(true);
+    form->addRow(note);
+
+    auto updateDate = [this]() {
+        const bool automatic = mEngine_EraInput->currentData().toInt() == 0;
+        mEngine_DateCheck->setEnabled(automatic);
+        mEngine_DateInput->setEnabled(automatic && mEngine_DateCheck->isChecked());
+    };
+    connect(mEngine_EraInput, &QComboBox::currentIndexChanged, this, updateDate);
+    updateDate();
+    return mEngineGroup;
+}
+
+bool ItemDialog::SaveEngineFields(const std::string &table, int64_t id) {
+    if (mEngine_EraInput == nullptr)
+        return true;
+    EmuDb *db = GetDatabase();
+    Statement stmt = db->PrepareStatement(std::format("UPDATE {} SET EngineEra = ?, EngineDate = ? WHERE Id = ?;", table));
+    if (stmt.Fail()) {
+        QMessageBox::critical(this, "Failed to Save Changes", QString("The database doesn't have the engine columns yet.\nLast error message: %1")
+            .arg(QString::fromStdString(db->GetLastErrorMsg())));
+        return false;
+    }
+    const int era = mEngine_EraInput->currentData().toInt();
+    if (era > 0)
+        stmt.Bind(1, era);
+    else
+        stmt.Bind(1);
+    if (era == 0 && mEngine_DateCheck->isChecked())
+        stmt.Bind(2, static_cast<int64_t>(QDateTime(mEngine_DateInput->date(), QTime(0, 0)).toSecsSinceEpoch()));
+    else
+        stmt.Bind(2);
+    stmt.Bind(3, id);
+    if (stmt.Step() != SQLITE_DONE) {
+        QMessageBox::critical(this, "Failed to Save Changes", QString("Saving the engine settings failed.\nLast error message: %1")
+            .arg(QString::fromStdString(db->GetLastErrorMsg())));
+        return false;
+    }
+    db->MarkDirty();
+    return true;
 }

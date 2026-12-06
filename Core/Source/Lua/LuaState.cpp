@@ -932,6 +932,14 @@ int LuaState::Open() {
         }
         return tbl;
     };
+    // For a website's Play button: a ticket for the desktop app's noobwarrior:// link. nil when the account
+    // has made too many that haven't been used yet.
+    srvEmuType["MintLaunchTicket"] = [](sol::this_state state, ServerEmulator &emu, int64_t userId, int64_t placeId) -> sol::object {
+        std::string ticket = emu.MintLaunchTicket(userId, placeId);
+        if (ticket.empty())
+            return sol::lua_nil;
+        return sol::make_object(state, ticket);
+    };
     srvEmuType["GetRunningGameServers"] = [this](ServerEmulator &emu) {
         sol::table tbl = create_table();
         int idx = 1;
@@ -944,6 +952,14 @@ int LuaState::Open() {
             if (inst.PlaceId.has_value()) row["PlaceId"] = inst.PlaceId.value();
             row["FirstSeen"] = static_cast<int64_t>(inst.FirstSeen);
             row["LastSeen"] = static_cast<int64_t>(inst.LastSeen);
+            row["StudioHosted"] = inst.StudioHosted;
+            // Left nil until the game server's own player report arrives, so "nobody" and "unknown" differ.
+            if (inst.PlayerIds.has_value()) {
+                sol::table players = create_table();
+                for (int64_t id : *inst.PlayerIds)
+                    players.add(id);
+                row["PlayerIds"] = players;
+            }
             tbl[idx++] = row;
         }
         return tbl;

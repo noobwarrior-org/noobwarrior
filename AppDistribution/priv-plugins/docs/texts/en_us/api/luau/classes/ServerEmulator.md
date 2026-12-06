@@ -29,7 +29,19 @@ Each entry has these fields:
 ServerEmulator:GetRunningGameServers(): { Instance }
 ```
 
-The same as [GetRunningInstances](#getrunninginstances), but only game servers, and without the `Side` field.
+The same as [GetRunningInstances](#getrunninginstances), but only game servers, and without the `Side` field. Each also has:
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `PlayerIds` | `{ number }?` | The ids of the players in it, from the server's own reports. `nil` until its first report. Guests have negative ids. |
+| `StudioHosted` | `boolean` | Whether Studio is hosting it, as in a team test. |
+
+## MintLaunchTicket
+```luau
+ServerEmulator:MintLaunchTicket(userId: number, placeId: number): string?
+```
+
+Makes a one-time ticket for a `noobwarrior://join` link, which the desktop app trades for a login session as this account. It works once, for two minutes. Returns `nil` when the account already has five that haven't been used. See [Joining from the website](/internals/joining).
 
 # Example
 ```luau
