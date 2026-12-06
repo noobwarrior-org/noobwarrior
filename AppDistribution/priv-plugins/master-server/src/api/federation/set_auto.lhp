@@ -1,4 +1,15 @@
 <?lua
+local function enc(s)
+    return (tostring(s):gsub("[^%w%-_%.~]", function(c)
+        return string.format("%%%02X", string.byte(c))
+    end))
+end
+local function back(param, message)
+    header(string.format("Location: /control-panel?category=federation&%s=%s", param, enc(message)))
+    http_response_code(302)
+    die("")
+end
+
 if _SERVER.REQUEST_METHOD ~= "POST" then
     http_response_code(405)
     die("Request method needs to be POST")
@@ -10,8 +21,8 @@ if user == nil then
     die("You must be logged in to manage federation")
 end
 
-reg.SetKeyValue("master.federation.auto", _POST["auto"] == "on")
-
-header("Location: /control-panel?category=federation")
-http_response_code(302)
-die("")
+local on = _POST["auto"] == "on"
+reg.SetKeyValue("master.federation.auto", on)
+reg.Save()
+back("msg", on and "Automatic federation is on." or "Automatic federation is off.")
+?>

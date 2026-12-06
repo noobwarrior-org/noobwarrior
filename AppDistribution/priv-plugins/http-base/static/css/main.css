@@ -828,6 +828,19 @@ a.cp-icon-btn:hover {
     width: 100%;
 }
 
+.cp-perm > form {
+    justify-self: end;
+}
+
+.cp-table button,
+.cp-table .cp-nowrap {
+    white-space: nowrap;
+}
+
+.cp-table code {
+    overflow-wrap: anywhere;
+}
+
 .cp-perm code {
     font-size: 0.8em;
     color: var(--nw-text-faint);

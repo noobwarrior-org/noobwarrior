@@ -24,50 +24,63 @@ if not has_permission("access.control_panel") then
 end
 
 local function BuildFederationSection()
+    local esc = _G.MASTERSERVER_HTML_ESCAPE
+    local fed = _G.MASTERSERVER_FEDERATION
+    local domain = esc(_G.MASTERSERVER_DOMAIN())
     local h = {}
-    h[#h + 1] = "<p>This server's domain: <code>" .. _G.MASTERSERVER_HTML_ESCAPE(_G.MASTERSERVER_DOMAIN()) ..
-        "</code> (set with the <code>master.domain</code> registry key). Online identities are <code>username@" ..
-        _G.MASTERSERVER_HTML_ESCAPE(_G.MASTERSERVER_DOMAIN()) .. "</code>.</p>"
-        
-    local autoOn = _G.MASTERSERVER_FEDERATION.AutoEnabled()
-    h[#h + 1] = "<p>Automatic federation is <b>" .. (autoOn and "ON" or "OFF") .. "</b>. " ..
-        (autoOn and "Any server that contacts you is accepted as a peer, and peers-of-peers are discovered as your feed refreshes."
-                 or "Only peers you add by hand below are federated.") .. "</p>"
-    h[#h + 1] = string.format([[<div class="msg-compose"><form action="/v1/federation/set-auto" method="post">
-            <input type="hidden" name="auto" value="%s">
-            <button type="submit" class="ws-button">%s automatic federation</button>
-        </form></div>]], autoOn and "off" or "on", autoOn and "Disable" or "Enable")
 
-    h[#h + 1] = "<h3>Peers</h3>"
-    h[#h + 1] = [[<div class="msg-compose"><form action="/v1/federation/add-peer" method="post">
-            <input type="text" name="url" placeholder="https://other-master.example.com" required>
-            <button type="submit" class="ws-button">Add peer</button>
-        </form></div>]]
+    if _GET["err"] then h[#h + 1] = '<p class="cp-flash cp-error">' .. esc(_GET["err"]) .. "</p>" end
+    if _GET["msg"] then h[#h + 1] = '<p class="cp-flash">' .. esc(_GET["msg"]) .. "</p>" end
 
-    local peers = _G.MASTERSERVER_FEDERATION.GetPeers()
-    if peers == nil or #peers == 0 then
-        h[#h + 1] = [[<p class="server-list-empty">No peers yet, add another master server above to federate with it.</p>]]
-    else
-        h[#h + 1] = [[<table class="server-list"><thead><tr><th>Domain</th><th>Name</th><th>Base URL</th><th>Status</th><th>Action</th></tr></thead><tbody>]]
-        for _, p in ipairs(peers) do
-            local banned = _G.MASTERSERVER_FEDERATION.IsBanned(p.Domain)
-            local action = string.format([[<form action="/v1/federation/%s-peer" method="post" style="margin:0">
-                    <input type="hidden" name="domain" value="%s">
-                    <button type="submit" class="ws-button">%s</button>
-                </form>]], banned and "unban" or "ban",
-                _G.MASTERSERVER_HTML_ESCAPE(p.Domain), banned and "Re-federate" or "Defederate")
-            h[#h + 1] = string.format("<tr><td>%s</td><td>%s</td><td><code>%s</code></td><td>%s</td><td>%s</td></tr>",
-                _G.MASTERSERVER_HTML_ESCAPE(p.Domain), _G.MASTERSERVER_HTML_ESCAPE(p.Name or ""),
-                _G.MASTERSERVER_HTML_ESCAPE(p.BaseUrl),
-                banned and "banned" or _G.MASTERSERVER_HTML_ESCAPE(p.Status or ""), action)
-        end
-        h[#h + 1] = "</tbody></table>"
+    local autoOn = fed.AutoEnabled()
+    h[#h + 1] = string.format([[<p class="cp-note">Federation links this master server with others, so players can see each other's servers, forums and profiles.
+Accounts here show up elsewhere as <code>username@%s</code>. Change the domain with the <code>master.domain</code> registry key.</p>
+<div class="cp-card">
+    <div class="cp-perm">
+        <div>Automatic federation %s<span class="cp-sub">%s</span></div>
+        <form action="/v1/federation/set-auto" method="post"><input type="hidden" name="auto" value="%s"><button type="submit">%s</button></form>
+    </div>
+</div>]], domain,
+        autoOn and '<span class="cp-badge cp-on">On</span>' or '<span class="cp-badge">Off</span>',
+        autoOn and "Any server that contacts this one becomes a peer, and their peers are found as the feed refreshes."
+            or "Only servers added below are federated.",
+        autoOn and "off" or "on", autoOn and "Turn off" or "Turn on")
+
+    h[#h + 1] = [[<h3>Peers</h3>
+<form action="/v1/federation/add-peer" method="post" class="cp-inline-form cp-search">
+    <input type="url" name="url" placeholder="https://other-master.example.com" required aria-label="Peer address" style="flex: 1 1 14em;">
+    <button type="submit">Add peer</button>
+</form>]]
+
+    local peers = fed.GetPeers() or {}
+    if #peers == 0 then
+        h[#h + 1] = '<p class="cp-empty">No peers yet.</p>'
+        return table.concat(h)
     end
+
+    h[#h + 1] = [[<div class="cp-table-wrap"><table class="cp-table">
+    <thead><tr><th>Server</th><th>Status</th><th>Last seen</th><th></th></tr></thead><tbody>]]
+    for _, p in ipairs(peers) do
+        local banned = fed.IsBanned(p.Domain) or tostring(p.Status):lower() == "banned"
+        local status = banned and '<span class="cp-badge cp-warn">Defederated</span>'
+            or (tostring(p.Status):lower() == "active" and '<span class="cp-badge cp-on">Federated</span>')
+            or ('<span class="cp-badge">' .. esc(p.Status or "Unknown") .. "</span>")
+        local name = (p.Name or "") ~= "" and esc(p.Name) or esc(p.Domain)
+        h[#h + 1] = string.format([[<tr>
+            <td>%s<span class="cp-sub">%s</span></td>
+            <td>%s</td>
+            <td class="cp-nowrap">%s</td>
+            <td><form action="/v1/federation/%s-peer" method="post"><input type="hidden" name="domain" value="%s"><button type="submit">%s</button></form></td>
+        </tr>]], name, esc((p.BaseUrl or "") ~= "" and p.BaseUrl or p.Domain), status,
+            tonumber(p.LastSeen) and os.date("%b %d, %Y %H:%M", tonumber(p.LastSeen)) or "",
+            banned and "unban" or "ban", esc(p.Domain), banned and "Re-federate" or "Defederate")
+    end
+    h[#h + 1] = "</tbody></table></div>"
     return table.concat(h)
 end
 
 cpExtraSections = {
-    { Key = "federation", Name = "Federation", Html = BuildFederationSection() }
+    { Key = "federation", Name = "Federation", Permission = "federation.manage", Html = BuildFederationSection }
 }
 
 cpGeneral = {

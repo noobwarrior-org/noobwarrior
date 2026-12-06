@@ -1,4 +1,15 @@
 <?lua
+local function enc(s)
+    return (tostring(s):gsub("[^%w%-_%.~]", function(c)
+        return string.format("%%%02X", string.byte(c))
+    end))
+end
+local function back(param, message)
+    header(string.format("Location: /control-panel?category=federation&%s=%s", param, enc(message)))
+    http_response_code(302)
+    die("")
+end
+
 if _SERVER.REQUEST_METHOD ~= "POST" then
     http_response_code(405)
     die("Request method needs to be POST")
@@ -12,16 +23,12 @@ end
 
 local url = _POST["url"]
 if not url or url:match("^%s*$") then
-    http_response_code(400)
-    die("Peer URL is required")
+    back("err", "Enter the address of the master server to add.")
 end
 
 local peer, err = _G.MASTERSERVER_FEDERATION.AddPeer(url)
 if not peer then
-    http_response_code(400)
-    die(tostring(err or "Failed to add peer"))
+    back("err", "Couldn't add that server: " .. tostring(err or "unknown error"))
 end
-
-header("Location: /control-panel?category=federation")
-http_response_code(302)
-die("")
+back("msg", "Added " .. tostring(peer.Domain or url) .. ".")
+?>

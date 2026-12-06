@@ -1,4 +1,15 @@
 <?lua
+local function enc(s)
+    return (tostring(s):gsub("[^%w%-_%.~]", function(c)
+        return string.format("%%%02X", string.byte(c))
+    end))
+end
+local function back(param, message)
+    header(string.format("Location: /control-panel?category=federation&%s=%s", param, enc(message)))
+    http_response_code(302)
+    die("")
+end
+
 if _SERVER.REQUEST_METHOD ~= "POST" then
     http_response_code(405)
     die("Request method needs to be POST")
@@ -12,13 +23,11 @@ end
 
 local domain = _POST["domain"]
 if not domain or domain:match("^%s*$") then
-    http_response_code(400)
-    die("Domain is required")
+    back("err", "No server was given.")
 end
 
-_G.MASTERSERVER_FEDERATION.BanPeer(domain)
-
-header("Location: /control-panel?category=federation")
-http_response_code(302)
-die("")
+if not _G.MASTERSERVER_FEDERATION.BanPeer(domain) then
+    back("err", "Couldn't defederate " .. domain .. ".")
+end
+back("msg", "Defederated " .. domain .. ".")
 ?>

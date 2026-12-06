@@ -76,6 +76,7 @@ local button_names = {
 if cpExtraSections then
     for _, s in ipairs(cpExtraSections) do
         button_names[s.Key] = s.Name
+        category_permissions[s.Key] = s.Permission
     end
 end
 
@@ -263,7 +264,7 @@ end
         if cpExtraSections then
             for _, s in ipairs(cpExtraSections) do
                 if _GET["category"] == s.Key then
-                    echo(s.Html)
+                    echo(type(s.Html) == "function" and s.Html() or s.Html)
                 end
             end
         end
