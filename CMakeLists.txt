@@ -96,7 +96,7 @@ if (NOOBWARRIOR_TARGET_HOOK)
     add_subdirectory(Hook)
 endif()
 
-if (NOOBWARRIOR_TARGET_INJECTOR)
+if (NOOBWARRIOR_TARGET_INJECTOR AND WIN32)
     add_subdirectory(Injector)
 endif()
 
