@@ -25,6 +25,10 @@
 #include <NoobWarrior/Roblox/FileFormat/StudioServerPlaceCache.h>
 #include <NoobWarrior/Roblox/FileFormat/StudioServerPlace.h>
 #include <NoobWarrior/Roblox/FileFormat/RobloxFile.h>
+#include <NoobWarrior/EmuDb/EmuDb.h>
+#include <NoobWarrior/NoobWarrior.h>
+#include <NoobWarrior/Paths.h>
+#include <NoobWarrior/Registry.h>
 
 #include <gtest/gtest.h>
 
@@ -32,13 +36,20 @@
 #include <array>
 #include <atomic>
 #include <chrono>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
 #include <memory>
+#include <optional>
 #include <string>
 #include <thread>
 #include <vector>
+
+#if (defined(__unix__) || defined(__APPLE__)) && !defined(__ANDROID__)
+#include <pwd.h>
+#include <unistd.h>
+#endif
 
 namespace {
 class TemporaryCacheDirectory {
@@ -403,3 +414,90 @@ TEST(StudioServerPlaceCache, ConcurrentPreparationConvergesOnIdenticalOutput) {
     for (const auto &item : std::filesystem::recursive_directory_iterator(temporary.Path))
         EXPECT_EQ(std::string::npos, item.path().filename().string().find(".tmp-"));
 }
+
+#if (defined(__unix__) || defined(__APPLE__)) && !defined(__ANDROID__)
+namespace {
+class ScopedEnvVar {
+public:
+    explicit ScopedEnvVar(const char *name) : mName(name) {
+        if (const char *existing = std::getenv(name); existing != nullptr)
+            mOriginal = std::string(existing);
+    }
+
+    ~ScopedEnvVar() {
+        if (mOriginal.has_value())
+            setenv(mName.c_str(), mOriginal->c_str(), 1);
+        else
+            unsetenv(mName.c_str());
+    }
+
+    void Set(const char *value) { setenv(mName.c_str(), value, 1); }
+    void Unset() { unsetenv(mName.c_str()); }
+
+private:
+    std::string mName;
+    std::optional<std::string> mOriginal;
+};
+
+class TestCoreForServerRbxl : public NoobWarrior::Core {
+public:
+    explicit TestCoreForServerRbxl(NoobWarrior::Init init) : NoobWarrior::Core(std::move(init)) {}
+    using NoobWarrior::Core::WriteServerRbxl;
+};
+} // namespace
+
+TEST(StudioServerPlaceCache, WriteServerRbxlOnUnixWithoutUsernameEnvAndWithCustomWinePrefix) {
+    TemporaryCacheDirectory temporary;
+    NoobWarrior::Init init {};
+    init.UserDataDir = temporary.Path.string();
+    init.InstallDataDir = temporary.Path.string();
+    init.LoadPlugins = false;
+    init.AutoStartServerEmulator = false;
+    init.AutocreateCert = false;
+    init.EnableKeychain = false;
+
+    TestCoreForServerRbxl core(init);
+    ASSERT_FALSE(core.Fail());
+
+    auto *db = new NoobWarrior::EmuDb(":memory:");
+    ASSERT_FALSE(db->Fail());
+    const std::vector<unsigned char> place = MinimalXmlPlace("unix-server-rbxl");
+    ASSERT_EQ(NoobWarrior::SqlDb::Response::Success,
+              db->AddItem(NoobWarrior::ItemType::Asset, {
+                  {"Id", 1818},
+                  {"Name", "TestPlace"},
+                  {"Type", static_cast<int>(NoobWarrior::Roblox::AssetType::Place)},
+              }));
+    ASSERT_EQ(NoobWarrior::SqlDb::Response::Success, db->AttachDataToAsset(1818, 0, place));
+    ASSERT_TRUE(core.GetEmuDbManager()->Mount(db, 0));
+
+    ScopedEnvVar usernameGuard("USERNAME");
+    ScopedEnvVar userGuard("USER");
+    ScopedEnvVar lognameGuard("LOGNAME");
+    usernameGuard.Unset();
+    userGuard.Set("testwineuser");
+
+    ASSERT_TRUE(core.WriteServerRbxl(1818, 0, {}, {}, "0.749"));
+    const std::filesystem::path defaultServerRbxl =
+        temporary.Path / NW_PATH_WINE_PREFIX / "drive_c" / "users" / "testwineuser" /
+        "AppData" / "Local" / "Roblox" / "server.rbxl";
+    EXPECT_TRUE(std::filesystem::is_regular_file(defaultServerRbxl));
+
+    // Also verify custom wine.prefix and fallback to getpwuid when USER/LOGNAME/USERNAME are unset.
+    const std::filesystem::path customPrefix = temporary.Path / "custom-prefix";
+    core.GetRegistry()->SetKeyValue<std::string>("wine.prefix", customPrefix.string());
+    userGuard.Unset();
+    lognameGuard.Unset();
+
+    const struct passwd *pw = getpwuid(getuid());
+    ASSERT_NE(pw, nullptr);
+    ASSERT_NE(pw->pw_name, nullptr);
+    const std::string expectedPwUser(pw->pw_name);
+
+    ASSERT_TRUE(core.WriteServerRbxl(1818, 0, {}, {}, "0.749"));
+    const std::filesystem::path customServerRbxl =
+        customPrefix / "drive_c" / "users" / expectedPwUser /
+        "AppData" / "Local" / "Roblox" / "server.rbxl";
+    EXPECT_TRUE(std::filesystem::is_regular_file(customServerRbxl));
+}
+#endif

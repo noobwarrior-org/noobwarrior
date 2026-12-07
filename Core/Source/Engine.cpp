@@ -68,6 +68,7 @@
 
 #if (defined(__unix__) || defined(__APPLE__)) && !defined(__ANDROID__)
 #include <fcntl.h>
+#include <pwd.h>
 #include <spawn.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -129,6 +130,36 @@ const char *ArchitectureAsString(EngineArchitecture arch) {
     }
     return "?";
 }
+
+#if (defined(__unix__) || defined(__APPLE__)) && !defined(__ANDROID__)
+std::filesystem::path ResolveWinePrefix(const std::filesystem::path &userDataDir, Registry *registry) {
+    if (registry != nullptr) {
+        if (auto configured = registry->GetKeyValue<std::string>("wine.prefix");
+            configured.has_value() && !configured->empty()) {
+            return std::filesystem::path(*configured);
+        }
+    }
+    return userDataDir / NW_PATH_WINE_PREFIX;
+}
+
+std::string ResolveWineUsername() {
+    auto readEnv = [](const char *name) -> std::string {
+        const char *value = std::getenv(name);
+        return (value != nullptr && *value != '\0') ? std::string(value) : std::string();
+    };
+    if (std::string user = readEnv("USER"); !user.empty())
+        return user;
+    if (std::string logname = readEnv("LOGNAME"); !logname.empty())
+        return logname;
+    if (const struct passwd *pw = getpwuid(getuid());
+        pw != nullptr && pw->pw_name != nullptr && *pw->pw_name != '\0') {
+        return pw->pw_name;
+    }
+    if (std::string username = readEnv("USERNAME"); !username.empty())
+        return username;
+    return {};
+}
+#endif
 
 }
 
@@ -808,7 +839,6 @@ EngineLaunchResponse Core::LaunchProcessThroughInjector(EngineArchitecture arch,
 #elif (defined(__unix__) || defined(__APPLE__)) && !defined(__ANDROID__)
     pid_t pid = 0;
     std::filesystem::path wine_root   = GetUserDataDir() / NW_PATH_WINE_ROOT;
-    std::filesystem::path wine_prefix_dir = GetUserDataDir() / NW_PATH_WINE_PREFIX;
     std::filesystem::path bundled_wine = wine_root / "bin" / "wine";
 
     // Use bundled wine if it exists, or use system wine (assuming they installed it through their pkg manager)
@@ -825,9 +855,7 @@ EngineLaunchResponse Core::LaunchProcessThroughInjector(EngineArchitecture arch,
         return EngineLaunchResponse::WineMissing;
     }
     
-    std::string winePrefix = mRegistry->GetKeyValue<std::string>("wine.prefix").value_or("");
-    if (winePrefix.empty())
-        winePrefix = wine_prefix_dir.generic_string();
+    std::string winePrefix = ResolveWinePrefix(GetUserDataDir(), mRegistry).generic_string();
     std::string wineprefix_env = "WINEPREFIX=" + winePrefix;
 
     std::vector<char*> argv_ptrs;
@@ -917,12 +945,20 @@ bool Core::WriteServerRbxl(int64_t placeId, int version,
                            const EngineLaunchProgressCallback& progressCallback,
                            std::string_view studioFingerprint) {
 #if defined(_WIN32)
-    WCHAR *path;
-    SHGetKnownFolderPath(FOLDERID_LocalAppData, KF_FLAG_DEFAULT, NULL, &path);
+    WCHAR *path = nullptr;
+    if (FAILED(SHGetKnownFolderPath(FOLDERID_LocalAppData, KF_FLAG_DEFAULT, NULL, &path)) || path == nullptr) {
+        Out("LaunchEngine", "Could not resolve LocalAppData directory for server.rbxl");
+        return false;
+    }
     std::filesystem::path baseDir(path);
     CoTaskMemFree(path);
 #elif (defined(__unix__) || defined(__APPLE__)) && !defined(__ANDROID__)
-    std::filesystem::path baseDir = GetUserDataDir() / NW_PATH_WINE_PREFIX / "drive_c" / "users" / getenv("USERNAME") / "AppData" / "Local";
+    const std::string wineUser = ResolveWineUsername();
+    if (wineUser.empty()) {
+        Out("LaunchEngine", "Could not resolve current username for Wine prefix LocalAppData");
+        return false;
+    }
+    std::filesystem::path baseDir = ResolveWinePrefix(GetUserDataDir(), mRegistry) / "drive_c" / "users" / wineUser / "AppData" / "Local";
 #else
     // placeholder so that it doesnt fail to compile
     std::filesystem::path baseDir(std::filesystem::current_path());
@@ -937,11 +973,19 @@ bool Core::WriteServerRbxl(int64_t placeId, int version,
         return false;
     }
 
-    if (mRegistry->GetKeyValue<bool>("disable_rbxl_mutation") == true) {
+    if (mRegistry != nullptr && mRegistry->GetKeyValue<bool>("disable_rbxl_mutation") == true) {
         std::vector<unsigned char> data;
         SqlDb::Response res = db->RetrieveAssetData(placeId, version, &data);
         if (res != SqlDb::Response::Success || data.empty()) {
             Out("Core", "Failed to read data from place ID {}", placeId);
+            return false;
+        }
+
+        std::error_code dirEc;
+        std::filesystem::create_directories(serverRbxlPath.parent_path(), dirEc);
+        if (dirEc) {
+            Out("Core", "Failed to create directory \"{}\" for server.rbxl: {}",
+                serverRbxlPath.parent_path().string(), dirEc.message());
             return false;
         }
 
