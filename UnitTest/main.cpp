@@ -1742,6 +1742,8 @@ TEST(Database, ProfileTablesAndDeleteCascade) {
 
     ASSERT_TRUE(db.ExecStatement("INSERT INTO User (Id, Name, DisplayName, ProfileCss) VALUES (77, 'alice', 'Alice', '.nw-profile { color: red; }');"));
     ASSERT_TRUE(db.ExecStatement("INSERT INTO UserProfilePanel (UserId, Kind, Title, Content, Column, Span, Height, SortOrder, Visible) VALUES (77, 'text', 'Links', 'hello', 'left', 'col', 0, 1, 1);"));
+    ASSERT_TRUE(db.ExecStatement("INSERT INTO UserHomePanel (UserId, Kind, Title, Content, Column, Span, Height, SortOrder, Visible) VALUES (77, 'feed', 'My Feed', '', 'center', 'col', 0, 1, 1);"));
+    ASSERT_TRUE(db.ExecStatement("INSERT INTO UserRecentGame (UserId, PlaceId, Name) VALUES (77, 1001, 'Crossroads');"));
     ASSERT_TRUE(db.ExecStatement("INSERT INTO UserStatus (Id, UserId, AuthorId, Body) VALUES (10, 77, 77, 'first status');"));
     ASSERT_TRUE(db.ExecStatement("INSERT INTO UserStatus (Id, UserId, AuthorId, ParentId, Body) VALUES (11, 77, 77, 10, 'nested reply');"));
 
@@ -1750,6 +1752,14 @@ TEST(Database, ProfileTablesAndDeleteCascade) {
     Statement pStmt = db.PrepareStatement("SELECT COUNT(*) FROM UserProfilePanel WHERE UserId = 77;");
     ASSERT_EQ(pStmt.Step(), SQLITE_ROW);
     EXPECT_EQ(pStmt.GetInt64FromColumnIndex(0), 0);
+
+    Statement hStmt = db.PrepareStatement("SELECT COUNT(*) FROM UserHomePanel WHERE UserId = 77;");
+    ASSERT_EQ(hStmt.Step(), SQLITE_ROW);
+    EXPECT_EQ(hStmt.GetInt64FromColumnIndex(0), 0);
+
+    Statement rStmt = db.PrepareStatement("SELECT COUNT(*) FROM UserRecentGame WHERE UserId = 77;");
+    ASSERT_EQ(rStmt.Step(), SQLITE_ROW);
+    EXPECT_EQ(rStmt.GetInt64FromColumnIndex(0), 0);
 
     Statement sStmt = db.PrepareStatement("SELECT COUNT(*) FROM UserStatus WHERE UserId = 77;");
     ASSERT_EQ(sStmt.Step(), SQLITE_ROW);

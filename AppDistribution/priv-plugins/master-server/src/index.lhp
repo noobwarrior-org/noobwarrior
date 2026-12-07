@@ -3,86 +3,337 @@
 -- noobWarrior
 -- Plugin: Master Server
 -- File: index.lhp
--- Description:
+-- Description: Master server homepage (signed-out welcome page or customizable
+--              3-column logged-in dashboard).
 -- Started by: Hattozo
 -- Started on: 6/25/2026
 -- ////////////////////////////////////////////////////////////////////////////////
 pageTitle = "noobWarrior - Home"
 include("header.lhp")
-?>
+include("plugin://http-base@noobwarrior.org/src/games_common.lhp")
+include("plugin://http-base@noobwarrior.org/src/profile_common.lhp")
 
-<?lua
-if _SESSION.User == nil then
-    include("new_user.lhp")
-    return
-end
-?>
+local me = _SESSION.User
+local meId = me and tonumber(me.Id) or nil
+local db = core.GetMasterDatabase()
+local urlEnc = _G.MASTERSERVER_URL_ENCODE
 
-<?lua
-echo("<h1>Hello, "..(_SESSION.User.DisplayName or _SESSION.User.Name).."!</h1>")
-echo("<h2>Your friends</h2>")
-do
-    local esc, f, me, button = _G.MASTERSERVER_HTML_ESCAPE, _G.MASTERSERVER_FRIENDS, _SESSION.User, _G.MASTERSERVER_FRIEND_BUTTON
-    local function person(p)
-        return string.format([[<a href="%s">%s</a> (@%s)]],
-            esc(_G.MASTERSERVER_PROFILE_URL(p.Identity)), esc(p.DisplayName), esc(p.Handle))
-    end
-    local function presence(p)
-        local now = p.Presence or {}
-        if now.Type == 2 then
-            return " is playing " .. esc((now.Game and now.Game.Name) or "a game") .. "."
-        elseif now.Type == 1 then
-            return " is online."
+homeContext = {
+    IsMaster   = true,
+    User       = me,
+    ProfileUrl = (me and me.Name) and ("/@" .. me.Name) or "/login",
+    AvatarUrl  = (meId and me and me.Name and profile.has_avatar(db, meId)) and ("/fed/v1/headshot?handle=" .. urlEnc(me.Name)) or nil,
+
+    LoadFeed = function(page, perPage)
+        perPage = tonumber(perPage) or 8
+        local mdb = _G.MASTERSERVER_DB
+        local viewerIdentity = (me and me.Name) and _G.MASTERSERVER_FULL_IDENTITY(me.Name):lower() or nil
+        local canMod = has_permission("forums.moderate")
+
+        local authorCache = {}
+        local function resolveAuthor(authorIdent)
+            authorIdent = tostring(authorIdent or "")
+            local key = authorIdent:lower()
+            if authorCache[key] then return authorCache[key] end
+            local uname, dom = _G.MASTERSERVER_FEDERATION.ParseIdentity(authorIdent)
+            local isLoc = dom == nil or _G.MASTERSERVER_FEDERATION.IsLocalDomain(dom)
+            local disp, hdl, av = uname or authorIdent, isLoc and (uname or authorIdent) or authorIdent, nil
+            if isLoc and db and uname then
+                local urows = db:QueryTyped(
+                    "SELECT Id, Name, COALESCE(NULLIF(DisplayName, ''), Name) AS DisplayName FROM User WHERE Name = ? COLLATE NOCASE;",
+                    uname)
+                local ur = type(urows) == "table" and urows[1] or nil
+                if ur then
+                    disp = tostring(ur.DisplayName or ur.Name)
+                    hdl = tostring(ur.Name)
+                    if profile.has_avatar(db, ur.Id) then
+                        av = "/fed/v1/headshot?handle=" .. urlEnc(ur.Name)
+                    end
+                end
+            end
+            local info = {
+                Name = disp,
+                Handle = hdl,
+                Url = _G.MASTERSERVER_PROFILE_URL(authorIdent),
+                AvatarUrl = av,
+            }
+            authorCache[key] = info
+            return info
         end
-        return ""
-    end
-    for _, p in ipairs(f.Incoming(me.Id)) do
-        echo("<p>" .. person(p) .. " wants to be your friend. " .. button("accept", p.Handle, "Accept") .. " "
-            .. button("remove", p.Handle, "Decline") .. "</p>")
-    end
-    local list = f.List(me.Id)
-    if #list == 0 then
-        echo([[<p class="server-list-empty">No friends yet. Add someone by their username below.</p>]])
-    end
-    for _, p in ipairs(list) do
-        echo("<p>" .. person(p) .. presence(p) .. " " .. button("remove", p.Handle, "Unfriend") .. "</p>")
-    end
-    for _, p in ipairs(f.Outgoing(me.Id)) do
-        echo("<p>Waiting for " .. person(p) .. " to accept. " .. button("remove", p.Handle, "Cancel request") .. "</p>")
-    end
-    echo([[<div class="msg-compose"><form action="/v1/friends/request" method="post">
-        <input type="text" name="username" placeholder="Username, or name@server for another server" required>
-        <input type="hidden" name="back" value="/">
-        <button type="submit" class="ws-button">Add friend</button>
-    </form></div>]])
-end
-echo("<h2>Your feed</h2>")
-echo([[
-    <div class="msg-compose"><form action="/v1/feed/post" method="post">
-        <textarea name="body" rows="3" placeholder="What's on your mind?" required></textarea>
-        <button type="submit" class="ws-button">Post status</button>
-    </form></div>
-    ]])
 
-local feed = _G.MASTERSERVER_FEDERATION.AggregateFeed(50)
-if feed == nil or #feed == 0 then
-    echo([[<p class="server-list-empty">No statuses yet, here or on any federated peer. Be the first to post!</p>]])
-else
-    echo([[<div class="feed">]])
-    for _, s in ipairs(feed) do
-        local threadHref = "/feed?origin=" .. _G.MASTERSERVER_URL_ENCODE(s.Origin) .. "&status=" .. tostring(s.StatusId)
-        local rc = tonumber(s.ReplyCount) or 0
-        echo(string.format([[<div class="feed-item">
-                <div class="feed-author"><a href="%s">%s</a></div>
-                <div class="feed-body">%s</div>
-                <div class="feed-meta"><a href="%s">%d repl%s</a></div>
-            </div>]],
-            _G.MASTERSERVER_HTML_ESCAPE(_G.MASTERSERVER_PROFILE_URL(s.AuthorIdentity)), _G.MASTERSERVER_HTML_ESCAPE(s.AuthorIdentity),
-            (_G.MASTERSERVER_HTML_ESCAPE(s.Body):gsub("\n", "<br>")),
-            threadHref, rc, (rc == 1) and "y" or "ies"))
-    end
-    echo([[</div>]])
-end
+        local function loadLocalReplies(parentId, depth, budget)
+            if not parentId or not mdb or depth > 6 or budget.n <= 0 then return {} end
+            local out = {}
+            local rrows = mdb:QueryTyped(
+                "SELECT Id, AuthorIdentity, Body, Created FROM Status WHERE ParentId = ? ORDER BY Created ASC LIMIT 50;",
+                parentId)
+            for _, r in ipairs(type(rrows) == "table" and rrows or {}) do
+                if budget.n <= 0 then break end
+                budget.n = budget.n - 1
+                local rid = tonumber(r.Id)
+                local rauthor = resolveAuthor(r.AuthorIdentity)
+                local rMine = viewerIdentity ~= nil and tostring(r.AuthorIdentity or ""):lower() == viewerIdentity
+                out[#out + 1] = {
+                    Id = rid,
+                    Body = tostring(r.Body or ""),
+                    Created = tonumber(r.Created) or 0,
+                    AuthorName = rauthor.Name,
+                    AuthorHandle = rauthor.Handle,
+                    AuthorUrl = rauthor.Url,
+                    AuthorAvatarUrl = rauthor.AvatarUrl,
+                    ReplyOrigin = "local",
+                    CanDelete = rMine or canMod,
+                    Replies = loadLocalReplies(rid, depth + 1, budget),
+                }
+            end
+            return out
+        end
+
+        local all = _G.MASTERSERVER_FEDERATION.AggregateFeed(100) or {}
+        local total = #all
+        local pages = math.max(1, math.ceil(total / perPage))
+        page = math.min(pages, math.max(1, math.floor(tonumber(page) or 1)))
+
+        local items = {}
+        local startIdx = (page - 1) * perPage + 1
+        local endIdx = math.min(total, page * perPage)
+        for i = startIdx, endIdx do
+            local s = all[i]
+            local sid = tonumber(s.StatusId)
+            local isLocal = s.Origin == "local"
+            local author = resolveAuthor(s.AuthorIdentity)
+            local isMine = isLocal and viewerIdentity ~= nil and tostring(s.AuthorIdentity or ""):lower() == viewerIdentity
+            items[#items + 1] = {
+                Id = sid,
+                Body = tostring(s.Body or ""),
+                Created = tonumber(s.Created) or 0,
+                AuthorName = author.Name,
+                AuthorHandle = author.Handle,
+                AuthorUrl = author.Url,
+                AuthorAvatarUrl = author.AvatarUrl,
+                ThreadUrl = "/feed?origin=" .. urlEnc(tostring(s.Origin or "local")) .. "&status=" .. tostring(sid or 0),
+                ReplyOrigin = tostring(s.Origin or "local"),
+                CanReply = true,
+                CanDelete = isMine or (isLocal and canMod),
+                RemoteReplyCount = (not isLocal) and (tonumber(s.ReplyCount) or 0) or 0,
+                Replies = isLocal and loadLocalReplies(sid, 1, { n = 100 }) or {},
+            }
+        end
+
+        return {
+            CanPost = me ~= nil,
+            CanReply = me ~= nil,
+            PostAction = "/v1/feed/post",
+            DeleteAction = "/v1/feed/delete",
+            Items = items,
+            Total = total,
+            Page = page,
+            PerPage = perPage,
+            EmptyNote = "No statuses yet, here or on any federated peer. Share something above!",
+        }
+    end,
+
+    LoadRecentGames = function(limit)
+        limit = tonumber(limit) or 8
+        if not meId or db == nil then return {} end
+        local liveByKey, liveByPlace = {}, {}
+        for _, g in ipairs(_G.MASTERSERVER_FEDERATION.LocalGames() or {}) do
+            local k = string.format("%d@%s:%d", tonumber(g.RootPlaceId) or 0, tostring(g.EmulatorIp or ""), tonumber(g.EmulatorPort) or 0)
+            liveByKey[k] = g
+            liveByPlace[tonumber(g.RootPlaceId) or 0] = liveByPlace[tonumber(g.RootPlaceId) or 0] or g
+        end
+        local localByPlace = {}
+        for _, g in ipairs(games.list()) do
+            localByPlace[tonumber(g.PlaceId)] = g
+        end
+        local rows = db:QueryTyped(
+            "SELECT PlaceId, Name, EmulatorHost, EmulatorPort, LastPlayed FROM UserRecentGame WHERE UserId = ? ORDER BY LastPlayed DESC LIMIT ?;",
+            meId, limit)
+        local out = {}
+        for _, r in ipairs(type(rows) == "table" and rows or {}) do
+            local pid = tonumber(r.PlaceId) or 0
+            local host = tostring(r.EmulatorHost or "")
+            local port = tonumber(r.EmulatorPort) or 0
+            local lg = (host ~= "" and liveByKey[string.format("%d@%s:%d", pid, host, port)]) or liveByPlace[pid]
+            local loc = localByPlace[pid]
+            local url = (host ~= "" and port > 0)
+                and string.format("/join?emu=%s&port=%d&placeId=%d", urlEnc(host), port, pid)
+                or (loc and games.url(loc) or ("/games/" .. tostring(pid)))
+            local title = (lg and lg.Name and lg.Name ~= "" and lg.Name)
+                or (r.Name and r.Name ~= "" and tostring(r.Name))
+                or (loc and loc.Name)
+                or ("Place " .. tostring(pid))
+            local iconUrl = (lg and lg.IconHash and lg.IconHash ~= "") and ("/v1/emu-game-icon?hash=" .. urlEnc(lg.IconHash)) or nil
+            local players = lg and (tonumber(lg.Players) or 0) or 0
+            out[#out + 1] = {
+                Name = title,
+                Url = url,
+                IconUrl = iconUrl,
+                HasIcon = iconUrl ~= nil,
+                Meta = players > 0 and (games.number(players) .. " playing") or home.played_ago(r.LastPlayed),
+                Live = players > 0,
+            }
+        end
+        return out
+    end,
+
+    LoadFavoritedGames = function(limit)
+        limit = tonumber(limit) or 8
+        if not meId or db == nil then return {} end
+        local liveByPlace = {}
+        for _, g in ipairs(_G.MASTERSERVER_FEDERATION.LocalGames() or {}) do
+            liveByPlace[tonumber(g.RootPlaceId) or 0] = liveByPlace[tonumber(g.RootPlaceId) or 0] or g
+        end
+        local localByPlace, localByUniv = {}, {}
+        for _, g in ipairs(games.list()) do
+            localByPlace[tonumber(g.PlaceId)] = g
+            if g.UniverseId then localByUniv[tonumber(g.UniverseId)] = g end
+        end
+        local out, seen = {}, {}
+        local function pushGame(pid, uid, fallbackName)
+            if #out >= limit then return end
+            local key = uid and ("u:" .. tostring(uid)) or ("p:" .. tostring(pid))
+            if seen[key] then return end
+            seen[key] = true
+            local lg = pid and liveByPlace[pid] or nil
+            local loc = (uid and localByUniv[uid]) or (pid and localByPlace[pid])
+            local title = (lg and lg.Name) or (loc and loc.Name) or (fallbackName and fallbackName ~= "" and tostring(fallbackName)) or ("Place " .. tostring(pid or 0))
+            local url = lg
+                and string.format("/join?emu=%s&port=%d&placeId=%d", urlEnc(tostring(lg.EmulatorIp or "")), tonumber(lg.EmulatorPort) or 0, tonumber(lg.RootPlaceId) or 0)
+                or (loc and games.url(loc) or ("/games/" .. tostring(pid or 0)))
+            local iconUrl = (lg and lg.IconHash and lg.IconHash ~= "") and ("/v1/emu-game-icon?hash=" .. urlEnc(lg.IconHash)) or nil
+            local players = lg and (tonumber(lg.Players) or 0) or 0
+            out[#out + 1] = {
+                Name = title,
+                Url = url,
+                IconUrl = iconUrl,
+                HasIcon = iconUrl ~= nil,
+                Meta = players > 0 and (games.number(players) .. " playing") or ((loc and loc.Visits and loc.Visits > 0) and (games.number(loc.Visits) .. " visits") or "Place"),
+                Live = players > 0,
+            }
+        end
+        local univRows = db:QueryTyped([[
+            SELECT u.Id AS UniverseId, u.StartPlaceId AS PlaceId, COALESCE(NULLIF(u.Name, ''), a.Name) AS Name
+            FROM UserFavorites f
+            JOIN Universe u ON u.Id = f.UniverseId
+            LEFT JOIN Asset a ON a.Id = u.StartPlaceId
+            WHERE f.Id = ? AND f.UniverseId IS NOT NULL
+            ORDER BY f.FavoritedTimestamp DESC LIMIT ?;]], meId, limit)
+        for _, u in ipairs(type(univRows) == "table" and univRows or {}) do
+            pushGame(tonumber(u.PlaceId), tonumber(u.UniverseId), u.Name)
+        end
+        local placeRows = db:QueryTyped([[
+            SELECT a.Id AS PlaceId, a.Name
+            FROM UserFavorites f
+            JOIN Asset a ON a.Id = f.AssetId
+            WHERE f.Id = ? AND f.AssetId IS NOT NULL AND a.Type = 9
+            ORDER BY f.FavoritedTimestamp DESC LIMIT ?;]], meId, limit)
+        for _, p in ipairs(type(placeRows) == "table" and placeRows or {}) do
+            pushGame(tonumber(p.PlaceId), nil, p.Name)
+        end
+        return out
+    end,
+
+    LoadGames = function(limit)
+        limit = tonumber(limit) or 8
+        local out, seen = {}, {}
+        for _, g in ipairs(_G.MASTERSERVER_FEDERATION.LocalGames() or {}) do
+            if #out >= limit then break end
+            local key = tostring(g.RootPlaceId) .. "@" .. tostring(g.EmulatorIp or "") .. ":" .. tostring(g.EmulatorPort or 0)
+            if not seen[key] then
+                seen[key] = true
+                local iconUrl = (g.IconHash and g.IconHash ~= "") and ("/v1/emu-game-icon?hash=" .. urlEnc(g.IconHash)) or nil
+                local players = tonumber(g.Players) or 0
+                out[#out + 1] = {
+                    Name = g.Name or "Untitled game",
+                    Url = string.format("/join?emu=%s&port=%d&placeId=%d",
+                        urlEnc(tostring(g.EmulatorIp or "")), tonumber(g.EmulatorPort) or 0, tonumber(g.RootPlaceId) or 0),
+                    IconUrl = iconUrl,
+                    HasIcon = iconUrl ~= nil,
+                    Meta = players > 0 and (games.number(players) .. " playing") or tostring(g.EmulatorName or "Hosted"),
+                    Live = players > 0,
+                }
+            end
+        end
+        if #out < limit then
+            for _, g in ipairs(games.list()) do
+                if #out >= limit then break end
+                local key = "local:" .. tostring(g.PlaceId)
+                if not seen[key] then
+                    seen[key] = true
+                    out[#out + 1] = {
+                        Name = g.Name,
+                        Url = games.url(g),
+                        IconUrl = nil,
+                        HasIcon = false,
+                        Meta = g.Visits > 0 and (games.number(g.Visits) .. " visits") or "Place",
+                        Live = false,
+                    }
+                end
+            end
+        end
+        return out
+    end,
+
+    LoadServers = function()
+        _G.MASTERSERVER_SWEEP_EMU_SERVERS()
+        local out = {}
+        for _, node in pairs(_G.EMU_SERVERS) do
+            for _, s in pairs(node.Servers or {}) do
+                local players = tonumber(s.Players) or 0
+                out[#out + 1] = {
+                    Name = _G.MASTERSERVER_RESOLVE_PLACE_NAME(s.PlaceId),
+                    Url = string.format("/join?emu=%s&port=%d&placeId=%s&serverId=%d",
+                        urlEnc(tostring(node.Ip or "")), tonumber(node.Port) or 0,
+                        urlEnc(tostring(s.PlaceId or "")), tonumber(s.Pid) or 0),
+                    Meta = string.format("%d player%s", players, players == 1 and "" or "s"),
+                }
+            end
+        end
+        return out
+    end,
+
+    LoadFriends = function()
+        if not meId then return { List = {}, Incoming = {}, Outgoing = {}, CanAdd = false } end
+        local f = _G.MASTERSERVER_FRIENDS
+        local function mapPerson(p)
+            local pres = p.Presence or {}
+            local ptype = tonumber(pres.Type) or 0
+            local ptext = ""
+            if ptype == 2 then
+                ptext = "Playing " .. tostring((pres.Game and pres.Game.Name) or "a game")
+            elseif ptype == 1 then
+                ptext = "Online"
+            end
+            return {
+                Name = p.Name,
+                DisplayName = p.DisplayName,
+                Handle = p.Handle,
+                Url = _G.MASTERSERVER_PROFILE_URL(p.Identity),
+                AvatarUrl = (not p.Remote and profile.has_avatar(db, p.Id)) and ("/fed/v1/headshot?handle=" .. urlEnc(p.Name)) or nil,
+                PresenceType = ptype,
+                PresenceText = ptext,
+            }
+        end
+        local list, incoming, outgoing = {}, {}, {}
+        for _, p in ipairs(f.List(meId)) do list[#list + 1] = mapPerson(p) end
+        for _, p in ipairs(f.Incoming(meId)) do incoming[#incoming + 1] = mapPerson(p) end
+        for _, p in ipairs(f.Outgoing(meId)) do outgoing[#outgoing + 1] = mapPerson(p) end
+        return { List = list, Incoming = incoming, Outgoing = outgoing, CanAdd = true }
+    end,
+
+    LoadWorkshop = function()
+        if _G.MASTERSERVER_DB == nil then return {} end
+        local rows = _G.MASTERSERVER_DB:QueryTyped(
+            "SELECT Id, Name, Type FROM WorkshopSubmission ORDER BY CreatedTimestamp DESC LIMIT 6;")
+        local out = {}
+        for _, w in ipairs(type(rows) == "table" and rows or {}) do
+            out[#out + 1] = { Id = tonumber(w.Id) or 0, Name = tostring(w.Name or "Item"), Type = tostring(w.Type or "") }
+        end
+        return out
+    end,
+}
+
+include("plugin://http-base@noobwarrior.org/src/home_page.lhp")
+include("footer.lhp")
 ?>
-
-<?lua include("footer.lhp") ?>

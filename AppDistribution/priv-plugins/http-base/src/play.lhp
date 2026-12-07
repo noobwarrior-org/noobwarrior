@@ -11,6 +11,7 @@
 -- Started on: 12/6/2026
 -- ////////////////////////////////////////////////////////////////////////////////
 include("plugin://http-base@noobwarrior.org/src/games_common.lhp")
+include("plugin://http-base@noobwarrior.org/src/home_common.lhp")
 local esc = games.esc
 header("Cache-Control: no-store")
 header("Referrer-Policy: no-referrer")
@@ -55,6 +56,10 @@ if _USER and _USER.Id and _USER.Id > 0 and reg.GetKeyValue("emu.auth.enabled") =
         echo([[<div class="gl-launch"><h1>Slow down</h1><p>You've opened a lot of join links in the last two minutes. Wait a moment and press Play again.</p></div>]])
         return
     end
+end
+
+if _USER and _USER.Id and _USER.Id > 0 then
+    home.record_recent_game(_USER.Id, placeId, name, "", 0)
 end
 
 local link = games.join_link(placeId, ticket)

@@ -1,2 +1,4 @@
-<h1>Welcome to noobWarrior master server</h1>
-<h2>Register an account now</h2>
+<?lua
+homeContext = homeContext or { IsMaster = true }
+include("plugin://http-base@noobwarrior.org/src/home_guest.lhp")
+?>

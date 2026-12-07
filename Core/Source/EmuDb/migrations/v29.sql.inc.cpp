@@ -47,4 +47,31 @@ CREATE TABLE IF NOT EXISTS "UserStatus" (
 );
 CREATE INDEX IF NOT EXISTS "UserStatus_UserId" ON "UserStatus"("UserId", "Created" DESC);
 CREATE INDEX IF NOT EXISTS "UserStatus_ParentId" ON "UserStatus"("ParentId", "Created" ASC);
+
+CREATE TABLE IF NOT EXISTS "UserHomePanel" (
+    "Id"        INTEGER PRIMARY KEY AUTOINCREMENT,
+    "UserId"    INTEGER NOT NULL,
+    "Kind"      TEXT    NOT NULL,
+    "Title"     TEXT    NOT NULL DEFAULT '',
+    "Content"   TEXT    NOT NULL DEFAULT '',
+    "Column"    TEXT    NOT NULL DEFAULT 'center',
+    "Span"      TEXT    NOT NULL DEFAULT 'col',
+    "Height"    INTEGER NOT NULL DEFAULT 0,
+    "SortOrder" INTEGER NOT NULL DEFAULT 0,
+    "Visible"   INTEGER NOT NULL DEFAULT 1,
+    FOREIGN KEY("UserId") REFERENCES "User"("Id")
+);
+CREATE INDEX IF NOT EXISTS "UserHomePanel_UserId" ON "UserHomePanel"("UserId", "SortOrder");
+
+CREATE TABLE IF NOT EXISTS "UserRecentGame" (
+    "UserId"       INTEGER NOT NULL,
+    "PlaceId"      INTEGER NOT NULL,
+    "Name"         TEXT    NOT NULL DEFAULT '',
+    "EmulatorHost" TEXT    NOT NULL DEFAULT '',
+    "EmulatorPort" INTEGER NOT NULL DEFAULT 0,
+    "LastPlayed"   INTEGER NOT NULL DEFAULT (unixepoch()),
+    PRIMARY KEY("UserId", "PlaceId", "EmulatorHost", "EmulatorPort"),
+    FOREIGN KEY("UserId") REFERENCES "User"("Id")
+);
+CREATE INDEX IF NOT EXISTS "UserRecentGame_UserId" ON "UserRecentGame"("UserId", "LastPlayed" DESC);
 )***";

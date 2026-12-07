@@ -39,6 +39,10 @@ local onlineUserId = _G.MASTERSERVER_ONLINE_USER_ID(fullId)
 local launchUrl = string.format("noobwarrior://join?v=2&host=%s&port=%d&place=%d",
     _G.MASTERSERVER_URL_ENCODE(emu), port, placeId or 0)
 local gameName  = _G.MASTERSERVER_RESOLVE_PLACE_NAME(placeId)
+if placeId and placeId > 0 then
+    include("plugin://http-base@noobwarrior.org/src/home_common.lhp")
+    home.record_recent_game(_SESSION.User.Id, placeId, gameName, emu, port)
+end
 ?>
 
 <h1>Join <?lua echo(_G.MASTERSERVER_HTML_ESCAPE(gameName)) ?></h1>

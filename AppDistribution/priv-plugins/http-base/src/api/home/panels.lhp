@@ -1,0 +1,151 @@
+<?lua
+-- ////////////////////////////////////////////////////////////////////////////////
+-- noobWarrior
+-- Plugin: HTTP Server Base
+-- File: api/home/panels.lhp
+-- Description: Saves or resets the signed-in user's customizable homepage layout.
+-- Started by: Hattozo
+-- Started on: 12/6/2026
+-- ////////////////////////////////////////////////////////////////////////////////
+include("plugin://http-base@noobwarrior.org/src/home_common.lhp")
+
+header("Content-Type: application/json")
+header("Cache-Control: no-store")
+
+local function fail(code, message)
+    http_response_code(code)
+    die(json.stringify({ Ok = false, Message = message }))
+end
+
+if _SERVER.REQUEST_METHOD ~= "POST" then
+    fail(405, "Request method needs to be POST.")
+end
+if _USER == nil or not _USER.Id or _USER.Id <= 0 then
+    fail(401, "You need to be signed in to customize your homepage.")
+end
+
+local db = core.GetMasterDatabase()
+if db == nil then
+    fail(500, "No master database available.")
+end
+
+local payload
+local raw = _POST["panels"]
+if raw ~= nil then
+    if _POST["reset"] == "1" then
+        payload = { Reset = true }
+    else
+        local ok, parsed = pcall(json.parse, raw)
+        if not ok or type(parsed) ~= "table" then
+            fail(400, "Malformed panel list.")
+        end
+        payload = { Panels = parsed }
+    end
+elseif _POST["reset"] == "1" then
+    payload = { Reset = true }
+else
+    local ok, parsed = pcall(json.parse, _RAW_POST or "")
+    if not ok or type(parsed) ~= "table" then
+        fail(400, "Malformed JSON payload.")
+    end
+    payload = parsed
+end
+
+if payload.Reset == true then
+    db:QueryTyped("DELETE FROM UserHomePanel WHERE UserId = ?;", _USER.Id)
+    db:MarkDirty()
+    die(json.stringify({ Ok = true, Message = "Restored the default homepage layout." }))
+end
+
+local list = payload.Panels
+if type(list) ~= "table" then
+    fail(400, "Missing panels list.")
+end
+if #list > 20 then
+    fail(400, "You can have up to 20 panels on your homepage.")
+end
+
+local cleaned = {}
+local seen = {}
+local textCount = 0
+
+for _, item in ipairs(list) do
+    if type(item) == "table" then
+        local kind = tostring(item.Kind or "")
+        local meta = home.PANEL_BY_KIND[kind]
+        if meta == nil then
+            fail(400, "Unknown panel type: " .. kind)
+        end
+        if not meta.Multi then
+            if seen[kind] then
+                fail(400, "You can only have one " .. meta.DefaultTitle .. " panel.")
+            end
+            seen[kind] = true
+        else
+            textCount = textCount + 1
+            if textCount > 8 then
+                fail(400, "You can add up to 8 custom text panels.")
+            end
+        end
+
+        local title = tostring(item.Title or ""):gsub("%c", " "):gsub("^%s+", ""):gsub("%s+$", "")
+        if title == "" then title = meta.DefaultTitle end
+        if #title > 60 then
+            fail(400, "Panel titles can be up to 60 characters.")
+        end
+
+        local content = ""
+        if kind == "text" then
+            content = tostring(item.Content or ""):gsub("\r\n", "\n")
+            if #content > 4000 then
+                fail(400, "Custom panel text can be up to 4000 characters.")
+            end
+        end
+
+        cleaned[#cleaned + 1] = {
+            Kind = kind,
+            Title = title,
+            Content = content,
+            Column = home.normalize_column(item.Column, meta.DefaultColumn),
+            Span = profile.normalize_span(item.Span),
+            Height = profile.normalize_height(item.Height),
+            SortOrder = #cleaned + 1,
+            Visible = (item.Visible == false or tonumber(item.Visible) == 0) and 0 or 1,
+        }
+    end
+end
+
+if #cleaned == 0 then
+    fail(400, "Keep at least one panel on your homepage, or reset to the default layout.")
+end
+
+if not db:ExecStatement("BEGIN TRANSACTION;") then
+    fail(500, "Couldn't start database transaction.")
+end
+
+local ok = db:QueryTyped("DELETE FROM UserHomePanel WHERE UserId = ?;", _USER.Id) ~= false
+if ok then
+    for _, p in ipairs(cleaned) do
+        local res = db:QueryTyped(
+            "INSERT INTO UserHomePanel (UserId, Kind, Title, Content, Column, Span, Height, SortOrder, Visible) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?);",
+            _USER.Id, p.Kind, p.Title, p.Content, p.Column, p.Span, p.Height, p.SortOrder, p.Visible)
+        if res == false then
+            ok = false
+            break
+        end
+    end
+end
+
+if not ok then
+    db:ExecStatement("ROLLBACK;")
+    fail(500, "Couldn't save your homepage layout.")
+end
+
+if not db:ExecStatement("COMMIT;") then
+    db:ExecStatement("ROLLBACK;")
+    fail(500, "Couldn't finish saving your homepage layout.")
+end
+
+db:MarkDirty()
+die(json.stringify({ Ok = true, Message = "Saved your homepage layout." }))
+?>

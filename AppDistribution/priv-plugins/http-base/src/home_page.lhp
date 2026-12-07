@@ -1,0 +1,502 @@
+<?lua
+-- ////////////////////////////////////////////////////////////////////////////////
+-- noobWarrior
+-- Plugin: HTTP Server Base
+-- File: home_page.lhp
+-- Description: Customizable 3-column logged-in homepage shared by the server emulator
+--              and master server.
+-- Started by: Hattozo
+-- Started on: 12/6/2026
+-- ////////////////////////////////////////////////////////////////////////////////
+include("plugin://http-base@noobwarrior.org/src/home_common.lhp")
+
+local ctx = homeContext or {}
+local esc = profile.esc
+local isMaster = ctx.IsMaster == true
+local user = ctx.User or _USER
+local userId = user and tonumber(user.Id) or nil
+local db = core.GetMasterDatabase()
+
+if user == nil or userId == nil or userId <= 0 then
+    include("plugin://http-base@noobwarrior.org/src/home_guest.lhp")
+    return
+end
+
+local displayName = tostring(user.DisplayName or user.Name or "Player")
+local userName = tostring(user.Name or "")
+local initial = (displayName ~= "" and displayName or userName):sub(1, 1):upper()
+if initial == "" then initial = "?" end
+
+local panels = home.load_panels(db, userId, isMaster)
+
+local FEED_PER_PAGE = 8
+local feedPageReq = math.max(1, math.floor(tonumber(_GET["feed_page"]) or 1))
+
+local function feedPageUrl(targetPage)
+    if targetPage <= 1 then return "/" end
+    return "/?feed_page=" .. tostring(targetPage)
+end
+
+local function loadForumThreads()
+    if db == nil then return {} end
+    local rows = db:QueryTyped([[
+        SELECT t.Id, t.Subject, t.Created, COALESCE(NULLIF(u.DisplayName, ''), u.Name) AS PosterName
+        FROM ForumThread t JOIN User u ON u.Id = t.Poster
+        ORDER BY t.Created DESC, t.Id DESC LIMIT 6;]])
+    return type(rows) == "table" and rows or {}
+end
+
+local function loadFavorites()
+    if db == nil then return {} end
+    local out = {}
+    local assets = db:QueryTyped([[
+        SELECT a.Id, a.Name, a.Type
+        FROM UserFavorites f JOIN Asset a ON a.Id = f.AssetId
+        WHERE f.Id = ? AND f.AssetId IS NOT NULL
+        ORDER BY f.FavoritedTimestamp DESC LIMIT 8;]], userId)
+    for _, a in ipairs(type(assets) == "table" and assets or {}) do
+        local isPlace = tonumber(a.Type) == 9
+        out[#out + 1] = {
+            Name = tostring(a.Name or ("Asset " .. tostring(a.Id))),
+            Kind = isPlace and "Place" or "Item",
+            Url = isPlace and ("/games/" .. tostring(a.Id)) or ("/library/" .. tostring(a.Id)),
+        }
+    end
+    local universes = db:QueryTyped([[
+        SELECT u.Id, u.Name, u.StartPlaceId
+        FROM UserFavorites f JOIN Universe u ON u.Id = f.UniverseId
+        WHERE f.Id = ? AND f.UniverseId IS NOT NULL
+        ORDER BY f.FavoritedTimestamp DESC LIMIT 8;]], userId)
+    for _, u in ipairs(type(universes) == "table" and universes or {}) do
+        if u.StartPlaceId then
+            out[#out + 1] = {
+                Name = tostring(u.Name or ("Game " .. tostring(u.Id))),
+                Kind = "Game",
+                Url = "/games/" .. tostring(u.StartPlaceId),
+            }
+        end
+    end
+    return out
+end
+
+local function loadGroups()
+    if db == nil then return {} end
+    local rows = db:QueryTyped([[
+        SELECT g.Id, g.Name, ug.Rank
+        FROM UserGroups ug JOIN "Group" g ON g.Id = ug.GroupId
+        WHERE ug.Id = ? AND (ug.LeftTimestamp IS NULL OR ug.LeftTimestamp = 0)
+        ORDER BY g.Name ASC LIMIT 10;]], userId)
+    return type(rows) == "table" and rows or {}
+end
+
+local function renderPanelBody(panel)
+    local kind = panel.Kind
+
+    if kind == "avatar" then
+        local avImg = (ctx.AvatarUrl and ctx.AvatarUrl ~= "")
+            and string.format('<img src="%s" alt="" onerror="this.remove()">', esc(ctx.AvatarUrl))
+            or ""
+        return string.format([[<div class="nw-home-avatar-wrap">
+            <a class="nw-home-avatar" href="%s" aria-label="Your profile"><span>%s</span>%s</a>
+            <div class="nw-home-avatar-links">
+                <a href="%s">Profile</a>
+                <a href="/settings">Settings</a>
+            </div>
+        </div>]], esc(ctx.ProfileUrl or "/"), esc(initial), avImg, esc(ctx.ProfileUrl or "/")), nil, nil
+
+    elseif kind == "forum_activity" then
+        local threads = loadForumThreads()
+        if #threads == 0 then
+            return '<p class="nw-hempty">No forum threads yet.</p>', nil, "/forums"
+        end
+        local items = {}
+        for _, t in ipairs(threads) do
+            items[#items + 1] = string.format([[<li><a href="/forums?thread=%d">%s</a><span class="nw-home-news-meta">by %s</span></li>]],
+                tonumber(t.Id) or 0, esc(t.Subject or "Thread"), esc(t.PosterName or "Unknown"))
+        end
+        return '<ul class="nw-home-news">' .. table.concat(items) .. "</ul>", nil, "/forums"
+
+    elseif kind == "friends" then
+        local fdata = ctx.LoadFriends and ctx.LoadFriends() or { List = {}, Incoming = {}, Outgoing = {} }
+        local list = fdata.List or {}
+        local incoming = fdata.Incoming or {}
+        local outgoing = fdata.Outgoing or {}
+        local parts = {}
+
+        if #incoming > 0 then
+            for _, p in ipairs(incoming) do
+                parts[#parts + 1] = string.format([[<div class="nw-home-friend-req">
+                    <span><a href="%s">%s</a> wants to be friends</span>
+                    <div class="nw-home-friend-req-btns">
+                        <form action="/v1/friends/accept" method="post"><input type="hidden" name="username" value="%s"><input type="hidden" name="back" value="/"><button type="submit">Accept</button></form>
+                        <form action="/v1/friends/remove" method="post"><input type="hidden" name="username" value="%s"><input type="hidden" name="back" value="/"><button type="submit">Decline</button></form>
+                    </div>
+                </div>]], esc(p.Url or "#"), esc(p.DisplayName or p.Name), esc(p.Handle or p.Name), esc(p.Handle or p.Name))
+            end
+        end
+
+        if #list == 0 and #incoming == 0 then
+            parts[#parts + 1] = '<p class="nw-hempty">No friends yet.</p>'
+        else
+            for _, p in ipairs(list) do
+                local init = tostring(p.DisplayName or p.Name or "?"):sub(1, 1):upper()
+                local img = (p.AvatarUrl and p.AvatarUrl ~= "")
+                    and string.format('<img src="%s" alt="" loading="lazy" onerror="this.remove()">', esc(p.AvatarUrl))
+                    or ""
+                local dot = "nw-home-dot"
+                if p.PresenceType == 2 then dot = "nw-home-dot nw-home-dot-playing"
+                elseif p.PresenceType == 1 then dot = "nw-home-dot nw-home-dot-online" end
+                local sub = (p.PresenceText and p.PresenceText ~= "") and p.PresenceText or ("@" .. tostring(p.Handle or p.Name or ""))
+                parts[#parts + 1] = string.format([[<div class="nw-home-friend">
+                    <a class="nw-home-friend-av" href="%s"><span>%s</span>%s</a>
+                    <div class="nw-home-friend-info">
+                        <div class="nw-home-friend-name"><span class="%s" aria-hidden="true"></span><a href="%s">%s</a></div>
+                        <span class="nw-home-friend-sub">%s</span>
+                    </div>
+                </div>]], esc(p.Url or "#"), esc(init), img, dot, esc(p.Url or "#"), esc(p.DisplayName or p.Name), esc(sub))
+            end
+        end
+
+        if #outgoing > 0 then
+            for _, p in ipairs(outgoing) do
+                parts[#parts + 1] = string.format([[<div class="nw-home-friend-req">
+                    <span>Pending: <a href="%s">%s</a></span>
+                    <div class="nw-home-friend-req-btns">
+                        <form action="/v1/friends/remove" method="post"><input type="hidden" name="username" value="%s"><input type="hidden" name="back" value="/"><button type="submit">Cancel</button></form>
+                    </div>
+                </div>]], esc(p.Url or "#"), esc(p.DisplayName or p.Name), esc(p.Handle or p.Name))
+            end
+        end
+
+        local addForm = ""
+        if fdata.CanAdd then
+            addForm = [[<form class="nw-home-friend-add" action="/v1/friends/request" method="post">
+                <input type="text" name="username" placeholder="Add friend..." required>
+                <input type="hidden" name="back" value="/">
+                <button type="submit">Add</button>
+            </form>]]
+        end
+        return '<div class="nw-home-friends">' .. table.concat(parts) .. "</div>" .. addForm, #list > 0 and #list or nil, nil
+
+    elseif kind == "feed" then
+        local feed = ctx.LoadFeed and ctx.LoadFeed(feedPageReq, FEED_PER_PAGE) or { Items = {}, Total = 0, Page = 1, PerPage = FEED_PER_PAGE }
+        local items = feed.Items or {}
+        local totalFeed = tonumber(feed.Total) or #items
+        local curPage = tonumber(feed.Page) or 1
+        local perPage = tonumber(feed.PerPage) or FEED_PER_PAGE
+        local backUrl = feedPageUrl(curPage)
+        local parts = {}
+
+        if feed.CanPost and feed.PostAction then
+            parts[#parts + 1] = string.format([[<form class="nw-home-share" action="%s" method="post">
+                <input type="hidden" name="back" value="/">
+                <input type="text" name="body" maxlength="500" placeholder="What are you up to?" required>
+                <button type="submit">Share</button>
+            </form>]], esc(feed.PostAction))
+        end
+
+        local function renderFeedNode(s, depth)
+            local authorName = tostring(s.AuthorName or "Unknown")
+            local authorHandle = tostring(s.AuthorHandle or authorName)
+            local authorUrl = tostring(s.AuthorUrl or "#")
+            local avInit = (authorName ~= "" and authorName or authorHandle):sub(1, 1):upper()
+            if avInit == "" then avInit = "?" end
+            local avImg = (s.AuthorAvatarUrl and s.AuthorAvatarUrl ~= "")
+                and string.format('<img src="%s" alt="" loading="lazy" onerror="this.remove()">', esc(s.AuthorAvatarUrl))
+                or ""
+            local isReply = depth > 0
+            local replies = type(s.Replies) == "table" and s.Replies or {}
+            local hasReplies = #replies > 0
+
+            local timeHtml = ""
+            if tonumber(s.Created) and tonumber(s.Created) > 0 then
+                local dateLabel = esc(profile.datetime(s.Created))
+                if s.ThreadUrl then
+                    timeHtml = string.format(' &middot; <a class="nw-home-feed-time" href="%s">%s</a>', esc(s.ThreadUrl), dateLabel)
+                else
+                    timeHtml = string.format(' &middot; <span class="nw-home-feed-time">%s</span>', dateLabel)
+                end
+            end
+
+            local actions = {}
+            if feed.CanReply and s.Id and feed.PostAction and (s.CanReply ~= false) then
+                local originInput = s.ReplyOrigin
+                    and string.format('<input type="hidden" name="parentOrigin" value="%s">', esc(s.ReplyOrigin))
+                    or ""
+                actions[#actions + 1] = string.format([[<details class="nw-home-reply-box">
+                    <summary>Reply</summary>
+                    <form class="nw-home-reply-form" action="%s" method="post">
+                        %s
+                        <input type="hidden" name="parentStatusId" value="%d">
+                        <input type="hidden" name="back" value="%s">
+                        <textarea name="body" maxlength="500" placeholder="Reply to %s..." required></textarea>
+                        <div class="nw-home-reply-form-foot"><button type="submit">Reply</button></div>
+                    </form>
+                </details>]], esc(feed.PostAction), originInput, tonumber(s.Id) or 0, esc(backUrl), esc(authorName))
+            end
+            if s.ThreadUrl and s.RemoteReplyCount and s.RemoteReplyCount > 0 and not hasReplies then
+                actions[#actions + 1] = string.format('<a class="nw-home-feed-time" href="%s">%d repl%s</a>',
+                    esc(s.ThreadUrl), s.RemoteReplyCount, s.RemoteReplyCount == 1 and "y" or "ies")
+            end
+            if s.CanDelete and s.Id and feed.DeleteAction then
+                actions[#actions + 1] = string.format(
+                    [[<form class="nw-home-del-form" action="%s" method="post" onsubmit="return confirm('Delete this?');"><input type="hidden" name="action" value="delete"><input type="hidden" name="statusId" value="%d"><input type="hidden" name="back" value="%s"><button type="submit" class="nw-home-delete">Delete</button></form>]],
+                    esc(feed.DeleteAction), tonumber(s.Id) or 0, esc(backUrl))
+            end
+            local actionsHtml = #actions > 0 and ('<div class="nw-home-feed-actions">' .. table.concat(actions) .. "</div>") or ""
+
+            local repliesHtml = ""
+            if hasReplies then
+                local childParts = {}
+                for _, child in ipairs(replies) do
+                    childParts[#childParts + 1] = renderFeedNode(child, depth + 1)
+                end
+                local n = #replies
+                local label = string.format("%d repl%s", n, n == 1 and "y" or "ies")
+                local flatCls = depth >= 3 and " nw-home-replies-flat" or ""
+                repliesHtml = string.format([[<details class="nw-home-thread-toggle">
+                    <summary><span class="nw-thread-closed">Show %s</span><span class="nw-thread-open">Hide %s</span></summary>
+                    <div class="nw-home-replies%s">%s</div>
+                </details>]], label, label, flatCls, table.concat(childParts))
+            end
+
+            return string.format([[<article class="nw-home-feed-item%s">
+                <a class="nw-home-feed-av%s" href="%s" aria-label="%s"><span>%s</span>%s</a>
+                <div class="nw-home-feed-main">
+                    <div class="nw-home-feed-head">
+                        <a class="nw-home-feed-author" href="%s">%s</a>
+                        <span class="nw-home-feed-handle">@%s</span>%s
+                    </div>
+                    <div class="nw-home-feed-body">%s</div>
+                    %s
+                    %s
+                </div>
+            </article>]],
+                isReply and " nw-home-feed-reply" or "",
+                isReply and " nw-home-feed-av-sm" or "",
+                esc(authorUrl), esc(authorName), esc(avInit), avImg,
+                esc(authorUrl), esc(authorName), esc(authorHandle), timeHtml,
+                profile.format_text(s.Body or ""),
+                actionsHtml,
+                repliesHtml)
+        end
+
+        if #items == 0 then
+            parts[#parts + 1] = '<p class="nw-hempty">' .. esc(feed.EmptyNote or "No updates yet. Share something above!") .. "</p>"
+        else
+            parts[#parts + 1] = '<div class="nw-home-feed-list">'
+            for _, s in ipairs(items) do
+                parts[#parts + 1] = renderFeedNode(s, 0)
+            end
+            parts[#parts + 1] = "</div>"
+
+            local pages = math.max(1, math.ceil(totalFeed / perPage))
+            if pages > 1 then
+                local pbits = {}
+                if curPage > 1 then
+                    pbits[#pbits + 1] = string.format('<a class="cp-link-btn" href="%s">Previous</a>', esc(feedPageUrl(curPage - 1)))
+                end
+                pbits[#pbits + 1] = string.format('<span class="cp-sub" style="display:inline;">Page %d of %d</span>', curPage, pages)
+                if curPage < pages then
+                    pbits[#pbits + 1] = string.format('<a class="cp-link-btn" href="%s">Next</a>', esc(feedPageUrl(curPage + 1)))
+                end
+                parts[#parts + 1] = '<nav class="nw-home-pager">' .. table.concat(pbits) .. "</nav>"
+            end
+        end
+        return table.concat(parts), totalFeed > 0 and totalFeed or nil, nil
+
+    elseif kind == "recent_games" or kind == "favorited_games" or kind == "games" then
+        local list, moreHref, emptyMsg
+        if kind == "recent_games" then
+            list = ctx.LoadRecentGames and ctx.LoadRecentGames(8) or {}
+            moreHref = isMaster and "/servers" or "/games"
+            emptyMsg = "Games you play will show up here."
+        elseif kind == "favorited_games" then
+            list = ctx.LoadFavoritedGames and ctx.LoadFavoritedGames(8) or {}
+            moreHref = isMaster and "/servers" or "/games"
+            emptyMsg = "No favorited games yet."
+        else
+            list = ctx.LoadGames and ctx.LoadGames(8) or {}
+            moreHref = isMaster and "/servers" or "/games"
+            emptyMsg = "No games available yet."
+        end
+        if #list == 0 then
+            return '<p class="nw-hempty">' .. esc(emptyMsg) .. "</p>", nil, moreHref
+        end
+        local rows = {}
+        for _, g in ipairs(list) do
+            local init = tostring(g.Name or "G"):sub(1, 1):upper()
+            local img = (g.HasIcon and g.IconUrl) and string.format('<img src="%s" alt="" loading="lazy" onerror="this.remove()">', esc(g.IconUrl)) or ""
+            local mcls = g.Live and "nw-home-game-meta nw-home-game-live" or "nw-home-game-meta"
+            rows[#rows + 1] = string.format([[<a class="nw-home-game-row" href="%s">
+                <span class="nw-home-game-icon"><span>%s</span>%s</span>
+                <span class="nw-home-game-info">
+                    <span class="nw-home-game-title">%s</span>
+                    <span class="%s">%s</span>
+                </span>
+            </a>]], esc(g.Url or "#"), esc(init), img, esc(g.Name or "Untitled"), mcls, esc(g.Meta or ""))
+        end
+        return '<div class="nw-home-games">' .. table.concat(rows) .. "</div>", nil, moreHref
+
+    elseif kind == "servers" then
+        local list = ctx.LoadServers and ctx.LoadServers() or {}
+        if #list == 0 then
+            return '<p class="nw-hempty">No game servers running right now.</p>', nil, "/servers"
+        end
+        local rows = {}
+        for i = 1, math.min(#list, 6) do
+            local s = list[i]
+            rows[#rows + 1] = string.format([[<div class="nw-home-row-item"><a href="%s">%s</a><span class="nw-home-row-meta">%s</span></div>]],
+                esc(s.Url or "/servers"), esc(s.Name or "Game Server"), esc(s.Meta or ""))
+        end
+        return '<div class="nw-home-list">' .. table.concat(rows) .. "</div>", #list, "/servers"
+
+    elseif kind == "workshop" then
+        local list = ctx.LoadWorkshop and ctx.LoadWorkshop() or {}
+        if #list == 0 then
+            return '<p class="nw-hempty">No workshop submissions yet.</p>', nil, "/workshop"
+        end
+        local rows = {}
+        for _, w in ipairs(list) do
+            rows[#rows + 1] = string.format([[<div class="nw-home-row-item"><a href="/workshop?type=details&amp;id=%d">%s</a><span class="nw-home-row-meta">%s</span></div>]],
+                tonumber(w.Id) or 0, esc(w.Name or "Item"), esc(w.Type or ""))
+        end
+        return '<div class="nw-home-list">' .. table.concat(rows) .. "</div>", nil, "/workshop"
+
+    elseif kind == "favorites" then
+        local list = loadFavorites()
+        if #list == 0 then
+            return '<p class="nw-hempty">No favorites yet.</p>', nil, nil
+        end
+        local rows = {}
+        for _, f in ipairs(list) do
+            rows[#rows + 1] = string.format([[<div class="nw-home-row-item"><a href="%s">%s</a><span class="nw-home-row-meta">%s</span></div>]],
+                esc(f.Url), esc(f.Name), esc(f.Kind))
+        end
+        return '<div class="nw-home-list">' .. table.concat(rows) .. "</div>", #list, nil
+
+    elseif kind == "groups" then
+        local list = loadGroups()
+        if #list == 0 then
+            return '<p class="nw-hempty">Not a member of any groups yet.</p>', nil, nil
+        end
+        local rows = {}
+        for _, g in ipairs(list) do
+            rows[#rows + 1] = string.format([[<div class="nw-home-row-item"><span>%s</span><span class="nw-home-row-meta">Rank %d</span></div>]],
+                esc(g.Name or "Group"), tonumber(g.Rank) or 0)
+        end
+        return '<div class="nw-home-list">' .. table.concat(rows) .. "</div>", #list, nil
+
+    elseif kind == "text" then
+        local text = tostring(panel.Content or "")
+        if text:match("^%s*$") then
+            return '<p class="nw-hempty">Empty panel.</p>', nil, nil
+        end
+        return '<div class="nw-home-custom-text">' .. profile.format_text(text) .. "</div>", nil, nil
+    end
+
+    return "", nil, nil
+end
+
+local function renderPanelSection(panel, idx)
+    local bodyHtml, count, moreHref = renderPanelBody(panel)
+    local countHtml = (count and count > 0) and string.format(' <span class="nw-hpanel-count">(%d)</span>', count) or ""
+    local moreHtml = moreHref and string.format('<a class="nw-hpanel-more" href="%s">See More &rsaquo;</a>', esc(moreHref)) or ""
+    local height = tonumber(panel.Height) or 0
+    local sizedClass = height > 0 and " nw-hpanel-sized" or ""
+    local styleAttr = height > 0 and string.format(' style="height: %dpx;"', height) or ""
+    local spanLabel = panel.Span == "full" and "1 col" or "Full width"
+    local heightLabel = height > 0 and (tostring(height) .. "px") or "Auto height"
+
+    return string.format([[<section class="nw-hpanel nw-hpanel-%s%s" data-panel-kind="%s" data-panel-index="%d" data-panel-col="%s" data-panel-span="%s"%s>
+        <div class="nw-hpanel-edit-bar">
+            <span class="nw-drag-grip" title="Drag to rearrange">Drag</span>
+            <button type="button" class="nw-edit-mini-btn nw-edit-span">%s</button>
+            <button type="button" class="nw-edit-mini-btn nw-edit-auto-h" title="Reset height to auto">%s</button>
+        </div>
+        <header class="nw-hpanel-head"><h2 class="nw-hpanel-title">%s%s</h2>%s</header>
+        <div class="nw-hpanel-body">%s</div>
+        <div class="nw-hpanel-resize-handle" title="Drag to resize height (double-click for auto)"></div>
+    </section>]],
+        esc(panel.Kind), sizedClass, esc(panel.Kind), idx - 1,
+        esc(panel.Column), esc(panel.Span or "col"), styleAttr,
+        spanLabel, heightLabel,
+        esc(panel.Title), countHtml, moreHtml, bodyHtml)
+end
+
+local fullTop, leftHtml, centerHtml, rightHtml, fullBottom = {}, {}, {}, {}, {}
+local sawCol = false
+for i, panel in ipairs(panels) do
+    if panel.Visible ~= 0 then
+        local html = renderPanelSection(panel, i)
+        if panel.Span == "full" then
+            if sawCol then fullBottom[#fullBottom + 1] = html else fullTop[#fullTop + 1] = html end
+        else
+            sawCol = true
+            if panel.Column == "left" then leftHtml[#leftHtml + 1] = html
+            elseif panel.Column == "right" then rightHtml[#rightHtml + 1] = html
+            else centerHtml[#centerHtml + 1] = html end
+        end
+    end
+end
+
+local colsClass = "nw-home-cols"
+do
+    local hasL, hasC, hasR = #leftHtml > 0, #centerHtml > 0, #rightHtml > 0
+    local n = (hasL and 1 or 0) + (hasC and 1 or 0) + (hasR and 1 or 0)
+    if n <= 1 then colsClass = "nw-home-cols nw-home-cols-1"
+    elseif n == 2 then
+        if hasL and hasC then colsClass = "nw-home-cols nw-home-cols-2-lc"
+        elseif hasC and hasR then colsClass = "nw-home-cols nw-home-cols-2-cr"
+        else colsClass = "nw-home-cols nw-home-cols-2-lr" end
+    end
+end
+
+echo('<link rel="stylesheet" href="/css/profile-editor.css"><link rel="stylesheet" href="/css/home.css">')
+if _GET["err"] then echo('<p class="cp-flash cp-error">' .. esc(_GET["err"]) .. "</p>") end
+if _GET["msg"] then echo('<p class="cp-flash">' .. esc(_GET["msg"]) .. "</p>") end
+
+echo(string.format([[<div class="nw-home-top">
+    <h1 class="nw-home-greeting">Hello, %s!</h1>
+    <button type="button" id="nw-open-home-editor" aria-expanded="false">Customize</button>
+</div>]], esc(displayName)))
+
+local catalogJson = json.stringify(home.catalog_for_site(isMaster))
+local panelsJson = json.stringify(panels)
+
+echo(string.format([[<div id="nw-home-editor-wrap" class="nw-home-editor-wrap" hidden>
+<div id="nw-home-editor" class="nw-profile-editor" data-catalog="%s" data-panels="%s">
+    <div class="nw-pe-head">
+        <strong>Customize homepage</strong>
+        <button type="button" id="nw-close-home-editor">Done</button>
+    </div>
+    <div class="nw-pe-pane">
+        <p class="cp-note" style="margin: 0 0 0.5em;">Drag cards below to rearrange them across columns, drag their bottom edge to resize height, or edit them here. Click Save layout when done.</p>
+        <div id="nw-he-panel-list" class="nw-pe-panel-list"></div>
+        <h3 style="margin: 0.7em 0 0.25em; font-size: 1em;">Add a panel</h3>
+        <div id="nw-he-add-grid" class="nw-pe-add-grid"></div>
+        <div class="cp-actions">
+            <button type="button" id="nw-he-panels-save">Save layout</button>
+            <button type="button" id="nw-he-panels-reset">Reset to default</button>
+            <span id="nw-he-panels-msg" class="nw-pe-msg" role="status"></span>
+        </div>
+    </div>
+</div>
+</div>]], esc(catalogJson), esc(panelsJson)))
+
+echo('<div id="nw-home-root" class="nw-home">')
+if #fullTop > 0 then
+    echo('<div class="nw-home-full" data-drop-col="full-top">' .. table.concat(fullTop) .. "</div>")
+end
+
+echo('<div class="' .. colsClass .. '">')
+echo('<div class="nw-home-col nw-home-col-left" data-drop-col="left"' .. (#leftHtml == 0 and " hidden" or "") .. '>' .. table.concat(leftHtml) .. "</div>")
+echo('<div class="nw-home-col nw-home-col-center" data-drop-col="center"' .. (#centerHtml == 0 and " hidden" or "") .. '>' .. table.concat(centerHtml) .. "</div>")
+echo('<div class="nw-home-col nw-home-col-right" data-drop-col="right"' .. (#rightHtml == 0 and " hidden" or "") .. '>' .. table.concat(rightHtml) .. "</div>")
+echo("</div>")
+
+if #fullBottom > 0 then
+    echo('<div class="nw-home-full" data-drop-col="full-bottom">' .. table.concat(fullBottom) .. "</div>")
+end
+echo('</div><script src="/js/home-editor.js"></script>')
+?>

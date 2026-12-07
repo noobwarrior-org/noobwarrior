@@ -540,6 +540,19 @@ void GameJoinHandler::HandleLocally(evhttp_request *req) {
             evhttp_send_error(req, HTTP_INTERNAL, "Failed to mint authentication ticket");
             return;
         }
+        if (!user->isGuest && !user->isFederated && user->id > 0 && placeId > 0
+                && master != nullptr && master->AllowsRuntimeWrites()) {
+            Statement rec = master->PrepareStatement(
+                "INSERT INTO UserRecentGame (UserId, PlaceId, Name, EmulatorHost, EmulatorPort, LastPlayed) "
+                "VALUES (?, ?, '', '', 0, unixepoch()) "
+                "ON CONFLICT(UserId, PlaceId, EmulatorHost, EmulatorPort) DO UPDATE SET LastPlayed = unixepoch();");
+            if (!rec.Fail()) {
+                rec.Bind(1, user->id);
+                rec.Bind(2, placeId);
+                if (rec.Step() == SQLITE_DONE)
+                    master->MarkDirty();
+            }
+        }
         mCore->Out("GameJoinHandler", "Join for \"{}\" (id {})", user->name, user->id);
     }
 

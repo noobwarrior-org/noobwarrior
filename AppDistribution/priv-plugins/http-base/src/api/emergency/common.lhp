@@ -86,6 +86,8 @@ function EmergencyPurge(db, user, ban, reason)
     end
 
     db:QueryTyped("DELETE FROM UserProfilePanel WHERE UserId = ?;", user.Id)
+    db:QueryTyped("DELETE FROM UserHomePanel WHERE UserId = ?;", user.Id)
+    db:QueryTyped("DELETE FROM UserRecentGame WHERE UserId = ?;", user.Id)
     db:QueryTyped("DELETE FROM UserStatus WHERE UserId = ? OR AuthorId = ?;", user.Id, user.Id)
     db:QueryTyped("UPDATE User SET Bio = NULL, Status = NULL, ProfileCss = NULL WHERE Id = ?;", user.Id)
     if ban then

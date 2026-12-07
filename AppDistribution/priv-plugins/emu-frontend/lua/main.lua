@@ -84,6 +84,7 @@ local sitemap = {
     ["/v1/profile/panels"] = "plugin://http-base@noobwarrior.org/src/api/profile/panels.lhp",
     ["/v1/profile/bio"] = "plugin://http-base@noobwarrior.org/src/api/profile/bio.lhp",
     ["/v1/profile/status"] = "plugin://http-base@noobwarrior.org/src/api/profile/status.lhp",
+    ["/v1/home/panels"] = "plugin://http-base@noobwarrior.org/src/api/home/panels.lhp",
     ["/v1/avatar/settings"] = { Page = "plugin://http-base@noobwarrior.org/src/api/avatar/settings.lhp", Permission = "items.write" },
     ["/v1/email/settings"] = { Page = "plugin://http-base@noobwarrior.org/src/api/email/settings.lhp", Permission = "control_panel.execute" },
     ["/v1/email/test"] = { Page = "plugin://http-base@noobwarrior.org/src/api/email/test.lhp", Permission = "control_panel.execute" },

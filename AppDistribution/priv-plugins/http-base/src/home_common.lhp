@@ -1,0 +1,175 @@
+<?lua
+-- ////////////////////////////////////////////////////////////////////////////////
+-- noobWarrior
+-- Plugin: HTTP Server Base
+-- File: home_common.lhp
+-- Description: Shared panel catalog and helpers for the customizable logged-in homepage
+--              on both the server emulator and master server.
+-- Started by: Hattozo
+-- Started on: 12/6/2026
+-- ////////////////////////////////////////////////////////////////////////////////
+include("plugin://http-base@noobwarrior.org/src/profile_common.lhp")
+
+home = {}
+
+if not _G.NW_HOME_SCHEMA_CHECKED then
+    local mdb = core.GetMasterDatabase()
+    if mdb ~= nil and mdb:AllowsRuntimeWrites() then
+        mdb:ExecStatement([[CREATE TABLE IF NOT EXISTS "UserHomePanel" (
+            "Id"        INTEGER PRIMARY KEY AUTOINCREMENT,
+            "UserId"    INTEGER NOT NULL,
+            "Kind"      TEXT    NOT NULL,
+            "Title"     TEXT    NOT NULL DEFAULT '',
+            "Content"   TEXT    NOT NULL DEFAULT '',
+            "Column"    TEXT    NOT NULL DEFAULT 'center',
+            "Span"      TEXT    NOT NULL DEFAULT 'col',
+            "Height"    INTEGER NOT NULL DEFAULT 0,
+            "SortOrder" INTEGER NOT NULL DEFAULT 0,
+            "Visible"   INTEGER NOT NULL DEFAULT 1,
+            FOREIGN KEY("UserId") REFERENCES "User"("Id")
+        );]])
+        mdb:ExecStatement('CREATE INDEX IF NOT EXISTS "UserHomePanel_UserId" ON "UserHomePanel"("UserId", "SortOrder");')
+        mdb:ExecStatement([[CREATE TABLE IF NOT EXISTS "UserRecentGame" (
+            "UserId"       INTEGER NOT NULL,
+            "PlaceId"      INTEGER NOT NULL,
+            "Name"         TEXT    NOT NULL DEFAULT '',
+            "EmulatorHost" TEXT    NOT NULL DEFAULT '',
+            "EmulatorPort" INTEGER NOT NULL DEFAULT 0,
+            "LastPlayed"   INTEGER NOT NULL DEFAULT (unixepoch()),
+            PRIMARY KEY("UserId", "PlaceId", "EmulatorHost", "EmulatorPort"),
+            FOREIGN KEY("UserId") REFERENCES "User"("Id")
+        );]])
+        mdb:ExecStatement('CREATE INDEX IF NOT EXISTS "UserRecentGame_UserId" ON "UserRecentGame"("UserId", "LastPlayed" DESC);')
+    end
+    _G.NW_HOME_SCHEMA_CHECKED = true
+end
+
+function home.record_recent_game(userId, placeId, name, host, port)
+    userId = tonumber(userId)
+    placeId = tonumber(placeId)
+    if not userId or userId <= 0 or not placeId or placeId <= 0 then return end
+    local mdb = core.GetMasterDatabase()
+    if mdb == nil or not mdb:AllowsRuntimeWrites() then return end
+    mdb:QueryTyped([[
+        INSERT INTO UserRecentGame (UserId, PlaceId, Name, EmulatorHost, EmulatorPort, LastPlayed)
+        VALUES (?, ?, ?, ?, ?, unixepoch())
+        ON CONFLICT(UserId, PlaceId, EmulatorHost, EmulatorPort) DO UPDATE SET
+            LastPlayed = unixepoch(),
+            Name = CASE WHEN excluded.Name <> '' THEN excluded.Name ELSE UserRecentGame.Name END;]],
+        math.floor(userId), math.floor(placeId), tostring(name or ""):sub(1, 200),
+        tostring(host or ""):sub(1, 200), math.floor(tonumber(port) or 0))
+    mdb:MarkDirty()
+end
+
+function home.normalize_column(col, fallback)
+    if col == "left" or col == "center" or col == "right" then return col end
+    return fallback or "center"
+end
+
+home.PANEL_CATALOG = {
+    { Kind = "avatar",          DefaultTitle = "My Avatar",       DefaultColumn = "left",   Multi = false, Description = "Your avatar preview and quick links." },
+    { Kind = "forum_activity",  DefaultTitle = "Forum Updates",   DefaultColumn = "left",   Multi = false, Description = "Latest threads posted on the forums." },
+    { Kind = "friends",         DefaultTitle = "My Friends",      DefaultColumn = "left",   Multi = false, Description = "Your friends, presence, and friend requests." },
+    { Kind = "feed",            DefaultTitle = "My Feed",         DefaultColumn = "center", Multi = false, Description = "Share updates and read posts and replies." },
+    { Kind = "recent_games",    DefaultTitle = "Recently Played", DefaultColumn = "right",  Multi = false, Description = "Games you recently joined." },
+    { Kind = "favorited_games", DefaultTitle = "Favorited Games", DefaultColumn = "right",  Multi = false, Description = "Games and places you favorited." },
+    { Kind = "games",           DefaultTitle = "Games",           DefaultColumn = "right",  Multi = false, Description = "Popular and recently updated games." },
+    { Kind = "servers",         DefaultTitle = "Live Servers",    DefaultColumn = "right",  Multi = false, Description = "Currently running game servers you can join." },
+    { Kind = "workshop",        DefaultTitle = "Workshop",        DefaultColumn = "right",  Multi = false, MasterOnly = true, Description = "Recent workshop uploads." },
+    { Kind = "favorites",       DefaultTitle = "My Favorites",    DefaultColumn = "right",  Multi = false, Description = "All games and items you favorited." },
+    { Kind = "groups",          DefaultTitle = "My Groups",       DefaultColumn = "left",   Multi = false, Description = "Groups you belong to." },
+    { Kind = "text",            DefaultTitle = "Notes",           DefaultColumn = "right",  Multi = true,  Description = "A custom text panel for notes or links." },
+}
+
+home.PANEL_BY_KIND = {}
+for _, item in ipairs(home.PANEL_CATALOG) do
+    home.PANEL_BY_KIND[item.Kind] = item
+end
+
+home.DEFAULT_PANELS = {
+    { Kind = "avatar",          Title = "My Avatar",       Content = "", Column = "left",   Span = "col", Height = 0, SortOrder = 1, Visible = 1 },
+    { Kind = "forum_activity",  Title = "Forum Updates",   Content = "", Column = "left",   Span = "col", Height = 0, SortOrder = 2, Visible = 1 },
+    { Kind = "friends",         Title = "My Friends",      Content = "", Column = "left",   Span = "col", Height = 0, SortOrder = 3, Visible = 1 },
+    { Kind = "feed",            Title = "My Feed",         Content = "", Column = "center", Span = "col", Height = 0, SortOrder = 1, Visible = 1 },
+    { Kind = "recent_games",    Title = "Recently Played", Content = "", Column = "right",  Span = "col", Height = 0, SortOrder = 1, Visible = 1 },
+    { Kind = "favorited_games", Title = "Favorited Games", Content = "", Column = "right",  Span = "col", Height = 0, SortOrder = 2, Visible = 1 },
+}
+
+function home.catalog_for_site(isMaster)
+    local out = {}
+    for _, item in ipairs(home.PANEL_CATALOG) do
+        if not item.MasterOnly or isMaster then
+            out[#out + 1] = {
+                Kind = item.Kind,
+                DefaultTitle = item.DefaultTitle,
+                DefaultColumn = item.DefaultColumn,
+                Multi = item.Multi == true,
+                Description = item.Description,
+            }
+        end
+    end
+    return out
+end
+
+function home.default_panels()
+    local out = {}
+    for i, p in ipairs(home.DEFAULT_PANELS) do
+        out[i] = {
+            Id = i,
+            Kind = p.Kind,
+            Title = p.Title,
+            Content = p.Content,
+            Column = p.Column,
+            Span = p.Span,
+            Height = p.Height,
+            SortOrder = p.SortOrder,
+            Visible = p.Visible,
+        }
+    end
+    return out
+end
+
+function home.load_panels(db, userId, isMaster)
+    if db == nil or userId == nil then
+        return home.default_panels(), false
+    end
+    local rows = db:QueryTyped(
+        "SELECT Id, Kind, Title, Content, Column, Span, Height, SortOrder, Visible FROM UserHomePanel WHERE UserId = ? ORDER BY SortOrder ASC, Id ASC;",
+        userId)
+    if type(rows) ~= "table" or #rows == 0 then
+        return home.default_panels(), false
+    end
+    local out = {}
+    for _, r in ipairs(rows) do
+        local meta = home.PANEL_BY_KIND[tostring(r.Kind or "")]
+        if meta ~= nil and (not meta.MasterOnly or isMaster) then
+            local title = tostring(r.Title or "")
+            if title:match("^%s*$") then title = meta.DefaultTitle end
+            out[#out + 1] = {
+                Id = tonumber(r.Id) or #out + 1,
+                Kind = meta.Kind,
+                Title = title,
+                Content = meta.Kind == "text" and tostring(r.Content or "") or "",
+                Column = home.normalize_column(r.Column, meta.DefaultColumn),
+                Span = profile.normalize_span(r.Span),
+                Height = profile.normalize_height(r.Height),
+                SortOrder = tonumber(r.SortOrder) or #out + 1,
+                Visible = tonumber(r.Visible) == 0 and 0 or 1,
+            }
+        end
+    end
+    if #out == 0 then
+        return home.default_panels(), false
+    end
+    return out, true
+end
+
+function home.played_ago(ts)
+    local secs = os.time() - (tonumber(ts) or os.time())
+    if secs < 60 then return "Played just now" end
+    if secs < 3600 then return string.format("Played %d min ago", secs // 60) end
+    if secs < 86400 then return string.format("Played %d h ago", secs // 3600) end
+    local days = secs // 86400
+    return string.format("Played %d day%s ago", days, days == 1 and "" or "s")
+end
+?>

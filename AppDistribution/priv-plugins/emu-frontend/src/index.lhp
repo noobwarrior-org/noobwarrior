@@ -3,19 +3,319 @@
 -- noobWarrior
 -- Plugin: Server Emulator Frontend
 -- File: index.lhp
--- Description:
+-- Description: Server emulator homepage (signed-out welcome page or customizable
+--              3-column logged-in dashboard).
 -- Started by: Hattozo
 -- Started on: 6/24/2026
 -- ////////////////////////////////////////////////////////////////////////////////
-pageTitle = "Homepage"
+pageTitle = "Home"
 include("header.lhp")
-?>
+include("plugin://http-base@noobwarrior.org/src/games_common.lhp")
+include("plugin://http-base@noobwarrior.org/src/profile_common.lhp")
 
-<?lua
-local text = reg.GetKeyValue("emu.homepage.guest_msg")
-if text ~= nil then
-    echo(text)
-end
-?>
+local me = _SESSION.User
+local meId = me and tonumber(me.Id) or nil
+local db = core.GetMasterDatabase()
 
-<?lua include("footer.lhp") ?>
+homeContext = {
+    IsMaster   = false,
+    User       = me,
+    ProfileUrl = meId and string.format("/users/%d/profile", meId) or "/login",
+    AvatarUrl  = (meId and profile.has_avatar(db, meId)) and string.format("/emu-thumbnail?assetId=%d&type=AvatarHeadShot", meId) or nil,
+
+    LoadFeed = function(page, perPage)
+        perPage = tonumber(perPage) or 8
+        if db == nil then
+            return { CanPost = false, CanReply = false, Items = {}, Total = 0, Page = 1, PerPage = perPage }
+        end
+        local crows = db:QueryTyped("SELECT COUNT(*) AS N FROM UserStatus WHERE ParentId IS NULL;")
+        local total = type(crows) == "table" and crows[1] and tonumber(crows[1].N) or 0
+        local pages = math.max(1, math.ceil(total / perPage))
+        page = math.min(pages, math.max(1, math.floor(tonumber(page) or 1)))
+
+        local canMod = has_permission("forums.moderate")
+        local authorCache = {}
+        local function resolveAuthor(aid)
+            aid = tonumber(aid)
+            if not aid then return { Name = "Unknown", Handle = "unknown", Url = "#", AvatarUrl = nil } end
+            if authorCache[aid] then return authorCache[aid] end
+            local adb = core.GetEmuDbManager():GetFirstDbWhereItemExists(ItemType.User, aid) or db
+            local arows = adb and adb:QueryTyped(
+                "SELECT Name, COALESCE(NULLIF(DisplayName, ''), Name) AS DisplayName FROM User WHERE Id = ?;", aid)
+            local ar = type(arows) == "table" and arows[1] or nil
+            local aname = ar and tostring(ar.Name or "") or ("user" .. tostring(aid))
+            local adisp = ar and tostring(ar.DisplayName or aname) or aname
+            local info = {
+                Name = adisp,
+                Handle = aname,
+                Url = string.format("/users/%d/profile", aid),
+                AvatarUrl = profile.has_avatar(adb, aid) and string.format("/emu-thumbnail?assetId=%d&type=AvatarHeadShot", aid) or nil,
+            }
+            authorCache[aid] = info
+            return info
+        end
+
+        local function loadReplies(parentId, depth, budget)
+            if not parentId or depth > 6 or budget.n <= 0 then return {} end
+            local out = {}
+            local rrows = db:QueryTyped(
+                "SELECT Id, UserId, AuthorId, Body, Created FROM UserStatus WHERE ParentId = ? ORDER BY Created ASC, Id ASC LIMIT 50;",
+                parentId)
+            for _, r in ipairs(type(rrows) == "table" and rrows or {}) do
+                if budget.n <= 0 then break end
+                budget.n = budget.n - 1
+                local rid = tonumber(r.Id)
+                local raid = tonumber(r.AuthorId) or tonumber(r.UserId)
+                local rauthor = resolveAuthor(raid)
+                out[#out + 1] = {
+                    Id = rid,
+                    Body = tostring(r.Body or ""),
+                    Created = tonumber(r.Created) or 0,
+                    AuthorName = rauthor.Name,
+                    AuthorHandle = rauthor.Handle,
+                    AuthorUrl = rauthor.Url,
+                    AuthorAvatarUrl = rauthor.AvatarUrl,
+                    CanDelete = (meId ~= nil and (meId == raid or meId == tonumber(r.UserId))) or canMod,
+                    Replies = loadReplies(rid, depth + 1, budget),
+                }
+            end
+            return out
+        end
+
+        local items = {}
+        local rows = db:QueryTyped(
+            "SELECT Id, UserId, AuthorId, Body, Created FROM UserStatus WHERE ParentId IS NULL ORDER BY Created DESC, Id DESC LIMIT ? OFFSET ?;",
+            perPage, (page - 1) * perPage)
+        for _, s in ipairs(type(rows) == "table" and rows or {}) do
+            local sid = tonumber(s.Id)
+            local aid = tonumber(s.AuthorId) or tonumber(s.UserId)
+            local author = resolveAuthor(aid)
+            items[#items + 1] = {
+                Id = sid,
+                Body = tostring(s.Body or ""),
+                Created = tonumber(s.Created) or 0,
+                AuthorName = author.Name,
+                AuthorHandle = author.Handle,
+                AuthorUrl = author.Url,
+                AuthorAvatarUrl = author.AvatarUrl,
+                CanDelete = (meId ~= nil and (meId == aid or meId == tonumber(s.UserId))) or canMod,
+                Replies = loadReplies(sid, 1, { n = 100 }),
+            }
+        end
+
+        return {
+            CanPost = meId ~= nil and meId > 0,
+            CanReply = meId ~= nil and meId > 0,
+            PostAction = "/v1/profile/status",
+            DeleteAction = "/v1/profile/status",
+            Items = items,
+            Total = total,
+            Page = page,
+            PerPage = perPage,
+            EmptyNote = "No updates yet. Share what you're up to above!",
+        }
+    end,
+
+    LoadRecentGames = function(limit)
+        limit = tonumber(limit) or 8
+        if not meId or db == nil then return {} end
+        local byPlace = {}
+        for _, g in ipairs(games.list()) do
+            byPlace[tonumber(g.PlaceId)] = g
+        end
+        local rows = db:QueryTyped(
+            "SELECT PlaceId, Name, LastPlayed FROM UserRecentGame WHERE UserId = ? ORDER BY LastPlayed DESC LIMIT ?;",
+            meId, limit)
+        local out = {}
+        for _, r in ipairs(type(rows) == "table" and rows or {}) do
+            local pid = tonumber(r.PlaceId) or 0
+            local g = byPlace[pid]
+            if g then
+                local meta, live
+                if g.Players > 0 then
+                    meta = games.number(g.Players) .. " playing"
+                    live = true
+                elseif g.Servers > 0 then
+                    meta = string.format("%d server%s up", g.Servers, g.Servers == 1 and "" or "s")
+                    live = true
+                else
+                    meta = home.played_ago(r.LastPlayed)
+                end
+                out[#out + 1] = {
+                    Name = g.Name,
+                    Url = games.url(g),
+                    IconUrl = string.format("/emu-thumbnail?assetId=%d&type=GameIcon", g.UniverseId or g.PlaceId),
+                    HasIcon = g.HasIcon,
+                    Meta = meta,
+                    Live = live,
+                }
+            else
+                local label = (r.Name and r.Name ~= "") and tostring(r.Name) or ("Place " .. tostring(pid))
+                out[#out + 1] = {
+                    Name = label,
+                    Url = "/games/" .. tostring(pid),
+                    IconUrl = nil,
+                    HasIcon = false,
+                    Meta = home.played_ago(r.LastPlayed),
+                    Live = false,
+                }
+            end
+        end
+        return out
+    end,
+
+    LoadFavoritedGames = function(limit)
+        limit = tonumber(limit) or 8
+        if not meId or db == nil then return {} end
+        local byPlace, byUniv = {}, {}
+        for _, g in ipairs(games.list()) do
+            byPlace[tonumber(g.PlaceId)] = g
+            if g.UniverseId then byUniv[tonumber(g.UniverseId)] = g end
+        end
+        local out, seen = {}, {}
+        local function pushGame(pid, uid, fallbackName)
+            if #out >= limit then return end
+            local key = uid and ("u:" .. tostring(uid)) or ("p:" .. tostring(pid))
+            if seen[key] then return end
+            seen[key] = true
+            local g = (uid and byUniv[uid]) or (pid and byPlace[pid])
+            if g then
+                local meta, live
+                if g.Players > 0 then
+                    meta = games.number(g.Players) .. " playing"
+                    live = true
+                elseif g.Servers > 0 then
+                    meta = string.format("%d server%s up", g.Servers, g.Servers == 1 and "" or "s")
+                    live = true
+                elseif g.Visits > 0 then
+                    meta = games.number(g.Visits) .. " visits"
+                else
+                    meta = "Place"
+                end
+                out[#out + 1] = {
+                    Name = g.Name,
+                    Url = games.url(g),
+                    IconUrl = string.format("/emu-thumbnail?assetId=%d&type=GameIcon", g.UniverseId or g.PlaceId),
+                    HasIcon = g.HasIcon,
+                    Meta = meta,
+                    Live = live,
+                }
+            elseif pid then
+                out[#out + 1] = {
+                    Name = (fallbackName and fallbackName ~= "") and tostring(fallbackName) or ("Place " .. tostring(pid)),
+                    Url = "/games/" .. tostring(pid),
+                    IconUrl = nil,
+                    HasIcon = false,
+                    Meta = "Place",
+                    Live = false,
+                }
+            end
+        end
+        local univRows = db:QueryTyped([[
+            SELECT u.Id AS UniverseId, u.StartPlaceId AS PlaceId, COALESCE(NULLIF(u.Name, ''), a.Name) AS Name
+            FROM UserFavorites f
+            JOIN Universe u ON u.Id = f.UniverseId
+            LEFT JOIN Asset a ON a.Id = u.StartPlaceId
+            WHERE f.Id = ? AND f.UniverseId IS NOT NULL
+            ORDER BY f.FavoritedTimestamp DESC LIMIT ?;]], meId, limit)
+        for _, u in ipairs(type(univRows) == "table" and univRows or {}) do
+            pushGame(tonumber(u.PlaceId), tonumber(u.UniverseId), u.Name)
+        end
+        local placeRows = db:QueryTyped([[
+            SELECT a.Id AS PlaceId, a.Name
+            FROM UserFavorites f
+            JOIN Asset a ON a.Id = f.AssetId
+            WHERE f.Id = ? AND f.AssetId IS NOT NULL AND a.Type = 9
+            ORDER BY f.FavoritedTimestamp DESC LIMIT ?;]], meId, limit)
+        for _, p in ipairs(type(placeRows) == "table" and placeRows or {}) do
+            pushGame(tonumber(p.PlaceId), nil, p.Name)
+        end
+        return out
+    end,
+
+    LoadGames = function(limit)
+        limit = tonumber(limit) or 8
+        local all = games.list()
+        table.sort(all, function(a, b)
+            if a.Players ~= b.Players then return a.Players > b.Players end
+            if a.Servers ~= b.Servers then return a.Servers > b.Servers end
+            if a.Updated ~= b.Updated then return a.Updated > b.Updated end
+            return a.Name:lower() < b.Name:lower()
+        end)
+        local out = {}
+        for i = 1, math.min(#all, limit) do
+            local g = all[i]
+            local meta, live
+            if g.Players > 0 then
+                meta = games.number(g.Players) .. " playing"
+                live = true
+            elseif g.Servers > 0 then
+                meta = string.format("%d server%s up", g.Servers, g.Servers == 1 and "" or "s")
+                live = true
+            elseif g.Visits > 0 then
+                meta = games.number(g.Visits) .. " visits"
+            else
+                meta = "Place"
+            end
+            out[#out + 1] = {
+                Name = g.Name,
+                Url = games.url(g),
+                IconUrl = string.format("/emu-thumbnail?assetId=%d&type=GameIcon", g.UniverseId or g.PlaceId),
+                HasIcon = g.HasIcon,
+                Meta = meta,
+                Live = live,
+            }
+        end
+        return out
+    end,
+
+    LoadServers = function()
+        local out = {}
+        for _, srv in ipairs(games.servers()) do
+            local placeId = tonumber(srv.PlaceId)
+            local name = "Place " .. tostring(placeId or "?")
+            if placeId then
+                local adb = core.GetEmuDbManager():GetFirstDbWhereItemExists(ItemType.Asset, placeId)
+                local arows = adb and adb:QueryTyped("SELECT Name FROM Asset WHERE Id = ?;", placeId)
+                if type(arows) == "table" and arows[1] and arows[1].Name and arows[1].Name ~= "" then
+                    name = tostring(arows[1].Name)
+                end
+            end
+            local players = srv.Players or 0
+            out[#out + 1] = {
+                Name = name,
+                Url = placeId and ("/games/" .. tostring(placeId)) or "/servers",
+                Meta = string.format("%d player%s", players, players == 1 and "" or "s"),
+            }
+        end
+        return out
+    end,
+
+    LoadFriends = function()
+        local list = {}
+        if meId and db then
+            local rows = db:QueryTyped([[
+                SELECT u.Id, u.Name, COALESCE(NULLIF(u.DisplayName, ''), u.Name) AS DisplayName, u.Status
+                FROM UserFriends uf JOIN User u ON u.Id = uf.FriendId
+                WHERE uf.Id = ? AND (uf.UnfriendedSince IS NULL OR uf.UnfriendedSince = 0)
+                GROUP BY u.Id ORDER BY u.Name ASC LIMIT 12;]], meId)
+            for _, f in ipairs(type(rows) == "table" and rows or {}) do
+                local fid = tonumber(f.Id) or 0
+                list[#list + 1] = {
+                    Name = tostring(f.Name or ""),
+                    DisplayName = tostring(f.DisplayName or f.Name or ""),
+                    Handle = tostring(f.Name or ""),
+                    Url = string.format("/users/%d/profile", fid),
+                    AvatarUrl = profile.has_avatar(db, fid) and string.format("/emu-thumbnail?assetId=%d&type=AvatarHeadShot", fid) or nil,
+                    PresenceType = 0,
+                    PresenceText = f.Status and tostring(f.Status) or "",
+                }
+            end
+        end
+        return { List = list, Incoming = {}, Outgoing = {}, CanAdd = false }
+    end,
+}
+
+include("plugin://http-base@noobwarrior.org/src/home_page.lhp")
+include("footer.lhp")
+?>
