@@ -47,6 +47,9 @@
 #include <thread>
 
 #include <algorithm>
+#include <array>
+#include <atomic>
+#include <cerrno>
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
@@ -69,13 +72,18 @@
 #if (defined(__unix__) || defined(__APPLE__)) && !defined(__ANDROID__)
 #include <fcntl.h>
 #include <pwd.h>
+#include <signal.h>
 #include <spawn.h>
 #include <sys/wait.h>
 #include <unistd.h>
 extern char** environ;
 #endif
 
+#if defined(__APPLE__)
+#define NOOBWARRIOR_WINE_VERSION "wine-11.23"
+#else
 #define NOOBWARRIOR_WINE_VERSION "wine-11.14"
+#endif
 
 using namespace NoobWarrior;
 
@@ -132,6 +140,54 @@ const char *ArchitectureAsString(EngineArchitecture arch) {
 }
 
 #if (defined(__unix__) || defined(__APPLE__)) && !defined(__ANDROID__)
+struct WinePlatformConfig {
+    const char *WineVersion;
+    const char *WineDownloadUrl;
+    const char *WineArchiveName;
+    const char *WineArchiveSubdir;
+    int         WineStripComponents;
+    const char *DxvkVersion;
+    const char *DxvkDownloadUrl;
+    const char *DxvkArchiveName;
+    const char *WebView2DownloadUrl;
+    const char *WebView2InstallerName;
+    bool        AutoDownloadSupported;
+};
+
+const WinePlatformConfig &GetWinePlatformConfig() {
+#if defined(__APPLE__)
+    static const WinePlatformConfig kConfig {
+        .WineVersion           = NOOBWARRIOR_WINE_VERSION,
+        .WineDownloadUrl       = "https://github.com/Gcenx/macOS_Wine_builds/releases/download/11.23/wine-staging-11.23-macos-x64.tar.xz",
+        .WineArchiveName       = "wine-staging-11.23-macos-x64.tar.xz",
+        .WineArchiveSubdir     = "Wine Staging.app/Contents/Resources/wine",
+        .WineStripComponents   = 4,
+        .DxvkVersion           = "dxvk-macOS-async-v1.10.3-20230507",
+        .DxvkDownloadUrl       = "https://github.com/Gcenx/DXVK-macOS/releases/download/v1.10.3-20230507/dxvk-macOS-async-v1.10.3-20230507.tar.gz",
+        .DxvkArchiveName       = "dxvk-macOS-async-v1.10.3-20230507.tar.gz",
+        .WebView2DownloadUrl   = "https://go.microsoft.com/fwlink/?linkid=2124701",
+        .WebView2InstallerName = "MicrosoftEdgeWebView2RuntimeInstallerX64.exe",
+        .AutoDownloadSupported = true,
+    };
+    return kConfig;
+#else
+    static const WinePlatformConfig kConfig {
+        .WineVersion           = NOOBWARRIOR_WINE_VERSION,
+        .WineDownloadUrl       = "https://github.com/Kron4ek/Wine-Builds/releases/download/11.14/wine-11.14-amd64-wow64.tar.xz",
+        .WineArchiveName       = "wine-11.14-amd64-wow64.tar.xz",
+        .WineArchiveSubdir     = "",
+        .WineStripComponents   = 1,
+        .DxvkVersion           = "dxvk-2.5.3",
+        .DxvkDownloadUrl       = "https://github.com/doitsujin/dxvk/releases/download/v2.5.3/dxvk-2.5.3.tar.gz",
+        .DxvkArchiveName       = "dxvk-2.5.3.tar.gz",
+        .WebView2DownloadUrl   = "https://go.microsoft.com/fwlink/?linkid=2124701",
+        .WebView2InstallerName = "MicrosoftEdgeWebView2RuntimeInstallerX64.exe",
+        .AutoDownloadSupported = true,
+    };
+    return kConfig;
+#endif
+}
+
 std::filesystem::path ResolveWinePrefix(const std::filesystem::path &userDataDir, Registry *registry) {
     if (registry != nullptr) {
         if (auto configured = registry->GetKeyValue<std::string>("wine.prefix");
@@ -158,6 +214,285 @@ std::string ResolveWineUsername() {
     if (std::string username = readEnv("USERNAME"); !username.empty())
         return username;
     return {};
+}
+
+std::string ReadTrimmedStamp(const std::filesystem::path &path) {
+    std::ifstream in(path);
+    if (!in.is_open())
+        return {};
+    std::string content;
+    std::getline(in, content);
+    while (!content.empty() && (content.back() == '\r' || content.back() == '\n' || content.back() == ' '))
+        content.pop_back();
+    return content;
+}
+
+bool WriteStamp(const std::filesystem::path &path, const std::string &value) {
+    std::error_code ec;
+    std::filesystem::create_directories(path.parent_path(), ec);
+    std::ofstream out(path, std::ios::binary | std::ios::trunc);
+    if (!out.is_open())
+        return false;
+    out << value << "\n";
+    out.close();
+    return static_cast<bool>(out);
+}
+
+bool IsBundledWineCurrent(const std::filesystem::path &wineRoot, const WinePlatformConfig &cfg) {
+    std::error_code ec;
+    if (!std::filesystem::is_regular_file(wineRoot / "bin" / "wine", ec) || ec)
+        return false;
+    return ReadTrimmedStamp(wineRoot / ".noobwarrior-wine-version") == cfg.WineVersion;
+}
+
+bool IsDxvkInstalledInPrefix(const std::filesystem::path &winePrefix, const WinePlatformConfig &cfg) {
+    std::error_code ec;
+    if (ReadTrimmedStamp(winePrefix / ".noobwarrior-dxvk-version") != cfg.DxvkVersion)
+        return false;
+    const std::filesystem::path system32 = winePrefix / "drive_c" / "windows" / "system32";
+    return std::filesystem::is_regular_file(system32 / "d3d11.dll", ec) && !ec &&
+           std::filesystem::is_regular_file(system32 / "dxgi.dll", ec) && !ec;
+}
+
+bool IsWebView2InstalledInPrefix(const std::filesystem::path &winePrefix) {
+    namespace fs = std::filesystem;
+    std::error_code ec;
+    const std::array<fs::path, 2> appDirs = {
+        winePrefix / "drive_c" / "Program Files (x86)" / "Microsoft" / "EdgeWebView" / "Application",
+        winePrefix / "drive_c" / "Program Files" / "Microsoft" / "EdgeWebView" / "Application",
+    };
+
+    bool foundExecutable = false;
+    for (const fs::path &appDir : appDirs) {
+        if (!fs::is_directory(appDir, ec) || ec)
+            continue;
+        for (fs::directory_iterator it(appDir, ec), end; !ec && it != end; it.increment(ec)) {
+            if (!it->is_directory(ec) || ec)
+                continue;
+            if (fs::is_regular_file(it->path() / "msedgewebview2.exe", ec) && !ec) {
+                foundExecutable = true;
+                break;
+            }
+        }
+        if (foundExecutable)
+            break;
+    }
+    if (!foundExecutable)
+        return false;
+
+    std::ifstream sysReg(winePrefix / "system.reg");
+    if (!sysReg.is_open())
+        return false;
+    std::string line;
+    while (std::getline(sysReg, line)) {
+        if (line.find("F3017226-FE2A-4295-8BDF-00C3A9A7E4C5") != std::string::npos)
+            return true;
+    }
+    return false;
+}
+
+int RunProcessAndWait(const std::string &exe,
+                      const std::vector<std::string> &args,
+                      const std::vector<std::pair<std::string, std::string>> &extraEnv,
+                      const std::function<bool()> &isCancelled = {}) {
+    std::vector<std::string> argvStorage;
+    argvStorage.reserve(args.size() + 1);
+    argvStorage.push_back(exe);
+    argvStorage.insert(argvStorage.end(), args.begin(), args.end());
+
+    std::vector<char *> argvPtrs;
+    argvPtrs.reserve(argvStorage.size() + 1);
+    for (auto &arg : argvStorage)
+        argvPtrs.push_back(arg.data());
+    argvPtrs.push_back(nullptr);
+
+    std::vector<std::string> envStrings;
+    for (char **ep = environ; ep && *ep; ++ep) {
+        std::string_view text(*ep);
+        bool overridden = false;
+        for (const auto &[name, value] : extraEnv) {
+            if (text.size() > name.size() && text[name.size()] == '=' && text.starts_with(name)) {
+                overridden = true;
+                break;
+            }
+        }
+        if (!overridden)
+            envStrings.emplace_back(text);
+    }
+    for (const auto &[name, value] : extraEnv)
+        envStrings.push_back(name + "=" + value);
+
+    std::vector<char *> envPtrs;
+    envPtrs.reserve(envStrings.size() + 1);
+    for (auto &entry : envStrings)
+        envPtrs.push_back(entry.data());
+    envPtrs.push_back(nullptr);
+
+    posix_spawn_file_actions_t actions;
+    posix_spawn_file_actions_init(&actions);
+    posix_spawn_file_actions_addopen(&actions, STDIN_FILENO, "/dev/null", O_RDONLY, 0);
+    posix_spawn_file_actions_addopen(&actions, STDOUT_FILENO, "/dev/null", O_WRONLY, 0);
+    posix_spawn_file_actions_addopen(&actions, STDERR_FILENO, "/dev/null", O_WRONLY, 0);
+
+    posix_spawnattr_t attr;
+    posix_spawnattr_init(&attr);
+    posix_spawnattr_setflags(&attr, POSIX_SPAWN_SETPGROUP);
+    posix_spawnattr_setpgroup(&attr, 0);
+
+    pid_t pid = 0;
+    const bool isAbsolute = std::filesystem::path(exe).is_absolute();
+    const int spawnErr = isAbsolute
+        ? posix_spawn(&pid, exe.c_str(), &actions, &attr, argvPtrs.data(), envPtrs.data())
+        : posix_spawnp(&pid, exe.c_str(), &actions, &attr, argvPtrs.data(), envPtrs.data());
+    posix_spawn_file_actions_destroy(&actions);
+    posix_spawnattr_destroy(&attr);
+    if (spawnErr != 0)
+        return -1;
+
+    int status = 0;
+    auto lastCancelPoll = std::chrono::steady_clock::now();
+    while (true) {
+        const pid_t result = waitpid(pid, &status, isCancelled ? WNOHANG : 0);
+        if (result == pid) {
+            if (WIFEXITED(status))
+                return WEXITSTATUS(status);
+            return -1;
+        }
+        if (result < 0) {
+            if (errno == EINTR)
+                continue;
+            return -1;
+        }
+        const auto now = std::chrono::steady_clock::now();
+        if (isCancelled && now - lastCancelPoll >= std::chrono::milliseconds(250)) {
+            lastCancelPoll = now;
+            if (isCancelled()) {
+                kill(-pid, SIGTERM);
+                pid_t reaped = 0;
+                for (int i = 0; i < 40 && (reaped = waitpid(pid, &status, WNOHANG)) == 0; ++i)
+                    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+                if (reaped == 0) {
+                    kill(-pid, SIGKILL);
+                    waitpid(pid, &status, 0);
+                }
+                return -1;
+            }
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    }
+}
+
+bool DownloadFileWithProgress(const std::string &url,
+                              const std::filesystem::path &destPath,
+                              const std::function<bool(double)> &onProgress) {
+    namespace fs = std::filesystem;
+    std::error_code ec;
+    fs::create_directories(destPath.parent_path(), ec);
+    if (ec)
+        return false;
+
+    const fs::path tempPath = destPath.string() + ".part";
+    fs::remove(tempPath, ec);
+
+    std::ofstream out(tempPath, std::ios::binary | std::ios::trunc);
+    if (!out.is_open())
+        return false;
+
+    auto lastReport = std::chrono::steady_clock::now() - std::chrono::seconds(1);
+    double lastProgress = -2.0;
+
+    cpr::Session session;
+    session.SetUrl(cpr::Url{url});
+    session.SetRedirect(cpr::Redirect{true});
+    session.SetConnectTimeout(cpr::ConnectTimeout{std::chrono::seconds(30)});
+    session.SetLowSpeed(cpr::LowSpeed{1024, 60});
+    session.SetProgressCallback(cpr::ProgressCallback{
+        [&](cpr::cpr_pf_arg_t downloadTotal, cpr::cpr_pf_arg_t downloadNow,
+            cpr::cpr_pf_arg_t, cpr::cpr_pf_arg_t, intptr_t) -> bool {
+            if (!onProgress)
+                return true;
+            const double progress = downloadTotal > 0
+                ? std::clamp(static_cast<double>(downloadNow) / static_cast<double>(downloadTotal), 0.0, 1.0)
+                : -1.0;
+            const auto now = std::chrono::steady_clock::now();
+            if (now - lastReport >= std::chrono::milliseconds(50) ||
+                std::abs(progress - lastProgress) >= 0.01) {
+                lastReport = now;
+                lastProgress = progress;
+                return onProgress(progress);
+            }
+            return true;
+        }
+    });
+
+    const cpr::Response response = session.Download(out);
+    out.close();
+    if (!out || response.error.code != cpr::ErrorCode::OK ||
+        response.status_code < 200 || response.status_code >= 300) {
+        fs::remove(tempPath, ec);
+        return false;
+    }
+
+    fs::rename(tempPath, destPath, ec);
+    if (ec) {
+        fs::remove(tempPath, ec);
+        return false;
+    }
+    return true;
+}
+
+std::optional<std::string> CustomWineExe(Registry *registry) {
+    if (registry == nullptr)
+        return std::nullopt;
+    std::string exe = registry->GetKeyValue<std::string>("wine.exe").value_or("");
+    if (exe.empty() || exe == "wine")
+        return std::nullopt;
+    return exe;
+}
+
+std::string WebView2PolicyArgs(uint16_t emuHttpsPort) {
+    return "--host-resolver-rules=\"MAP *.roblox.com 127.0.0.1:" + std::to_string(emuHttpsPort) +
+        ",MAP roblox.com 127.0.0.1:" + std::to_string(emuHttpsPort) +
+        "\" --ignore-certificate-errors --no-sandbox --disable-gpu --disable-gpu-sandbox "
+        "--disable-features=RendererCodeIntegrity";
+}
+
+bool ConfigureWineWebView2Policy(const std::string &wineExe,
+                                 const std::filesystem::path &winePrefix,
+                                 uint16_t emuHttpsPort,
+                                 const std::function<bool()> &isCancelled = {}) {
+    // Under Wine, Chromium/Edge WebView2 child processes crash unless the sandbox and GPU process
+    // are disabled. Setting the HKLM policy key ensures both the emulator host-resolver rules and
+    // the Wine stability flags are applied together (HKLM policy overrides WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS).
+    const std::string desiredArgs = WebView2PolicyArgs(emuHttpsPort);
+
+    const std::filesystem::path stampPath = winePrefix / ".noobwarrior-wv2-args";
+    if (ReadTrimmedStamp(stampPath) == desiredArgs)
+        return true;
+
+    const std::vector<std::pair<std::string, std::string>> wineEnv = {
+        {"WINEPREFIX", winePrefix.generic_string()},
+        {"WINEDEBUG", "-all"},
+    };
+    const int rc = RunProcessAndWait(
+        wineExe,
+        {"reg", "add",
+         "HKLM\\Software\\Policies\\Microsoft\\Edge\\WebView2\\AdditionalBrowserArguments",
+         "/v", "*", "/t", "REG_SZ", "/d", desiredArgs, "/f"},
+        wineEnv, isCancelled);
+    if (rc != 0)
+        return false;
+
+    // Remove any stale HKCU override that could shadow HKLM.
+    RunProcessAndWait(
+        wineExe,
+        {"reg", "delete",
+         "HKCU\\Software\\Policies\\Microsoft\\Edge\\WebView2\\AdditionalBrowserArguments",
+         "/v", "*", "/f"},
+        wineEnv, isCancelled);
+
+    WriteStamp(stampPath, desiredArgs);
+    return true;
 }
 #endif
 
@@ -601,40 +936,341 @@ bool Core::IsEngineInManifest(const Engine &engine) {
     return ok;
 }
 
-// TODO: FINISH THIS SHIT
-void Core::UpdateWine(std::function<bool(WineUpdateState, double)> callback) {
-    std::filesystem::path wineRoot = GetUserDataDir() / NW_PATH_WINE_ROOT;
-    std::filesystem::path wine = wineRoot / "bin" / "wine";
-    bool needsUpdating = false;
-    if (!std::filesystem::exists(wine)) {
-        needsUpdating = true;
-    } else {
-#if defined(__unix__) || defined(__APPLE__)
-        if (fork() == 0) {
-            execlp(wine.c_str(), wine.c_str(), "--version", nullptr);
-            
-        }
+bool Core::NeedsWineUpdate() {
+#if (defined(__unix__) || defined(__APPLE__)) && !defined(__ANDROID__)
+    const WinePlatformConfig &cfg = GetWinePlatformConfig();
+    if (!cfg.AutoDownloadSupported)
+        return false;
+    const std::filesystem::path userDataDir = GetUserDataDir();
+    const std::filesystem::path wineRoot = userDataDir / NW_PATH_WINE_ROOT;
+    const std::filesystem::path winePrefix = ResolveWinePrefix(userDataDir, mRegistry);
+    const uint16_t emuHttpsPort = mRegistry != nullptr
+        ? static_cast<uint16_t>(mRegistry->GetKeyValue<int>("emu.https_port").value_or(53640))
+        : 53640;
+    return (!CustomWineExe(mRegistry) && !IsBundledWineCurrent(wineRoot, cfg)) ||
+           !IsDxvkInstalledInPrefix(winePrefix, cfg) ||
+           !IsWebView2InstalledInPrefix(winePrefix) ||
+           ReadTrimmedStamp(winePrefix / ".noobwarrior-wv2-args") != WebView2PolicyArgs(emuHttpsPort);
+#else
+    return false;
 #endif
+}
+
+void Core::UpdateWine(std::function<bool(WineUpdateState, double)> callback) {
+#if (defined(__unix__) || defined(__APPLE__)) && !defined(__ANDROID__)
+    const WinePlatformConfig &cfg = GetWinePlatformConfig();
+    if (!cfg.AutoDownloadSupported) {
+        Out("Wine", "Automatic Wine/DXVK/WebView2 download is currently a placeholder on this platform; using existing Wine setup.");
+        if (callback)
+            callback(WineUpdateState::Success, 1.0);
+        return;
     }
 
-    if (needsUpdating) {
-        cpr::Session session {};
-        session.SetUrl("https://github.com/Kron4ek/Wine-Builds/releases/download/11.14/wine-11.14-amd64-wow64.tar.xz");
+    if (mWineUpdateRunning.exchange(true)) {
+        Out("Wine", "A Wine update is already in progress.");
+        if (callback)
+            callback(WineUpdateState::Failed, 0.0);
+        return;
+    }
+    if (mWineUpdateThread.joinable())
+        mWineUpdateThread.join();
+    mWineUpdateCancel.store(false);
 
-        session.SetOption(cpr::ProgressCallback {
-            [callback](cpr::cpr_pf_arg_t downloadTotal, cpr::cpr_pf_arg_t downloadNow, cpr::cpr_pf_arg_t uploadTotal, cpr::cpr_pf_arg_t uploadNow, intptr_t userdata) -> bool {
-                callback(WineUpdateState::DownloadingWine, static_cast<double>(downloadNow) / downloadTotal);
-                // reminder: returning true will continue the transfer, returning false will abort it
-                return true;
+    const std::filesystem::path userDataDir = GetUserDataDir();
+    const std::filesystem::path wineRoot = userDataDir / NW_PATH_WINE_ROOT;
+    const std::filesystem::path winePrefix = ResolveWinePrefix(userDataDir, mRegistry);
+    const std::filesystem::path downloadsDir = userDataDir / NW_PATH_TEMP_DOWNLOADS;
+    const uint16_t emuHttpsPort = mRegistry != nullptr
+        ? static_cast<uint16_t>(mRegistry->GetKeyValue<int>("emu.https_port").value_or(53640))
+        : 53640;
+
+    const std::optional<std::string> customWine = CustomWineExe(mRegistry);
+
+    mWineUpdateThread = std::thread([this, callback = std::move(callback), wineRoot, winePrefix, downloadsDir,
+                                     emuHttpsPort, customWine, &cfg]() {
+        namespace fs = std::filesystem;
+        struct ResetGuard {
+            std::atomic<bool> &Running;
+            ~ResetGuard() { Running.store(false); }
+        } resetGuard {mWineUpdateRunning};
+
+        std::atomic<bool> cancelled {false};
+        auto notify = [&](WineUpdateState state, double progress) -> bool {
+            if (cancelled.load(std::memory_order_relaxed) || mWineUpdateCancel.load(std::memory_order_relaxed))
+                return false;
+            if (callback && !callback(state, progress)) {
+                cancelled.store(true, std::memory_order_relaxed);
+                return false;
             }
-        });
+            return true;
+        };
+        auto pollCancelledFor = [&](WineUpdateState state) -> std::function<bool()> {
+            return [&notify, state]() { return !notify(state, -1.0); };
+        };
+        auto fail = [&](const std::string &reason) {
+            if (!cancelled.load(std::memory_order_relaxed))
+                NoobWarrior::Out("Wine", "{}", reason);
+            if (callback && !mWineUpdateCancel.load(std::memory_order_relaxed))
+                callback(WineUpdateState::Failed, 0.0);
+        };
 
-        session.GetCallback([](cpr::Response response) {
-            // callback()
-        });
+        std::error_code ec;
+        fs::create_directories(downloadsDir, ec);
+        fs::create_directories(winePrefix, ec);
 
-        std::thread t;
-    }
+        // 1. Download and install Wine into <UserDataDir>/wine/root
+        if (!customWine && !IsBundledWineCurrent(wineRoot, cfg)) {
+            const fs::path wineArchive = downloadsDir / cfg.WineArchiveName;
+            NoobWarrior::Out("Wine", "Downloading {} from {}", cfg.WineVersion, cfg.WineDownloadUrl);
+            if (!notify(WineUpdateState::DownloadingWine, 0.0)) {
+                fail("Wine download cancelled");
+                return;
+            }
+            const bool downloaded = DownloadFileWithProgress(
+                cfg.WineDownloadUrl, wineArchive,
+                [&](double progress) { return notify(WineUpdateState::DownloadingWine, progress); });
+            if (!downloaded) {
+                fail("Failed to download Wine from " + std::string(cfg.WineDownloadUrl));
+                return;
+            }
+
+            NoobWarrior::Out("Wine", "Extracting {} into {}", cfg.WineArchiveName, wineRoot.string());
+            if (!notify(WineUpdateState::InstallingWine, -1.0)) {
+                fs::remove(wineArchive, ec);
+                fail("Wine installation cancelled");
+                return;
+            }
+
+            // Shut down any old wineserver before swapping wine/root out from under it.
+            const fs::path oldWineserver = wineRoot / "bin" / "wineserver";
+            if (fs::is_regular_file(oldWineserver, ec) && !ec) {
+                RunProcessAndWait(oldWineserver.string(), {"-k"},
+                    {{"WINEPREFIX", winePrefix.generic_string()}, {"WINEDEBUG", "-all"}});
+            }
+
+            const fs::path stagingRoot = wineRoot.parent_path() / "root.staging";
+            fs::remove_all(stagingRoot, ec);
+            fs::create_directories(stagingRoot, ec);
+
+            std::vector<std::string> tarArgs = {
+                "-xf", wineArchive.string(),
+                "-C", stagingRoot.string(),
+                "--strip-components=" + std::to_string(cfg.WineStripComponents),
+            };
+            if (cfg.WineArchiveSubdir != nullptr && *cfg.WineArchiveSubdir != '\0')
+                tarArgs.push_back(cfg.WineArchiveSubdir);
+
+            const int tarRc = RunProcessAndWait("tar", tarArgs, {}, pollCancelledFor(WineUpdateState::InstallingWine));
+            fs::remove(wineArchive, ec);
+            if (tarRc != 0 || !fs::is_regular_file(stagingRoot / "bin" / "wine", ec) || ec) {
+                fs::remove_all(stagingRoot, ec);
+                fail("Failed to extract Wine archive into " + wineRoot.string());
+                return;
+            }
+
+            const fs::path backupRoot = wineRoot.parent_path() / "root.old";
+            fs::remove_all(backupRoot, ec);
+            if (fs::exists(wineRoot, ec)) {
+                fs::rename(wineRoot, backupRoot, ec);
+                if (ec) {
+                    fs::remove_all(stagingRoot, ec);
+                    fail("Failed to move previous Wine directory aside: " + ec.message());
+                    return;
+                }
+            }
+            fs::rename(stagingRoot, wineRoot, ec);
+            if (ec) {
+                if (fs::exists(backupRoot, ec)) {
+                    std::error_code restoreEc;
+                    fs::rename(backupRoot, wineRoot, restoreEc);
+                }
+                fs::remove_all(stagingRoot, ec);
+                fail("Failed to move extracted Wine into " + wineRoot.string() + ": " + ec.message());
+                return;
+            }
+            fs::remove_all(backupRoot, ec);
+            WriteStamp(wineRoot / ".noobwarrior-wine-version", cfg.WineVersion);
+            NoobWarrior::Out("Wine", "Installed {} into {}", cfg.WineVersion, wineRoot.string());
+        }
+
+        const std::string wineExe = customWine ? *customWine : (wineRoot / "bin" / "wine").string();
+        if (fs::path(wineExe).is_absolute() && (!fs::is_regular_file(wineExe, ec) || ec)) {
+            fail("Wine binary is missing at " + wineExe);
+            return;
+        }
+
+        const std::vector<std::pair<std::string, std::string>> wineEnv = {
+            {"WINEPREFIX", winePrefix.generic_string()},
+            {"WINEDEBUG", "-all"},
+            {"WINEDLLOVERRIDES", "mscoree,mshtml="},
+        };
+
+        const bool needDxvk = !IsDxvkInstalledInPrefix(winePrefix, cfg);
+        const bool needWebView2 = !IsWebView2InstalledInPrefix(winePrefix);
+        if (needDxvk || needWebView2 || !fs::is_regular_file(winePrefix / "system.reg", ec)) {
+            NoobWarrior::Out("Wine", "Initializing/updating Wine prefix at {}", winePrefix.string());
+            const WineUpdateState initStage = needDxvk ? WineUpdateState::InstallingDxvk : WineUpdateState::InstallingWebView2;
+            if (!notify(initStage, -1.0)) {
+                fail("Wine prefix initialization cancelled");
+                return;
+            }
+            if (RunProcessAndWait(wineExe, {"wineboot", "-u"}, wineEnv, pollCancelledFor(initStage)) != 0) {
+                fail("Failed to initialize Wine prefix at " + winePrefix.string());
+                return;
+            }
+        }
+
+        // 2. Download and install DXVK into the Wine prefix
+        if (needDxvk) {
+            const fs::path dxvkArchive = downloadsDir / cfg.DxvkArchiveName;
+            NoobWarrior::Out("Wine", "Downloading {} from {}", cfg.DxvkVersion, cfg.DxvkDownloadUrl);
+            if (!notify(WineUpdateState::DownloadingDxvk, 0.0)) {
+                fail("DXVK download cancelled");
+                return;
+            }
+            const bool downloaded = DownloadFileWithProgress(
+                cfg.DxvkDownloadUrl, dxvkArchive,
+                [&](double progress) { return notify(WineUpdateState::DownloadingDxvk, progress); });
+            if (!downloaded) {
+                fail("Failed to download DXVK from " + std::string(cfg.DxvkDownloadUrl));
+                return;
+            }
+
+            NoobWarrior::Out("Wine", "Installing {} into prefix {}", cfg.DxvkVersion, winePrefix.string());
+            if (!notify(WineUpdateState::InstallingDxvk, -1.0)) {
+                fs::remove(dxvkArchive, ec);
+                fail("DXVK installation cancelled");
+                return;
+            }
+
+            const fs::path dxvkExtract = downloadsDir / "dxvk-extract";
+            fs::remove_all(dxvkExtract, ec);
+            fs::create_directories(dxvkExtract, ec);
+            const int tarRc = RunProcessAndWait("tar", {"-xf", dxvkArchive.string(), "-C", dxvkExtract.string()}, {}, pollCancelledFor(WineUpdateState::InstallingDxvk));
+            fs::remove(dxvkArchive, ec);
+            if (tarRc != 0) {
+                fs::remove_all(dxvkExtract, ec);
+                fail("Failed to extract DXVK archive");
+                return;
+            }
+
+            fs::path x64Dir, x32Dir;
+            for (fs::recursive_directory_iterator it(dxvkExtract, ec), end; !ec && it != end; it.increment(ec)) {
+                if (!it->is_directory(ec) || ec)
+                    continue;
+                const std::string name = it->path().filename().string();
+                if (name == "x64") x64Dir = it->path();
+                else if (name == "x32") x32Dir = it->path();
+            }
+
+            std::set<std::string> installedDllStems;
+            auto copyDllDir = [&](const fs::path &srcDir, const fs::path &dstDir) -> bool {
+                if (srcDir.empty() || !fs::is_directory(srcDir, ec))
+                    return true;
+                fs::create_directories(dstDir, ec);
+                if (ec)
+                    return false;
+                for (fs::directory_iterator it(srcDir, ec), end; !ec && it != end; it.increment(ec)) {
+                    if (!it->is_regular_file(ec) || ec)
+                        continue;
+                    if (it->path().extension() != ".dll")
+                        continue;
+                    const fs::path dstFile = dstDir / it->path().filename();
+                    std::error_code removeEc;
+                    fs::remove(dstFile, removeEc);
+                    fs::copy_file(it->path(), dstFile,
+                                  fs::copy_options::overwrite_existing, ec);
+                    if (ec)
+                        return false;
+                    installedDllStems.insert(it->path().stem().string());
+                }
+                return true;
+            };
+
+            const bool copied64 = copyDllDir(x64Dir, winePrefix / "drive_c" / "windows" / "system32");
+            const bool copied32 = copyDllDir(x32Dir, winePrefix / "drive_c" / "windows" / "syswow64");
+            fs::remove_all(dxvkExtract, ec);
+            if (!copied64 || !copied32 || installedDllStems.empty()) {
+                fail("Failed to copy DXVK DLLs into Wine prefix");
+                return;
+            }
+
+            for (const std::string &stem : installedDllStems) {
+                const int regRc = RunProcessAndWait(
+                    wineExe,
+                    {"reg", "add", "HKCU\\Software\\Wine\\DllOverrides",
+                     "/v", stem, "/t", "REG_SZ", "/d", "native", "/f"},
+                    wineEnv, pollCancelledFor(WineUpdateState::InstallingDxvk));
+                if (regRc != 0) {
+                    fail("Failed to register Wine DLL override for " + stem);
+                    return;
+                }
+            }
+
+            WriteStamp(winePrefix / ".noobwarrior-dxvk-version", cfg.DxvkVersion);
+            NoobWarrior::Out("Wine", "Installed {} ({} DLL overrides) into {}",
+                      cfg.DxvkVersion, installedDllStems.size(), winePrefix.string());
+        }
+
+        // 3. Download and install WebView2 Runtime into the Wine prefix
+        if (needWebView2) {
+            const fs::path wv2Installer = downloadsDir / cfg.WebView2InstallerName;
+            NoobWarrior::Out("Wine", "Downloading WebView2 Runtime from {}", cfg.WebView2DownloadUrl);
+            if (!notify(WineUpdateState::DownloadingWebView2, 0.0)) {
+                fail("WebView2 download cancelled");
+                return;
+            }
+            const bool downloaded = DownloadFileWithProgress(
+                cfg.WebView2DownloadUrl, wv2Installer,
+                [&](double progress) { return notify(WineUpdateState::DownloadingWebView2, progress); });
+            if (!downloaded) {
+                fail("Failed to download WebView2 Runtime from " + std::string(cfg.WebView2DownloadUrl));
+                return;
+            }
+
+            NoobWarrior::Out("Wine", "Installing WebView2 Runtime silently into {}", winePrefix.string());
+            if (!notify(WineUpdateState::InstallingWebView2, -1.0)) {
+                fs::remove(wv2Installer, ec);
+                fail("WebView2 installation cancelled");
+                return;
+            }
+
+            const std::vector<std::pair<std::string, std::string>> wv2Env = {
+                {"WINEPREFIX", winePrefix.generic_string()},
+                {"WINEDEBUG", "-all"},
+            };
+            const int installRc = RunProcessAndWait(
+                wineExe,
+                {wv2Installer.string(), "/silent", "/install"},
+                wv2Env, pollCancelledFor(WineUpdateState::InstallingWebView2));
+            fs::remove(wv2Installer, ec);
+            if (installRc != 0 || !IsWebView2InstalledInPrefix(winePrefix)) {
+                fail("WebView2 Runtime silent installation failed (exit code " + std::to_string(installRc) + ")");
+                return;
+            }
+            NoobWarrior::Out("Wine", "Installed WebView2 Runtime into {}", winePrefix.string());
+        }
+
+        // 4. Configure WebView2 browser arguments policy for Wine + local emulator routing
+        if (!ConfigureWineWebView2Policy(wineExe, winePrefix, emuHttpsPort,
+                                         pollCancelledFor(WineUpdateState::InstallingWebView2))) {
+            fail("Failed to configure WebView2 policy in Wine registry");
+            return;
+        }
+
+        if (callback && !mWineUpdateCancel.load(std::memory_order_relaxed))
+            callback(WineUpdateState::Success, 1.0);
+    });
+#else
+    if (callback)
+        callback(WineUpdateState::Success, 1.0);
+#endif
+}
+
+void Core::CancelWineUpdate() {
+    mWineUpdateCancel.store(true);
+    if (mWineUpdateThread.joinable())
+        mWineUpdateThread.join();
 }
 
 void Core::DownloadAndInstallEngine(const Engine &engine, std::function<void()> callback) {
@@ -841,15 +1477,17 @@ EngineLaunchResponse Core::LaunchProcessThroughInjector(EngineArchitecture arch,
     std::filesystem::path wine_root   = GetUserDataDir() / NW_PATH_WINE_ROOT;
     std::filesystem::path bundled_wine = wine_root / "bin" / "wine";
 
-    // Use bundled wine if it exists, or use system wine (assuming they installed it through their pkg manager)
     std::string wine_exe_str;
     bool wine_is_absolute;
-    if (std::filesystem::exists(bundled_wine)) {
+    if (std::optional<std::string> custom = CustomWineExe(mRegistry)) {
+        wine_exe_str = *custom;
+        wine_is_absolute = std::filesystem::path(wine_exe_str).is_absolute();
+    } else if (std::filesystem::exists(bundled_wine)) {
         wine_exe_str = bundled_wine.string();
         wine_is_absolute = true;
     } else {
-        wine_exe_str = mRegistry->GetKeyValue<std::string>("wine.exe").value_or("wine");
-        wine_is_absolute = std::filesystem::path(wine_exe_str).is_absolute();
+        wine_exe_str = "wine";
+        wine_is_absolute = false;
     }
     if (wine_exe_str.empty()) {
         return EngineLaunchResponse::WineMissing;

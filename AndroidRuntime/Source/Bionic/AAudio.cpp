@@ -71,9 +71,11 @@ struct AAudioStream {
     std::atomic<uint32_t> pumpThreadId{0};
     std::mutex controlMutex;
     int32_t bufferSize = kFramesPerBurst * 2;
+    int32_t deviceFrames = 0;
     std::atomic<int64_t> frames{0};
 
     int32_t FrameBytes() const { return config.channels * (config.format == kFormatFloat ? 4 : 2); }
+    int32_t QueueLimitBytes() const { return (bufferSize + deviceFrames) * FrameBytes(); }
 };
 
 bool EnsureAudio() {
@@ -91,7 +93,7 @@ SYSV void *PumpThread(void *arg) {
     const bool output = s->config.direction == kDirectionOutput;
     while (s->pumping) {
         const int bytes = (int)buffer.size();
-        bool ready = output ? SDL_GetAudioStreamQueued(s->sdl) < s->bufferSize * s->FrameBytes()
+        bool ready = output ? SDL_GetAudioStreamQueued(s->sdl) < s->QueueLimitBytes()
                             : SDL_GetAudioStreamAvailable(s->sdl) >= bytes;
         if (!ready) {
             SDL_Delay(1);
@@ -187,9 +189,13 @@ BIONIC_FN(int32_t, AAudioStreamBuilder_openStream, Builder *b, AAudioStream **ou
         delete s;
         return kErrorUnavailable;
     }
-    Log("[aaudio] opened %s: %d Hz, %d ch, %s, %s", input ? "microphone" : "playback", s->config.sampleRate,
-        s->config.channels, s->config.format == kFormatFloat ? "float" : "s16",
-        b->dataCallback ? "callback" : "blocking");
+    SDL_AudioSpec device;
+    int deviceFrames = 0;
+    if (SDL_GetAudioDeviceFormat(SDL_GetAudioStreamDevice(s->sdl), &device, &deviceFrames) && device.freq > 0)
+        s->deviceFrames = (int32_t)((int64_t)deviceFrames * s->config.sampleRate / device.freq);
+    Log("[aaudio] opened %s: %d Hz, %d ch, %s, %s, device period %d frames", input ? "microphone" : "playback",
+        s->config.sampleRate, s->config.channels, s->config.format == kFormatFloat ? "float" : "s16",
+        b->dataCallback ? "callback" : "blocking", s->deviceFrames);
     *out = s;
     return kOk;
 }
@@ -272,7 +278,7 @@ BIONIC_FN(int32_t, AAudioStream_write, AAudioStream *s, const void *buffer, int3
         return kErrorInvalidState;
     const int32_t frameBytes = s->FrameBytes();
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::nanoseconds(timeoutNanos);
-    while (SDL_GetAudioStreamQueued(s->sdl) >= s->bufferSize * frameBytes) {
+    while (SDL_GetAudioStreamQueued(s->sdl) >= s->QueueLimitBytes()) {
         if (timeoutNanos <= 0 || std::chrono::steady_clock::now() >= deadline)
             return 0;
         SDL_Delay(1);

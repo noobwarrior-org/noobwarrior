@@ -239,6 +239,7 @@ Core::Core(Init init) :
 }
 
 Core::~Core() {
+    CancelWineUpdate();
     UnregisterCoreInstance(this);
 
     // Emails still being sent can hold Luau callbacks.

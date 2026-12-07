@@ -62,7 +62,7 @@ Running the arm64 library on macOS takes these changes:
 - Pages are 16 KB, which this library is already aligned for, and `sysconf` reports that size.
 
 # Bionic and the NDK
-`Bionic/` implements the parts of Android's libc and NDK the library imports. Most functions map directly onto a Windows equivalent. The areas below need more work.
+`Bionic/` implements the parts of Android's libc and NDK the library imports. Most functions map directly onto a Windows or macOS equivalent. The areas below need more work.
 
 ## Paths
 Android paths (`/data/user/0/com.roblox.client/...`) are mapped under the engine's `root/` folder. Some files under `/proc` and `/sys` are synthesized, such as CPU frequencies and `/proc/self/stat`, because the engine polls them.
@@ -83,9 +83,9 @@ The engine builds its own mutexes and condition variables on `FUTEX_WAIT_BITSET`
 `AAssetManager_open` reads files out of the unpacked APK. The default sky textures ship as ETC1, which desktop GPUs can't sample, so they are converted to BC1 when they are opened.
 
 ## Audio
-FMOD plays and records through AAudio, which `AAudio.cpp` implements on SDL3 audio streams. FMOD can only use the microphone through AAudio or OpenSL ES, so the runtime reports AAudio as supported. Streams that use a data callback get a pump thread started with `StartElfThread`, since engine callbacks crash on threads the runtime didn't set up.
+FMOD plays and records through AAudio, which `AAudio.cpp` implements on SDL3 audio streams. FMOD can only use the microphone through AAudio or OpenSL ES, so the runtime reports AAudio as supported. Streams that use a data callback get a pump thread started with `StartElfThread`, since engine callbacks crash on threads the runtime didn't set up. The pump keeps FMOD's buffer plus one device period queued on the SDL stream. SDL takes a whole period at a time (1024 frames at 48 kHz on CoreAudio), and with less queued it fills the rest with silence, which sounds choppy.
 
-Voice chat creates a Java `WebRtcAudioManager`. Its constructor has to report the device's audio parameters through the `nativeCacheAudioParameters` native, and `init()` has to return true, or WebRTC fails to start its audio device and aborts the client. `Audio.cpp` handles both.
+Voice chat creates a Java `WebRtcAudioManager`. Its constructor has to report the device's audio parameters through the `nativeCacheAudioParameters` native, and `init()` has to return true, or WebRTC fails to start its audio device and aborts the client. `Audio.cpp` handles both. That native takes 15 arguments, so seven of them go on the stack. Android's ABI gives each stack argument 8 bytes and Apple's packs them by size, so the runtime passes every integer as 64 bits to get Android's layout.
 
 ## Media
 `Media.cpp` implements `AMediaFormat` and `AMediaCodec` decoders on Media Foundation. H.264 decodes on the GPU through a D3D11 device when one is available and on the CPU otherwise. AAC decodes to 16-bit PCM. Other types fail to create, and the engine then uses its own software decoders (VP9, AV1, Opus, Vorbis).
@@ -136,7 +136,11 @@ cmake --build build --target NoobWarrior.GenerateVulkanThunks NoobWarrior.Genera
 The checked-in files came from MSYS2 clang64's `vulkan_core.h` and NDK 28's headers.
 
 # Display density
-`DisplayMetrics`, `Configuration` and `PlatformParams.dpiScale` report the main display's scale, so the app lays out its UI in dp the way a phone does. On a Retina Mac the scale is 2 (320 dpi) and the window is drawn at full pixel resolution. Windows reports 1. Mouse positions go to the engine in SDL's window points, which on a Mac are the same as dp. The engine scales them by the density itself.
+`DisplayMetrics`, `Configuration` and `PlatformParams.dpiScale` report the main display's scale, so the app lays out its UI in dp the way a phone does. A Retina Mac reports 2 (320 dpi) and Windows reports 1.
+
+On a Retina Mac the UI and cursor are drawn at full pixel resolution, and the 3D scene is drawn at half that and scaled up, which matches the desktop Mac client. The Android flags turn this off with `FFlagAutomaticDRSDisableHighDPIFramebufferHalving5`, so startup sets it back to false. Left on, the engine draws the scene at close to the full 2x size with 4x MSAA.
+
+Mouse positions go to the engine in SDL's window points, which on a Mac are the same as dp. The engine scales them by the density itself.
 
 # Input
 SDL events are translated on the window thread and queued, and `Input.cpp` delivers them on a thread of its own. Keys go to `nativePassKeyEvent` with Linux scancodes, which the engine maps to USB HID codes.

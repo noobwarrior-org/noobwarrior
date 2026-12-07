@@ -58,7 +58,9 @@
 
 #include <string_view>
 
+#include <atomic>
 #include <functional>
+#include <thread>
 #include <vector>
 #include <map>
 #include <memory>
@@ -240,13 +242,18 @@ public:
 
     bool IsEngineInManifest(const Engine &client);
 
-    /* Updates local Wine installation in user data directory and also pulls in DXVK and WebView2
+    /* Returns true on macOS/Linux when bundled Wine, DXVK, or WebView2 still need to be
+     * downloaded or installed before launching a Windows engine. */
+    bool NeedsWineUpdate();
+
+    /* Updates local Wine installation in user data directory and also pulls in DXVK and WebView2.
+     * Runs asynchronously on a worker thread; the callback may be invoked from that thread.
      * The callback needs to return a boolean. If it returns true, the update function continues. If it
      * returns false, any downloads are aborted and the function is cancelled.
-     * The 3 parameters represent the current state of the function as it is progressing. 
      * WineUpdateState is the stage (downloading, installing), the 2nd double parameter is a
-     * decimal percentage describing how much of the current stage is complete. */
+     * decimal percentage from 0 to 1 (or < 0 for indeterminate progress). */
     void UpdateWine(std::function<bool(WineUpdateState, double)> callback);
+    void CancelWineUpdate();
     void DownloadAndInstallEngine(const Engine &client, std::function<void()> callback);
     EngineLaunchResponse LaunchEngine(
         EngineStartParameters params,
@@ -330,6 +337,10 @@ private:
     ServerEmulatorConnectFailReason QueryGameServers(const std::string &ip, uint16_t port, const std::string &sessionToken,
                                                      std::vector<EngineStartParameters> &paramsList, bool &connectedToSelf);
     Response                        mInitResponse;
+
+    std::thread                     mWineUpdateThread;
+    std::atomic<bool>               mWineUpdateRunning {false};
+    std::atomic<bool>               mWineUpdateCancel {false};
 
     event_base*                     mEventBase;
 

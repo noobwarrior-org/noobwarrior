@@ -431,7 +431,7 @@ void RunStartup(ElfImage &image, const StartupOptions &options) {
     std::string settingsJson = FetchEmulatorSettings();
     if (settingsJson.empty())
         settingsJson = options.clientSettingsJson;
-    const std::string entries = "\"DFFlagHttpUseEmbeddedCaCerts\":\"False\",\"FFlagSlowDownRendering\":\"False\",\"FFlagVideoCaptureUseNewService6\":\"False\",\"FFlagVideoCaptureSelfTest\":\"False\",\"FFlagAssetProviderUseAssetDeliveryV3\":\"False\",\"FFlagVideo2YcbcrSamplerFallback\":\"True\",\"DFFlagVideo2YcbcrSamplerFallback\":\"True\"";
+    const std::string entries = "\"DFFlagHttpUseEmbeddedCaCerts\":\"False\",\"FFlagSlowDownRendering\":\"False\",\"FFlagVideoCaptureUseNewService6\":\"False\",\"FFlagVideoCaptureSelfTest\":\"False\",\"FFlagAssetProviderUseAssetDeliveryV3\":\"False\",\"FFlagVideo2YcbcrSamplerFallback\":\"True\",\"DFFlagVideo2YcbcrSamplerFallback\":\"True\",\"FFlagAutomaticDRSDisableHighDPIFramebufferHalving5\":\"False\"";
     MergeSettingsEntries(settingsJson, entries);
     Log("[startup] client settings overrides: %s", entries.c_str());
     int32_t settings = CallNative<int32_t>(image, "Java_com_roblox_engine_jni_NativeGLInterface_nativeInitClientSettings",

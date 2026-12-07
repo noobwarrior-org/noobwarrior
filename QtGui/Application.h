@@ -26,10 +26,15 @@
 #include <NoobWarrior/NoobWarrior.h>
 #include "Launcher.h"
 
+#include "LoadingDialog.h"
+
 #include <QApplication>
+#include <QPointer>
 #include <QSystemTrayIcon>
 
+#include <functional>
 #include <optional>
+#include <vector>
 
 class QLocalServer;
 
@@ -73,6 +78,7 @@ private:
     void PromptMasterLogin(const std::string &ip, uint16_t port, bool passwordBased, bool allowGuests,
                            const QString &title, const QString &tagline);
     void DoConnect(const std::string &ip, uint16_t port, const std::string &sessionToken);
+    void LaunchPreparedEngine(EngineStartParameters params);
     // Joins one place: its running server, or a Player whose join starts one on demand.
     void JoinPlace(const std::string &ip, uint16_t port, const std::string &sessionToken, int64_t placeId);
 
@@ -92,6 +98,8 @@ private:
     QLocalServer *mInstanceServer { nullptr };
     // Set while a join link goes through the usual connect flow, so DoConnect joins this place.
     std::optional<int64_t> mJoinPlaceId;
+    QPointer<LoadingDialog> mWineDialog;
+    std::vector<std::function<void(bool)>> mWineWaiters;
 };
 extern Application *gApp;
 }

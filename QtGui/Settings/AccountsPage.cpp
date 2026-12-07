@@ -351,7 +351,7 @@ QWidget* AccountsPage::BuildRobloxSection() {
 }
 
 QWidget* AccountsPage::BuildMasterSection() {
-    auto* box = new QGroupBox("Master-server accounts");
+    auto* box = new QGroupBox("Master Server Accounts");
     auto* layout = new QVBoxLayout(box);
     layout->addWidget(WrapLabel("Accounts you've signed in to on master servers. The active one is the identity you join federated servers as."));
 
@@ -437,9 +437,70 @@ QWidget* AccountsPage::BuildMasterSection() {
 }
 
 QWidget* AccountsPage::BuildEmuSection() {
-    auto* box = new QGroupBox("Saved server logins");
+    auto* box = new QGroupBox("Server Emulator Accounts");
     auto* layout = new QVBoxLayout(box);
     layout->addWidget(WrapLabel("Server emulators you've signed in to that use their own accounts. The login is saved so you can reconnect without signing in again."));
+
+    auto* addButton = new QPushButton("Add login (sign in)...", box);
+    connect(addButton, &QPushButton::clicked, this, [this]() {
+        QDialog dlg(this);
+        dlg.setWindowTitle("Sign in to a server emulator");
+        dlg.setMinimumWidth(400);
+        auto* form = new QFormLayout(&dlg);
+        form->addRow(WrapLabel("A server emulator that uses its own accounts. Give its HTTPS address; the port defaults to 53640."));
+        auto* address = new QLineEdit(&dlg);
+        address->setPlaceholderText("example.com:53640");
+        auto* username = new QLineEdit(&dlg);
+        auto* password = new QLineEdit(&dlg);
+        password->setEchoMode(QLineEdit::Password);
+        form->addRow("Server address", address);
+        form->addRow("Username", username);
+        form->addRow("Password", password);
+        auto* dialogButtons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dlg);
+        dialogButtons->button(QDialogButtonBox::Ok)->setText("Sign in");
+        connect(dialogButtons, &QDialogButtonBox::accepted, &dlg, &QDialog::accept);
+        connect(dialogButtons, &QDialogButtonBox::rejected, &dlg, &QDialog::reject);
+        form->addRow(dialogButtons);
+        if (dlg.exec() != QDialog::Accepted)
+            return;
+
+        QString hostPort = address->text().trimmed();
+        if (const qsizetype scheme = hostPort.indexOf("://"); scheme >= 0)
+            hostPort = hostPort.mid(scheme + 3);
+        if (const qsizetype slash = hostPort.indexOf('/'); slash >= 0)
+            hostPort.truncate(slash);
+        QString host = hostPort;
+        int port = 53640;
+        const qsizetype colon = hostPort.lastIndexOf(':');
+        if (colon > 0 && !hostPort.startsWith('[')) {
+            bool ok = false;
+            port = hostPort.mid(colon + 1).toInt(&ok);
+            host = hostPort.left(colon);
+            if (!ok || port <= 0 || port > 65535) {
+                QMessageBox::critical(this, "Sign in failed", "That port isn't a valid number.");
+                return;
+            }
+        }
+        if (host.isEmpty()) {
+            QMessageBox::critical(this, "Sign in failed", "Enter the server's address.");
+            return;
+        }
+
+        Core* core = gApp->GetCore();
+        QPointer<AccountsPage> self(this);
+        std::thread([self, core, host = host.toStdString(), port = static_cast<uint16_t>(port),
+                     user = username->text().toStdString(), pass = password->text().toStdString()]() {
+            const bool ok = core->LoginToRemoteHost(host, port, user, pass).has_value();
+            QTimer::singleShot(0, qApp, [self, ok]() {
+                if (!self) return;
+                if (!ok)
+                    QMessageBox::critical(self, "Sign in failed",
+                        "The server rejected those credentials, couldn't be reached, or doesn't use its own accounts.");
+                self->RefreshEmuAccounts();
+            });
+        }).detach();
+    });
+    layout->addWidget(addButton);
 
     mEmuView = new QTreeView(box);
     mEmuView->setEditTriggers(QAbstractItemView::NoEditTriggers);

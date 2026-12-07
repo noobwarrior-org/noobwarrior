@@ -67,9 +67,11 @@
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
+#include <atomic>
 #include <cctype>
 #include <chrono>
 #include <format>
+#include <memory>
 #include <optional>
 #include <thread>
 
@@ -283,11 +285,86 @@ bool Application::CheckConfigResponse(RegistryResponse res, const QString &errSt
     return true;
 }
 
+static QString WineUpdateStageText(WineUpdateState state) {
+    switch (state) {
+    case WineUpdateState::DownloadingWine:
+        return "Downloading Wine...";
+    case WineUpdateState::InstallingWine:
+        return "Installing Wine...";
+    case WineUpdateState::DownloadingDxvk:
+        return "Downloading DXVK...";
+    case WineUpdateState::InstallingDxvk:
+        return "Installing DXVK...";
+    case WineUpdateState::DownloadingWebView2:
+        return "Downloading WebView2...";
+    case WineUpdateState::InstallingWebView2:
+        return "Installing WebView2 (this may take a couple minutes)...";
+    case WineUpdateState::Success:
+        return "Wine setup complete.";
+    case WineUpdateState::Failed:
+        return "Wine setup failed.";
+    }
+    return "Preparing Wine...";
+}
+
 void Application::DownloadAndInstallWine(std::function<void(bool)> callback) {
+    if (callback)
+        mWineWaiters.push_back(std::move(callback));
+    if (mWineDialog) {
+        mWineDialog->raise();
+        mWineDialog->activateWindow();
+        return;
+    }
+
     mCore->Out("Application", "Installing wine");
     auto *dialog = new LoadingDialog(nullptr);
     dialog->setAttribute(Qt::WA_DeleteOnClose);
     dialog->setModal(false);
+    dialog->SetText("Preparing Wine environment...");
+    dialog->SetProgress(-1);
+    dialog->DisableCancel(false);
+    dialog->show();
+    mWineDialog = dialog;
+
+    QPointer<LoadingDialog> dialogPtr(dialog);
+    auto finished = std::make_shared<std::atomic<bool>>(false);
+    auto finish = [this, finished](bool ok) {
+        if (finished->exchange(true))
+            return;
+        std::vector<std::function<void(bool)>> waiters = std::move(mWineWaiters);
+        mWineWaiters.clear();
+        for (auto &waiter : waiters)
+            waiter(ok);
+    };
+    connect(dialog, &QObject::destroyed, this, [finish]() { finish(false); });
+
+    mCore->UpdateWine([this, dialogPtr, finished, finish](WineUpdateState state, double progress) -> bool {
+        if (finished->load())
+            return false;
+        QMetaObject::invokeMethod(this, [dialogPtr, finished, finish, state, progress]() {
+            if (finished->load())
+                return;
+            if (state == WineUpdateState::Success) {
+                finish(true);
+                if (dialogPtr)
+                    dialogPtr->close();
+                return;
+            }
+            if (state == WineUpdateState::Failed) {
+                finish(false);
+                QMessageBox::critical(dialogPtr, "Wine Setup Failed",
+                    "Failed to download or install Wine, DXVK, or WebView2. Check the noobWarrior log for details.");
+                if (dialogPtr)
+                    dialogPtr->close();
+                return;
+            }
+            if (dialogPtr) {
+                dialogPtr->SetText(WineUpdateStageText(state));
+                dialogPtr->SetProgress(progress);
+            }
+        }, Qt::QueuedConnection);
+        return !finished->load();
+    });
 }
 
 void Application::DownloadAndInstallEngine(const Engine &client, std::function<void(bool)> callback) {
@@ -394,18 +471,32 @@ void Application::LaunchEngine(EngineStartParameters params) {
         DownloadAndInstallEngine(params.Engine, callback);
     } else callback(true);
     */
+#if (defined(__unix__) || defined(__APPLE__)) && !defined(__ANDROID__)
+    auto resolvedEngine = mCore->ResolveInstalledEngine(params.Engine);
+    if (resolvedEngine.has_value() && resolvedEngine->Os == EngineOs::Windows && mCore->NeedsWineUpdate()) {
+        DownloadAndInstallWine([this, params](bool ok) {
+            if (ok)
+                LaunchPreparedEngine(params);
+        });
+        return;
+    }
+#endif
+    LaunchPreparedEngine(params);
+}
+
+void Application::LaunchPreparedEngine(EngineStartParameters params) {
     auto *dialog = new LoadingDialog(nullptr);
     dialog->setAttribute(Qt::WA_DeleteOnClose);
     dialog->setModal(false);
-    dialog->SetText(QString("Loading %1 %2 %3...").arg(QString::fromStdString(EngineTypeAsString(params.Engine.Type)), QString::fromUtf8(EngineSideAsString(params.Engine.Side)), QString::fromStdString(params.Engine.Version)));
-    dialog->DisableCancel(true);
-    dialog->show();
-
-    QPointer<LoadingDialog> dialogPtr(dialog);
     const QString startingText = QString("Loading %1 %2 %3...").arg(
         QString::fromStdString(EngineTypeAsString(params.Engine.Type)),
         QString::fromUtf8(EngineSideAsString(params.Engine.Side)),
         QString::fromStdString(params.Engine.Version));
+    dialog->SetText(startingText);
+    dialog->DisableCancel(true);
+    dialog->show();
+
+    QPointer<LoadingDialog> dialogPtr(dialog);
     EngineLaunchResponse res = mCore->LaunchEngine(
         params, [dialogPtr, startingText](const EngineLaunchProgress &progress) {
             if (!dialogPtr)

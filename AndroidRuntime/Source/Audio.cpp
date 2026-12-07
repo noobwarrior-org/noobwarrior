@@ -61,7 +61,13 @@ bool OpenDevice(int channels, int rate, int samples, int buffers) {
         Log("[audio] SDL_OpenAudioDeviceStream failed: %s", SDL_GetError());
         return false;
     }
-    sMaxQueued = samples * buffers * channels * 2;
+    SDL_AudioSpec device;
+    int deviceFrames = 0;
+    if (!SDL_GetAudioDeviceFormat(SDL_GetAudioStreamDevice(sStream), &device, &deviceFrames) || device.freq <= 0)
+        deviceFrames = 0;
+    else
+        deviceFrames = (int)((int64_t)deviceFrames * rate / device.freq);
+    sMaxQueued = (samples * buffers + deviceFrames) * channels * 2;
     SDL_ResumeAudioStreamDevice(sStream);
     Log("[audio] output %d ch %d Hz, %d x %d frames on %s", channels, rate, buffers, samples,
         SDL_GetCurrentAudioDriver());
@@ -87,8 +93,8 @@ void RegisterAudioMethods() {
     // Voice chat's WebRTC aborts the client unless the constructor reports audio parameters.
     const char *webrtc = "org/webrtc/voiceengine/WebRtcAudioManager";
     RegisterJavaMethod(webrtc, "<init>", "(J)V", [webrtc](JObject *, const std::vector<JValue> &a) {
-        using CacheFn = SYSV void (*)(void *, JObject *, int32_t, int32_t, int32_t, uint8_t, uint8_t, uint8_t, uint8_t,
-                                      uint8_t, uint8_t, uint8_t, int32_t, int32_t, int64_t);
+        using CacheFn = SYSV void (*)(void *, JObject *, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t,
+                                      int64_t, int64_t, int64_t, int64_t, int64_t, int64_t);
         auto cache = (CacheFn)FindNativeMethod(webrtc, "nativeCacheAudioParameters");
         if (cache && !a.empty())
             cache(CurrentJniEnv(), FindJavaClass(webrtc), kSampleRate, 1, 1, 0, 0, 0, 0, 0, 0, 0, kSampleRate / 50,

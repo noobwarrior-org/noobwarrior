@@ -110,6 +110,7 @@ static void ShowJoinServer(Launcher &launcher) {
         msgBox.setWindowTitle("Disclaimer");
         msgBox.setText(msg);
         msgBox.setStandardButtons(QMessageBox::Yes | QMessageBox::No);
+        msgBox.setOption(QMessageBox::Option::DontUseNativeDialog);
 
         QPointer<QAbstractButton> yes = msgBox.button(QMessageBox::Yes);
         if (yes) {
