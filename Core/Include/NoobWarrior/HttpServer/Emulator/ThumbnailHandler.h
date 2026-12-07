@@ -35,6 +35,8 @@ public:
 private:
     void ServeBatch(evhttp_request *req);
     void ServeImage(evhttp_request *req);
+    // Renders a user's avatar, or an asset with no picture of its own, and replies when done.
+    bool TryServeRender(evhttp_request *req, int64_t id);
 
     EmuDbManager *mEmuDbManager;
 };

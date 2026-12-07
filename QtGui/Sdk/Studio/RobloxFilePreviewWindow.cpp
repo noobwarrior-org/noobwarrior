@@ -27,6 +27,7 @@
 #include "Application.h"
 
 #include <QFileInfo>
+#include <QTimer>
 #include <QMenuBar>
 #include <QFileDialog>
 #include <QMessageBox>
@@ -53,8 +54,16 @@ RobloxFilePreviewWindow::RobloxFilePreviewWindow(std::unique_ptr<Roblox::RobloxF
     setAttribute(Qt::WA_DeleteOnClose);
     setWindowTitle(QString("%1[*] - Preview").arg(QFileInfo(filePath).fileName()));
     setWindowIcon(QIcon(":/images/silk/zoom.png"));
-    resize(400, 760);
+    resize(1180, 760);
     setDockNestingEnabled(true);
+
+    mViewer = new ModelViewerWidget(this);
+    setCentralWidget(mViewer);
+    // Edits arrive one property at a time; wait for a pause before re-rendering.
+    mViewerRefresh = new QTimer(this);
+    mViewerRefresh->setSingleShot(true);
+    mViewerRefresh->setInterval(600);
+    connect(mViewerRefresh, &QTimer::timeout, this, [this]() { RefreshViewer(); });
 
     mExplorer = new ExplorerWidget(this);
     mExplorerDock = new QDockWidget("Explorer", this);
@@ -99,6 +108,7 @@ RobloxFilePreviewWindow::RobloxFilePreviewWindow(std::unique_ptr<Roblox::RobloxF
             [this](Roblox::Instance* instance) {
         mExplorer->RefreshInstanceLabel(instance);
         setWindowModified(true);
+        mViewerRefresh->start();
         if (instance != nullptr && mPropertiesDock && mProperties->SelectionSize() == 1)
             mPropertiesDock->setWindowTitle(PropertiesCaptionFor({instance}));
     });
@@ -107,6 +117,7 @@ RobloxFilePreviewWindow::RobloxFilePreviewWindow(std::unique_ptr<Roblox::RobloxF
     connect(mExplorer, &ExplorerWidget::TreeEdited, [this](Roblox::RobloxFile* file) {
         setWindowModified(true);
         mExplorer->SetFileDirty(file, true);
+        mViewerRefresh->start();
     });
     connect(mExplorer, &ExplorerWidget::SubtreeRemoved,
             mExplorer, &ExplorerWidget::CloseSourceEditorsUnder);
@@ -117,6 +128,13 @@ RobloxFilePreviewWindow::RobloxFilePreviewWindow(std::unique_ptr<Roblox::RobloxF
             this, [this](Roblox::RobloxFile*) { close(); });
 
     mExplorer->AddFile(mFile.get(), QFileInfo(filePath).fileName());
+    RefreshViewer();
+}
+
+void RobloxFilePreviewWindow::RefreshViewer() {
+    std::vector<unsigned char> bytes;
+    if (mFile->Save(bytes) == Roblox::FileResponse::Success)
+        mViewer->SetFile(std::move(bytes), true);
 }
 
 void RobloxFilePreviewWindow::closeEvent(QCloseEvent* event) {

@@ -208,7 +208,14 @@ Sets an asset's thumbnail from image bytes.
 EmuDb:RenderThumbnailForAsset(id: number, version: number?): SqlResponse
 ```
 
-Renders a thumbnail for an asset from its content. `version` defaults to the latest.
+Renders the asset with noobWarrior's renderer and stores the picture as its thumbnail. `version` is accepted but the latest version is always drawn. Returns `NotFound` for a missing asset, and `Failed` when the asset has nothing to draw or no renderer is running.
+
+## HasThumbnail
+```luau
+EmuDb:HasThumbnail(id: number): boolean
+```
+
+Whether the asset has a picture of its own: an image, a stored thumbnail, or a carousel image for a place. Assets without one get a rendered thumbnail when `render.auto_thumbnails` is on.
 
 ## AttachHistoricalDataToAsset
 ```luau

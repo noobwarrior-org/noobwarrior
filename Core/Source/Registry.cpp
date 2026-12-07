@@ -49,6 +49,18 @@ RegistryResponse Registry::Open() {
     SetKeyValueIfNotSet("shell.lua_time_limit", 10);
     SetKeyComment("shell.lua_time_limit", "How many seconds Luau typed into the shell may run before it's stopped, so a mistake like an endless loop can't freeze the servers. 0 removes the limit.");
 
+    SetKeyValueIfNotSet<std::string>("render.backend", "auto");
+    SetKeyComment("render.backend", "What draws avatar, place and model thumbnails: \"opengl\" uses the graphics card, \"software\" uses the processor and works everywhere, and \"auto\" tries the graphics card first. Takes effect the next time noobWarrior starts.");
+
+    SetKeyValueIfNotSet<int64_t>("render.supersample", 2);
+    SetKeyComment("render.supersample", "How many times larger renders are drawn before being shrunk, which smooths jagged edges. 1 turns it off; 4 is the most.");
+
+    SetKeyValueIfNotSet("render.auto_thumbnails", true);
+    SetKeyComment("render.auto_thumbnails", "If true, places, models, accessories and other 3D items added to a database without a thumbnail get one rendered.");
+
+    SetKeyValueIfNotSet<std::string>("render.content_dir", "");
+    SetKeyComment("render.content_dir", "An engine's content folder, for the default face and the stud textures. Left empty, the newest installed engine's is used. Takes effect the next time noobWarrior starts.");
+
     SetKeyValueIfNotSet("shell.ssh.enabled", false);
     SetKeyComment("shell.ssh.enabled", "If true, people can sign in to the shell over SSH with their account's name and password. They need a rank of at least emu.permissions.shell, and each command still checks their rank. Takes effect the next time noobWarrior starts.");
     
@@ -513,7 +525,7 @@ RegistryResponse Registry::Open() {
     SetKeyComment("emu.avatar.scales", "The smallest and largest each R15 body scale may be. Avatars saved outside these are brought back inside them.");
 
     SetKeyValueIfNotSet("emu.avatar.limits", mLua->create_table());
-    SetKeyComment("emu.avatar.limits", "How many of each kind of item a player may wear at once, by snake_case asset type name, like { hat = 3, hair_accessory = 1 }. Types left out keep Roblox's limit.");
+    SetKeyComment("emu.avatar.limits", "How many of each kind of item a player may wear at once, by snake_case asset type name, like { hat = 3, hair_accessory = 1 }. Types left out keep the default: 10 for hats and accessories, Roblox's limit for the rest. Classic clothing, faces, heads, body parts, animations and gear are always one each.");
 
     struct PresetDefault { const char *preset, *head, *torso, *arms, *legs; };
     for (const PresetDefault &p : { PresetDefault{"default", "Bright yellow", "Bright blue", "Bright yellow", "Br. yellowish green"},

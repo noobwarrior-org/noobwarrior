@@ -325,6 +325,30 @@ CPMAddPackage(
     URI "gh:zeux/pugixml#61c9448"
 )
 
+# Header-only texture decoding (PNG, JPEG, ...) for the place/avatar renderer.
+CPMAddPackage(
+    NAME stb
+    GITHUB_REPOSITORY nothings/stb
+    GIT_TAG 6b5799bae8a1fe3792691ef4b72ae26434c3e799
+    DOWNLOAD_ONLY YES
+)
+
+CPMAddPackage(
+    NAME draco
+    GITHUB_REPOSITORY google/draco
+    GIT_TAG 1.5.7
+    OPTIONS
+    "BUILD_SHARED_LIBS OFF"
+    "DRACO_TESTS OFF"
+    "DRACO_TRANSCODER_SUPPORTED OFF"
+    "DRACO_GLTF OFF"
+    "DRACO_UNITY_PLUGIN OFF"
+    "DRACO_MAYA_PLUGIN OFF"
+    "DRACO_WASM OFF"
+    "DRACO_JS_GLUE OFF"
+    "CMAKE_SKIP_INSTALL_RULES ON"
+)
+
 if (NOOBWARRIOR_LIBTYPE_STATIC)
     message(STATUS "Configured noobWarrior as a static library")
     add_library(NoobWarrior.Core STATIC)
@@ -472,6 +496,7 @@ target_sources(NoobWarrior.Core PRIVATE
     Source/HttpServer/Emulator/AvatarSetHandler.cpp
     Source/HttpServer/Emulator/AvatarCatalogHandler.cpp
     Source/HttpServer/Emulator/AvatarThumbnailHandler.cpp
+    Source/HttpServer/Emulator/RenderHandler.cpp
     Source/HttpServer/Emulator/LaunchTicketHandler.cpp
     Source/HttpServer/Emulator/CurrentUserHandler.cpp
     Source/HttpServer/Emulator/RequestAuthHandler.cpp
@@ -501,6 +526,27 @@ target_sources(NoobWarrior.Core PRIVATE
     Source/ScreenRecord.cpp
     Source/FileSystem/ArchiveDbFileSystem.cpp
 )
+# Place/avatar renderer. The OpenGL backend loads its context library at runtime on Linux and
+# Android (libEGL), so only Windows links anything for it.
+target_sources(NoobWarrior.Core PRIVATE
+    Source/Render/Image.cpp
+    Source/Render/Mesh.cpp
+    Source/Render/Scene.cpp
+    Source/Render/SoftwareBackend.cpp
+    Source/Render/OpenGlBackend.cpp
+    Source/Render/SceneBuilder.cpp
+    Source/Render/Avatar.cpp
+    Source/Render/Renderer.cpp
+    Source/Render/RenderService.cpp
+)
+target_include_directories(NoobWarrior.Core PRIVATE ${stb_SOURCE_DIR} ${draco_SOURCE_DIR}/src ${draco_BINARY_DIR} ${CMAKE_BINARY_DIR})
+target_link_libraries(NoobWarrior.Core PRIVATE draco::draco)
+if (WIN32)
+    target_link_libraries(NoobWarrior.Core PRIVATE opengl32 gdi32)
+elseif (UNIX AND NOT APPLE)
+    target_link_libraries(NoobWarrior.Core PRIVATE ${CMAKE_DL_LIBS})
+endif()
+
 target_include_directories(NoobWarrior.Core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/Include)
 target_link_libraries(NoobWarrior.Core PUBLIC
     OpenSSL::SSL

@@ -109,9 +109,18 @@ if _SESSION.User and tostring(_SESSION.User.Name):lower() ~= tostring(handle):lo
     headerActions[#headerActions + 1] = string.format('<a class="nw-btn-link" href="/messages?to=%s">Message</a>', esc(urlEnc(handle)))
 end
 
+local customPfp = reg.GetKeyValue("emu.auth.enable_custom_pfp") == true
 local avatarUrl = nil
+local profileAvatarUrl = nil
+local enableAvatar3D = false
 if not isRemote and profile.has_avatar(userDb, userId) then
     avatarUrl = "/fed/v1/headshot?handle=" .. urlEnc(name)
+    if customPfp then
+        profileAvatarUrl = avatarUrl
+    else
+        profileAvatarUrl = string.format("/v1/avatar/render?userId=%d&view=full&size=352", userId)
+        enableAvatar3D = true
+    end
 end
 
 profileContext = {
@@ -129,7 +138,8 @@ profileContext = {
     Rank              = rank,
     ProfileCss        = profileCss or "",
     ProfileUrl        = profileUrl,
-    AvatarUrl         = avatarUrl,
+    AvatarUrl         = profileAvatarUrl,
+    EnableAvatar3D    = enableAvatar3D,
     Presence          = presence,
     CanEdit           = isOwner,
     CanReport         = not isRemote and _USER ~= nil and userId ~= nil and tonumber(_USER.Id) ~= userId and has_permission("report"),

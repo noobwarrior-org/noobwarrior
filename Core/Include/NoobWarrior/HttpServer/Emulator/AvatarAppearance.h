@@ -56,6 +56,10 @@ namespace AvatarAppearance {
     // Returns why it can't be saved, like wearing too many hats, or an empty string if it can.
     std::string ApplyRules(Core* core, nlohmann::json& avatar);
 
+    // Asset types the engine only ever lets a character wear one of (classic clothing, faces, heads,
+    // body parts, animations, gear). Their limit is not a setting.
+    bool IsLimitFixed(int assetTypeId);
+
     // "Hair Accessory" -> "hair_accessory", the keys of emu.avatar.limits.
     std::string AssetTypeKey(const std::string& name);
 }

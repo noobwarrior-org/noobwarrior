@@ -55,6 +55,7 @@
 #include "AvatarSetHandler.h"
 #include "AvatarCatalogHandler.h"
 #include "AvatarThumbnailHandler.h"
+#include "RenderHandler.h"
 #include "LaunchTicketHandler.h"
 #include "CurrentUserHandler.h"
 #include "RequestAuthHandler.h"
@@ -442,6 +443,7 @@ private:
     AvatarSetHandler mAvatarSetHandler;
     AvatarCatalogHandler mAvatarCatalogHandler;
     AvatarThumbnailHandler mAvatarThumbnailHandler;
+    RenderHandler mRenderHandler;
     LaunchTicketHandler mLaunchTicketHandler;
     CurrentUserHandler mCurrentUserHandler;
     RequestAuthHandler mRequestAuthHandler;

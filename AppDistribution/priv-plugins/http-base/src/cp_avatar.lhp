@@ -63,6 +63,7 @@ local limitRows = {}
 local types = rules.wearableAssetTypes or {}
 table.sort(types, function(a, b) return a.name < b.name end)
 for _, t in ipairs(types) do
+    if core.IsAvatarLimitFixed(tonumber(t.id) or 0) then continue end
     limitRows[#limitRows + 1] = string.format(
         [[<label class="cp-mini av-limit"><input type="number" name="limit_%s" value="%d" min="0" max="20" required> %s</label>]],
         esc(core.AvatarAssetTypeKey(t.name)), tonumber(t.maxNumber) or 0, esc(t.name))

@@ -24,6 +24,7 @@ set(SOURCES
     Dialog/DatabaseDialog.cpp
     Dialog/PlayerDialog.cpp
     Dialog/AvatarBackend.cpp
+    Dialog/AvatarPreviewWidget.cpp
     Dialog/PluginDialog.cpp
     Dialog/SelectStudioVersionDialog.cpp
     ServerHost/HostServerDialog.cpp
@@ -41,6 +42,7 @@ set(SOURCES
     OnlineWindow/ServerLoginDialog.cpp
     OnlineWindow/MasterLoginDialog.cpp
     Sdk/Sdk.cpp
+    Sdk/ModelViewerWidget.cpp
     Sdk/WelcomeWidget.cpp
     Sdk/FileManagerWidget.cpp
     Sdk/ThumbnailPreviewWidget.cpp

@@ -26,10 +26,14 @@
 #include "ItemOpenSaveDialog.h"
 #include "AssetDataFileType.h"
 #include "Sdk/CreatorInfoWidget.h"
+#include "Sdk/ModelViewerWidget.h"
 #include <NoobWarrior/EmuDb/Item/Asset.h>
 #include <NoobWarrior/Roblox/Api/Asset.h>
 #include <NoobWarrior/Roblox/Api/Gear.h>
 
+#include <QApplication>
+#include <QDialog>
+#include <QHBoxLayout>
 #include <QMenu>
 #include <QRegularExpressionValidator>
 #include <QUrl>
@@ -359,6 +363,40 @@ void ItemDialog::Asset_AddFields() {
 
     dataLayout->addWidget(mAsset_DataView);
     dataLayout->addWidget(dataButton);
+
+    // A saved asset can be looked at in 3D and given a rendered thumbnail.
+    if (mId.has_value()) {
+        auto *renderRow = new QHBoxLayout();
+        auto *previewButton = new QPushButton(QIcon(":/images/silk/zoom.png"), "Preview in 3D");
+        auto *thumbnailButton = new QPushButton(QIcon(":/images/silk/camera.png"), "Render Thumbnail");
+        thumbnailButton->setToolTip("Render this asset and keep the picture as its thumbnail");
+        connect(previewButton, &QPushButton::clicked, [this]() {
+            auto *dialog = new QDialog(this);
+            dialog->setAttribute(Qt::WA_DeleteOnClose);
+            dialog->setWindowTitle(QString("Preview - %1").arg(mId.value()));
+            dialog->resize(760, 640);
+            auto *layout = new QVBoxLayout(dialog);
+            layout->setContentsMargins(0, 0, 0, 0);
+            auto *viewer = new ModelViewerWidget(dialog);
+            layout->addWidget(viewer);
+            viewer->SetAsset(GetDatabase(), mId.value());
+            dialog->show();
+        });
+        connect(thumbnailButton, &QPushButton::clicked, [this]() {
+            QApplication::setOverrideCursor(Qt::WaitCursor);
+            const SqlDb::Response res = GetDatabase()->RenderThumbnailForAsset(mId.value());
+            QApplication::restoreOverrideCursor();
+            if (res == SqlDb::Response::Success)
+                QMessageBox::information(this, "Render Thumbnail", "The thumbnail was rendered and saved.");
+            else
+                QMessageBox::warning(this, "Render Thumbnail",
+                    "The asset could not be rendered. It needs saved data that is a place, model or mesh, "
+                    "and the database has to allow changes.");
+        });
+        renderRow->addWidget(previewButton);
+        renderRow->addWidget(thumbnailButton);
+        dataLayout->addLayout(renderRow);
+    }
     dataLayout->setContentsMargins(0, 0, 0, 0);
 
     mContentLayout->addRow(dataFrame);

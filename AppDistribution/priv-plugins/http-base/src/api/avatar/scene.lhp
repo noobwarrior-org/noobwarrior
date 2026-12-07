@@ -1,0 +1,75 @@
+<?lua
+local function fail(code, msg)
+    http_response_code(code)
+    header("Content-Type: text/plain")
+    echo(msg)
+    die("")
+end
+
+local desc
+local cacheControl = "max-age=60"
+
+if _SERVER.REQUEST_METHOD == "POST" then
+    if _USER == nil or _USER.Id == nil then
+        fail(401, "Sign in to preview an avatar.")
+    end
+    local okParse, body = pcall(function() return json.parse(_RAW_POST or "") end)
+    if not okParse or type(body) ~= "table" then
+        fail(400, "Invalid JSON payload.")
+    end
+    local colors = type(body.colors) == "table" and body.colors or {}
+    local scales = type(body.scales) == "table" and body.scales or {}
+    local worn = {}
+    for _, id in ipairs(type(body.worn) == "table" and body.worn or {}) do
+        local n = math.floor(tonumber(id) or 0)
+        if n > 0 and #worn < 64 then worn[#worn + 1] = n end
+    end
+    desc = {
+        avatar_type = body.avatarType == "R15" and "R15" or "R6",
+        colors = {
+            head = colors.head, torso = colors.torso,
+            left_arm = colors.leftArm, right_arm = colors.rightArm,
+            left_leg = colors.leftLeg, right_leg = colors.rightLeg,
+        },
+        worn = worn,
+        scales = { height = tonumber(scales.height), width = tonumber(scales.width), head = tonumber(scales.head) },
+    }
+    cacheControl = "no-store"
+elseif _SERVER.REQUEST_METHOD == "GET" then
+    local uid = tonumber(_GET.userId)
+    if (not uid or uid <= 0) and _GET.handle and _GET.handle ~= "" then
+        local m = core.GetMasterDatabase()
+        if m ~= nil then
+            local rows = m:QueryTyped("SELECT Id FROM User WHERE Name = ? COLLATE NOCASE LIMIT 1;", tostring(_GET.handle))
+            if type(rows) == "table" and rows[1] then
+                uid = tonumber(rows[1].Id)
+            end
+        end
+    end
+    if (not uid or uid <= 0) and _USER ~= nil and _USER.Id ~= nil then
+        uid = tonumber(_USER.Id)
+    end
+    if not uid or uid <= 0 then
+        fail(400, "Missing userId.")
+    end
+    desc = { user_id = uid }
+else
+    fail(405, "GET or POST required.")
+end
+
+if send_rendered_avatar_scene and send_rendered_avatar_scene(desc, {
+    cache_control = cacheControl,
+    error_code = 500,
+    error_message = "Scene build failed.",
+}) then
+    die("")
+end
+
+local payload, err = render.AvatarScene(desc)
+if payload == nil then
+    fail(500, err or "Scene build failed.")
+end
+header("Content-Type: application/json; charset=utf-8")
+header("Cache-Control: " .. cacheControl)
+echo(payload)
+?>

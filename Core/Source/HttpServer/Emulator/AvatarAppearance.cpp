@@ -442,11 +442,52 @@ std::string AvatarAppearance::AssetTypeKey(const std::string& name) {
     return key;
 }
 
+bool AvatarAppearance::IsLimitFixed(int id) {
+    switch (static_cast<AssetType>(id)) {
+    case AssetType::TShirt: case AssetType::Shirt: case AssetType::Pants:
+    case AssetType::Face: case AssetType::Head:
+    case AssetType::Torso: case AssetType::RightArm: case AssetType::LeftArm:
+    case AssetType::LeftLeg: case AssetType::RightLeg:
+    case AssetType::Gear:
+        return true;
+    default:
+        // The animation types (48-56 movement, 61 emotes, 78 mood) and dynamic heads (79).
+        return (id >= 48 && id <= 56) || id == 61 || id == 78 || id == 79;
+    }
+}
+
+// Roblox's own limits, with accessories raised: noobWarrior's defaults before any server setting.
+static void ApplyDefaultLimits(nlohmann::json& rules) {
+    for (nlohmann::json& type : rules["wearableAssetTypes"]) {
+        const int id = type.value("id", 0);
+        // Hats and every accessory slot, rigid or layered; eyebrows and eyelashes are part of the
+        // face and stay at one.
+        if (id == 8 || (id >= 41 && id <= 47) || (id >= 64 && id <= 72))
+            type["maxNumber"] = 10;
+    }
+}
+
+// The engine wears exactly one of these (or none, for emotes), whatever a setting says.
+static void ApplyFixedLimits(nlohmann::json& rules, const nlohmann::json& roblox) {
+    for (nlohmann::json& type : rules["wearableAssetTypes"]) {
+        const int id = type.value("id", 0);
+        if (!AvatarAppearance::IsLimitFixed(id))
+            continue;
+        for (const nlohmann::json& original : roblox["wearableAssetTypes"])
+            if (original.value("id", 0) == id)
+                type["maxNumber"] = original.value("maxNumber", 1);
+    }
+}
+
 nlohmann::json AvatarAppearance::BuildRulesJson(Core* core) {
-    nlohmann::json j = nlohmann::json::parse(AvatarRules_json);
+    const nlohmann::json roblox = nlohmann::json::parse(AvatarRules_json);
+    nlohmann::json j = roblox;
+    ApplyDefaultLimits(j);
     Registry* reg = core != nullptr ? core->GetRegistry() : nullptr;
-    if (reg == nullptr)
+    if (reg == nullptr) {
+        ApplyFixedLimits(j, roblox);
         return j;
+    }
 
     std::string allowed = AllowedAvatarTypes(core);
     j["playerAvatarTypes"] = allowed == "both" ? nlohmann::json::array({ "R6", "R15" }) : nlohmann::json::array({ allowed });
@@ -471,6 +512,7 @@ nlohmann::json AvatarAppearance::BuildRulesJson(Core* core) {
                 type["maxNumber"] = std::max<int64_t>(0, limit.as<int64_t>());
         }
     }
+    ApplyFixedLimits(j, roblox);
     return j;
 }
 

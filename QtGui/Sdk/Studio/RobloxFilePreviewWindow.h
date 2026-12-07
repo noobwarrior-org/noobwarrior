@@ -28,6 +28,9 @@
 
 #include "ExplorerWidget.h"
 #include "PropertiesWidget.h"
+#include "../ModelViewerWidget.h"
+
+class QTimer;
 
 namespace NoobWarrior {
 class RobloxFilePreviewWindow : public QMainWindow {
@@ -42,6 +45,8 @@ protected:
     void closeEvent(QCloseEvent* event) override; // prompts about unsaved edits
 private:
     void Save(const QString& toPath);
+    // Re-renders the 3D view from the file as it is now, edits included.
+    void RefreshViewer();
 
     std::unique_ptr<Roblox::RobloxFile> mFile;
     QString mFilePath;
@@ -49,5 +54,7 @@ private:
     PropertiesWidget* mProperties;
     QDockWidget* mExplorerDock;
     QDockWidget* mPropertiesDock;
+    ModelViewerWidget* mViewer;
+    QTimer* mViewerRefresh;
 };
 }

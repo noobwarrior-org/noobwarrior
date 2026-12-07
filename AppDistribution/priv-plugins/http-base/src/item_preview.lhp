@@ -1,4 +1,5 @@
 <link rel="stylesheet" href="/css/item-preview.css">
+<link rel="stylesheet" href="/css/avatar-3d.css">
 <?lua
 -- ////////////////////////////////////////////////////////////////////////////////
 -- noobWarrior
@@ -488,10 +489,16 @@ end
 
     <div class="ip-card">
         <div class="ip-media-col">
-            <div class="ip-preview-box">
-                <img src="<?lua echo(iconUrl) ?>" alt="<?lua echo(esc(itemName)) ?>" onerror="this.parentElement.classList.add('ip-preview-empty');this.remove();">
+            <?lua
+                local enableUser3D = (itemTypeName == "User" and reg.GetKeyValue("emu.auth.enable_custom_pfp") ~= true)
+                local previewUrl = enableUser3D and string.format("/emu-thumbnail?assetId=%d&type=Avatar&size=420", id) or iconUrl
+            ?>
+            <div class="ip-preview-box"<?lua if enableUser3D then echo(string.format(' data-nw-avatar-3d="1" data-nw-avatar-user="%d" data-nw-avatar-default="3d"', id)) end ?>>
+                <img src="<?lua echo(previewUrl) ?>" alt="<?lua echo(esc(itemName)) ?>" onerror="this.parentElement.classList.add('ip-preview-empty');this.remove();">
                 <span class="ip-corner-badge"><?lua echo(esc(displayType)) ?></span>
-                <a class="ip-raw-btn" href="<?lua echo(iconUrl) ?>" target="_blank" rel="noopener" title="Open image in new tab">2D</a>
+                <?lua if not enableUser3D then ?>
+                    <a class="ip-raw-btn" href="<?lua echo(iconUrl) ?>" target="_blank" rel="noopener" title="Open image in new tab">2D</a>
+                <?lua end ?>
             </div>
 
             <?lua if isAsset and assetTypeId == 3 and canDownloadItems and hasData then ?>
@@ -689,3 +696,6 @@ end
         </div>
     <?lua end ?>
 </div>
+<?lua if itemTypeName == "User" and reg.GetKeyValue("emu.auth.enable_custom_pfp") ~= true then ?>
+<script src="/js/avatar-3d.js"></script>
+<?lua end ?>

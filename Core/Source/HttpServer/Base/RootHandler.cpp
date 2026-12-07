@@ -25,11 +25,15 @@
 #include <NoobWarrior/NoobWarrior.h>
 #include <NoobWarrior/HttpServer/Base/RootHandler.h>
 #include <NoobWarrior/HttpServer/Base/HttpServer.h>
+#include <NoobWarrior/HttpServer/Emulator/AvatarAppearance.h>
+#include <NoobWarrior/HttpServer/Emulator/RenderHandler.h>
+#include <NoobWarrior/Render/RenderService.h>
 #include <NoobWarrior/Shell/WebShell.h>
 #include <NoobWarrior/FileSystem/FileBrowser.h>
 
 #include <event2/buffer.h>
 #include <event2/http.h>
+#include <nlohmann/json.hpp>
 
 #include <fcntl.h>
 #ifdef _WIN32
@@ -38,8 +42,10 @@
 #include <unistd.h>
 #endif
 
+#include <algorithm>
 #include <cctype>
 #include <cstring>
+#include <format>
 #include <map>
 #include <optional>
 #include <tuple>
@@ -298,6 +304,113 @@ void RootHandler::OnRequest(evhttp_request* req, void *userdata) {
         evbuffer_free(body);
         sentReply = true;
         return { true, "" };
+    };
+    auto avatarFromLua = [](Core *core, sol::table desc) -> Render::AvatarDescription {
+        sol::optional<int64_t> userId = desc["user_id"];
+        if (userId)
+            return Render::AvatarDescription::FromAvatarFetchJson(
+                AvatarAppearance::BuildAvatarFetchJsonForUser(core, *userId));
+        nlohmann::json j;
+        j["avatarType"] = desc.get_or<std::string>("avatar_type", "R6");
+        if (sol::optional<sol::table> colors = desc["colors"]) {
+            const std::pair<const char *, const char *> keys[] = {
+                {"head", "head"}, {"torso", "torso"},
+                {"left_arm", "leftArm"}, {"right_arm", "rightArm"},
+                {"left_leg", "leftLeg"}, {"right_leg", "rightLeg"},
+            };
+            for (auto &[luaKey, jsonKey] : keys) {
+                sol::object v = (*colors)[luaKey];
+                if (v.is<std::string>())
+                    j["colors"][jsonKey] = v.as<std::string>();
+                else if (v.is<double>())
+                    j["colors"][jsonKey] = std::format("#{:06X}", static_cast<int>(v.as<double>()) & 0xFFFFFF);
+            }
+        }
+        if (sol::optional<sol::table> worn = desc["worn"])
+            for (auto &[k, v] : *worn)
+                if (v.is<double>())
+                    j["worn"].push_back(static_cast<int64_t>(v.as<double>()));
+        if (sol::optional<sol::table> scales = desc["scales"])
+            for (const char *key : {"height", "width", "depth", "head"}) {
+                sol::optional<double> v = (*scales)[key];
+                if (v) j["scales"][key] = *v;
+            }
+        return Render::AvatarDescription::FromEditorJson(j);
+    };
+    reqTbl["SendRenderedAvatar"] = [req, &sentReply, this, avatarFromLua](sol::table self, sol::table desc,
+                                                                          sol::optional<sol::table> opts) -> bool {
+        if (sentReply)
+            return false;
+        Core *core = mServer->GetCore();
+        Render::RenderService *svc = core != nullptr ? core->GetRenderService() : nullptr;
+        if (svc == nullptr)
+            return false;
+
+        Render::AvatarDescription avatar = avatarFromLua(core, desc);
+
+        Render::AvatarView view = Render::AvatarView::FullBody;
+        int size = 420;
+        std::string cacheControl = "max-age=60";
+        int errorCode = 500;
+        std::string errorMessage = "Render failed";
+        if (opts) {
+            if (sol::optional<std::string> v = (*opts)["view"]; v && *v == "headshot")
+                view = Render::AvatarView::Headshot;
+            if (sol::optional<double> s = (*opts)["size"])
+                size = std::clamp(static_cast<int>(*s), 48, 1024);
+            if (sol::optional<std::string> cc = (*opts)["cache_control"]; cc && !cc->empty())
+                cacheControl = *cc;
+            if (sol::optional<double> ec = (*opts)["error_code"])
+                errorCode = static_cast<int>(*ec);
+            if (sol::optional<std::string> em = (*opts)["error_message"]; em && !em->empty())
+                errorMessage = *em;
+        }
+
+        auto reply = DeferredReply::Begin(req);
+        sentReply = true;
+        svc->RenderAvatarAsync(avatar, view, size,
+                               [reply, cacheControl = std::move(cacheControl), errorCode,
+                                errorMessage = std::move(errorMessage)](Render::RenderResult r) {
+            if (r.Ok)
+                reply->SendPng(r.Picture.EncodePng(), cacheControl.c_str());
+            else
+                reply->SendError(errorCode, errorMessage.c_str());
+        });
+        return true;
+    };
+    reqTbl["SendRenderedAvatarScene"] = [req, &sentReply, this, avatarFromLua](sol::table self, sol::table desc,
+                                                                               sol::optional<sol::table> opts) -> bool {
+        if (sentReply)
+            return false;
+        Core *core = mServer->GetCore();
+        Render::RenderService *svc = core != nullptr ? core->GetRenderService() : nullptr;
+        if (svc == nullptr)
+            return false;
+
+        Render::AvatarDescription avatar = avatarFromLua(core, desc);
+        std::string cacheControl = "max-age=60";
+        int errorCode = 500;
+        std::string errorMessage = "Scene build failed";
+        if (opts) {
+            if (sol::optional<std::string> cc = (*opts)["cache_control"]; cc && !cc->empty())
+                cacheControl = *cc;
+            if (sol::optional<double> ec = (*opts)["error_code"])
+                errorCode = static_cast<int>(*ec);
+            if (sol::optional<std::string> em = (*opts)["error_message"]; em && !em->empty())
+                errorMessage = *em;
+        }
+
+        auto reply = DeferredReply::Begin(req);
+        sentReply = true;
+        svc->RenderAvatarSceneAsync(avatar,
+                                    [reply, cacheControl = std::move(cacheControl), errorCode,
+                                     errorMessage = std::move(errorMessage)](std::string json) {
+            if (!json.empty())
+                reply->SendJson(json, cacheControl.c_str());
+            else
+                reply->SendError(errorCode, errorMessage.c_str());
+        });
+        return true;
     };
     if (method == EVHTTP_REQ_POST) {
         struct evbuffer *buf = evhttp_request_get_input_buffer(req);

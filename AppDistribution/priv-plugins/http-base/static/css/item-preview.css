@@ -108,6 +108,14 @@
     display: block;
 }
 
+.ip-preview-box img[hidden] {
+    display: none;
+}
+
+.ip-preview-box.nw-av3d-active::after {
+    display: none;
+}
+
 .ip-preview-empty::after {
     content: "No preview";
     position: absolute;

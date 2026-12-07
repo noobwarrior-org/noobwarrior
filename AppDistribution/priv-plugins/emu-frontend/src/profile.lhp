@@ -95,6 +95,17 @@ if presence.Type == 0 then
     end
 end
 
+local customPfp = reg.GetKeyValue("emu.auth.enable_custom_pfp") == true
+local hasProfileAvatar = profile.has_avatar(db, id)
+local profileAvatarUrl = nil
+if hasProfileAvatar then
+    if customPfp then
+        profileAvatarUrl = string.format("/emu-thumbnail?assetId=%d&type=AvatarHeadShot", id)
+    else
+        profileAvatarUrl = string.format("/emu-thumbnail?assetId=%d&type=Avatar&size=352", id)
+    end
+end
+
 profileContext = {
     Site        = "emu",
     IsMaster    = false,
@@ -109,7 +120,8 @@ profileContext = {
     Rank        = u.Rank,
     ProfileCss  = u.ProfileCss or "",
     ProfileUrl  = profileUrl,
-    AvatarUrl   = profile.has_avatar(db, id) and string.format("/emu-thumbnail?assetId=%d&type=AvatarHeadShot", id) or nil,
+    AvatarUrl   = profileAvatarUrl,
+    EnableAvatar3D = hasProfileAvatar and not customPfp,
     Presence    = presence,
     CanEdit           = isOwner,
     CanReport         = _USER ~= nil and tonumber(_USER.Id) ~= id and has_permission("report"),

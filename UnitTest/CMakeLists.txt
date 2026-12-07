@@ -25,6 +25,7 @@ target_sources(NoobWarrior.UnitTest PRIVATE
     PROPTest.cpp
     StudioServerPlaceCacheTest.cpp
     VoiceSfuSdpTest.cpp
+    RenderTest.cpp
 )
 if (TARGET NoobWarrior.VoiceSfu)
     target_sources(NoobWarrior.UnitTest PRIVATE VoiceSfuTest.cpp)

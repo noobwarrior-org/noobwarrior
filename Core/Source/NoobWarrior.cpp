@@ -33,6 +33,7 @@
 #include <NoobWarrior/FileSystem/VirtualFileSystem.h>
 #include <NoobWarrior/Shell/WebShell.h>
 #include <NoobWarrior/TaskScheduler.h>
+#include <NoobWarrior/Render/RenderService.h>
 #include <NoobWarrior/Email/EmailSender.h>
 #ifdef NOOBWARRIOR_SSH_SERVER
 #include <NoobWarrior/Shell/SshServer.h>
@@ -204,6 +205,9 @@ Core::Core(Init init) :
 
     // Before the plugins run, so their autorun scripts can already send email.
     mEmailSender = new EmailSender(this);
+    // Likewise for rendering, and before any database writes a plugin makes, which can queue
+    // automatic thumbnails.
+    mRenderService = new Render::RenderService(this);
 
     if (mInit.LoadPlugins)
         GetPluginManager()->ExecutePlugins();
@@ -239,6 +243,8 @@ Core::~Core() {
 
     // Emails still being sent can hold Luau callbacks.
     NOOBWARRIOR_FREE_PTR(mEmailSender)
+    // Its worker may be mid-render on the databases' behalf.
+    NOOBWARRIOR_FREE_PTR(mRenderService)
     // Their consoles hold commands that plugins registered, so they go before the plugins and Lua do.
     NOOBWARRIOR_FREE_PTR(mTaskScheduler)
     NOOBWARRIOR_FREE_PTR(mWebShell)
@@ -261,6 +267,10 @@ Core::~Core() {
         if (GetEmuKeychain()->WriteToKeychain() != AuthResponse::Success)
             Out("Core", "GetEmuKeychain()->WriteToKeychain() failed");
     }
+
+    // Stop any in-flight NetClient async requests before tearing down libcurl and Lua.
+    if (mLuaState != nullptr)
+        mLuaState->CancelAsync();
 
     GetEmuDbManager()->UnmountDatabases();
     sqlite3_shutdown();
@@ -358,6 +368,10 @@ WebShell *Core::GetWebShell() {
 
 TaskScheduler *Core::GetTaskScheduler() {
     return mTaskScheduler;
+}
+
+Render::RenderService *Core::GetRenderService() {
+    return mRenderService;
 }
 
 EmailSender *Core::GetEmailSender() {

@@ -74,6 +74,7 @@ if (NOOBWARRIOR_TARGET_CORE)
     add_subdirectory(RoundTripPlace)
     add_subdirectory(DiffPlace)
     add_subdirectory(PlacePollution)
+    add_subdirectory(RenderTool)
 endif()
 
 if (NOOBWARRIOR_TARGET_UNITTEST)

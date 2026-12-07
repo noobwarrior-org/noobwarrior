@@ -59,9 +59,14 @@ class ItemListWidget;
 class ItemWidget;
 class EmuDb;
 class AvatarBackend;
+class AvatarPreviewWidget;
 struct AvatarData;
 struct AvatarCatalogPage;
 struct PlayerThumbQueue; // thread-safe queue of fetched thumbnails (defined in the .cpp)
+
+namespace Render {
+struct AvatarDescription;
+}
 
 struct AvatarBodyPart {
     QString key;
@@ -101,6 +106,7 @@ struct AvatarTab {
     QString name;
     std::vector<AvatarSubgroup> subgroups;
 
+    QWidget* widget { nullptr };
     QComboBox* subgroupCombo { nullptr };
     QLineEdit* search { nullptr };
     QTimer* searchTimer { nullptr }; // debounces search typing so it fetches once you pause, not per keystroke
@@ -140,6 +146,7 @@ protected:
     QString CurrentTargetName() const;
 
     QWidget* BuildAvatarBody();
+    QWidget* BuildBodyColorsTab();
     QWidget* BuildItemEditor();
     QWidget* BuildScaleWidget();
     QWidget* BuildOutfitsTab();
@@ -148,11 +155,14 @@ protected:
                      int row, int col, int w, int h, const QString& defaultColorName);
     void PickBodyColor(AvatarBodyPart& part);
     void ApplyBodyColor(const AvatarBodyPart& part);
+    Render::AvatarDescription BuildAvatarDescription() const;
+    void UpdateAvatarPreview();
 
     QDoubleSpinBox* MakeScaleField(const QString& regKey);
 
     // Subgroup / pagination plumbing.
     const AvatarSubgroup& ActiveSubgroup(const AvatarTab& tab) const;
+    AvatarTab* ActiveAvatarTab();
     // True if tab is the one currently shown in the item-editor tab widget. Remote thumbnails are only
     // fetched for the visible tab, so switching to a remote account doesn't block on all four tabs at once.
     bool IsActiveTab(const AvatarTab& tab) const;
@@ -209,9 +219,11 @@ private:
     AvatarBackend* mBackend { nullptr };
     bool mLocal { true }; // true = local registry player; false = a remote DB-backed account
     bool mDirty { false }; // unsaved edits to the current target (prompts a save before switching)
+    bool mLoading { false };
     int mPumpDepth { 0 };        // >0 while a blocking server call runs on a nested event loop
     std::atomic<bool> mCloseRequested { false }; // close requested during a pump; honored once idle
     QTabWidget* mItemTabs { nullptr }; // the item-editor tab widget (for the visible-tab check)
+    AvatarPreviewWidget* mAvatarPreview { nullptr };
 
     // Async thumbnail loading state. The worker holds copies of the queue/cancel/inflight shared_ptrs, so it
     // never touches this dialog and can safely outlive it; results are matched to the live view by mFetchEpoch.

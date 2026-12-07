@@ -49,6 +49,15 @@ HttpRequest:SendError(status: number, reason: string?)
 
 Sends an error reply with the server's standard error page.
 
+## SendRenderedAvatar
+```luau
+HttpRequest:SendRenderedAvatar(desc: table, options: table?): boolean
+```
+
+Renders an avatar on the render worker thread and sends the PNG reply once it finishes, without blocking the event loop. `desc` takes either `{ user_id = id }` or an editor description (`avatar_type`, `colors`, `worn`, `scales`), matching [render.Avatar](/api/luau/libraries/render/Avatar).
+
+`options` may set `view` (`"full"` or `"headshot"`), `size` (48 to 1024, default 420), `cache_control` (default `"max-age=60"`), `error_code` (default 500) and `error_message` (default `"Render failed"`). Returns `true` if the render started; once it does, the renderer owns the request and later reply calls are ignored.
+
 # Example
 ```luau
 emu.OnRequest:Connect(function(req)

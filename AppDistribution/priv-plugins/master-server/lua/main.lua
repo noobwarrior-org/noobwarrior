@@ -457,6 +457,8 @@ local sitemap = {
     ["/v1/home/panels"] = "plugin://http-base@noobwarrior.org/src/api/home/panels.lhp",
     ["/v1/avatar/settings"] = { Page = "plugin://http-base@noobwarrior.org/src/api/avatar/settings.lhp", Permission = "items.write" },
     ["/v1/avatar/save"] = "plugin://http-base@noobwarrior.org/src/api/avatar/save.lhp",
+    ["/v1/avatar/render"] = "plugin://http-base@noobwarrior.org/src/api/avatar/render.lhp",
+    ["/v1/avatar/scene"] = "plugin://http-base@noobwarrior.org/src/api/avatar/scene.lhp",
     ["/v1/email/settings"] = { Page = "plugin://http-base@noobwarrior.org/src/api/email/settings.lhp", Permission = "control_panel.execute" },
     ["/v1/email/test"] = { Page = "plugin://http-base@noobwarrior.org/src/api/email/test.lhp", Permission = "control_panel.execute" },
     ["/v1/registration/save"] = { Page = "plugin://http-base@noobwarrior.org/src/api/registration/save.lhp", Permission = "items.write" },

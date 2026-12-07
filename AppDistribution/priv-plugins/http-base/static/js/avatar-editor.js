@@ -50,6 +50,151 @@
         statusEl.className = "av-status" + (kind ? " av-status-" + kind : "");
     }
 
+    var renderImg = document.getElementById("av-render");
+    var renderPlaceholder = document.getElementById("av-render-placeholder");
+    var renderStage = renderImg ? renderImg.parentNode : null;
+    var renderUrls = ["/emu/v1/render/avatar?view=full&size=420", "/v1/avatar/render?view=full&size=420"];
+    var renderTimer = null;
+    var renderSeq = 0;
+    var renderObjectUrl = null;
+    var viewer3d = null;
+
+    function renderPreview2D() {
+        if (!renderImg) return;
+        var seq = ++renderSeq;
+        if (renderStage) renderStage.classList.add("av-rendering");
+        var attempt = function () {
+            return fetch(renderUrls[0], {
+                method: "POST",
+                credentials: "same-origin",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify(state)
+            }).then(function (r) {
+                if (r.status === 404 && renderUrls.length > 1) {
+                    renderUrls.shift();
+                    return attempt();
+                }
+                if (!r.ok) throw new Error("render failed");
+                return r.blob();
+            });
+        };
+        attempt().then(function (blob) {
+            if (seq !== renderSeq) return;
+            if (renderObjectUrl) URL.revokeObjectURL(renderObjectUrl);
+            renderObjectUrl = URL.createObjectURL(blob);
+            renderImg.src = renderObjectUrl;
+            if (!viewer3d || viewer3d.getMode() === "2d") {
+                renderImg.hidden = false;
+                if (renderPlaceholder) renderPlaceholder.hidden = true;
+            }
+        }).catch(function () {
+            if (seq !== renderSeq) return;
+            if (renderImg.hidden && renderPlaceholder && (!viewer3d || viewer3d.getMode() === "2d")) {
+                renderPlaceholder.textContent = "Preview unavailable";
+            }
+        }).then(function () {
+            if (seq === renderSeq && renderStage) renderStage.classList.remove("av-rendering");
+        });
+    }
+
+    if (renderStage && window.NwAvatar3D && window.NwAvatar3D.supported()) {
+        viewer3d = window.NwAvatar3D.mount(renderStage, {
+            sceneUrls: ["/emu/v1/render/avatar-scene", "/v1/avatar/scene"],
+            method: "POST",
+            defaultMode: "3d",
+            imgEl: renderImg,
+            onModeChange: function (m) {
+                if (m === "2d") {
+                    if (renderPlaceholder && renderImg.hidden) renderPlaceholder.hidden = false;
+                    renderPreview2D();
+                } else if (renderPlaceholder) {
+                    renderPlaceholder.hidden = true;
+                }
+            }
+        });
+        if (viewer3d && viewer3d.getMode() === "3d" && renderPlaceholder) {
+            renderPlaceholder.hidden = true;
+        }
+    }
+
+    function renderPreview() {
+        if (viewer3d && viewer3d.getMode() === "3d") {
+            viewer3d.load(state);
+            return;
+        }
+        renderPreview2D();
+    }
+
+    function schedulePreview() {
+        if (renderTimer) clearTimeout(renderTimer);
+        renderTimer = setTimeout(renderPreview, 200);
+    }
+
+    // Every change is saved on its own after a short pause, so a burst of clicks is one save.
+    var saveTimer = null;
+    var saving = false;
+    var saveAgain = false;
+
+    function saveNow() {
+        if (saveTimer) {
+            clearTimeout(saveTimer);
+            saveTimer = null;
+        }
+        if (saving) {
+            saveAgain = true;
+            return;
+        }
+        saving = true;
+        setStatus("Saving...", "");
+        fetch("/v1/avatar/save", {
+            method: "POST",
+            credentials: "same-origin",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(state)
+        }).then(function (r) {
+            return r.json().catch(function () { return { Ok: false, Message: "Bad server response" }; });
+        }).then(function (res) {
+            if (res && res.Ok) {
+                setStatus("Saved.", "ok");
+            } else {
+                setStatus((res && res.Message) || "Failed to save avatar.", "err");
+            }
+        }).catch(function () {
+            setStatus("Network error while saving.", "err");
+        }).then(function () {
+            saving = false;
+            if (saveAgain) {
+                saveAgain = false;
+                saveNow();
+            }
+        });
+    }
+
+    function scheduleSave() {
+        if (saveTimer) clearTimeout(saveTimer);
+        setStatus("Saving...", "");
+        saveTimer = setTimeout(saveNow, 600);
+    }
+
+    // Leaving with a save still waiting sends it anyway.
+    window.addEventListener("pagehide", function () {
+        if (!saveTimer) return;
+        clearTimeout(saveTimer);
+        saveTimer = null;
+        fetch("/v1/avatar/save", {
+            method: "POST",
+            credentials: "same-origin",
+            keepalive: true,
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(state)
+        });
+    });
+
+    function markChanged() {
+        scheduleSave();
+        schedulePreview();
+    }
+
     function normalizeHex(hex) {
         if (!hex) return "#F5CD30";
         var s = String(hex).trim();
@@ -129,7 +274,7 @@
         if (idx >= 0) {
             state.worn.splice(idx, 1);
             renderWornList();
-            setStatus("Unsaved changes.", "");
+            markChanged();
             return;
         }
         var it = itemsById[String(assetId)];
@@ -157,7 +302,7 @@
         }
         state.worn.push(assetId);
         renderWornList();
-        setStatus("Unsaved changes.", "");
+        markChanged();
     }
 
     // Tabs
@@ -230,7 +375,7 @@
                 state.colors[activePart] = hex;
             }
             updatePreviewColors();
-            setStatus("Unsaved changes.", "");
+            markChanged();
         });
     }
 
@@ -246,7 +391,7 @@
             if (this.disabled) return;
             state.avatarType = this.getAttribute("data-rig");
             syncRig();
-            setStatus("Unsaved changes.", "");
+            markChanged();
         });
     }
 
@@ -269,7 +414,7 @@
                 state.scales[key] = v;
                 var out = document.getElementById("av-scale-val-" + key);
                 if (out) out.textContent = v.toFixed(2);
-                setStatus("Unsaved changes.", "");
+                markChanged();
             }
         });
     }
@@ -283,33 +428,7 @@
             renderWornList();
             syncRig();
             syncScales();
-            setStatus("Reset to server default (click Save to apply).", "");
-        });
-    }
-
-    // Save button
-    var saveBtn = document.getElementById("av-save-btn");
-    if (saveBtn) {
-        saveBtn.addEventListener("click", function () {
-            saveBtn.disabled = true;
-            setStatus("Saving...", "");
-            fetch("/v1/avatar/save", {
-                method: "POST",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify(state)
-            }).then(function (r) {
-                return r.json().catch(function () { return { Ok: false, Message: "Bad server response" }; });
-            }).then(function (res) {
-                saveBtn.disabled = false;
-                if (res && res.Ok) {
-                    setStatus("Avatar saved.", "ok");
-                } else {
-                    setStatus((res && res.Message) || "Failed to save avatar.", "err");
-                }
-            }).catch(function () {
-                saveBtn.disabled = false;
-                setStatus("Network error while saving.", "err");
-            });
+            markChanged();
         });
     }
 
@@ -317,4 +436,5 @@
     renderWornList();
     syncRig();
     syncScales();
+    renderPreview();
 })();

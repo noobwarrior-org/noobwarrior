@@ -64,13 +64,21 @@
 #include <openssl/crypto.h>
 
 #include <array>
+#include <atomic>
 #include <charconv>
 #include <algorithm>
 #include <chrono>
+#include <condition_variable>
 #include <fstream>
 #include <iterator>
+#include <mutex>
+#include <thread>
 
 #include "NoobWarrior/Url.h"
+#include "NoobWarrior/Render/RenderService.h"
+
+#include <nlohmann/json.hpp>
+#include <format>
 #include "files/global_env_metatable.lua.inc.cpp"
 #include "files/rawget_path.lua.inc.cpp"
 #include "files/serpent.lua.inc.cpp"
@@ -119,9 +127,18 @@ static bool Argon2idHash(const std::string &password, const unsigned char *salt,
     return ok;
 }
 
+struct LuaState::AsyncGate {
+    std::mutex Mutex;
+    std::condition_variable Cv;
+    std::atomic<bool> Alive { true };
+    Core *CorePtr { nullptr };
+    size_t InFlight { 0 };
+};
+
 struct LuaNetClient {
     std::vector<std::pair<std::string, std::string>> defaultHeaders;
     long timeout = 30;
+    long connectTimeout = 3;
 };
 
 static int printBS(lua_State *L) {
@@ -146,8 +163,10 @@ int exception_handler(lua_State* L, sol::optional<const std::exception&> maybe_e
 
 LuaState::LuaState(Core* core) :
     mCore(core),
-    mLhp(this)
+    mLhp(this),
+    mAsyncGate(std::make_shared<AsyncGate>())
 {
+    mAsyncGate->CorePtr = core;
     set_exception_handler(&exception_handler);
 
     open_libraries(
@@ -168,6 +187,20 @@ LuaState::LuaState(Core* core) :
     do_string(global_env_metatable_lua);
     
     set("print", printBS);
+}
+
+LuaState::~LuaState() {
+    CancelAsync();
+}
+
+void LuaState::CancelAsync() {
+    mPendingCallbacks.clear();
+    if (!mAsyncGate)
+        return;
+    std::unique_lock lock(mAsyncGate->Mutex);
+    mAsyncGate->Alive.store(false, std::memory_order_release);
+    mAsyncGate->CorePtr = nullptr;
+    mAsyncGate->Cv.wait(lock, [this] { return mAsyncGate->InFlight == 0; });
 }
 
 int LuaState::Open() {
@@ -699,6 +732,7 @@ int LuaState::Open() {
     emuDbType["RenderThumbnailForAsset"] = [](EmuDb &db, int64_t id, sol::variadic_args va) {
         return db.RenderThumbnailForAsset(id, va.size() > 0 ? va.get<int>(0) : 0);
     };
+    emuDbType["HasThumbnail"] = &EmuDb::HasThumbnail;
     emuDbType["RetrieveAssetData"] = [bytesToString](EmuDb &db, int64_t id, int version) -> std::tuple<SqlDb::Response, std::string, std::string> {
         std::vector<unsigned char> data;
         std::string hash;
@@ -992,14 +1026,16 @@ int LuaState::Open() {
     };
 
     auto netClientType = new_usertype<LuaNetClient>("NetClient");
-    netClientType["SetTimeout"] = [](LuaNetClient& cli, long secs) { cli.timeout = secs; };
+    netClientType["SetTimeout"] = [](LuaNetClient& cli, long secs) { cli.timeout = secs > 0 ? secs : 1; };
+    netClientType["SetConnectTimeout"] = [](LuaNetClient& cli, long secs) { cli.connectTimeout = secs > 0 ? secs : 1; };
     netClientType["SetHeader"] = [](LuaNetClient& cli, std::string name, std::string value) {
         cli.defaultHeaders.push_back({std::move(name), std::move(value)});
     };
     auto doRequest = [](const std::string &method, const std::string &url, const std::string &body,
                         const std::string &contentType,
                         const std::vector<std::pair<std::string, std::string>> &headers,
-                        long timeout) -> cpr::Response {
+                        long timeout, long connectTimeout,
+                        std::shared_ptr<AsyncGate> gate = nullptr) -> cpr::Response {
         cpr::Session session;
         session.SetUrl(cpr::Url{url});
         cpr::Header h;
@@ -1009,7 +1045,16 @@ int LuaState::Open() {
             h["Content-Type"] = contentType;
         session.SetHeader(h);
         session.SetTimeout(cpr::Timeout{std::chrono::seconds(timeout)});
+        const long ct = connectTimeout > 0 ? std::min(connectTimeout, timeout) : timeout;
+        session.SetConnectTimeout(cpr::ConnectTimeout{std::chrono::seconds(ct)});
         curl_easy_setopt(session.GetCurlHolder()->handle, CURLOPT_SSL_OPTIONS, (long)CURLSSLOPT_NATIVE_CA);
+        if (gate) {
+            session.SetProgressCallback(cpr::ProgressCallback{
+                [gate](cpr::cpr_pf_arg_t, cpr::cpr_pf_arg_t, cpr::cpr_pf_arg_t, cpr::cpr_pf_arg_t, intptr_t) -> bool {
+                    return gate->Alive.load(std::memory_order_acquire);
+                }
+            });
+        }
         if (!body.empty())
             session.SetBody(cpr::Body{body});
         if (method == "POST")    return session.Post();
@@ -1029,18 +1074,61 @@ int LuaState::Open() {
             tbl["Error"] = res.error.message;
         return tbl;
     };
+    auto runAsync = [this, doRequest, buildResponse](std::string method, std::string url, std::string body,
+                                                     std::string contentType,
+                                                     std::vector<std::pair<std::string, std::string>> headers,
+                                                     long timeout, long connectTimeout,
+                                                     sol::protected_function callback) {
+        if (!mAsyncGate || !mAsyncGate->Alive.load(std::memory_order_acquire))
+            return;
+        const uint64_t id = mNextCallbackId++;
+        mPendingCallbacks.emplace(id, std::move(callback));
+        auto gate = mAsyncGate;
+        {
+            std::lock_guard lock(gate->Mutex);
+            gate->InFlight++;
+        }
+        std::thread([this, gate, doRequest, buildResponse, id,
+                     method = std::move(method), url = std::move(url), body = std::move(body),
+                     contentType = std::move(contentType), headers = std::move(headers),
+                     timeout, connectTimeout]() mutable {
+            cpr::Response res = doRequest(method, url, body, contentType, headers, timeout, connectTimeout, gate);
+            {
+                std::lock_guard lock(gate->Mutex);
+                if (gate->Alive.load(std::memory_order_acquire) && gate->CorePtr != nullptr) {
+                    auto resPtr = std::make_shared<cpr::Response>(std::move(res));
+                    gate->CorePtr->RunOnEventLoop([this, gate, buildResponse, id, resPtr]() {
+                        if (!gate->Alive.load(std::memory_order_acquire))
+                            return;
+                        auto it = mPendingCallbacks.find(id);
+                        if (it == mPendingCallbacks.end())
+                            return;
+                        sol::protected_function cb = std::move(it->second);
+                        mPendingCallbacks.erase(it);
+                        sol::protected_function_result r = cb(buildResponse(*resPtr));
+                        if (!r.valid()) {
+                            sol::error err = r;
+                            Out("Lua", "NetClient async callback error: {}", err.what());
+                        }
+                    });
+                }
+                gate->InFlight--;
+            }
+            gate->Cv.notify_all();
+        }).detach();
+    };
     netClientType["Get"] = [doRequest, buildResponse](LuaNetClient &c, std::string url) -> sol::table {
-        return buildResponse(doRequest("GET", url, "", "", c.defaultHeaders, c.timeout));
+        return buildResponse(doRequest("GET", url, "", "", c.defaultHeaders, c.timeout, c.connectTimeout));
     };
     netClientType["Post"] = [doRequest, buildResponse](LuaNetClient &c, std::string url, std::string body, std::string contentType) -> sol::table {
-        return buildResponse(doRequest("POST", url, body, contentType, c.defaultHeaders, c.timeout));
+        return buildResponse(doRequest("POST", url, body, contentType, c.defaultHeaders, c.timeout, c.connectTimeout));
     };
     netClientType["PostJson"] = [this, doRequest, buildResponse](LuaNetClient &c, std::string url, sol::table tbl) -> sol::table {
         sol::protected_function jsonEncode = (*this)["json"]["stringify"];
         std::string body;
         auto encRes = jsonEncode(tbl);
         if (encRes.valid()) body = encRes.get<std::string>();
-        return buildResponse(doRequest("POST", url, body, "application/json", c.defaultHeaders, c.timeout));
+        return buildResponse(doRequest("POST", url, body, "application/json", c.defaultHeaders, c.timeout, c.connectTimeout));
     };
     netClientType["Request"] = [doRequest, buildResponse](LuaNetClient &c, sol::table params) -> sol::table {
         std::string url = params.get_or<std::string>("Url", "");
@@ -1054,7 +1142,34 @@ int LuaState::Open() {
             for (const auto &kv : *extraHeaders)
                 headers.push_back({kv.first.as<std::string>(), kv.second.as<std::string>()});
         }
-        return buildResponse(doRequest(method, url, body, contentType, headers, c.timeout));
+        return buildResponse(doRequest(method, url, body, contentType, headers, c.timeout, c.connectTimeout));
+    };
+    netClientType["GetAsync"] = [runAsync](LuaNetClient &c, std::string url, sol::protected_function callback) {
+        runAsync("GET", std::move(url), "", "", c.defaultHeaders, c.timeout, c.connectTimeout, std::move(callback));
+    };
+    netClientType["PostAsync"] = [runAsync](LuaNetClient &c, std::string url, std::string body, std::string contentType, sol::protected_function callback) {
+        runAsync("POST", std::move(url), std::move(body), std::move(contentType), c.defaultHeaders, c.timeout, c.connectTimeout, std::move(callback));
+    };
+    netClientType["PostJsonAsync"] = [this, runAsync](LuaNetClient &c, std::string url, sol::table tbl, sol::protected_function callback) {
+        sol::protected_function jsonEncode = (*this)["json"]["stringify"];
+        std::string body;
+        auto encRes = jsonEncode(tbl);
+        if (encRes.valid()) body = encRes.get<std::string>();
+        runAsync("POST", std::move(url), std::move(body), "application/json", c.defaultHeaders, c.timeout, c.connectTimeout, std::move(callback));
+    };
+    netClientType["RequestAsync"] = [runAsync](LuaNetClient &c, sol::table params, sol::protected_function callback) {
+        std::string url = params.get_or<std::string>("Url", "");
+        std::string method = params.get_or<std::string>("Method", "GET");
+        std::transform(method.begin(), method.end(), method.begin(), [](unsigned char c) { return static_cast<char>(std::toupper(c)); });
+        std::string body = params.get_or<std::string>("Body", "");
+        std::string contentType = params.get_or<std::string>("ContentType", "");
+        std::vector<std::pair<std::string, std::string>> headers = c.defaultHeaders;
+        sol::optional<sol::table> extraHeaders = params["Headers"];
+        if (extraHeaders) {
+            for (const auto &kv : *extraHeaders)
+                headers.push_back({kv.first.as<std::string>(), kv.second.as<std::string>()});
+        }
+        runAsync(std::move(method), std::move(url), std::move(body), std::move(contentType), std::move(headers), c.timeout, c.connectTimeout, std::move(callback));
     };
 
     sol::table lhpLib = create_table();
@@ -1175,6 +1290,113 @@ int LuaState::Open() {
         return AuthUtil::Ed25519Verify(pubHex, msg, sigHex);
     });
     set("crypto", cryptoLib);
+
+    // The place/avatar renderer. Calls block until the image is ready (asset lookups keep being
+    // answered meanwhile) and return PNG bytes, or nil and a reason.
+    sol::table renderLib = create_table();
+    {
+        using namespace NoobWarrior::Render;
+        auto optInt = [](const sol::optional<sol::table> &opts, const char *key, int fallback) {
+            if (!opts) return fallback;
+            sol::optional<double> v = (*opts)[key];
+            return v ? static_cast<int>(*v) : fallback;
+        };
+        auto optString = [](const sol::optional<sol::table> &opts, const char *key) {
+            if (!opts) return std::string();
+            sol::optional<std::string> v = (*opts)[key];
+            return v ? *v : std::string();
+        };
+        auto applyOptions = [optInt, optString](RenderOptions &o, const sol::optional<sol::table> &opts) {
+            const int size = optInt(opts, "size", 0);
+            o.Width = optInt(opts, "width", size > 0 ? size : o.Width);
+            o.Height = optInt(opts, "height", size > 0 ? size : o.Height);
+            o.Supersample = optInt(opts, "supersample", o.Supersample);
+            if (optString(opts, "camera") == "saved")
+                o.Camera = CameraMode::Saved;
+            if (opts) {
+                sol::optional<bool> transparent = (*opts)["transparent"];
+                if (transparent)
+                    o.TransparentBackground = *transparent;
+            }
+        };
+        auto finish = [](sol::this_state s, const RenderResult &r) -> std::tuple<sol::object, sol::object> {
+            if (!r.Ok)
+                return {sol::lua_nil, sol::make_object(s, r.Error.empty() ? std::string("render failed") : r.Error)};
+            const std::vector<unsigned char> png = r.Picture.EncodePng();
+            return {sol::make_object(s, std::string(png.begin(), png.end())), sol::lua_nil};
+        };
+        auto service = [this]() -> RenderService * {
+            RenderService *svc = mCore ? mCore->GetRenderService() : nullptr;
+            if (svc == nullptr)
+                throw sol::error("the renderer is not running");
+            return svc;
+        };
+
+        auto parseAvatarDesc = [this](sol::table desc) -> AvatarDescription {
+            sol::optional<int64_t> userId = desc["user_id"];
+            if (userId)
+                return AvatarDescription::FromAvatarFetchJson(AvatarAppearance::BuildAvatarFetchJsonForUser(mCore, *userId));
+            nlohmann::json j;
+            j["avatarType"] = desc.get_or<std::string>("avatar_type", "R6");
+            if (sol::optional<sol::table> colors = desc["colors"]) {
+                const std::pair<const char *, const char *> keys[] = {{"head", "head"}, {"torso", "torso"},
+                    {"left_arm", "leftArm"}, {"right_arm", "rightArm"}, {"left_leg", "leftLeg"}, {"right_leg", "rightLeg"}};
+                for (auto &[luaKey, jsonKey] : keys) {
+                    sol::object v = (*colors)[luaKey];
+                    if (v.is<std::string>())
+                        j["colors"][jsonKey] = v.as<std::string>();
+                    else if (v.is<double>())
+                        j["colors"][jsonKey] = std::format("#{:06X}", static_cast<int>(v.as<double>()) & 0xFFFFFF);
+                }
+            }
+            if (sol::optional<sol::table> worn = desc["worn"])
+                for (auto &[k, v] : *worn)
+                    if (v.is<double>())
+                        j["worn"].push_back(static_cast<int64_t>(v.as<double>()));
+            if (sol::optional<sol::table> scales = desc["scales"])
+                for (const char *key : {"height", "width", "depth", "head"}) {
+                    sol::optional<double> v = (*scales)[key];
+                    if (v) j["scales"][key] = *v;
+                }
+            return AvatarDescription::FromEditorJson(j);
+        };
+
+        renderLib.set_function("Avatar", [service, applyOptions, finish, optString, parseAvatarDesc](sol::this_state s, sol::table desc,
+                                                                                                   sol::optional<sol::table> opts) {
+            AvatarDescription avatar = parseAvatarDesc(desc);
+            const AvatarView view = optString(opts, "view") == "headshot" ? AvatarView::Headshot : AvatarView::FullBody;
+            RenderService *svc = service();
+            RenderOptions o = svc->DefaultOptions(420, 420);
+            applyOptions(o, opts);
+            return finish(s, svc->RenderAvatarNow(avatar, view, o));
+        });
+        renderLib.set_function("AvatarScene", [service, parseAvatarDesc](sol::this_state s, sol::table desc) -> sol::variadic_results {
+            sol::variadic_results res;
+            std::string json = service()->RenderAvatarSceneNow(parseAvatarDesc(desc));
+            if (json.empty()) {
+                res.push_back(sol::make_object(s, sol::lua_nil));
+                res.push_back(sol::make_object(s, std::string("scene build failed")));
+            } else {
+                res.push_back(sol::make_object(s, std::move(json)));
+            }
+            return res;
+        });
+        renderLib.set_function("Asset", [service, applyOptions, finish](sol::this_state s, int64_t id, sol::optional<sol::table> opts) {
+            RenderService *svc = service();
+            RenderOptions o = svc->DefaultOptions(420, 420);
+            applyOptions(o, opts);
+            return finish(s, svc->Run([id, o](Backend &b, AssetSource &src) { return RenderAsset(b, id, src, o); }));
+        });
+        renderLib.set_function("File", [service, applyOptions, finish](sol::this_state s, const std::string &data, sol::optional<sol::table> opts) {
+            RenderService *svc = service();
+            RenderOptions o = svc->DefaultOptions(420, 420);
+            applyOptions(o, opts);
+            const Bytes bytes(data.begin(), data.end());
+            return finish(s, svc->Run([bytes, o](Backend &b, AssetSource &src) { return RenderFile(b, bytes, src, o); }));
+        });
+        renderLib.set_function("GetBackend", [service]() { return service()->BackendDescription(); });
+    }
+    set("render", renderLib);
 
     sol::table coreLib = create_table();
     coreLib.set_function("GetVersion", []() -> const char* {
@@ -1502,6 +1724,9 @@ int LuaState::Open() {
     // when robloxDefaults is true.
     coreLib.set_function("GetAvatarRulesJson", [this](sol::optional<bool> robloxDefaults) -> std::string {
         return AvatarAppearance::BuildRulesJson(robloxDefaults.value_or(false) ? nullptr : mCore).dump();
+    });
+    coreLib.set_function("IsAvatarLimitFixed", [](int assetTypeId) -> bool {
+        return AvatarAppearance::IsLimitFixed(assetTypeId);
     });
     coreLib.set_function("AvatarAssetTypeKey", [](const std::string &name) -> std::string {
         return AvatarAppearance::AssetTypeKey(name);

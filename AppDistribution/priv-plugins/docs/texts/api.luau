@@ -46,6 +46,7 @@ return {
                     library("json"),
                     library("lang", { "GetAvailableLanguages", "GetCode", "Has", "Translate" }),
                     library("lhp", { "Render", "RenderFile" }),
+                    library("render", { "Asset", "Avatar", "File", "GetBackend" }),
                     library("reg", { "GetKeyValue", "Save", "SetKeyComment", "SetKeyValue", "SetKeyValueIfNotSet" }),
                     library("serpent"),
                     library("url", {

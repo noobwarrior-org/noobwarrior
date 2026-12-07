@@ -67,6 +67,7 @@ namespace NoobWarrior {
 class SshServer;
 class WebShell;
 class TaskScheduler;
+namespace Render { class RenderService; }
 class EmailSender;
 struct Init {
     int         ArgCount        {};
@@ -186,6 +187,7 @@ public:
     SshServer *GetSshServer();
     WebShell *GetWebShell();
     TaskScheduler *GetTaskScheduler();
+    Render::RenderService *GetRenderService();
     EmailSender *GetEmailSender();
 
     MasterKeychain* GetMasterKeychain();
@@ -347,6 +349,7 @@ private:
     SshServer*                      mSshServer { nullptr };
     WebShell*                       mWebShell { nullptr };
     TaskScheduler*                  mTaskScheduler { nullptr };
+    Render::RenderService*          mRenderService { nullptr };
     EmailSender*                    mEmailSender { nullptr };
 
     MasterKeychain*                 mMasterKeychain;

@@ -17,6 +17,9 @@ Saving an avatar at `/emu/v1/avatar/mine` goes through `ApplyRules()`. Scales ou
 
 `emu.avatar.emotes` lists the emotes on every player's emote wheel, as `{ position, asset_id, name }` with positions 1 to 8.
 
+# Rendered pictures
+An account with no picture imported from Roblox gets its headshot and full-body pictures drawn by noobWarrior's renderer, and the avatar editor previews unsaved changes the same way. See [Rendering](/internals/rendering).
+
 # Profile pictures
 With `emu.auth.enable_custom_pfp` on, players can upload a picture in Settings, and it replaces every picture of their avatar:
 

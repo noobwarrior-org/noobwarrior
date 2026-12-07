@@ -208,6 +208,13 @@ local function renderPanelBody(panel)
             footHtml = string.format('<div class="nw-identity-foot"><a class="nw-report-link" href="%s">Report Abuse</a></div>', esc(ctx.ReportUrl))
         end
 
+        local avatarAttrs = ""
+        local avatarClass = "nw-profile-avatar"
+        if ctx.EnableAvatar3D and userId then
+            avatarClass = "nw-profile-avatar nw-profile-avatar-full"
+            avatarAttrs = string.format(' data-nw-avatar-3d="1" data-nw-avatar-user="%d" data-nw-avatar-default="3d"', userId)
+        end
+
         return string.format([[<div class="nw-identity-top">
                 <h1 class="nw-profile-displayname">%s's profile%s</h1>
                 <div class="nw-profile-handle">@%s%s</div>
@@ -215,7 +222,7 @@ local function renderPanelBody(panel)
             <div class="nw-identity-center">
                 <div class="nw-profile-presence %s">%s</div>
                 %s
-                <div class="nw-profile-avatar">
+                <div class="%s"%s>
                     <span class="nw-avatar-fallback">%s</span>
                     %s
                 </div>
@@ -230,6 +237,8 @@ local function renderPanelBody(panel)
             presenceClass,
             esc(presenceLabel),
             summaryHtml,
+            avatarClass,
+            avatarAttrs,
             esc(initial),
             avatarImg,
             actionsHtml,
@@ -645,6 +654,7 @@ local effectiveCss = visitorPlain and "" or web_theme.SafeInlineStyle(rawCss)
 echo(string.format([[<div id="profile-host" class="nw-profile-host" data-css-muted="%s">
     <template shadowrootmode="open">
         <link rel="stylesheet" href="/css/profile.css">
+        <link rel="stylesheet" href="/css/avatar-3d.css">
         <style id="nw-profile-custom-css">%s</style>
         <div class="nw-profile">]],
     visitorPlain and "1" or "0",
@@ -672,5 +682,6 @@ end
 echo([[</div>
     </template>
 </div>
+<script src="/js/avatar-3d.js"></script>
 <script src="/js/profile-editor.js"></script>]])
 ?>

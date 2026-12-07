@@ -1,8 +1,11 @@
 <?lua
-local peers = _G.MASTERSERVER_FEDERATION.GetPeers()
+local fed = _G.MASTERSERVER_FEDERATION
+local peers = fed.GetPeers()
 local out = {}
 for _, p in ipairs(peers or {}) do
-    out[#out + 1] = { Domain = p.Domain, BaseUrl = p.BaseUrl }
+    if tostring(p.Status or ""):lower() ~= "banned" and not fed.IsBanned(p.Domain) then
+        out[#out + 1] = { Domain = p.Domain, BaseUrl = p.BaseUrl }
+    end
 end
 
 header("Content-Type: application/json")

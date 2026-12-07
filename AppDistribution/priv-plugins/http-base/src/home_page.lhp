@@ -96,14 +96,24 @@ local function renderPanelBody(panel)
         local avImg = (ctx.AvatarUrl and ctx.AvatarUrl ~= "")
             and string.format('<img src="%s" alt="" onerror="this.remove()">', esc(ctx.AvatarUrl))
             or ""
+        local avBox
+        if ctx.EnableAvatar3D and userId then
+            avBox = string.format(
+                '<div class="nw-home-avatar nw-home-avatar-full" data-nw-avatar-3d="1" data-nw-avatar-user="%d" data-nw-avatar-default="3d"><span class="nw-home-avatar-fallback">%s</span>%s</div>',
+                userId, esc(initial), avImg)
+        else
+            avBox = string.format(
+                '<a class="nw-home-avatar" href="%s" aria-label="Your profile"><span class="nw-home-avatar-fallback">%s</span>%s</a>',
+                esc(ctx.ProfileUrl or "/"), esc(initial), avImg)
+        end
         return string.format([[<div class="nw-home-avatar-wrap">
-            <a class="nw-home-avatar" href="%s" aria-label="Your profile"><span>%s</span>%s</a>
+            %s
             <div class="nw-home-avatar-links">
                 <a href="%s">Profile</a>
                 <a href="/avatar">Avatar</a>
                 <a href="/settings">Settings</a>
             </div>
-        </div>]], esc(ctx.ProfileUrl or "/"), esc(initial), avImg, esc(ctx.ProfileUrl or "/")), nil, nil
+        </div>]], avBox, esc(ctx.ProfileUrl or "/")), nil, nil
 
     elseif kind == "forum_activity" then
         local threads = loadForumThreads()
@@ -468,7 +478,7 @@ do
     end
 end
 
-echo('<link rel="stylesheet" href="/css/profile-editor.css"><link rel="stylesheet" href="/css/home.css">')
+echo('<link rel="stylesheet" href="/css/profile-editor.css"><link rel="stylesheet" href="/css/home.css"><link rel="stylesheet" href="/css/avatar-3d.css">')
 if _GET["err"] then echo('<p class="cp-flash cp-error">' .. esc(_GET["err"]) .. "</p>") end
 if _GET["msg"] then echo('<p class="cp-flash">' .. esc(_GET["msg"]) .. "</p>") end
 
@@ -514,5 +524,5 @@ echo("</div>")
 if #fullBottom > 0 then
     echo('<div class="nw-home-full" data-drop-col="full-bottom">' .. table.concat(fullBottom) .. "</div>")
 end
-echo('</div><script src="/js/home-editor.js"></script>')
+echo('</div><script src="/js/avatar-3d.js"></script><script src="/js/home-editor.js"></script>')
 ?>

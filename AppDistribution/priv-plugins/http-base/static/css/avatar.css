@@ -90,10 +90,33 @@
 
 .av-stage {
     position: relative;
+    aspect-ratio: 1 / 1;
+    overflow: hidden;
     background: var(--nw-bg, #121212);
     border: 1px solid var(--nw-border, #2a2a2a);
     border-radius: 4px;
     margin-bottom: 12px;
+}
+
+.av-render {
+    display: block;
+    width: 100%;
+    height: auto;
+    aspect-ratio: 1 / 1;
+    transition: opacity 0.15s ease;
+}
+
+.av-render[hidden] {
+    display: none;
+}
+
+.av-stage.av-rendering .av-render {
+    opacity: 0.65;
+}
+
+/* display: flex below would otherwise beat the hidden attribute and leave an empty box. */
+.av-placeholder[hidden] {
+    display: none;
 }
 
 .av-placeholder {

@@ -25,6 +25,7 @@ return {
             page("task_scheduler", "Task scheduler", "task-scheduler.md"),
             page("email", "Email", "email.md"),
             page("avatars", "Avatars", "avatars.md"),
+            page("rendering", "Rendering", "rendering.md"),
             page("registration", "Registration and invites", "registration.md"),
             page("joining", "Joining from the website", "joining.md"),
             page("roblox_files", "Roblox files", "roblox-files.md")

@@ -19,11 +19,23 @@ local me = _SESSION.User
 local meId = me and tonumber(me.Id) or nil
 local db = core.GetMasterDatabase()
 
+local customPfp = reg.GetKeyValue("emu.auth.enable_custom_pfp") == true
+local hasHomeAvatar = meId and profile.has_avatar(db, meId) or false
+local homeAvatarUrl = nil
+if hasHomeAvatar then
+    if customPfp then
+        homeAvatarUrl = string.format("/emu-thumbnail?assetId=%d&type=AvatarHeadShot", meId)
+    else
+        homeAvatarUrl = string.format("/emu-thumbnail?assetId=%d&type=Avatar&size=352", meId)
+    end
+end
+
 homeContext = {
-    IsMaster   = false,
-    User       = me,
-    ProfileUrl = meId and string.format("/users/%d/profile", meId) or "/login",
-    AvatarUrl  = (meId and profile.has_avatar(db, meId)) and string.format("/emu-thumbnail?assetId=%d&type=AvatarHeadShot", meId) or nil,
+    IsMaster       = false,
+    User           = me,
+    ProfileUrl     = meId and string.format("/users/%d/profile", meId) or "/login",
+    AvatarUrl      = homeAvatarUrl,
+    EnableAvatar3D = hasHomeAvatar and not customPfp,
 
     LoadFeed = function(page, perPage)
         perPage = tonumber(perPage) or 8

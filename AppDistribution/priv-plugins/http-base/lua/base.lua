@@ -444,6 +444,12 @@ function http_base.AttachToServer(srv, params)
                     ["send_file"] = function(root, path, inline, name)
                         return req:SendFile(tostring(root), tostring(path), inline == true, name)
                     end,
+                    ["send_rendered_avatar"] = function(desc, opts)
+                        return req:SendRenderedAvatar(desc, opts)
+                    end,
+                    ["send_rendered_avatar_scene"] = function(desc, opts)
+                        return req:SendRenderedAvatarScene(desc, opts)
+                    end,
                     ["_REQUEST"] = {},
                     ["_ENV"] = {},
                     ["session_destroy"] = session_destroy,

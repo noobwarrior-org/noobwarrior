@@ -4,7 +4,7 @@
 -- Plugin: Master Server
 -- File: api/fed/headshot.lhp
 -- Description: Public federation endpoint - a local account's headshot, for emulators that show this
---              master's accounts in the app. Only accounts with a stored headshot have one.
+--              master's accounts in the app. Accounts without a stored headshot get a rendered one.
 --              GET ?handle=<name or name@domain>
 -- Started by: Hattozo
 -- Started on: 12/4/2026
@@ -25,6 +25,19 @@ if reg.GetKeyValue("emu.auth.enable_custom_pfp") == true then
     bytes = row and m:RetrieveUserProfilePicture(row.Id)
 else
     bytes = row and core.GetEmuDbManager():RetrieveUserHeadshotData(row.Id)
+    if row and (bytes == nil or #bytes == 0) then
+        if send_rendered_avatar and send_rendered_avatar({ user_id = row.Id }, {
+            view = "headshot",
+            size = 150,
+            cache_control = "max-age=300",
+            error_code = 404,
+            error_message = "No headshot",
+        }) then
+            die("")
+        end
+        local ok, png = pcall(render.Avatar, { user_id = row.Id }, { view = "headshot", size = 150 })
+        if ok then bytes = png end
+    end
 end
 if bytes == nil or #bytes == 0 then
     http_response_code(404)

@@ -12,6 +12,7 @@ local esc = profile.esc
 local enc = profile.enc
 
 echo('<link rel="stylesheet" href="/css/avatar.css">')
+echo('<link rel="stylesheet" href="/css/avatar-3d.css">')
 
 if _USER == nil or _USER.Id == nil then
     echo('<div class="av-page"><h1>Avatar Editor</h1><p class="av-empty">You must <a href="/login">log in</a> to customize your avatar.</p></div>')
@@ -211,15 +212,15 @@ local SCALE_SPECS = {
             <span class="av-status" id="av-status"></span>
             <a class="av-btn" href="/catalog">Browse Catalog</a>
             <button type="button" class="av-btn" id="av-reset-btn">Reset Default</button>
-            <button type="button" class="av-btn av-btn-primary" id="av-save-btn">Save Avatar</button>
         </div>
     </div>
 
     <div class="av-layout">
         <div class="av-preview-card">
             <div class="av-stage">
-                <div class="av-placeholder">
-                    <span>Avatar preview</span>
+                <img class="av-render" id="av-render" alt="Avatar preview" hidden>
+                <div class="av-placeholder" id="av-render-placeholder">
+                    <span>Rendering...</span>
                 </div>
             </div>
 
@@ -313,4 +314,5 @@ local SCALE_SPECS = {
     </div>
 </div>
 <script type="application/json" id="nw-avatar-data"><?lua echo(cfgJson) ?></script>
+<script src="/js/avatar-3d.js"></script>
 <script src="/js/avatar-editor.js"></script>

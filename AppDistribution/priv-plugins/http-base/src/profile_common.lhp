@@ -198,12 +198,14 @@ end
 
 function profile.has_avatar(db, userId)
     if db == nil or userId == nil then return false end
-    local customOnly = reg.GetKeyValue("emu.auth.enable_custom_pfp") == true
-    local sql = customOnly
-        and "SELECT (ProfilePictureHash IS NOT NULL AND ProfilePictureHash <> '') AS HasAvatar FROM User WHERE Id = ?;"
-        or "SELECT ((HeadshotThumbnailHash IS NOT NULL AND HeadshotThumbnailHash <> '') OR (ProfilePictureHash IS NOT NULL AND ProfilePictureHash <> '')) AS HasAvatar FROM User WHERE Id = ?;"
-    local rows = db:QueryTyped(sql, userId)
-    return type(rows) == "table" and rows[1] ~= nil and tonumber(rows[1].HasAvatar) == 1
+    -- With profile pictures on, only an uploaded picture counts; avatar renders are never shown.
+    if reg.GetKeyValue("emu.auth.enable_custom_pfp") == true then
+        local rows = db:QueryTyped("SELECT (ProfilePictureHash IS NOT NULL AND ProfilePictureHash <> '') AS HasAvatar FROM User WHERE Id = ?;", userId)
+        return type(rows) == "table" and rows[1] ~= nil and tonumber(rows[1].HasAvatar) == 1
+    end
+    -- Otherwise every account has one: a stored headshot, or a picture the renderer draws.
+    local rows = db:QueryTyped("SELECT 1 AS Found FROM User WHERE Id = ?;", userId)
+    return type(rows) == "table" and rows[1] ~= nil
 end
 
 function profile.rank_name(rank)

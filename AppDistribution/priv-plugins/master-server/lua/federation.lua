@@ -26,22 +26,96 @@ local function rstrip(url)
     return (tostring(url or ""):gsub("/+$", ""))
 end
 
-local function newClient(timeout)
+local function newClient(timeout, connectTimeout)
     local c = NetClient.new()
     c:SetTimeout(timeout or 8)
+    c:SetConnectTimeout(connectTimeout or 2)
     return c
 end
 
+local function parseLoopbackPort(url)
+    local scheme, host, port = tostring(url or ""):match("^(%w+)://([^:/]+):?(%d*)")
+    if not host then return nil end
+    host = host:lower()
+    if host ~= "127.0.0.1" and host ~= "localhost" and host ~= "::1" then return nil end
+    return tonumber(port) or (scheme == "https" and 443 or 80)
+end
+
+local function isSelfMaster(url)
+    local port = parseLoopbackPort(url)
+    if not port then return false end
+    return port == (tonumber(reg.GetKeyValue("master.http_port")) or 80)
+        or port == (tonumber(reg.GetKeyValue("master.https_port")) or 443)
+end
+
+local function isSameProcessUrl(url)
+    local port = parseLoopbackPort(url)
+    if not port then return false end
+    return port == (tonumber(reg.GetKeyValue("master.http_port")) or 80)
+        or port == (tonumber(reg.GetKeyValue("master.https_port")) or 443)
+        or port == (tonumber(reg.GetKeyValue("emu.http_port")) or 8080)
+        or port == (tonumber(reg.GetKeyValue("emu.https_port")) or 53640)
+end
+
 local function httpGet(url, timeout)
+    if isSameProcessUrl(url) then return nil, "cannot request own process" end
     local res = newClient(timeout):Get(url)
     if not res or not res.Ok then return nil, (res and res.Error) or "request failed" end
     return res
 end
 
 local function httpPost(url, payload)
+    if isSameProcessUrl(url) then return nil, "cannot request own process" end
     local res = newClient():Post(url, json.stringify(payload), "application/json")
     if not res or not res.Ok then return nil, (res and res.Error) or "request failed" end
     return res
+end
+
+local function httpGetAsync(url, timeout, onDone)
+    if isSameProcessUrl(url) then
+        onDone(nil, "cannot request own process")
+        return
+    end
+    newClient(timeout or 5, 2):GetAsync(url, function(res)
+        if not res or not res.Ok then
+            onDone(nil, (res and res.Error) or "request failed")
+        else
+            onDone(res, nil)
+        end
+    end)
+end
+
+local function httpPostAsync(url, payload, timeout, onDone)
+    if isSameProcessUrl(url) then
+        onDone(nil, "cannot request own process")
+        return
+    end
+    newClient(timeout or 5, 2):PostAsync(url, json.stringify(payload), "application/json", function(res)
+        if not res or not res.Ok then
+            onDone(nil, (res and res.Error) or "request failed")
+        else
+            onDone(res, nil)
+        end
+    end)
+end
+
+local peerBackoff = {} -- lower(domain) -> { fails = n, nextRetry = ts }
+
+local function peerAvailable(domain)
+    local b = peerBackoff[tostring(domain or ""):lower()]
+    return b == nil or os.time() >= b.nextRetry
+end
+
+local function notePeerResult(domain, ok)
+    local key = tostring(domain or ""):lower()
+    if key == "" then return end
+    if ok then
+        peerBackoff[key] = nil
+    else
+        local fails = (peerBackoff[key] and peerBackoff[key].fails or 0) + 1
+        local delay = math.min(300, 60 * (2 ^ math.min(fails - 1, 3)))
+        peerBackoff[key] = { fails = fails, nextRetry = os.time() + delay }
+    end
 end
 
 local function parseJson(body)
@@ -115,6 +189,7 @@ function fed.UnbanPeer(domain)
     local set = bannedSet()
     set[domain] = nil
     writeBanned(set)
+    peerBackoff[domain] = nil
     db():QueryTyped("UPDATE Peer SET Status = 'active' WHERE Domain = ? COLLATE NOCASE;", domain)
     return true
 end
@@ -125,6 +200,50 @@ function fed.GetPeers()
     local rows = db():QueryTyped(
         "SELECT Id, Domain, BaseUrl, Name, FirstSeen, LastSeen, Status FROM Peer ORDER BY Domain ASC;")
     return asList(rows)
+end
+
+local function activePeers()
+    local out = {}
+    for _, peer in ipairs(fed.GetPeers()) do
+        local domain = tostring(peer.Domain or "")
+        if domain ~= "" and not fed.IsLocalDomain(domain)
+            and tostring(peer.Status or ""):lower() ~= "banned"
+            and not fed.IsBanned(domain)
+            and not isSameProcessUrl(peer.BaseUrl)
+            and peerAvailable(domain) then
+            out[#out + 1] = peer
+        end
+    end
+    return out
+end
+
+local function refreshPeerCache(cache, ttl, path, timeout, onPeerBody)
+    if cache.inflight or os.time() - cache.time < ttl then
+        return
+    end
+    local peers = activePeers()
+    if #peers == 0 then
+        cache.time = os.time()
+        cache.list = {}
+        return
+    end
+    cache.inflight = true
+    local collected = {}
+    local remaining = #peers
+    for _, peer in ipairs(peers) do
+        httpGetAsync(rstrip(peer.BaseUrl) .. path, timeout, function(res)
+            notePeerResult(peer.Domain, res ~= nil)
+            if res then
+                onPeerBody(peer, res.Body, collected)
+            end
+            remaining = remaining - 1
+            if remaining == 0 then
+                cache.time = os.time()
+                cache.list = collected
+                cache.inflight = false
+            end
+        end)
+    end
 end
 
 function fed.ResolveBaseUrl(domain)
@@ -168,32 +287,33 @@ function fed.LocalCatalog(assetType, search)
     return out
 end
 
--- Items from every federated (non-banned) peer's /fed/v1/catalog, each tagged with its origin domain. A
--- peer that's unreachable or slow is skipped, never fatal (blocking GETs are fine cross-process).
+local peerCatalogCache, peerCatalogCount = {}, 0
+
 function fed.PeerCatalog(assetType, search)
-    local out = {}
     assetType = tonumber(assetType) or 0
     search = tostring(search or "")
-    for _, peer in ipairs(fed.GetPeers()) do
-        local domain = tostring(peer.Domain or "")
-        if domain ~= "" and not fed.IsLocalDomain(domain)
-            and tostring(peer.Status):lower() ~= "banned" and not fed.IsBanned(domain) then
-            local url = fed.ResolveBaseUrl(domain) .. "/fed/v1/catalog?type=" .. tostring(assetType)
-                .. "&search=" .. _G.MASTERSERVER_URL_ENCODE(search)
-            local res = httpGet(url, 5)
-            if res and (not res.Status or res.Status < 400) then
-                local body = parseJson(res.Body)
-                if body and type(body.items) == "table" then
-                    for _, it in ipairs(body.items) do
-                        if it.id then
-                            out[#out + 1] = { id = it.id, name = it.name, db = it.db, originDomain = domain }
-                        end
-                    end
+    local key = tostring(assetType) .. "|" .. search
+    local entry = peerCatalogCache[key]
+    if entry == nil then
+        if peerCatalogCount >= 64 then
+            peerCatalogCache, peerCatalogCount = {}, 0
+        end
+        entry = { time = 0, list = {}, inflight = false }
+        peerCatalogCache[key] = entry
+        peerCatalogCount = peerCatalogCount + 1
+    end
+    local path = "/fed/v1/catalog?type=" .. tostring(assetType) .. "&search=" .. _G.MASTERSERVER_URL_ENCODE(search)
+    refreshPeerCache(entry, 30, path, 5, function(peer, bodyText, out)
+        local body = parseJson(bodyText)
+        if body and type(body.items) == "table" then
+            for _, it in ipairs(body.items) do
+                if it.id then
+                    out[#out + 1] = { id = it.id, name = it.name, db = it.db, originDomain = peer.Domain }
                 end
             end
         end
-    end
-    return out
+    end)
+    return entry.list
 end
 
 -- Fetches an asset's thumbnail bytes from a federated peer's /fed/v1/thumbnail (for the catalog proxy).
@@ -214,6 +334,9 @@ function fed.AddPeer(baseUrl)
     baseUrl = rstrip(baseUrl)
     if baseUrl == "" then
         return nil, "empty url"
+    end
+    if isSameProcessUrl(baseUrl) then
+        return nil, "that peer is this server"
     end
 
     local res, err = httpGet(baseUrl .. "/fed/v1/info")
@@ -242,6 +365,7 @@ function fed.AddPeer(baseUrl)
         db():QueryTyped("INSERT INTO Peer (Domain, BaseUrl, Name, PublicKey) VALUES (?, ?, ?, ?);",
             domain, baseUrl, name, pubKey)
     end
+    peerBackoff[domain:lower()] = nil
     return { Domain = domain, BaseUrl = baseUrl, Name = name }
 end
 
@@ -250,6 +374,9 @@ function fed.AutoAddPeer(domain, baseUrl)
         return
     end
     baseUrl = blank(baseUrl) and ("https://" .. domain) or rstrip(baseUrl)
+    if isSameProcessUrl(baseUrl) then
+        return
+    end
     db():QueryTyped("INSERT INTO Peer (Domain, BaseUrl, Name) VALUES (?, ?, ?);", domain, baseUrl, domain)
 end
 
@@ -270,19 +397,20 @@ function fed.AutoAccept(fromIdentity, baseUrl, offeredKey)
     end
 end
 
+local gossipCache = { time = 0, list = {}, inflight = false }
+
 function fed.GossipPeers()
     if not fed.AutoEnabled() then
         return
     end
-    for _, peer in ipairs(fed.GetPeers()) do
-        local res = httpGet(rstrip(peer.BaseUrl) .. "/fed/v1/peers")
-        local data = res and parseJson(res.Body)
+    refreshPeerCache(gossipCache, 60, "/fed/v1/peers", 5, function(_, bodyText)
+        local data = parseJson(bodyText)
         if data and type(data.Peers) == "table" then
             for _, p in ipairs(data.Peers) do
                 fed.AutoAddPeer(p.Domain, p.BaseUrl)
             end
         end
-    end
+    end)
 end
 
 -- Origin-callback verification
@@ -376,18 +504,6 @@ end
 
 function fed.JoinCanonical(identity, targetDomain, nonce)
     return table.concat({ "join", tostring(identity), tostring(targetDomain):lower(), tostring(nonce) }, "\n")
-end
-
--- True if targetUrl points back at THIS master (a slave may set emu.auth.master to its own master).
--- We then resolve the domain locally instead of an HTTP call to ourselves, which stalls the loop.
-local function isSelfMaster(url)
-    local scheme, host, port = tostring(url):match("^(%w+)://([^:/]+):?(%d*)")
-    if not host then return false end
-    host = host:lower()
-    if host ~= "127.0.0.1" and host ~= "localhost" and host ~= "::1" then return false end
-    port = tonumber(port) or (scheme == "https" and 443 or 80)
-    return port == (tonumber(reg.GetKeyValue("master.http_port")) or 80)
-        or port == (tonumber(reg.GetKeyValue("master.https_port")) or 443)
 end
 
 -- Runs on the player's HOME master. user is the authenticated local user row {Id, Name}; targetUrl is
@@ -636,16 +752,24 @@ function fed.RemotePresence(viewerUserId, identities)
     for domain, names in pairs(byDomain) do
         local key = viewerIdentity:lower() .. "|" .. domain
         local cached = remotePresence[key]
-        if not cached or os.time() - cached.Time > 30 then
+        if not cached then
+            cached = { Time = 0, ByName = {}, Inflight = false }
+            remotePresence[key] = cached
+        end
+        if not cached.Inflight and os.time() - cached.Time > 30 and peerAvailable(domain) then
+            cached.Inflight = true
             local actionId = hash.GenerateToken()
-            local res = newClient(3):Post(fed.ResolveBaseUrl(domain) .. "/fed/v1/presence", json.stringify({
+            httpPostAsync(fed.ResolveBaseUrl(domain) .. "/fed/v1/presence", {
                 Viewer = viewerIdentity, Handles = names, ActionId = actionId,
                 Signature = fed.SignAction(actionId, viewerIdentity, domain, presenceCanonical(names)),
                 PublicKey = _G.MASTERSERVER_PUBKEY, OriginBaseUrl = fed.SelfBaseUrl(),
-            }), "application/json")
-            local reply = res and res.Ok and parseJson(res.Body)
-            cached = { Time = os.time(), ByName = (reply and type(reply.Presence) == "table") and reply.Presence or {} }
-            remotePresence[key] = cached
+            }, 3, function(res)
+                notePeerResult(domain, res ~= nil)
+                local reply = res and parseJson(res.Body)
+                cached.Time = os.time()
+                cached.ByName = (reply and type(reply.Presence) == "table") and reply.Presence or {}
+                cached.Inflight = false
+            end)
         end
         for name, now in pairs(cached.ByName) do
             out[tostring(name):lower() .. "@" .. domain] = now
@@ -675,20 +799,16 @@ end
 
 -- Server list aggregation
 
-local peerServersCache = { time = 0, list = {} }
+local peerServersCache = { time = 0, list = {}, inflight = false }
 
 function fed.AggregatePeerServers()
-    if os.time() - peerServersCache.time < 15 then return peerServersCache.list end
-    local list = {}
-    for _, peer in ipairs(fed.GetPeers()) do
-        local res = httpGet(rstrip(peer.BaseUrl) .. "/fed/v1/servers")
-        for _, s in ipairs(asList(res and parseJson(res.Body))) do
+    refreshPeerCache(peerServersCache, 15, "/fed/v1/servers", 5, function(peer, bodyText, list)
+        for _, s in ipairs(asList(parseJson(bodyText))) do
             s.PeerDomain, s.PeerBaseUrl = peer.Domain, peer.BaseUrl
             list[#list + 1] = s
         end
-    end
-    peerServersCache = { time = os.time(), list = list }
-    return list
+    end)
+    return peerServersCache.list
 end
 
 -- Game directory
@@ -721,22 +841,16 @@ function fed.LocalGames()
     return list
 end
 
-local peerGamesCache = { time = 0, list = {} }
+local peerGamesCache = { time = 0, list = {}, inflight = false }
 
 function fed.AggregatePeerGames()
-    if os.time() - peerGamesCache.time < 30 then return peerGamesCache.list end
-    local list = {}
-    for _, peer in ipairs(fed.GetPeers()) do
-        if not fed.IsBanned(peer.Domain) then
-            local res = httpGet(rstrip(peer.BaseUrl) .. "/fed/v1/games", 5)
-            for _, g in ipairs(asList(res and parseJson(res.Body))) do
-                g.PeerDomain = peer.Domain
-                list[#list + 1] = g
-            end
+    refreshPeerCache(peerGamesCache, 30, "/fed/v1/games", 5, function(peer, bodyText, list)
+        for _, g in ipairs(asList(parseJson(bodyText))) do
+            g.PeerDomain = peer.Domain
+            list[#list + 1] = g
         end
-    end
-    peerGamesCache = { time = os.time(), list = list }
-    return list
+    end)
+    return peerGamesCache.list
 end
 
 local peerIconCache, peerIconCount = {}, 0
@@ -925,18 +1039,14 @@ function fed.PostLocalForum(userId, action)
     return true, insertForumPost(m, action, userId)
 end
 
-local peerForumsCache = { time = 0, list = {} }
+local peerForumsCache = { time = 0, list = {}, inflight = false }
 
 function fed.AggregatePeerForums()
-    if os.time() - peerForumsCache.time < 30 then return peerForumsCache.list end
-    local list = {}
-    for _, peer in ipairs(fed.GetPeers()) do
-        local res = httpGet(rstrip(peer.BaseUrl) .. "/fed/v1/forums")
-        local tree = res and parseJson(res.Body)
+    refreshPeerCache(peerForumsCache, 30, "/fed/v1/forums", 5, function(peer, bodyText, list)
+        local tree = parseJson(bodyText)
         if tree and tree.Categories then list[#list + 1] = { Peer = peer, Tree = tree } end
-    end
-    peerForumsCache = { time = os.time(), list = list }
-    return list
+    end)
+    return peerForumsCache.list
 end
 
 function fed.FetchPeerThread(peerDomain, threadId)
@@ -982,25 +1092,20 @@ local function feedItem(origin, s)
 end
 
 -- Local statuses
-local feedPeerCache = { time = 0, list = {} }
+local feedPeerCache = { time = 0, list = {}, inflight = false }
 
 function fed.AggregateFeed(limit)
     limit = tonumber(limit) or 50
     local list = {}
     for _, s in ipairs(fed.LocalStatuses(limit)) do list[#list + 1] = feedItem("local", s) end
 
-    if os.time() - feedPeerCache.time >= 15 then
-        fed.GossipPeers()
-        local peerList = {}
-        for _, peer in ipairs(fed.GetPeers()) do
-            local res = httpGet(rstrip(peer.BaseUrl) .. "/fed/v1/statuses")
-            local data = res and parseJson(res.Body)
-            if data and type(data.Statuses) == "table" then
-                for _, s in ipairs(data.Statuses) do peerList[#peerList + 1] = feedItem(peer.Domain, s) end
-            end
+    fed.GossipPeers()
+    refreshPeerCache(feedPeerCache, 15, "/fed/v1/statuses", 5, function(peer, bodyText, peerList)
+        local data = parseJson(bodyText)
+        if data and type(data.Statuses) == "table" then
+            for _, s in ipairs(data.Statuses) do peerList[#peerList + 1] = feedItem(peer.Domain, s) end
         end
-        feedPeerCache = { time = os.time(), list = peerList }
-    end
+    end)
     for _, s in ipairs(feedPeerCache.list) do list[#list + 1] = s end
 
     table.sort(list, function(a, b) return (tonumber(a.Created) or 0) > (tonumber(b.Created) or 0) end)

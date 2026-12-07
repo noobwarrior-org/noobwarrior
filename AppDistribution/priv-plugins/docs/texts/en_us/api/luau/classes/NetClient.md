@@ -1,7 +1,7 @@
 # NetClient
 Makes web requests to other servers. HTTPS certificates are checked against the operating system's trusted certificates.
 
-Requests block until they finish or time out, and noobWarrior waits while one is running. Keep them short and avoid making them in response to every page view.
+Blocking calls (`Get`, `Post`, `PostJson`, `Request`) wait for the reply and pause noobWarrior while they run. Use the `Async` methods in page handlers so they don't stall the event loop.
 
 # Constructors
 ## NetClient.new
@@ -9,7 +9,7 @@ Requests block until they finish or time out, and noobWarrior waits while one is
 NetClient.new(): NetClient
 ```
 
-Creates a client with a 30 second timeout and no extra headers.
+Creates a client with a 30 second total timeout, a 3 second connect timeout, and no extra headers.
 
 # Settings
 ## SetTimeout
@@ -18,6 +18,13 @@ NetClient:SetTimeout(seconds: number)
 ```
 
 Sets how long a request may take before it fails.
+
+## SetConnectTimeout
+```luau
+NetClient:SetConnectTimeout(seconds: number)
+```
+
+Sets how long the connection step may take before failing. Defaults to 3 seconds, capped at the total timeout.
 
 ## SetHeader
 ```luau
@@ -71,6 +78,29 @@ Sends a request described by a table:
 | `Body` | `string?` | The request body. |
 | `ContentType` | `string?` | The body's `Content-Type`. |
 | `Headers` | `{ [string]: string }?` | Headers for this request only, added to the client's own. |
+
+# Async requests
+Each request also has a non-blocking form that runs off the event loop and calls `callback` back on the event loop with the response table when it finishes or fails.
+
+## GetAsync
+```luau
+NetClient:GetAsync(url: string, callback: (Response) -> ())
+```
+
+## PostAsync
+```luau
+NetClient:PostAsync(url: string, body: string, contentType: string, callback: (Response) -> ())
+```
+
+## PostJsonAsync
+```luau
+NetClient:PostJsonAsync(url: string, data: { [string]: any }, callback: (Response) -> ())
+```
+
+## RequestAsync
+```luau
+NetClient:RequestAsync(options: RequestOptions, callback: (Response) -> ())
+```
 
 # Example
 ```luau

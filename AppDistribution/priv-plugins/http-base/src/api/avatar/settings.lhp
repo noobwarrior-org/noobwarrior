@@ -40,13 +40,15 @@ for _, name in ipairs({ "height", "width", "head", "proportion", "body_type" }) 
     scales[name] = { min = min, max = max }
 end
 
--- Only limits that differ from Roblox's are kept, so a type keeps following Roblox's limit otherwise.
+-- Only limits that differ from the defaults are kept, so a type keeps following the default otherwise.
+-- Types the engine wears exactly one of have no setting.
 local robloxLimits = {}
 for _, t in ipairs(roblox.wearableAssetTypes or {}) do
     robloxLimits[core.AvatarAssetTypeKey(t.name)] = tonumber(t.maxNumber) or 0
 end
 local limits = {}
 for _, t in ipairs(rules.wearableAssetTypes or {}) do
+    if core.IsAvatarLimitFixed(tonumber(t.id) or 0) then continue end
     local key = core.AvatarAssetTypeKey(t.name)
     local value = tonumber(_POST["limit_" .. key])
     if value == nil or value < 0 or value > 20 or value ~= math.floor(value) then

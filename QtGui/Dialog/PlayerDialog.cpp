@@ -24,6 +24,7 @@
 // Description:
 #include "PlayerDialog.h"
 #include "AvatarBackend.h"
+#include "AvatarPreviewWidget.h"
 #include "../Application.h"
 
 #include "Sdk/Item/ItemListWidget.h"
@@ -31,6 +32,7 @@
 
 #include <NoobWarrior/NoobWarrior.h>
 #include <NoobWarrior/Registry.h>
+#include <NoobWarrior/Render/Avatar.h>
 #include <NoobWarrior/Lua/LuaState.h>
 #include <NoobWarrior/Roblox/DataType/BrickColor.h>
 #include <NoobWarrior/EmuDb/EmuDb.h>
@@ -231,11 +233,13 @@ void PlayerDialog::InitWidgets() {
     QPushButton* importButton = new QPushButton(QIcon(":/images/roblox_backup.png"), "Import Avatar from Database…");
     connect(importButton, &QPushButton::clicked, this, &PlayerDialog::ImportAvatarFromDatabase);
 
+    mAvatarPreview = new AvatarPreviewWidget;
+    mAvatarPreview->setMinimumSize(240, 280);
+
     QVBoxLayout* leftColumn = new QVBoxLayout;
     leftColumn->addLayout(mFormLayout);
+    leftColumn->addWidget(mAvatarPreview, 1);
     leftColumn->addWidget(importButton);
-    leftColumn->addWidget(BuildAvatarBody());
-    leftColumn->addStretch();
 
     mMainLayout->addLayout(leftColumn);
     mMainLayout->addWidget(BuildItemEditor(), 1);
@@ -378,6 +382,18 @@ QWidget* PlayerDialog::BuildAvatarBody() {
     return box;
 }
 
+QWidget* PlayerDialog::BuildBodyColorsTab() {
+    QWidget* page = new QWidget;
+    QVBoxLayout* layout = new QVBoxLayout(page);
+    QLabel* hint = new QLabel("Click a body part to pick its color.");
+    hint->setAlignment(Qt::AlignCenter);
+    layout->addStretch(1);
+    layout->addWidget(hint);
+    layout->addWidget(BuildAvatarBody(), 0, Qt::AlignHCenter);
+    layout->addStretch(1);
+    return page;
+}
+
 void PlayerDialog::AddBodyPart(QGridLayout* grid, const QString& key, const QString& label,
                                     int row, int col, int w, int h, const QString& defaultColorName) {
     AvatarBodyPart part;
@@ -442,6 +458,58 @@ void PlayerDialog::PickBodyColor(AvatarBodyPart& part) {
     part.color = HexForBrickName(result);
     mDirty = true;
     ApplyBodyColor(part);
+    UpdateAvatarPreview();
+}
+
+Render::AvatarDescription PlayerDialog::BuildAvatarDescription() const {
+    Render::AvatarDescription desc;
+    desc.Rig = (mAvatarTypeR15 && mAvatarTypeR15->isChecked())
+                   ? Render::AvatarDescription::RigType::R15
+                   : Render::AvatarDescription::RigType::R6;
+
+    auto partColor = [&](const QString& key, Render::Color3 fallback) -> Render::Color3 {
+        auto it = mBodyParts.find(key);
+        if (it == mBodyParts.end())
+            return fallback;
+        const QColor& c = it->color;
+        return Render::Color3::FromRGB(c.red(), c.green(), c.blue());
+    };
+    desc.HeadColor     = partColor("head",      desc.HeadColor);
+    desc.TorsoColor    = partColor("torso",     desc.TorsoColor);
+    desc.LeftArmColor  = partColor("left_arm",  desc.LeftArmColor);
+    desc.RightArmColor = partColor("right_arm", desc.RightArmColor);
+    desc.LeftLegColor  = partColor("left_leg",  desc.LeftLegColor);
+    desc.RightLegColor = partColor("right_leg", desc.RightLegColor);
+
+    QSet<qint64> seen;
+    for (auto it = mWornSlots.begin(); it != mWornSlots.end(); ++it) {
+        if (it.value() > 0 && !seen.contains(it.value())) {
+            seen.insert(it.value());
+            desc.Assets.push_back(it.value());
+        }
+    }
+    for (qint64 id : mWornAccessories) {
+        if (id > 0 && !seen.contains(id)) {
+            seen.insert(id);
+            desc.Assets.push_back(id);
+        }
+    }
+
+    auto multScale = [&](const QString& key, float fallback) -> float {
+        auto* f = mScaleFields.value(key, nullptr);
+        const double v = f ? f->value() : 0.0;
+        return v > 0.0 ? std::clamp(static_cast<float>(v), 0.3f, 3.0f) : fallback;
+    };
+    desc.Height = multScale("user.appearance.scale.height", 1.0f);
+    desc.Width  = multScale("user.appearance.scale.width",  1.0f);
+    desc.Depth  = multScale("user.appearance.scale.depth",  desc.Width);
+    desc.Head   = multScale("user.appearance.scale.head",   1.0f);
+    return desc;
+}
+
+void PlayerDialog::UpdateAvatarPreview() {
+    if (mAvatarPreview != nullptr)
+        mAvatarPreview->SetAvatar(BuildAvatarDescription());
 }
 
 QDoubleSpinBox* PlayerDialog::MakeScaleField(const QString& regKey) {
@@ -449,7 +517,12 @@ QDoubleSpinBox* PlayerDialog::MakeScaleField(const QString& regKey) {
     field->setRange(0.0, 2.0);
     field->setSingleStep(0.05);
     field->setDecimals(2);
-    connect(field, qOverload<double>(&QDoubleSpinBox::valueChanged), this, [this](double) { mDirty = true; });
+    connect(field, qOverload<double>(&QDoubleSpinBox::valueChanged), this, [this](double) {
+        if (mLoading)
+            return;
+        mDirty = true;
+        UpdateAvatarPreview();
+    });
     mScaleFields.insert(regKey, field);
     return field;
 }
@@ -462,7 +535,12 @@ QWidget* PlayerDialog::BuildScaleWidget() {
     mAvatarTypeR6 = new QRadioButton("R6");
     mAvatarTypeR15 = new QRadioButton("R15");
     mAvatarTypeR6->setChecked(true);
-    connect(mAvatarTypeR15, &QRadioButton::toggled, this, [this](bool) { mDirty = true; });
+    connect(mAvatarTypeR15, &QRadioButton::toggled, this, [this](bool) {
+        if (mLoading)
+            return;
+        mDirty = true;
+        UpdateAvatarPreview();
+    });
     QButtonGroup* rigGroup = new QButtonGroup(page);
     rigGroup->addButton(mAvatarTypeR6);
     rigGroup->addButton(mAvatarTypeR15);
@@ -533,6 +611,7 @@ QWidget* PlayerDialog::BuildItemEditor() {
         };
         BuildTab(tabs, def);
     }
+    tabs->addTab(BuildBodyColorsTab(), "Body Colors");
     {
         AvatarTab def;
         def.name = "Animations";
@@ -554,15 +633,11 @@ QWidget* PlayerDialog::BuildItemEditor() {
     mItemTabs = tabs;
     // Thumbnails for a remote account are only fetched for the visible tab; when a tab is first shown,
     // (re)collect it so its remote-only items pull their thumbnails then. Local targets need nothing here.
-    connect(tabs, &QTabWidget::currentChanged, this, [this](int i) {
-        if (mLocal || i < 0 || i >= mTabs.size())
+    connect(tabs, &QTabWidget::currentChanged, this, [this](int) {
+        if (mLocal)
             return;
-        AvatarTab& tab = mTabs[i];
-        if (ActiveSubgroup(tab).kind == Kind::Scale)
-            return;
-        CollectIds(tab);
-        RenderPage(tab);
-        RenderWorn(tab);
+        if (AvatarTab* tab = ActiveAvatarTab())
+            OnSubgroupChanged(*tab);
     });
     return tabs;
 }
@@ -581,6 +656,7 @@ void PlayerDialog::BuildTab(QTabWidget* tabs, AvatarTab def) {
     }
 
     QWidget* page = new QWidget;
+    tab.widget = page;
     QVBoxLayout* layout = new QVBoxLayout(page);
 
     tab.subgroupCombo = new QComboBox;
@@ -674,11 +750,20 @@ const AvatarSubgroup& PlayerDialog::ActiveSubgroup(const AvatarTab& tab) const {
     return tab.subgroups[i];
 }
 
+AvatarTab* PlayerDialog::ActiveAvatarTab() {
+    if (mItemTabs == nullptr)
+        return nullptr;
+    QWidget* cur = mItemTabs->currentWidget();
+    for (AvatarTab& tab : mTabs)
+        if (tab.widget == cur)
+            return &tab;
+    return nullptr;
+}
+
 bool PlayerDialog::IsActiveTab(const AvatarTab& tab) const {
     if (mItemTabs == nullptr)
         return true; // before the tab widget exists, treat every tab as active (initial build)
-    int i = mItemTabs->currentIndex();
-    return i >= 0 && i < mTabs.size() && &mTabs[i] == &tab;
+    return mItemTabs->currentWidget() == tab.widget;
 }
 
 void PlayerDialog::OnSubgroupChanged(AvatarTab& tab) {
@@ -879,6 +964,7 @@ void PlayerDialog::WearItem(AvatarTab& tab, qint64 id) {
     }
     mDirty = true;
     RenderWorn(tab);
+    UpdateAvatarPreview();
 }
 
 void PlayerDialog::UnwearItem(AvatarTab& tab, qint64 id) {
@@ -892,12 +978,19 @@ void PlayerDialog::UnwearItem(AvatarTab& tab, qint64 id) {
     }
     mDirty = true;
     RenderWorn(tab);
+    UpdateAvatarPreview();
 }
 
 void PlayerDialog::RefreshAllTabs() {
     for (AvatarTab& tab : mTabs) {
         if (ActiveSubgroup(tab).kind == Kind::Scale)
             continue;
+        if (!mLocal && !IsActiveTab(tab)) {
+            tab.pageItems.clear();
+            if (tab.list) tab.list->clear();
+            if (tab.wornList) tab.wornList->clear();
+            continue;
+        }
         CollectIds(tab);
         RenderPage(tab);
         RenderWorn(tab);
@@ -1031,6 +1124,7 @@ void PlayerDialog::ApplyImportedAvatar(EmuDb* db, int64_t userId) {
         }
     }
 
+    mLoading = true;
     // Scales.
     {
         Statement stmt = db->PrepareStatement(
@@ -1055,9 +1149,11 @@ void PlayerDialog::ApplyImportedAvatar(EmuDb* db, int64_t userId) {
         if (stmt.Step() == SQLITE_ROW)
             (stmt.GetIntFromColumnIndex(0) == 1 ? mAvatarTypeR15 : mAvatarTypeR6)->setChecked(true);
     }
+    mLoading = false;
 
     mDirty = true;
     RefreshAllTabs();
+    UpdateAvatarPreview();
 }
 
 QWidget* PlayerDialog::BuildOutfitsTab() {
@@ -1219,6 +1315,7 @@ void PlayerDialog::WearSelectedOutfit() {
             ApplyBodyColor(bp);
         }
     }
+    mLoading = true;
     {
         Statement stmt = db->PrepareStatement("SELECT BodyType, Width, Height, Head, Proportions FROM Outfit WHERE Id = ?;");
         stmt.Bind(1, outfitId);
@@ -1236,9 +1333,11 @@ void PlayerDialog::WearSelectedOutfit() {
                 (bodyType == 1 ? mAvatarTypeR15 : mAvatarTypeR6)->setChecked(true);
         }
     }
+    mLoading = false;
 
     mDirty = true;
     RefreshAllTabs();
+    UpdateAvatarPreview();
 }
 
 void PlayerDialog::DeleteSelectedOutfit() {
@@ -1418,10 +1517,10 @@ void PlayerDialog::ApplyThumbnail(int epoch, qint64 id, const std::vector<unsign
     if (epoch != mFetchEpoch)
         return; // a newer fetch (tab / page / target change) owns the display now
 
-    int idx = mItemTabs ? mItemTabs->currentIndex() : -1;
-    if (idx < 0 || idx >= mTabs.size())
+    AvatarTab* tabPtr = ActiveAvatarTab();
+    if (tabPtr == nullptr)
         return;
-    AvatarTab& tab = mTabs[idx];
+    AvatarTab& tab = *tabPtr;
     for (AvatarPageItem& pi : tab.pageItems)
         if (pi.id == id && pi.db == nullptr) {
             pi.thumb = px;
@@ -1444,6 +1543,7 @@ bool PlayerDialog::LoadFromBackend() {
         return false;
     }
 
+    mLoading = true;
     for (auto it = mBodyParts.begin(); it != mBodyParts.end(); ++it) {
         auto found = data.Colors.find(it.key().toStdString());
         if (found == data.Colors.end())
@@ -1464,6 +1564,7 @@ bool PlayerDialog::LoadFromBackend() {
         else
             mAvatarTypeR6->setChecked(true);
     }
+    mLoading = false;
 
     // Worn state.
     mWornSlots.clear();
@@ -1499,10 +1600,18 @@ bool PlayerDialog::LoadFromBackend() {
     for (AvatarTab& tab : mTabs) {
         if (mCloseRequested)
             break;
+        if (!mLocal && !IsActiveTab(tab)) {
+            tab.pageItems.clear();
+            tab.page = 0;
+            if (tab.list) tab.list->clear();
+            if (tab.wornList) tab.wornList->clear();
+            continue;
+        }
         OnSubgroupChanged(tab);
     }
 
     RefreshOutfits();
+    UpdateAvatarPreview();
     mDirty = false; // loading a target's stored avatar isn't an edit (neutralises signals fired above)
     return true;
 }

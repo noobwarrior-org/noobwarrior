@@ -19,11 +19,23 @@ local meId = me and tonumber(me.Id) or nil
 local db = core.GetMasterDatabase()
 local urlEnc = _G.MASTERSERVER_URL_ENCODE
 
+local customPfp = reg.GetKeyValue("emu.auth.enable_custom_pfp") == true
+local hasHomeAvatar = meId and me and me.Name and profile.has_avatar(db, meId) or false
+local homeAvatarUrl = nil
+if hasHomeAvatar then
+    if customPfp then
+        homeAvatarUrl = "/fed/v1/headshot?handle=" .. urlEnc(me.Name)
+    else
+        homeAvatarUrl = string.format("/v1/avatar/render?userId=%d&view=full&size=352", meId)
+    end
+end
+
 homeContext = {
-    IsMaster   = true,
-    User       = me,
-    ProfileUrl = (me and me.Name) and ("/@" .. me.Name) or "/login",
-    AvatarUrl  = (meId and me and me.Name and profile.has_avatar(db, meId)) and ("/fed/v1/headshot?handle=" .. urlEnc(me.Name)) or nil,
+    IsMaster       = true,
+    User           = me,
+    ProfileUrl     = (me and me.Name) and ("/@" .. me.Name) or "/login",
+    AvatarUrl      = homeAvatarUrl,
+    EnableAvatar3D = hasHomeAvatar and not customPfp,
 
     LoadFeed = function(page, perPage)
         perPage = tonumber(perPage) or 8

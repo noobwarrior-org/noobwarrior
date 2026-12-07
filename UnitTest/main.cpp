@@ -424,10 +424,9 @@ TEST(Database, DetachDataFromAsset) {
 }
 
 TEST(Database, RenderThumbnailForAsset) {
-    // Rendering needs the (not-yet-wired) RCCService pipeline, so this reports failure for a real
-    // asset and NotFound for one that doesn't exist.
-    EXPECT_EQ(SqlDb::Response::Failed, sEmuDb->RenderThumbnailForAsset(1))
-        << "RenderThumbnailForAsset should report failure until RCC rendering is implemented.";
+    // Whether asset 1 renders depends on what the shared fixture holds, but it exists, so the
+    // answer is never NotFound; a missing asset always is.
+    EXPECT_NE(SqlDb::Response::NotFound, sEmuDb->RenderThumbnailForAsset(1));
     EXPECT_EQ(SqlDb::Response::NotFound, sEmuDb->RenderThumbnailForAsset(999999))
         << "RenderThumbnailForAsset should report NotFound for a missing asset.";
 }

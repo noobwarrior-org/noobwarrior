@@ -257,6 +257,11 @@ button:hover {
     justify-content: center;
 }
 
+.nw-profile-avatar.nw-profile-avatar-full {
+    width: 210px;
+    height: 220px;
+}
+
 .nw-avatar-fallback {
     font-size: 3em;
     font-weight: normal;
@@ -271,6 +276,18 @@ button:hover {
     height: 100%;
     object-fit: cover;
     display: block;
+}
+
+.nw-profile-avatar.nw-profile-avatar-full img {
+    object-fit: contain;
+}
+
+.nw-profile-avatar.nw-av3d-active .nw-avatar-fallback {
+    visibility: hidden;
+}
+
+.nw-profile-avatar img[hidden] {
+    display: none;
 }
 
 .nw-profile-actions {

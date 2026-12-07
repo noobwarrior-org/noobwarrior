@@ -63,6 +63,7 @@ Any other error is logged with the file's URL and returns `RenderResponse::LuaEr
 | `can_manage_user(id, rank)` | Whether `_USER` may ban or re-rank that account. True for anyone ranked below `_USER`. Rank 255 can manage anyone else, and nobody can manage their own account. |
 | `open_shell(ticket)` | Turns the request into the control panel's shell, a WebSocket running as the account the ticket from `core.MintShellTicket` was made for. Returns `true`, or `false` and a reason. Once it works the request is gone, so the page must not send anything else. |
 | `send_file(root, path, inline, name)` | Sends a file from the file browser's `"data"` or `"install"` folder straight from disk, so a large one never passes through Luau. Everything downloads except plain images with `inline` set, and the sandbox header stops a file from running script on the site. `name` changes the download's file name. Returns `true`, or `false` and a reason. |
+| `send_rendered_avatar(desc, opts)` | Hands the request to `RenderService::RenderAvatarAsync` and replies with the PNG when the worker finishes, without blocking the event loop. `desc` and `opts` match [HttpRequest:SendRenderedAvatar](/api/luau/classes/HttpRequest#sendrenderedavatar). Returns `true` once the render starts, after which the page must not send anything else. |
 | `audit(action, target, summary)` | Adds an entry to the control panel's Audit Log, recorded as done by `_USER`. |
 | `header()`, `http_response_code()`, `setcookie()`, `session_destroy()` | Change the response, in the style of their PHP namesakes. |
 

@@ -165,6 +165,7 @@ ServerEmulator::ServerEmulator(Core *core) : HttpServer(core, "ServerEmulator"),
     mAvatarSetHandler(this),
     mAvatarCatalogHandler(this),
     mAvatarThumbnailHandler(this),
+    mRenderHandler(this),
     mLaunchTicketHandler(this),
     mCurrentUserHandler(this),
     mRequestAuthHandler(),
@@ -455,6 +456,9 @@ void ServerEmulator::SetupHandlers() {
     SetRequestHandler("/emu/v1/avatar/mine", &mAvatarSetHandler);
     SetRequestHandler("/emu/v1/avatar/catalog", &mAvatarCatalogHandler);
     SetRequestHandler("/emu/v1/avatar/thumbnail", &mAvatarThumbnailHandler);
+    SetRequestHandler("/emu/v1/render/avatar", &mRenderHandler);
+    SetRequestHandler("/emu/v1/render/avatar-scene", &mRenderHandler);
+    SetRequestHandler("/emu/v1/render/asset", &mRenderHandler);
     SetRequestHandler("/emu/v1/launch/redeem", &mLaunchTicketHandler);
     SetRequestHandler("/emu/v1/place-engine", &mLaunchTicketHandler);
 

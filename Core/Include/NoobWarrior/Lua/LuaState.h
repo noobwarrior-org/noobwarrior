@@ -30,6 +30,8 @@
 #include <NoobWarrior/Lua/Lhp.h>
 
 #include <chrono>
+#include <cstdint>
+#include <memory>
 #include <vector>
 #include <unordered_set>
 #include <unordered_map>
@@ -44,8 +46,10 @@ enum class LuaContext {
 class LuaState : public sol::state {
 public:
     LuaState(Core* core);
+    ~LuaState();
     int Open();
     bool Opened();
+    void CancelAsync();
 
     lua_State* Get();
 
@@ -67,5 +71,10 @@ private:
 
     std::unordered_set<std::string> mLoadingScripts;
     std::unordered_map<std::string, std::unique_ptr<LuaScript>> mCachedModules;
+
+    struct AsyncGate;
+    std::shared_ptr<AsyncGate> mAsyncGate;
+    uint64_t mNextCallbackId { 1 };
+    std::unordered_map<uint64_t, sol::protected_function> mPendingCallbacks;
 };
 }
