@@ -25,10 +25,18 @@
 //              struct sizes (mutex 40, cond 48, rwlock 56, attr 56 bytes).
 #include "Bionic.h"
 
+#include "../Platform.h"
+
+#ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
+#else
+#include <pthread.h>
+#endif
 
+#include <algorithm>
 #include <atomic>
+#include <climits>
 #include <cstring>
 #include <mutex>
 #include <vector>
@@ -55,8 +63,13 @@ KeyInfo sKeys[kMaxKeys];
 namespace NoobWarrior::Android {
 
 struct ThreadRecord {
+#ifdef _WIN32
     HANDLE handle = nullptr;
-    DWORD tid = 0;
+#else
+    pthread_t handle = nullptr;
+    uint64_t tls[16] = {};
+#endif
+    uint32_t tid = 0;
     SYSV void *(*start)(void *) = nullptr;
     void *arg = nullptr;
     void *result = nullptr;
@@ -77,15 +90,29 @@ thread_local ThreadRecord *tCurrent = nullptr;
 
 void BindThreadPointer(ThreadRecord *rec) {
     tCurrent = rec;
+#ifdef _WIN32
     ULONG_PTR low, high;
     GetCurrentThreadStackLimits(&low, &high);
     rec->stackLow = low;
     rec->stackHigh = high;
+#else
+    pthread_t self = pthread_self();
+    rec->stackHigh = (uintptr_t)pthread_get_stackaddr_np(self);
+    rec->stackLow = rec->stackHigh - pthread_get_stacksize_np(self);
+    if (!rec->tid)
+        rec->tid = HostThreadId();
+#endif
     rec->stackKnown.store(1);
-    WakeByAddressAll(&rec->stackKnown);
+    WakeAllU32(&rec->stackKnown);
     rec->cookie = 0x4e570000'00000000ull ^ ((uint64_t)(uintptr_t)rec << 4);
+#ifdef _WIN32
     TlsSetValue(sCookieSlot, (void *)rec->cookie);
     TlsSetValue(sSelfSlot, rec);
+#else
+    rec->tls[1] = rec->tid;
+    rec->tls[5] = rec->cookie;
+    pthread_setspecific((pthread_key_t)sSelfSlot, rec->tls);
+#endif
 }
 
 void RunThreadExit(ThreadRecord *rec) {
@@ -107,7 +134,11 @@ void RunThreadExit(ThreadRecord *rec) {
     }
 }
 
+#ifdef _WIN32
 DWORD WINAPI ThreadTrampoline(LPVOID param) {
+#else
+void *ThreadTrampoline(void *param) {
+#endif
     auto *rec = (ThreadRecord *)param;
     BindThreadPointer(rec);
     rec->result = rec->start(rec->arg);
@@ -116,6 +147,20 @@ DWORD WINAPI ThreadTrampoline(LPVOID param) {
         delete rec;
     return 0;
 }
+
+#ifndef _WIN32
+bool SpawnThread(ThreadRecord *rec, size_t stackSize) {
+    pthread_attr_t attr;
+    pthread_attr_init(&attr);
+    stackSize = std::max<size_t>((stackSize + 16383) & ~size_t(16383), PTHREAD_STACK_MIN);
+    pthread_attr_setstacksize(&attr, stackSize);
+    if (rec->detached)
+        pthread_attr_setdetachstate(&attr, PTHREAD_CREATE_DETACHED);
+    int r = pthread_create(&rec->handle, &attr, ThreadTrampoline, rec);
+    pthread_attr_destroy(&attr);
+    return r == 0;
+}
+#endif
 
 struct BionicAttr {
     uint32_t flags;
@@ -131,8 +176,11 @@ static_assert(sizeof(BionicAttr) == 56);
 struct Mutex {
     uint32_t init;
     uint32_t pad;
-    SRWLOCK lock;
-    DWORD owner;
+    SlimLock lock;
+#ifndef _WIN32
+    uint32_t lockPad;
+#endif
+    uint32_t owner;
     uint32_t count;
     char reserved[16];
 };
@@ -150,14 +198,17 @@ struct Cond {
 static_assert(sizeof(Cond) == 48);
 
 struct RwLock {
-    SRWLOCK lock;
+    SlimLock lock;
+#ifndef _WIN32
+    uint32_t lockPad;
+#endif
     std::atomic<int32_t> writerTid;
     char reserved[44];
 };
 static_assert(sizeof(RwLock) == 56);
 
 int MutexLock(Mutex *m) {
-    DWORD me = GetCurrentThreadId();
+    uint32_t me = HostThreadId();
     uint32_t type = MutexType(m);
     if (type != 0 && m->owner == me) {
         if (type == kMutexErrorCheck)
@@ -165,7 +216,7 @@ int MutexLock(Mutex *m) {
         m->count++;
         return 0;
     }
-    AcquireSRWLockExclusive(&m->lock);
+    LockExclusive(&m->lock);
     m->owner = me;
     m->count = 1;
     return 0;
@@ -173,26 +224,26 @@ int MutexLock(Mutex *m) {
 
 int MutexUnlock(Mutex *m) {
     if (MutexType(m) != 0) {
-        if (m->owner != GetCurrentThreadId())
+        if (m->owner != HostThreadId())
             return 1;
         if (--m->count)
             return 0;
     }
     m->owner = 0;
     m->count = 0;
-    ReleaseSRWLockExclusive(&m->lock);
+    UnlockExclusive(&m->lock);
     return 0;
 }
 
-DWORD AbsTimeoutMs(const long long *abstime, int clock) {
+uint32_t AbsTimeoutMs(const long long *abstime, int clock) {
     if (!abstime)
-        return INFINITE;
+        return kWaitForever;
     struct {
         long long s, ns;
     } now;
     bionic_clock_gettime(clock, &now);
     long long ms = (abstime[0] - now.s) * 1000 + (abstime[1] - now.ns) / 1000000;
-    return ms <= 0 ? 0 : (DWORD)ms;
+    return ms <= 0 ? 0 : (uint32_t)std::min<long long>(ms, kWaitForever - 1);
 }
 
 }
@@ -207,7 +258,7 @@ void InitThreadPointerSlots(uint32_t cookieSlot, uint32_t selfSlot) {
 ThreadRecord *CurrentThreadRecord() {
     if (!tCurrent) {
         auto *rec = new ThreadRecord;
-        rec->tid = GetCurrentThreadId();
+        rec->tid = HostThreadId();
         rec->detached = true;
         BindThreadPointer(rec);
     }
@@ -219,11 +270,24 @@ void *StartElfThread(SYSV void *(*entry)(void *), void *arg, size_t stackSize) {
     rec->start = entry;
     rec->arg = arg;
     rec->stackSize = stackSize;
-    rec->handle = CreateThread(nullptr, stackSize, ThreadTrampoline, rec, 0, &rec->tid);
+#ifdef _WIN32
+    DWORD tid = 0;
+    rec->handle = CreateThread(nullptr, stackSize, ThreadTrampoline, rec, 0, &tid);
+    rec->tid = tid;
+#else
+    if (!SpawnThread(rec, stackSize))
+        Fatal("could not start a thread with a %zu byte stack", stackSize);
+#endif
     return rec;
 }
 
-void WaitElfThread(void *thread) { WaitForSingleObject(((ThreadRecord *)thread)->handle, INFINITE); }
+void WaitElfThread(void *thread) {
+#ifdef _WIN32
+    WaitForSingleObject(((ThreadRecord *)thread)->handle, INFINITE);
+#else
+    pthread_join(((ThreadRecord *)thread)->handle, nullptr);
+#endif
+}
 
 }
 
@@ -249,9 +313,8 @@ BIONIC_FN(int, pthread_getattr_np, ThreadRecord *t, BionicAttr *a) {
     bionic_pthread_attr_init(a);
     if (t == CurrentThreadRecord())
         (void)t;
-    uint32_t zero = 0;
     while (!t->stackKnown.load())
-        WaitOnAddress(&t->stackKnown, &zero, sizeof(zero), 50);
+        WaitOnU32(&t->stackKnown, 0, 50);
     a->stack_base = (void *)t->stackLow;
     a->stack_size = t->stackHigh - t->stackLow;
     a->flags = t->detached ? 1 : 0;
@@ -265,24 +328,44 @@ BIONIC_FN(int, pthread_create, ThreadRecord **out, const BionicAttr *attr, SYSV 
     rec->arg = arg;
     rec->stackSize = stack;
     rec->detached = attr && (attr->flags & 1);
-    rec->handle = CreateThread(nullptr, stack, ThreadTrampoline, rec, CREATE_SUSPENDED, &rec->tid);
+#ifdef _WIN32
+    DWORD tid = 0;
+    rec->handle = CreateThread(nullptr, stack, ThreadTrampoline, rec, CREATE_SUSPENDED, &tid);
+    rec->tid = tid;
     if (!rec->handle) {
         delete rec;
         return 11;
     }
     *out = rec;
     ResumeThread(rec->handle);
+#else
+    *out = rec;
+    if (!SpawnThread(rec, stack)) {
+        delete rec;
+        return 11;
+    }
+#endif
     return 0;
 }
 BIONIC_FN(int, pthread_join, ThreadRecord *t, void **ret) {
+#ifdef _WIN32
     WaitForSingleObject(t->handle, INFINITE);
+#else
+    pthread_join(t->handle, nullptr);
+#endif
     if (ret)
         *ret = t->result;
+#ifdef _WIN32
     CloseHandle(t->handle);
+#endif
     delete t;
     return 0;
 }
 BIONIC_FN(int, pthread_detach, ThreadRecord *t) {
+#ifndef _WIN32
+    if (t->handle && !t->detached.exchange(true))
+        pthread_detach(t->handle);
+#endif
     t->detached = true;
     return 0;
 }
@@ -292,11 +375,22 @@ BIONIC_FN(void, pthread_exit, void *ret) {
     ThreadRecord *rec = CurrentThreadRecord();
     rec->result = ret;
     RunThreadExit(rec);
+#ifdef _WIN32
     ExitThread(0);
+#else
+    if (rec->detached)
+        delete rec;
+    pthread_exit(nullptr);
+#endif
 }
 BIONIC_FN(int, pthread_setname_np, ThreadRecord *t, const char *name) {
+#ifdef _WIN32
     std::wstring w(name, name + strlen(name));
     SetThreadDescription(t->handle ? t->handle : GetCurrentThread(), w.c_str());
+#else
+    if (t == tCurrent && name)
+        pthread_setname_np(name);
+#endif
     return 0;
 }
 BIONIC_FN(int, pthread_getschedparam, ThreadRecord *, int *policy, int *param) {
@@ -345,11 +439,11 @@ BIONIC_FN(int, pthread_once, std::atomic<int> *once, SYSV void (*fn)()) {
     if (once->compare_exchange_strong(expected, 1)) {
         fn();
         once->store(2, std::memory_order_release);
-        WakeByAddressAll(once);
+        WakeAllU32(once);
         return 0;
     }
     while ((state = once->load(std::memory_order_acquire)) != 2)
-        WaitOnAddress(once, &state, sizeof(state), INFINITE);
+        WaitOnU32(once, (uint32_t)state, kWaitForever);
     return 0;
 }
 
@@ -359,19 +453,18 @@ BIONIC_FN(int, pthread_mutexattr_settype, uint32_t *a, int type) { *a = (uint32_
 BIONIC_FN(int, pthread_mutex_init, Mutex *m, const uint32_t *attr) {
     memset(m, 0, sizeof(*m));
     m->init = (attr ? (*attr & 3) : 0) << 14;
-    InitializeSRWLock(&m->lock);
     return 0;
 }
 BIONIC_FN(int, pthread_mutex_destroy, Mutex *) { return 0; }
 BIONIC_FN(int, pthread_mutex_lock, Mutex *m) { return MutexLock(m); }
 BIONIC_FN(int, pthread_mutex_unlock, Mutex *m) { return MutexUnlock(m); }
 BIONIC_FN(int, pthread_mutex_trylock, Mutex *m) {
-    DWORD me = GetCurrentThreadId();
+    uint32_t me = HostThreadId();
     if (MutexType(m) == kMutexRecursive && m->owner == me) {
         m->count++;
         return 0;
     }
-    if (!TryAcquireSRWLockExclusive(&m->lock))
+    if (!TryLockExclusive(&m->lock))
         return 16;
     m->owner = me;
     m->count = 1;
@@ -389,12 +482,12 @@ BIONIC_FN(int, pthread_cond_init, Cond *c, const int32_t *attr) {
 BIONIC_FN(int, pthread_cond_destroy, Cond *) { return 0; }
 BIONIC_FN(int, pthread_cond_signal, Cond *c) {
     c->seq.fetch_add(1);
-    WakeByAddressSingle(&c->seq);
+    WakeOneU32(&c->seq);
     return 0;
 }
 BIONIC_FN(int, pthread_cond_broadcast, Cond *c) {
     c->seq.fetch_add(1);
-    WakeByAddressAll(&c->seq);
+    WakeAllU32(&c->seq);
     return 0;
 }
 BIONIC_FN(int, pthread_cond_timedwait, Cond *c, Mutex *m, const long long *abstime) {
@@ -402,7 +495,7 @@ BIONIC_FN(int, pthread_cond_timedwait, Cond *c, Mutex *m, const long long *absti
     uint32_t savedCount = m->count;
     m->count = 1;
     MutexUnlock(m);
-    BOOL ok = WaitOnAddress(&c->seq, &seen, sizeof(seen), AbsTimeoutMs(abstime, c->clock));
+    bool ok = WaitOnU32(&c->seq, seen, AbsTimeoutMs(abstime, c->clock));
     MutexLock(m);
     m->count = savedCount;
     return ok || c->seq.load() != seen ? 0 : 110;
@@ -414,18 +507,18 @@ BIONIC_FN(int, pthread_rwlock_init, RwLock *l, const void *) {
     return 0;
 }
 BIONIC_FN(int, pthread_rwlock_destroy, RwLock *) { return 0; }
-BIONIC_FN(int, pthread_rwlock_rdlock, RwLock *l) { AcquireSRWLockShared(&l->lock); return 0; }
+BIONIC_FN(int, pthread_rwlock_rdlock, RwLock *l) { LockShared(&l->lock); return 0; }
 BIONIC_FN(int, pthread_rwlock_wrlock, RwLock *l) {
-    AcquireSRWLockExclusive(&l->lock);
-    l->writerTid = (int32_t)GetCurrentThreadId();
+    LockExclusive(&l->lock);
+    l->writerTid = (int32_t)HostThreadId();
     return 0;
 }
 BIONIC_FN(int, pthread_rwlock_unlock, RwLock *l) {
-    if (l->writerTid == (int32_t)GetCurrentThreadId()) {
+    if (l->writerTid == (int32_t)HostThreadId()) {
         l->writerTid = 0;
-        ReleaseSRWLockExclusive(&l->lock);
+        UnlockExclusive(&l->lock);
     } else
-        ReleaseSRWLockShared(&l->lock);
+        UnlockShared(&l->lock);
     return 0;
 }
 
@@ -437,7 +530,7 @@ BIONIC_FN(int, sem_init, Semaphore *s, int, unsigned v) { s->count = (int32_t)v;
 BIONIC_FN(int, sem_destroy, Semaphore *) { return 0; }
 BIONIC_FN(int, sem_post, Semaphore *s) {
     s->count.fetch_add(1);
-    WakeByAddressSingle(&s->count);
+    WakeOneU32(&s->count);
     return 0;
 }
 BIONIC_FN(int, sem_wait, Semaphore *s) {
@@ -446,6 +539,6 @@ BIONIC_FN(int, sem_wait, Semaphore *s) {
         if (v > 0 && s->count.compare_exchange_weak(v, v - 1))
             return 0;
         if (v <= 0)
-            WaitOnAddress(&s->count, &v, sizeof(v), INFINITE);
+            WaitOnU32(&s->count, (uint32_t)v, kWaitForever);
     }
 }

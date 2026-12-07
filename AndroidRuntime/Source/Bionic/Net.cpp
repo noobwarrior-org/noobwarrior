@@ -30,11 +30,26 @@
 #include "Bionic.h"
 #include "Fd.h"
 
+#ifdef _WIN32
 #include <winsock2.h>
 #include <ws2tcpip.h>
 #include <iphlpapi.h>
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
+#else
+#include <arpa/inet.h>
+#include <cerrno>
+#include <ifaddrs.h>
+#include <net/if.h>
+#include <net/if_types.h>
+#include <netdb.h>
+#include <netinet/in.h>
+#include <netinet/tcp.h>
+#include <strings.h>
+#include <sys/ioctl.h>
+#include <sys/socket.h>
+#include <unistd.h>
+#endif
 
 #include <cstring>
 #include <string>
@@ -47,12 +62,51 @@ namespace {
 constexpr int L_AF_INET6 = 10, L_SOCK_NONBLOCK = 04000, L_SOCK_TYPE_MASK = 0xf;
 constexpr int L_EINPROGRESS = 115;
 
+#ifdef _WIN32
+using SockLen = int;
+
 struct WsaInit {
     WsaInit() {
         WSADATA d;
         WSAStartup(MAKEWORD(2, 2), &d);
     }
 } sWsaInit;
+#else
+using SOCKET = int;
+using SockLen = socklen_t;
+constexpr SOCKET INVALID_SOCKET = -1;
+int closesocket(SOCKET s) { return ::close(s); }
+int WSAGetLastError() { return errno; }
+int ioctlsocket(SOCKET s, unsigned long request, u_long *value) {
+    int v = (int)*value;
+    int r = ::ioctl(s, request, &v);
+    *value = (u_long)v;
+    return r;
+}
+int _stricmp(const char *a, const char *b) { return strcasecmp(a, b); }
+constexpr int WSAEWOULDBLOCK = EWOULDBLOCK;
+constexpr int WSAEINPROGRESS = EINPROGRESS;
+constexpr int WSAEALREADY = EALREADY;
+constexpr int WSAENOTSOCK = ENOTSOCK;
+constexpr int WSAEMSGSIZE = EMSGSIZE;
+constexpr int WSAEAFNOSUPPORT = EAFNOSUPPORT;
+constexpr int WSAEADDRINUSE = EADDRINUSE;
+constexpr int WSAEADDRNOTAVAIL = EADDRNOTAVAIL;
+constexpr int WSAENETDOWN = ENETDOWN;
+constexpr int WSAENETUNREACH = ENETUNREACH;
+constexpr int WSAECONNABORTED = ECONNABORTED;
+constexpr int WSAECONNRESET = ECONNRESET;
+constexpr int WSAENOBUFS = ENOBUFS;
+constexpr int WSAEISCONN = EISCONN;
+constexpr int WSAENOTCONN = ENOTCONN;
+constexpr int WSAETIMEDOUT = ETIMEDOUT;
+constexpr int WSAECONNREFUSED = ECONNREFUSED;
+constexpr int WSAEHOSTUNREACH = EHOSTUNREACH;
+constexpr int WSAEACCES = EACCES;
+constexpr int WSAEINVAL = EINVAL;
+constexpr int WSAEFAULT = EFAULT;
+constexpr int WSAEINTR = EINTR;
+#endif
 
 constexpr int L_AF_NETLINK = 16;
 
@@ -65,6 +119,7 @@ struct NetInterface {
 };
 
 // Linux-style names let WebRTC guess the adapter type.
+#ifdef _WIN32
 std::vector<NetInterface> ListInterfaces() {
     std::vector<NetInterface> out;
     ULONG size = 16 * 1024;
@@ -95,6 +150,30 @@ std::vector<NetInterface> ListInterfaces() {
     }
     return out;
 }
+#else
+std::vector<NetInterface> ListInterfaces() {
+    std::vector<NetInterface> out;
+    ifaddrs *list = nullptr;
+    if (getifaddrs(&list) != 0)
+        return out;
+    for (ifaddrs *a = list; a; a = a->ifa_next) {
+        if (!a->ifa_addr || a->ifa_addr->sa_family != AF_INET || !(a->ifa_flags & IFF_UP) || !(a->ifa_flags & IFF_RUNNING))
+            continue;
+        const bool loopback = a->ifa_flags & IFF_LOOPBACK;
+        NetInterface i;
+        i.index = if_nametoindex(a->ifa_name);
+        const bool wifi = !loopback && !strncmp(a->ifa_name, "en", 2) && a->ifa_name[2] == '0';
+        i.name = (loopback ? "lo" : wifi ? "wlan" : "eth") + std::to_string(i.index);
+        i.flags = loopback ? 0x49 : 0x1043;
+        i.address = ((sockaddr_in *)a->ifa_addr)->sin_addr;
+        if (a->ifa_netmask)
+            i.prefix = (uint8_t)__builtin_popcount(((sockaddr_in *)a->ifa_netmask)->sin_addr.s_addr);
+        out.push_back(i);
+    }
+    freeifaddrs(list);
+    return out;
+}
+#endif
 
 void Append(std::vector<uint8_t> &out, const void *p, size_t n) {
     out.insert(out.end(), (const uint8_t *)p, (const uint8_t *)p + n);
@@ -126,7 +205,7 @@ SOCKET NetlinkSocket() {
     sockaddr_in a{};
     a.sin_family = AF_INET;
     a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
-    int len = sizeof(a);
+    SockLen len = sizeof(a);
     if (s == INVALID_SOCKET || bind(s, (sockaddr *)&a, len) != 0 || getsockname(s, (sockaddr *)&a, &len) != 0 ||
         connect(s, (sockaddr *)&a, len) != 0) {
         if (s != INVALID_SOCKET)
@@ -149,7 +228,12 @@ int ToHostAddr(const void *addr, unsigned len, sockaddr_storage &out) {
     if (!addr)
         return 0;
     memcpy(&out, addr, std::min<size_t>(len, sizeof(out)));
+#ifdef _WIN32
     out.ss_family = (ADDRESS_FAMILY)ToHostFamily(((const uint16_t *)addr)[0]);
+#else
+    out.ss_family = (sa_family_t)ToHostFamily(((const uint16_t *)addr)[0]);
+    out.ss_len = (uint8_t)std::min<size_t>(len, sizeof(out));
+#endif
     return (int)len;
 }
 
@@ -191,7 +275,9 @@ bool MapSockOpt(int &level, int &name) {
         switch (name) {
         case 1: name = IP_TOS; return true;
         case 2: name = IP_TTL; return true;
+#ifdef _WIN32
         case 10: name = IP_MTU_DISCOVER; return true;
+#endif
         default: return false;
         }
     }
@@ -332,6 +418,10 @@ int LinuxErrnoFromWsa(int e) {
     case WSAEINVAL: return 22;
     case WSAEFAULT: return 14;
     case WSAEINTR: return 4;
+#ifndef _WIN32
+    case EPIPE: return 32;
+    case EBADF: return 9;
+#endif
     default: return 5;
     }
 }
@@ -350,7 +440,7 @@ BIONIC_FN(int, socketpair, int, int type, int, int *out) {
     sockaddr_in a{};
     a.sin_family = AF_INET;
     a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
-    int len = sizeof(a);
+    SockLen len = sizeof(a);
     bind(listener, (sockaddr *)&a, sizeof(a));
     listen(listener, 1);
     getsockname(listener, (sockaddr *)&a, &len);
@@ -397,7 +487,7 @@ BIONIC_FN(int, accept4, int fd, void *addr, unsigned *len, int flags) {
     SOCKET s = Sock(fd);
     if (s == INVALID_SOCKET) return -1;
     sockaddr_storage a;
-    int l = sizeof(a);
+    SockLen l = sizeof(a);
     SOCKET c = accept(s, (sockaddr *)&a, &l);
     if (c == INVALID_SOCKET)
         return Fail();
@@ -446,7 +536,7 @@ BIONIC_FN(long long, recvfrom, int fd, void *buf, size_t n, int flags, void *add
     SOCKET s = Sock(fd);
     if (s == INVALID_SOCKET) return -1;
     sockaddr_storage a;
-    int l = sizeof(a);
+    SockLen l = sizeof(a);
     int r = recvfrom(s, (char *)buf, (int)n, HostMsgFlags(flags), addr ? (sockaddr *)&a : nullptr, addr ? &l : nullptr);
     if (r < 0)
         return Fail();
@@ -517,7 +607,7 @@ BIONIC_FN(int, getsockopt, int fd, int level, int name, void *val, unsigned *len
             *(int *)val = 0;
         return 0;
     }
-    int l = (int)*len;
+    SockLen l = (SockLen)*len;
     if (getsockopt(s, level, name, (char *)val, &l) != 0)
         return Fail();
     if (lin == 1 && nm == 4 && l >= 4)
@@ -545,7 +635,7 @@ BIONIC_FN(int, getsockname, int fd, void *addr, unsigned *len) {
     SOCKET s = Sock(fd);
     if (s == INVALID_SOCKET) return -1;
     sockaddr_storage a;
-    int l = sizeof(a);
+    SockLen l = sizeof(a);
     if (getsockname(s, (sockaddr *)&a, &l) != 0)
         return Fail();
     ToLinuxAddr(a, l, addr, len);
@@ -556,14 +646,14 @@ BIONIC_FN(int, getpeername, int fd, void *addr, unsigned *len) {
     SOCKET s = Sock(fd);
     if (s == INVALID_SOCKET) return -1;
     sockaddr_storage a;
-    int l = sizeof(a);
+    SockLen l = sizeof(a);
     if (getpeername(s, (sockaddr *)&a, &l) != 0)
         return Fail();
     ToLinuxAddr(a, l, addr, len);
     return 0;
 }
 
-BIONIC_FN(int, ioctl_impl, int fd, unsigned long long req, SysvVaList *ap) {
+BIONIC_FN(int, ioctl_impl, int fd, unsigned long long req, ElfVaList *ap) {
     SOCKET s = (SOCKET)SocketOf(fd);
     if (req == 0x541b && s != INVALID_SOCKET) {
         u_long avail = 0;

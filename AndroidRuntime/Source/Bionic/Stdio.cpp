@@ -38,9 +38,26 @@ extern "C" SYSV long long bionic_read(int, void *, size_t);
 
 using namespace NoobWarrior::Android;
 
+namespace {
+
+#ifdef _WIN32
+long long HostTell(FILE *f) { return _ftelli64(f); }
+int HostSeek(FILE *f, long long off, int whence) { return _fseeki64(f, off, whence); }
+FILE *HostFdopen(int fd, const char *mode) { return _fdopen(fd, mode); }
+int HostFileno(FILE *f) { return _fileno(f); }
+#else
+long long HostTell(FILE *f) { return ftello(f); }
+int HostSeek(FILE *f, long long off, int whence) { return fseeko(f, off, whence); }
+FILE *HostFdopen(int fd, const char *mode) { return fdopen(fd, mode); }
+int HostFileno(FILE *f) { return fileno(f); }
+#endif
+
+}
+
 namespace NoobWarrior::Android {
 
-uint64_t SysvVaList::NextGp() {
+#if defined(__x86_64__)
+uint64_t ElfVaList::NextGp() {
     uint64_t v;
     if (gp_offset < 48) {
         memcpy(&v, reg_save_area + gp_offset, 8);
@@ -52,7 +69,7 @@ uint64_t SysvVaList::NextGp() {
     return v;
 }
 
-double SysvVaList::NextFp() {
+double ElfVaList::NextFp() {
     double v;
     if (fp_offset < 176) {
         memcpy(&v, reg_save_area + fp_offset, 8);
@@ -63,6 +80,101 @@ double SysvVaList::NextFp() {
     }
     return v;
 }
+
+double ElfVaList::NextLongDouble() {
+    overflow_arg_area = (uint8_t *)(((uintptr_t)overflow_arg_area + 15) & ~uintptr_t(15));
+    long double ld;
+    memcpy(&ld, overflow_arg_area, 10);
+    overflow_arg_area += 16;
+    return (double)ld;
+}
+#elif defined(__aarch64__)
+uint64_t ElfVaList::NextGp() {
+    uint64_t v;
+    if (gr_offs < 0) {
+        memcpy(&v, gr_top + gr_offs, 8);
+        gr_offs += 8;
+    } else {
+        memcpy(&v, stack, 8);
+        stack += 8;
+    }
+    return v;
+}
+
+double ElfVaList::NextFp() {
+    double v;
+    if (vr_offs < 0) {
+        memcpy(&v, vr_top + vr_offs, 8);
+        vr_offs += 16;
+    } else {
+        memcpy(&v, stack, 8);
+        stack += 8;
+    }
+    return v;
+}
+
+double ElfVaList::NextLongDouble() {
+    ElfLongDouble q;
+    if (vr_offs < 0) {
+        memcpy(&q, vr_top + vr_offs, 16);
+        vr_offs += 16;
+    } else {
+        stack = (uint8_t *)(((uintptr_t)stack + 15) & ~uintptr_t(15));
+        memcpy(&q, stack, 16);
+        stack += 16;
+    }
+    return LongDoubleToDouble(q);
+}
+
+double LongDoubleToDouble(ElfLongDouble v) {
+    const uint64_t lo = v[0], hi = v[1];
+    const uint64_t sign = hi >> 63;
+    const int64_t exp = (int64_t)((hi >> 48) & 0x7fff);
+    const uint64_t mant = ((hi & 0xffffffffffffull) << 4) | (lo >> 60);
+    uint64_t bits;
+    if (exp == 0x7fff)
+        bits = (sign << 63) | (0x7ffull << 52) | (mant ? (1ull << 51) | mant : 0);
+    else if (exp == 0)
+        bits = sign << 63;
+    else {
+        const int64_t e = exp - 16383 + 1023;
+        if (e >= 0x7ff)
+            bits = (sign << 63) | (0x7ffull << 52);
+        else if (e <= 0)
+            return (sign ? -1.0 : 1.0) * __builtin_ldexp((double)((1ull << 52) | mant), (int)(exp - 16383 - 52));
+        else
+            bits = (sign << 63) | ((uint64_t)e << 52) | mant;
+    }
+    double d;
+    memcpy(&d, &bits, 8);
+    return d;
+}
+
+ElfLongDouble DoubleToLongDouble(double d) {
+    uint64_t bits;
+    memcpy(&bits, &d, 8);
+    const uint64_t sign = bits >> 63;
+    int64_t exp = (int64_t)((bits >> 52) & 0x7ff);
+    uint64_t mant = bits & ((1ull << 52) - 1);
+    uint64_t qexp;
+    if (exp == 0x7ff)
+        qexp = 0x7fff;
+    else if (exp == 0 && mant == 0)
+        qexp = 0;
+    else {
+        if (exp == 0) {
+            int shift = __builtin_clzll(mant) - 11;
+            mant = (mant << shift) & ((1ull << 52) - 1);
+            exp = 1 - shift;
+        }
+        qexp = (uint64_t)(exp - 1023 + 16383);
+    }
+    ElfLongDouble q;
+    q[0] = mant << 60;
+    q[1] = (sign << 63) | (qexp << 48) | (mant >> 4);
+    return q;
+}
+#endif
 
 namespace {
 
@@ -102,7 +214,7 @@ template <typename T> void AppendFormatted(std::string &out, const std::string &
 
 }
 
-std::string FormatSysv(const char *fmt, SysvVaList *ap) {
+std::string FormatVa(const char *fmt, ElfVaList *ap) {
     std::string out;
     if (!fmt)
         return out;
@@ -220,13 +332,9 @@ std::string FormatSysv(const char *fmt, SysvVaList *ap) {
         }
         case 'f': case 'F': case 'e': case 'E': case 'g': case 'G': case 'a': case 'A': {
             double v;
-            if (len == Len::BigL) {
-                ap->overflow_arg_area = (uint8_t *)(((uintptr_t)ap->overflow_arg_area + 15) & ~uintptr_t(15));
-                long double ld;
-                memcpy(&ld, ap->overflow_arg_area, 10);
-                ap->overflow_arg_area += 16;
-                v = (double)ld;
-            } else
+            if (len == Len::BigL)
+                v = ap->NextLongDouble();
+            else
                 v = ap->NextFp();
             AppendFormatted(out, base + conv, v);
             break;
@@ -292,7 +400,7 @@ int StoreScanned(void *dst, Len len, char conv, const char *text, size_t textLen
     return 1;
 }
 
-int ScanSysv(const char *input, const char *fmt, SysvVaList *ap, size_t *consumedOut = nullptr) {
+int ScanVa(const char *input, const char *fmt, ElfVaList *ap, size_t *consumedOut = nullptr) {
     const char *s = input;
     const char *p = fmt;
     int assigned = 0;
@@ -393,8 +501,8 @@ extern "C" void bionic_longjmp();
 BIONIC_ALIAS(setjmp, bionic_setjmp);
 BIONIC_ALIAS(longjmp, bionic_longjmp);
 
-extern "C" SYSV int bionic_vfprintf_impl(void *f, const char *fmt, SysvVaList *ap) {
-    std::string s = FormatSysv(fmt, ap);
+extern "C" SYSV int bionic_vfprintf_impl(void *f, const char *fmt, ElfVaList *ap) {
+    std::string s = FormatVa(fmt, ap);
     FILE *host = HostFile(f);
     fwrite(s.data(), 1, s.size(), host);
     if (host == stdout || host == stderr)
@@ -402,12 +510,12 @@ extern "C" SYSV int bionic_vfprintf_impl(void *f, const char *fmt, SysvVaList *a
     return (int)s.size();
 }
 
-extern "C" SYSV int bionic_vprintf_impl(const char *fmt, SysvVaList *ap) {
+extern "C" SYSV int bionic_vprintf_impl(const char *fmt, ElfVaList *ap) {
     return bionic_vfprintf_impl(sStdStreams[1], fmt, ap);
 }
 
-extern "C" SYSV int bionic_vsnprintf_impl(char *buf, size_t n, const char *fmt, SysvVaList *ap) {
-    std::string s = FormatSysv(fmt, ap);
+extern "C" SYSV int bionic_vsnprintf_impl(char *buf, size_t n, const char *fmt, ElfVaList *ap) {
+    std::string s = FormatVa(fmt, ap);
     if (n) {
         size_t c = std::min(n - 1, s.size());
         memcpy(buf, s.data(), c);
@@ -416,26 +524,26 @@ extern "C" SYSV int bionic_vsnprintf_impl(char *buf, size_t n, const char *fmt, 
     return (int)s.size();
 }
 
-extern "C" SYSV int bionic_vsprintf_impl(char *buf, const char *fmt, SysvVaList *ap) {
-    std::string s = FormatSysv(fmt, ap);
+extern "C" SYSV int bionic_vsprintf_impl(char *buf, const char *fmt, ElfVaList *ap) {
+    std::string s = FormatVa(fmt, ap);
     memcpy(buf, s.c_str(), s.size() + 1);
     return (int)s.size();
 }
 
-extern "C" SYSV int bionic_vasprintf_impl(char **out, const char *fmt, SysvVaList *ap) {
-    std::string s = FormatSysv(fmt, ap);
+extern "C" SYSV int bionic_vasprintf_impl(char **out, const char *fmt, ElfVaList *ap) {
+    std::string s = FormatVa(fmt, ap);
     *out = (char *)bionic_malloc(s.size() + 1);
     memcpy(*out, s.c_str(), s.size() + 1);
     return (int)s.size();
 }
 
-extern "C" SYSV int bionic_vsscanf_impl(const char *str, const char *fmt, SysvVaList *ap) {
-    return ScanSysv(str, fmt, ap);
+extern "C" SYSV int bionic_vsscanf_impl(const char *str, const char *fmt, ElfVaList *ap) {
+    return ScanVa(str, fmt, ap);
 }
 
-extern "C" SYSV int bionic_vfscanf_impl(void *f, const char *fmt, SysvVaList *ap) {
+extern "C" SYSV int bionic_vfscanf_impl(void *f, const char *fmt, ElfVaList *ap) {
     FILE *host = HostFile(f);
-    long long start = _ftelli64(host);
+    long long start = HostTell(host);
     std::string rest;
     char buf[4096];
     size_t n;
@@ -444,22 +552,22 @@ extern "C" SYSV int bionic_vfscanf_impl(void *f, const char *fmt, SysvVaList *ap
     if (rest.empty())
         return -1;
     size_t consumed = 0;
-    int r = ScanSysv(rest.c_str(), fmt, ap, &consumed);
+    int r = ScanVa(rest.c_str(), fmt, ap, &consumed);
     clearerr(host);
-    _fseeki64(host, start + (long long)consumed, SEEK_SET);
+    HostSeek(host, start + (long long)consumed, SEEK_SET);
     return r;
 }
 
-extern "C" SYSV int bionic_android_log_vprint_impl(int prio, const char *tag, const char *fmt, SysvVaList *ap) {
+extern "C" SYSV int bionic_android_log_vprint_impl(int prio, const char *tag, const char *fmt, ElfVaList *ap) {
     static const char kPrio[] = "??VDIWEF";
-    std::string s = FormatSysv(fmt, ap);
+    std::string s = FormatVa(fmt, ap);
     Log("[%c/%s] %s", prio >= 0 && prio < 8 ? kPrio[prio] : '?', tag ? tag : "", s.c_str());
     return 1;
 }
 
 extern "C" SYSV void bionic_android_log_assert_impl(const char *cond, const char *tag, const char *fmt,
-                                                    SysvVaList *ap) {
-    std::string s = fmt ? FormatSysv(fmt, ap) : std::string();
+                                                    ElfVaList *ap) {
+    std::string s = fmt ? FormatVa(fmt, ap) : std::string();
     Fatal("[assert/%s] %s %s", tag ? tag : "", cond ? cond : "", s.c_str());
 }
 
@@ -489,11 +597,11 @@ BIONIC_ALIAS(vsprintf, bionic_vsprintf_impl);
 BIONIC_ALIAS(vasprintf, bionic_vasprintf_impl);
 BIONIC_ALIAS(vsscanf, bionic_vsscanf_impl);
 
-BIONIC_FN(int, __vsnprintf_chk, char *buf, size_t maxlen, int, size_t, const char *fmt, SysvVaList *ap) {
+BIONIC_FN(int, __vsnprintf_chk, char *buf, size_t maxlen, int, size_t, const char *fmt, ElfVaList *ap) {
     return bionic_vsnprintf_impl(buf, maxlen, fmt, ap);
 }
 
-BIONIC_FN(int, __vsprintf_chk, char *buf, int, size_t, const char *fmt, SysvVaList *ap) {
+BIONIC_FN(int, __vsprintf_chk, char *buf, int, size_t, const char *fmt, ElfVaList *ap) {
     return bionic_vsprintf_impl(buf, fmt, ap);
 }
 
@@ -558,7 +666,7 @@ BIONIC_FN(void *, fdopen, int fd, const char *mode) {
         return t;
     }
     const std::string m = HostFileMode(mode);
-    FILE *f = _fdopen(fd, m.c_str());
+    FILE *f = HostFdopen(fd, m.c_str());
     if (!f) {
         Log("[fdopen] fd %d mode %s failed", fd, m.c_str());
         SetErrno(9);
@@ -580,17 +688,17 @@ BIONIC_FN(size_t, __fwrite_chk, const void *buf, size_t, size_t sz, size_t n, vo
     return fwrite(buf, sz, n, HostFile(f));
 }
 BIONIC_FN(int, fflush, void *f) { return fflush(f ? HostFile(f) : nullptr); }
-BIONIC_FN(int, fseek, void *f, long long off, int whence) { return _fseeki64(HostFile(f), off, whence); }
-BIONIC_FN(int, fseeko, void *f, long long off, int whence) { return _fseeki64(HostFile(f), off, whence); }
-BIONIC_FN(long long, ftell, void *f) { return _ftelli64(HostFile(f)); }
-BIONIC_FN(long long, ftello, void *f) { return _ftelli64(HostFile(f)); }
+BIONIC_FN(int, fseek, void *f, long long off, int whence) { return HostSeek(HostFile(f), off, whence); }
+BIONIC_FN(int, fseeko, void *f, long long off, int whence) { return HostSeek(HostFile(f), off, whence); }
+BIONIC_FN(long long, ftell, void *f) { return HostTell(HostFile(f)); }
+BIONIC_FN(long long, ftello, void *f) { return HostTell(HostFile(f)); }
 BIONIC_FN(void, rewind, void *f) { rewind(HostFile(f)); }
 BIONIC_FN(int, feof, void *f) { return feof(HostFile(f)); }
 BIONIC_FN(int, ferror, void *f) { return ferror(HostFile(f)); }
 BIONIC_FN(void, clearerr, void *f) { clearerr(HostFile(f)); }
 BIONIC_FN(int, fileno, void *f) {
     FILE *h = HostFile(f);
-    return h == stdin ? 0 : h == stdout ? 1 : h == stderr ? 2 : h ? _fileno(h) : -1;
+    return h == stdin ? 0 : h == stdout ? 1 : h == stderr ? 2 : h ? HostFileno(h) : -1;
 }
 BIONIC_FN(char *, fgets, char *buf, int n, void *f) { return fgets(buf, n, HostFile(f)); }
 BIONIC_FN(int, fputs, const char *s, void *f) { return fputs(s, HostFile(f)); }

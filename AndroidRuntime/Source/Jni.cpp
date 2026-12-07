@@ -28,9 +28,7 @@
 #include "Jni.h"
 #include "Runtime.h"
 
-#define WIN32_LEAN_AND_MEAN
-#include <windows.h>
-
+#include <atomic>
 #include <cstring>
 #include <memory>
 #include <mutex>
@@ -108,7 +106,7 @@ std::vector<std::string> ParamTypes(const std::string &sig, std::string *ret) {
     return out;
 }
 
-std::vector<JValue> DecodeVa(const std::string &sig, SysvVaList *ap) {
+std::vector<JValue> DecodeVa(const std::string &sig, ElfVaList *ap) {
     std::vector<JValue> args;
     for (const std::string &t : ParamTypes(sig, nullptr)) {
         switch (t[0]) {
@@ -313,19 +311,16 @@ std::string FromUtf16(const char16_t *s, size_t n) {
 }
 
 extern "C" SYSV uint64_t NwJniUnimplemented(uint64_t slot) {
-    static long counts[kSlotCount];
-    if (slot < kSlotCount && InterlockedIncrement(&counts[slot]) <= 3)
+    static std::atomic<long> counts[kSlotCount];
+    if (slot < kSlotCount && ++counts[slot] <= 3)
         Log("[jni] unimplemented %s from %s", sSlotNames[slot].c_str(),
             DescribeAddress((uintptr_t)__builtin_return_address(0)).c_str());
     return 0;
 }
 
 void *MakeSlotStub(uint64_t slot) {
-    uint8_t *p = sStubs + slot * 32;
-    uint64_t handler = (uint64_t)&NwJniUnimplemented;
-    p[0] = 0x48; p[1] = 0xbf; memcpy(p + 2, &slot, 8);
-    p[10] = 0x48; p[11] = 0xb8; memcpy(p + 12, &handler, 8);
-    p[20] = 0xff; p[21] = 0xe0;
+    uint8_t *p = sStubs + slot * kJumpStubSize;
+    WriteJumpStub(p, slot, (const void *)&NwJniUnimplemented);
     return p;
 }
 
@@ -346,26 +341,26 @@ JValue &FieldSlot(JObject *holder, Member *f) {
 }
 
 extern "C" {
-SYSV uint64_t NwJniCallIntV(void *, JObject *o, Member *m, SysvVaList *ap) { return IntegralResult(m, Invoke(o, m, DecodeVa(m->sig, ap))); }
-SYSV float NwJniCallFloatV(void *, JObject *o, Member *m, SysvVaList *ap) { return (float)Invoke(o, m, DecodeVa(m->sig, ap)).d; }
-SYSV double NwJniCallDoubleV(void *, JObject *o, Member *m, SysvVaList *ap) { return Invoke(o, m, DecodeVa(m->sig, ap)).d; }
+SYSV uint64_t NwJniCallIntV(void *, JObject *o, Member *m, ElfVaList *ap) { return IntegralResult(m, Invoke(o, m, DecodeVa(m->sig, ap))); }
+SYSV float NwJniCallFloatV(void *, JObject *o, Member *m, ElfVaList *ap) { return (float)Invoke(o, m, DecodeVa(m->sig, ap)).d; }
+SYSV double NwJniCallDoubleV(void *, JObject *o, Member *m, ElfVaList *ap) { return Invoke(o, m, DecodeVa(m->sig, ap)).d; }
 SYSV uint64_t NwJniCallIntA(void *, JObject *o, Member *m, const uint64_t *a) { return IntegralResult(m, Invoke(o, m, DecodeA(m->sig, a))); }
 SYSV float NwJniCallFloatA(void *, JObject *o, Member *m, const uint64_t *a) { return (float)Invoke(o, m, DecodeA(m->sig, a)).d; }
 SYSV double NwJniCallDoubleA(void *, JObject *o, Member *m, const uint64_t *a) { return Invoke(o, m, DecodeA(m->sig, a)).d; }
-SYSV uint64_t NwJniCallNonvirtualIntV(void *, JObject *o, JObject *, Member *m, SysvVaList *ap) { return IntegralResult(m, Invoke(o, m, DecodeVa(m->sig, ap))); }
-SYSV float NwJniCallNonvirtualFloatV(void *, JObject *o, JObject *, Member *m, SysvVaList *ap) { return (float)Invoke(o, m, DecodeVa(m->sig, ap)).d; }
-SYSV double NwJniCallNonvirtualDoubleV(void *, JObject *o, JObject *, Member *m, SysvVaList *ap) { return Invoke(o, m, DecodeVa(m->sig, ap)).d; }
+SYSV uint64_t NwJniCallNonvirtualIntV(void *, JObject *o, JObject *, Member *m, ElfVaList *ap) { return IntegralResult(m, Invoke(o, m, DecodeVa(m->sig, ap))); }
+SYSV float NwJniCallNonvirtualFloatV(void *, JObject *o, JObject *, Member *m, ElfVaList *ap) { return (float)Invoke(o, m, DecodeVa(m->sig, ap)).d; }
+SYSV double NwJniCallNonvirtualDoubleV(void *, JObject *o, JObject *, Member *m, ElfVaList *ap) { return Invoke(o, m, DecodeVa(m->sig, ap)).d; }
 SYSV uint64_t NwJniCallNonvirtualIntA(void *, JObject *o, JObject *, Member *m, const uint64_t *a) { return IntegralResult(m, Invoke(o, m, DecodeA(m->sig, a))); }
 SYSV float NwJniCallNonvirtualFloatA(void *, JObject *o, JObject *, Member *m, const uint64_t *a) { return (float)Invoke(o, m, DecodeA(m->sig, a)).d; }
 SYSV double NwJniCallNonvirtualDoubleA(void *, JObject *o, JObject *, Member *m, const uint64_t *a) { return Invoke(o, m, DecodeA(m->sig, a)).d; }
-SYSV uint64_t NwJniCallStaticIntV(void *, JObject *c, Member *m, SysvVaList *ap) { return IntegralResult(m, Invoke(c, m, DecodeVa(m->sig, ap))); }
-SYSV float NwJniCallStaticFloatV(void *, JObject *c, Member *m, SysvVaList *ap) { return (float)Invoke(c, m, DecodeVa(m->sig, ap)).d; }
-SYSV double NwJniCallStaticDoubleV(void *, JObject *c, Member *m, SysvVaList *ap) { return Invoke(c, m, DecodeVa(m->sig, ap)).d; }
+SYSV uint64_t NwJniCallStaticIntV(void *, JObject *c, Member *m, ElfVaList *ap) { return IntegralResult(m, Invoke(c, m, DecodeVa(m->sig, ap))); }
+SYSV float NwJniCallStaticFloatV(void *, JObject *c, Member *m, ElfVaList *ap) { return (float)Invoke(c, m, DecodeVa(m->sig, ap)).d; }
+SYSV double NwJniCallStaticDoubleV(void *, JObject *c, Member *m, ElfVaList *ap) { return Invoke(c, m, DecodeVa(m->sig, ap)).d; }
 SYSV uint64_t NwJniCallStaticIntA(void *, JObject *c, Member *m, const uint64_t *a) { return IntegralResult(m, Invoke(c, m, DecodeA(m->sig, a))); }
 SYSV float NwJniCallStaticFloatA(void *, JObject *c, Member *m, const uint64_t *a) { return (float)Invoke(c, m, DecodeA(m->sig, a)).d; }
 SYSV double NwJniCallStaticDoubleA(void *, JObject *c, Member *m, const uint64_t *a) { return Invoke(c, m, DecodeA(m->sig, a)).d; }
 
-SYSV JObject *NwJniNewObjectV(void *, JObject *cls, Member *ctor, SysvVaList *ap) {
+SYSV JObject *NwJniNewObjectV(void *, JObject *cls, Member *ctor, ElfVaList *ap) {
     JObject *o = NewJavaObject(cls ? cls->text : "?");
     if (ctor) Invoke(o, ctor, DecodeVa(ctor->sig, ap));
     return o;
@@ -598,9 +593,10 @@ void RegisterJavaMethod(const std::string &className, const std::string &name, c
 
 void *CreateJavaVm() {
     BuildSlotNames();
-    sStubs = (uint8_t *)VirtualAlloc(nullptr, kSlotCount * 32, MEM_RESERVE | MEM_COMMIT, PAGE_EXECUTE_READWRITE);
+    sStubs = AllocateCodePages(kSlotCount * kJumpStubSize);
     for (int i = 0; i < kSlotCount; i++)
         sEnvTable[i] = MakeSlotStub((uint64_t)i);
+    SealCodePages(sStubs, kSlotCount * kJumpStubSize);
 
     Set("GetVersion", (void *)&GetVersion);
     Set("FindClass", (void *)&FindClassFn);

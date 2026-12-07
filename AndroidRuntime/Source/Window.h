@@ -25,6 +25,7 @@
 #pragma once
 
 #include <atomic>
+#include <functional>
 
 namespace NoobWarrior::Android {
 
@@ -38,9 +39,12 @@ GameWindow *CreateGameWindow(int width, int height);
 int GameWindowWidth(GameWindow *window);
 int GameWindowHeight(GameWindow *window);
 GameWindow *MainGameWindow();
+double HostDisplayScale();
 void SetTextInputActive(bool active);
 void SetMouseLock(int mode);
 void MarkAppSurfacePresented();
 bool WaitForAppSurface(unsigned long timeoutMs);
+void RunOnHostMainThread(std::function<void()> task);
+[[noreturn]] void RunHostMainLoop();
 
 }

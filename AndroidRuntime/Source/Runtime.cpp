@@ -26,13 +26,27 @@
 #include "Runtime.h"
 #include "Bionic/Bionic.h"
 #include "ElfImage.h"
+#include "Platform.h"
 
+#ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
+#else
+#include <dlfcn.h>
+#include <libkern/OSCacheControl.h>
+#include <mach-o/dyld.h>
+#include <sys/mman.h>
+#include <signal.h>
+#include <sys/stat.h>
+#include <unistd.h>
+#endif
 
 #include <chrono>
 #include <condition_variable>
+#include <cstring>
+#include <cerrno>
 #include <cstdio>
+#include <cstdlib>
 #include <deque>
 #include <mutex>
 #include <string>
@@ -58,16 +72,20 @@ std::condition_variable sQueueCv;
 std::deque<std::string> sQueue;
 
 void WriteBatch(std::deque<std::string> &batch) {
+#ifdef _WIN32
     static const bool toStderr = [] {
         HANDLE h = GetStdHandle(STD_ERROR_HANDLE);
         return h && h != INVALID_HANDLE_VALUE && GetFileType(h) != FILE_TYPE_CHAR;
     }();
+#else
+    static const bool toStderr = true;
+#endif
     if (!sLogFile) {
-        wchar_t path[MAX_PATH];
-        GetModuleFileNameW(nullptr, path, MAX_PATH);
-        std::wstring p = path;
-        p = p.substr(0, p.find_last_of(L"\\/") + 1) + L"android-runtime.log";
-        sLogFile = _wfopen(p.c_str(), L"w");
+#ifdef _WIN32
+        sLogFile = _wfopen((ExecutableDir() / L"android-runtime.log").c_str(), L"w");
+#else
+        sLogFile = fopen((ExecutableDir() / "android-runtime.log").c_str(), "w");
+#endif
     }
     for (const std::string &line : batch) {
         if (toStderr)
@@ -130,8 +148,10 @@ void Fatal(const char *fmt, ...) {
     va_end(ap);
     Log("fatal; terminating");
     FlushLog();
+#ifdef _WIN32
     TerminateProcess(GetCurrentProcess(), 3);
-    __builtin_unreachable();
+#endif
+    _exit(3);
 }
 
 void FlushLog() {
@@ -146,6 +166,58 @@ void *FindRegisteredSymbol(const char *name) {
     auto &r = Registry();
     auto it = r.find(name);
     return it == r.end() ? nullptr : it->second;
+}
+
+std::filesystem::path ExecutableDir() {
+#ifdef _WIN32
+    wchar_t path[MAX_PATH];
+    GetModuleFileNameW(nullptr, path, MAX_PATH);
+    return std::filesystem::path(path).parent_path();
+#else
+    char path[4096];
+    uint32_t size = sizeof(path);
+    if (_NSGetExecutablePath(path, &size) != 0)
+        return std::filesystem::current_path();
+    std::error_code ec;
+    std::filesystem::path p = std::filesystem::canonical(path, ec);
+    return (ec ? std::filesystem::path(path) : p).parent_path();
+#endif
+}
+
+void WriteJumpStub(uint8_t *p, uint64_t firstArgument, const void *handler) {
+    const uint64_t target = (uint64_t)handler;
+#if defined(__x86_64__)
+    p[0] = 0x48; p[1] = 0xbf; memcpy(p + 2, &firstArgument, 8);
+    p[10] = 0x48; p[11] = 0xb8; memcpy(p + 12, &target, 8);
+    p[20] = 0xff; p[21] = 0xe0;
+#elif defined(__aarch64__)
+    if (firstArgument > 0xffff)
+        Fatal("jump stub argument %llu does not fit", (unsigned long long)firstArgument);
+    const uint32_t code[4] = {0xd2800000u | (uint32_t)(firstArgument << 5), 0x58000070u, 0xd61f0200u, 0xd503201fu};
+    memcpy(p, code, sizeof(code));
+    memcpy(p + 16, &target, 8);
+#endif
+}
+
+uint8_t *AllocateCodePages(size_t size) {
+#ifdef _WIN32
+    return (uint8_t *)VirtualAlloc(nullptr, size, MEM_RESERVE | MEM_COMMIT, PAGE_EXECUTE_READWRITE);
+#else
+    void *p = mmap(nullptr, size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
+    if (p == MAP_FAILED)
+        Fatal("could not allocate %zu bytes for code", size);
+    return (uint8_t *)p;
+#endif
+}
+
+void SealCodePages(uint8_t *pages, size_t size) {
+#ifdef _WIN32
+    FlushInstructionCache(GetCurrentProcess(), pages, size);
+#else
+    if (mprotect(pages, size, PROT_READ | PROT_EXEC) != 0)
+        Fatal("could not make generated code executable (errno %d)", errno);
+    sys_icache_invalidate(pages, size);
+#endif
 }
 
 int *ErrnoLocation() { return &tErrno; }
@@ -168,6 +240,7 @@ std::string DescribeAddress(uintptr_t address) {
             snprintf(buf, sizeof(buf), "libroblox.so+0x%llx", (unsigned long long)(address - sImage->Base()));
         return buf;
     }
+#ifdef _WIN32
     HMODULE mod = nullptr;
     if (GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
                            (LPCWSTR)address, &mod)) {
@@ -178,6 +251,20 @@ std::string DescribeAddress(uintptr_t address) {
                  (unsigned long long)(address - (uintptr_t)mod));
         return buf;
     }
+#else
+    Dl_info info;
+    if (dladdr((const void *)address, &info) && info.dli_fname) {
+        const char *base = strrchr(info.dli_fname, '/');
+        if (info.dli_sname && info.dli_saddr)
+            snprintf(buf, sizeof(buf), "%s+0x%llx (%s+0x%llx)", base ? base + 1 : info.dli_fname,
+                     (unsigned long long)(address - (uintptr_t)info.dli_fbase), info.dli_sname,
+                     (unsigned long long)(address - (uintptr_t)info.dli_saddr));
+        else
+            snprintf(buf, sizeof(buf), "%s+0x%llx", base ? base + 1 : info.dli_fname,
+                     (unsigned long long)(address - (uintptr_t)info.dli_fbase));
+        return buf;
+    }
+#endif
     snprintf(buf, sizeof(buf), "0x%llx", (unsigned long long)address);
     return buf;
 }

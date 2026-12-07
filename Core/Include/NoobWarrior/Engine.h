@@ -48,7 +48,8 @@ enum class EngineOs {
 
 enum class EngineArchitecture {
     x86,
-    x86_64
+    x86_64,
+    arm64
 };
 
 constexpr int EngineTypeCount = 1;

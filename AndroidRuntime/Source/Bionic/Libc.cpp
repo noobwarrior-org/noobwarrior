@@ -27,16 +27,25 @@
 #include "Bionic.h"
 #include "../Graphics/Vulkan.h"
 
+#include "../Platform.h"
+
+#ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include <bcrypt.h>
+#include <malloc.h>
+#else
+#include <malloc/malloc.h>
+#include <mach/mach.h>
+#include <sys/sysctl.h>
+#include <unistd.h>
+#endif
 
 #include <algorithm>
 #include <cctype>
 #include <cstdlib>
 #include <cstring>
 #include <cwctype>
-#include <malloc.h>
 #include <mutex>
 #include <unordered_set>
 #include <vector>
@@ -46,6 +55,25 @@ using namespace NoobWarrior::Android;
 namespace {
 
 constexpr size_t kAlign = 16;
+
+#ifdef _WIN32
+void *HostAlloc(size_t n, size_t align) { return _aligned_malloc(n, align); }
+void HostFree(void *p) { _aligned_free(p); }
+void *HostRealloc(void *p, size_t n) { return _aligned_realloc(p, n, kAlign); }
+size_t HostUsableSize(void *p) { return _aligned_msize(p, kAlign, 0); }
+char *HostStrdup(const char *s) { return _strdup(s); }
+#else
+void *HostAlloc(size_t n, size_t align) {
+    if (align <= kAlign)
+        return malloc(n);
+    void *p = nullptr;
+    return posix_memalign(&p, align, n) == 0 ? p : nullptr;
+}
+void HostFree(void *p) { free(p); }
+void *HostRealloc(void *p, size_t n) { return realloc(p, n); }
+size_t HostUsableSize(void *p) { return malloc_size(p); }
+char *HostStrdup(const char *s) { return strdup(s); }
+#endif
 
 std::vector<char *> sEnvStorage;
 char **sEnviron = nullptr;
@@ -71,7 +99,7 @@ void BuildEnviron() {
     static const char *kVars[] = {"ANDROID_ROOT=/system", "ANDROID_DATA=/data", "PATH=/system/bin",
                                   "LANG=en_US.UTF-8", "TMPDIR=/data/local/tmp"};
     for (const char *v : kVars)
-        sEnvStorage.push_back(_strdup(v));
+        sEnvStorage.push_back(HostStrdup(v));
     sEnvStorage.push_back(nullptr);
     sEnviron = sEnvStorage.data();
 }
@@ -152,35 +180,35 @@ bool IsHostAllocation(void *p) {
 }
 }
 
-BIONIC_FN(void *, malloc, size_t n) { return TrackAlloc(_aligned_malloc(n ? n : 1, kAlign)); }
+BIONIC_FN(void *, malloc, size_t n) { return TrackAlloc(HostAlloc(n ? n : 1, kAlign)); }
 BIONIC_FN(void, free, void *p) {
     if (p && UntrackAlloc(p))
-        _aligned_free(p);
+        HostFree(p);
 }
 BIONIC_FN(void *, calloc, size_t n, size_t sz) {
     size_t total = n * sz;
-    void *p = _aligned_malloc(total ? total : 1, kAlign);
+    void *p = HostAlloc(total ? total : 1, kAlign);
     if (p)
         memset(p, 0, total);
     return TrackAlloc(p);
 }
 BIONIC_FN(void *, realloc, void *p, size_t n) {
     if (!p)
-        return TrackAlloc(_aligned_malloc(n ? n : 1, kAlign));
+        return TrackAlloc(HostAlloc(n ? n : 1, kAlign));
     if (!n) {
         bionic_free(p);
         return nullptr;
     }
     UntrackAlloc(p);
-    return TrackAlloc(_aligned_realloc(p, n, kAlign));
+    return TrackAlloc(HostRealloc(p, n));
 }
-BIONIC_FN(size_t, malloc_usable_size, void *p) { return p ? _aligned_msize(p, kAlign, 0) : 0; }
-BIONIC_FN(void *, memalign, size_t align, size_t n) { return TrackAlloc(_aligned_malloc(n ? n : 1, std::max(align, kAlign))); }
+BIONIC_FN(size_t, malloc_usable_size, void *p) { return p ? HostUsableSize(p) : 0; }
+BIONIC_FN(void *, memalign, size_t align, size_t n) { return TrackAlloc(HostAlloc(n ? n : 1, std::max(align, kAlign))); }
 BIONIC_FN(int, posix_memalign, void **out, size_t align, size_t n) {
-    *out = TrackAlloc(_aligned_malloc(n ? n : 1, std::max(align, kAlign)));
+    *out = TrackAlloc(HostAlloc(n ? n : 1, std::max(align, kAlign)));
     return *out ? 0 : 12;
 }
-BIONIC_FN(void *, aligned_alloc, size_t align, size_t n) { return TrackAlloc(_aligned_malloc(n ? n : 1, std::max(align, kAlign))); }
+BIONIC_FN(void *, aligned_alloc, size_t align, size_t n) { return TrackAlloc(HostAlloc(n ? n : 1, std::max(align, kAlign))); }
 
 struct BionicMallinfo { size_t f[10]; };
 BIONIC_FN(BionicMallinfo, mallinfo) { return BionicMallinfo{}; }
@@ -206,8 +234,13 @@ BIONIC_FN(size_t, __strlen_chk, const char *s, size_t) { return strlen(s); }
 BIONIC_FN(size_t, strnlen, const char *s, size_t n) { return strnlen(s, n); }
 BIONIC_FN(int, strcmp, const char *a, const char *b) { return strcmp(a, b); }
 BIONIC_FN(int, strncmp, const char *a, const char *b, size_t n) { return strncmp(a, b, n); }
+#ifdef _WIN32
 BIONIC_FN(int, strcasecmp, const char *a, const char *b) { return _stricmp(a, b); }
 BIONIC_FN(int, strncasecmp, const char *a, const char *b, size_t n) { return _strnicmp(a, b, n); }
+#else
+BIONIC_FN(int, strcasecmp, const char *a, const char *b) { return ::strcasecmp(a, b); }
+BIONIC_FN(int, strncasecmp, const char *a, const char *b, size_t n) { return ::strncasecmp(a, b, n); }
+#endif
 BIONIC_FN(char *, strcpy, char *d, const char *s) { return strcpy(d, s); }
 BIONIC_FN(char *, __strcpy_chk, char *d, const char *s, size_t) { return strcpy(d, s); }
 BIONIC_FN(char *, strncpy, char *d, const char *s, size_t n) { return strncpy(d, s, n); }
@@ -255,7 +288,7 @@ BIONIC_FN(long long, strtoll_l, const char *s, char **end, int base, void *) { r
 BIONIC_FN(unsigned long long, strtoull_l, const char *s, char **end, int base, void *) { return strtoull(s, end, base); }
 BIONIC_FN(double, strtod, const char *s, char **end) { return strtod(s, end); }
 BIONIC_FN(float, strtof, const char *s, char **end) { return strtof(s, end); }
-BIONIC_FN(__float128, strtold_l, const char *s, char **end, void *) { return (__float128)strtod(s, end); }
+BIONIC_FN(ElfLongDouble, strtold_l, const char *s, char **end, void *) { return DoubleToLongDouble(strtod(s, end)); }
 BIONIC_FN(int, atoi, const char *s) { return atoi(s); }
 BIONIC_FN(long long, atol, const char *s) { return atoll(s); }
 BIONIC_FN(long long, atoll, const char *s) { return atoll(s); }
@@ -446,9 +479,13 @@ BIONIC_FN(int, __system_property_get, const char *name, char *value) {
     static const Prop kProps[] = {
         {"ro.build.version.sdk", "34"},          {"ro.build.version.release", "14"},
         {"ro.product.model", "noobWarrior"},     {"ro.product.manufacturer", "noobWarrior"},
-        {"ro.product.brand", "noobWarrior"},     {"ro.product.device", "x86_64"},
-        {"ro.product.cpu.abi", "x86_64"},        {"ro.hardware", "ranchu"},
+        {"ro.product.brand", "noobWarrior"},     {"ro.product.device", kKernelMachine},
+        {"ro.product.cpu.abi", kAndroidAbi},     {"ro.hardware", "ranchu"},
+#if defined(__x86_64__)
         {"ro.build.fingerprint", "noobwarrior/x86_64/x86_64:14/NW/1:user/release-keys"},
+#else
+        {"ro.build.fingerprint", "noobwarrior/arm64/arm64:14/NW/1:user/release-keys"},
+#endif
         {"ro.kernel.qemu", "0"},                 {"ro.debuggable", "0"},
         {"ro.secure", "1"},                      {"persist.sys.locale", "en-US"},
     };
@@ -461,31 +498,74 @@ BIONIC_FN(int, __system_property_get, const char *name, char *value) {
     return 0;
 }
 
+namespace {
+
+#ifdef _WIN32
+constexpr long long kPageSize = 4096;
+constexpr unsigned long long kHwcap = 0x178bfbff;
+long long CpuCount() {
+    SYSTEM_INFO si;
+    GetSystemInfo(&si);
+    return si.dwNumberOfProcessors;
+}
+unsigned long long TotalMemory() {
+    MEMORYSTATUSEX ms{sizeof(ms)};
+    GlobalMemoryStatusEx(&ms);
+    return ms.ullTotalPhys;
+}
+unsigned long long AvailableMemory() {
+    MEMORYSTATUSEX ms{sizeof(ms)};
+    GlobalMemoryStatusEx(&ms);
+    return ms.ullAvailPhys;
+}
+long long UptimeSeconds() { return (long long)(GetTickCount64() / 1000); }
+#else
+constexpr long long kPageSize = 16384;
+constexpr unsigned long long kHwcap = 0x3fb3f7ff;
+long long CpuCount() {
+    int n = 0;
+    size_t size = sizeof(n);
+    return sysctlbyname("hw.logicalcpu", &n, &size, nullptr, 0) == 0 && n > 0 ? n : 8;
+}
+unsigned long long TotalMemory() {
+    uint64_t total = 0;
+    size_t size = sizeof(total);
+    sysctlbyname("hw.memsize", &total, &size, nullptr, 0);
+    return total;
+}
+unsigned long long AvailableMemory() {
+    vm_statistics64_data_t vm{};
+    mach_msg_type_number_t count = HOST_VM_INFO64_COUNT;
+    host_statistics64(mach_host_self(), HOST_VM_INFO64, (host_info64_t)&vm, &count);
+    return (unsigned long long)(vm.free_count + vm.inactive_count + vm.purgeable_count) * vm_page_size;
+}
+long long UptimeSeconds() { return (long long)(TickMs() / 1000); }
+#endif
+
+}
+
 BIONIC_FN(unsigned long long, getauxval, unsigned long long type) {
     switch (type) {
-    case 6: return 4096;
-    case 16: return 0x178bfbff;
+    case 6: return (unsigned long long)kPageSize;
+    case 16: return kHwcap;
     default: SetErrno(2); return 0;
     }
 }
 
 BIONIC_FN(long long, sysconf, int name) {
-    SYSTEM_INFO si;
-    GetSystemInfo(&si);
-    MEMORYSTATUSEX ms{sizeof(ms)};
     switch (name) {
     case 0x06: return 100;
     case 0x0b: return 1024;
     case 0x27:
-    case 0x28: return 4096;
+    case 0x28: return kPageSize;
     case 0x60:
-    case 0x61: return si.dwNumberOfProcessors;
-    case 0x62: GlobalMemoryStatusEx(&ms); return (long long)(ms.ullTotalPhys / 4096);
-    case 0x63: GlobalMemoryStatusEx(&ms); return (long long)(ms.ullAvailPhys / 4096);
+    case 0x61: return CpuCount();
+    case 0x62: return (long long)(TotalMemory() / kPageSize);
+    case 0x63: return (long long)(AvailableMemory() / kPageSize);
     default: Log("[sysconf] unknown name 0x%x", name); SetErrno(22); return -1;
     }
 }
-BIONIC_FN(int, getpagesize) { return 4096; }
+BIONIC_FN(int, getpagesize) { return (int)kPageSize; }
 
 struct BionicSysinfo {
     long long uptime;
@@ -498,11 +578,9 @@ struct BionicSysinfo {
 static_assert(sizeof(BionicSysinfo) == 112);
 BIONIC_FN(int, sysinfo, BionicSysinfo *info) {
     memset(info, 0, sizeof(*info));
-    MEMORYSTATUSEX ms{sizeof(ms)};
-    GlobalMemoryStatusEx(&ms);
-    info->uptime = (long long)(GetTickCount64() / 1000);
-    info->totalram = ms.ullTotalPhys;
-    info->freeram = ms.ullAvailPhys;
+    info->uptime = UptimeSeconds();
+    info->totalram = TotalMemory();
+    info->freeram = AvailableMemory();
     info->mem_unit = 1;
     info->procs = 1;
     return 0;
@@ -515,29 +593,39 @@ BIONIC_FN(int, uname, BionicUtsname *u) {
     strcpy(u->f[1], "localhost");
     strcpy(u->f[2], "6.1.0-noobwarrior");
     strcpy(u->f[3], "#1 SMP PREEMPT");
-    strcpy(u->f[4], "x86_64");
+    strcpy(u->f[4], kKernelMachine);
     strcpy(u->f[5], "localdomain");
     return 0;
 }
 
+#ifdef _WIN32
 BIONIC_FN(int, getpid) { return (int)GetCurrentProcessId(); }
+#else
+BIONIC_FN(int, getpid) { return (int)::getpid(); }
+#endif
 BIONIC_FN(int, getppid) { return 1; }
-BIONIC_FN(int, gettid) { return (int)GetCurrentThreadId(); }
+BIONIC_FN(int, gettid) { return (int)HostThreadId(); }
 BIONIC_FN(unsigned, getuid) { return 10123; }
 BIONIC_FN(unsigned, geteuid) { return 10123; }
 BIONIC_FN(int, getpriority, int, unsigned) { return 0; }
 BIONIC_FN(int, setpriority, int, unsigned, int) { return 0; }
+#ifdef _WIN32
 BIONIC_FN(int, sched_getcpu) { return (int)GetCurrentProcessorNumber(); }
+#else
+BIONIC_FN(int, sched_getcpu) { return 0; }
+#endif
+#ifdef _WIN32
 BIONIC_FN(int, sched_yield) { SwitchToThread(); return 0; }
+#else
+BIONIC_FN(int, sched_yield) { sched_yield(); return 0; }
+#endif
 BIONIC_FN(int, sched_get_priority_max, int) { return 0; }
 BIONIC_FN(int, sched_get_priority_min, int) { return 0; }
 BIONIC_FN(int, sched_getparam, int, int *p) { *p = 0; return 0; }
 BIONIC_FN(int, sched_getscheduler, int) { return 0; }
 BIONIC_FN(int, sched_setscheduler, int, int, const int *) { return 0; }
 
-BIONIC_FN(void, arc4random_buf, void *buf, size_t n) {
-    BCryptGenRandom(nullptr, (PUCHAR)buf, (ULONG)n, BCRYPT_USE_SYSTEM_PREFERRED_RNG);
-}
+BIONIC_FN(void, arc4random_buf, void *buf, size_t n) { FillRandom(buf, n); }
 BIONIC_FN(int, getentropy, void *buf, size_t n) {
     bionic_arc4random_buf(buf, n);
     return 0;
@@ -595,14 +683,26 @@ BIONIC_FN(void, __stack_chk_fail) {
 BIONIC_FN(void, exit, int code) {
     Log("exit(%d)", code);
     FlushLog();
+#ifdef _WIN32
     ExitProcess((UINT)code);
+#else
+    ::exit(code);
+#endif
 }
 BIONIC_FN(void, _exit, int code) {
     Log("_exit(%d)", code);
     FlushLog();
+#ifdef _WIN32
     TerminateProcess(GetCurrentProcess(), (UINT)code);
+#else
+    ::_exit(code);
+#endif
 }
+#ifdef _WIN32
 BIONIC_FN(void, _Exit, int code) { TerminateProcess(GetCurrentProcess(), (UINT)code); }
+#else
+BIONIC_FN(void, _Exit, int code) { ::_exit(code); }
+#endif
 BIONIC_FN(void, android_set_abort_message, const char *msg) { Log("[abort message] %s", msg ? msg : ""); }
 BIONIC_FN(void, __assert, const char *file, int line, const char *expr) {
     Fatal("assertion failed: %s (%s:%d)", expr ? expr : "", file ? file : "", line);
@@ -662,7 +762,7 @@ BIONIC_FN(int, dladdr, const void *addr, BionicDlInfo *info) {
     static thread_local std::string sName;
     uintptr_t off;
     sName = img->NearestExport(a, &off);
-    info->dli_fname = "/data/app/com.roblox.client/lib/x86_64/libroblox.so";
+    info->dli_fname = kLibraryPath;
     info->dli_fbase = (void *)img->Base();
     info->dli_sname = sName.empty() ? nullptr : sName.c_str();
     info->dli_saddr = sName.empty() ? nullptr : (void *)(a - off);
@@ -682,7 +782,7 @@ BIONIC_FN(int, dl_iterate_phdr, SYSV int (*cb)(BionicDlPhdrInfo *, size_t, void 
     ElfImage *img = LoadedImage();
     if (!img)
         return 0;
-    BionicDlPhdrInfo info{img->Base(), "/data/app/com.roblox.client/lib/x86_64/libroblox.so",
+    BionicDlPhdrInfo info{img->Base(), kLibraryPath,
                           img->ProgramHeaders(), img->ProgramHeaderCount(), 1, 0, 0, nullptr};
     return cb(&info, sizeof(info), data);
 }

@@ -21,16 +21,24 @@
 // File: Math.cpp
 // Started by: Hattozo
 // Started on: 12/1/2026
-// Description: bionic libm and time functions. Android x86_64 long double is
-//              IEEE binary128, so the *l variants take __float128.
+// Description: bionic libm and time functions. Android long double is IEEE
+//              binary128 on 64-bit targets, so the *l variants take ElfLongDouble.
 #include "Bionic.h"
 
+#ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
+#else
+#include <pthread.h>
+#include <time.h>
+#endif
 
+#include <cerrno>
 #include <cmath>
 #include <cstring>
 #include <ctime>
+
+using namespace NoobWarrior::Android;
 
 #define M1(n) BIONIC_FN(double, n, double a) { return std::n(a); }
 #define M1F(n, h) BIONIC_FN(float, n, float a) { return std::h(a); }
@@ -64,11 +72,13 @@ BIONIC_FN(double, nan, const char *) { return std::nan(""); }
 BIONIC_FN(float, remquof, float a, float b, int *q) { return std::remquo(a, b, q); }
 BIONIC_FN(void, sincos, double a, double *s, double *c) { *s = std::sin(a); *c = std::cos(a); }
 BIONIC_FN(void, sincosf, float a, float *s, float *c) { *s = std::sin(a); *c = std::cos(a); }
-BIONIC_FN(__float128, powl, __float128 a, __float128 b) { return (__float128)std::pow((double)a, (double)b); }
-BIONIC_FN(__float128, roundl, __float128 a) { return (__float128)std::round((double)a); }
-BIONIC_FN(long long, llroundl, __float128 a) { return std::llround((double)a); }
-BIONIC_FN(__float128, fmal, __float128 a, __float128 b, __float128 c) {
-    return (__float128)std::fma((double)a, (double)b, (double)c);
+BIONIC_FN(ElfLongDouble, powl, ElfLongDouble a, ElfLongDouble b) {
+    return DoubleToLongDouble(std::pow(LongDoubleToDouble(a), LongDoubleToDouble(b)));
+}
+BIONIC_FN(ElfLongDouble, roundl, ElfLongDouble a) { return DoubleToLongDouble(std::round(LongDoubleToDouble(a))); }
+BIONIC_FN(long long, llroundl, ElfLongDouble a) { return std::llround(LongDoubleToDouble(a)); }
+BIONIC_FN(ElfLongDouble, fmal, ElfLongDouble a, ElfLongDouble b, ElfLongDouble c) {
+    return DoubleToLongDouble(std::fma(LongDoubleToDouble(a), LongDoubleToDouble(b), LongDoubleToDouble(c)));
 }
 
 struct BionicTimespec {
@@ -85,6 +95,7 @@ struct BionicTm {
 
 namespace {
 
+#ifdef _WIN32
 constexpr long long kUnixEpochIn100ns = 116444736000000000LL;
 
 long long RealtimeNs() {
@@ -104,6 +115,28 @@ long long MonotonicNs() {
     QueryPerformanceCounter(&c);
     return (long long)((__int128)c.QuadPart * 1000000000 / freq.QuadPart);
 }
+
+long long CpuTimeNs(bool thread) {
+    FILETIME c, e, k, u;
+    if (!thread) GetProcessTimes(GetCurrentProcess(), &c, &e, &k, &u);
+    else GetThreadTimes(GetCurrentThread(), &c, &e, &k, &u);
+    return ((((long long)k.dwHighDateTime << 32) | k.dwLowDateTime) +
+            (((long long)u.dwHighDateTime << 32) | u.dwLowDateTime)) * 100;
+}
+
+void SleepNs(long long ns) { Sleep((DWORD)((ns + 999999) / 1000000)); }
+#else
+long long RealtimeNs() { return (long long)clock_gettime_nsec_np(CLOCK_REALTIME); }
+long long MonotonicNs() { return (long long)clock_gettime_nsec_np(CLOCK_UPTIME_RAW); }
+long long CpuTimeNs(bool thread) {
+    return (long long)clock_gettime_nsec_np(thread ? CLOCK_THREAD_CPUTIME_ID : CLOCK_PROCESS_CPUTIME_ID);
+}
+void SleepNs(long long ns) {
+    timespec ts{(time_t)(ns / 1000000000), (long)(ns % 1000000000)};
+    while (nanosleep(&ts, &ts) != 0 && errno == EINTR) {
+    }
+}
+#endif
 
 void ToBionic(const tm &h, BionicTm *b, bool utc) {
     b->tm_sec = h.tm_sec; b->tm_min = h.tm_min; b->tm_hour = h.tm_hour; b->tm_mday = h.tm_mday;
@@ -130,14 +163,7 @@ BIONIC_FN(int, clock_gettime, int clk, BionicTimespec *ts) {
     case 0:
     case 5: ns = RealtimeNs(); break;
     case 2:
-    case 3: {
-        FILETIME c, e, k, u;
-        if (clk == 2) GetProcessTimes(GetCurrentProcess(), &c, &e, &k, &u);
-        else GetThreadTimes(GetCurrentThread(), &c, &e, &k, &u);
-        ns = ((((long long)k.dwHighDateTime << 32) | k.dwLowDateTime) +
-              (((long long)u.dwHighDateTime << 32) | u.dwLowDateTime)) * 100;
-        break;
-    }
+    case 3: ns = CpuTimeNs(clk == 3); break;
     default: ns = MonotonicNs(); break;
     }
     ts->tv_sec = ns / 1000000000;
@@ -164,16 +190,24 @@ BIONIC_FN(long long, clock) {
 }
 BIONIC_FN(double, difftime, long long a, long long b) { return (double)(a - b); }
 BIONIC_FN(int, nanosleep, const BionicTimespec *req, BionicTimespec *rem) {
-    long long ms = req->tv_sec * 1000 + (req->tv_nsec + 999999) / 1000000;
-    Sleep((DWORD)ms);
+    SleepNs(req->tv_sec * 1000000000LL + req->tv_nsec);
     if (rem) rem->tv_sec = rem->tv_nsec = 0;
+    return 0;
+}
+BIONIC_FN(int, usleep, unsigned us) {
+    SleepNs((long long)us * 1000);
     return 0;
 }
 BIONIC_FN(void, tzset) {}
 BIONIC_FN(BionicTm *, gmtime_r, const long long *t, BionicTm *out) {
     tm h;
+#ifdef _WIN32
     __time64_t v = *t;
     _gmtime64_s(&h, &v);
+#else
+    time_t v = (time_t)*t;
+    gmtime_r(&v, &h);
+#endif
     ToBionic(h, out, true);
     return out;
 }
@@ -185,7 +219,11 @@ BIONIC_FN(BionicTm *, localtime_r, const long long *t, BionicTm *out) { return b
 BIONIC_FN(BionicTm *, localtime, const long long *t) { return bionic_gmtime(t); }
 BIONIC_FN(long long, mktime, BionicTm *b) {
     tm h = FromBionic(b);
+#ifdef _WIN32
     return (long long)_mkgmtime64(&h);
+#else
+    return (long long)timegm(&h);
+#endif
 }
 BIONIC_FN(size_t, strftime, char *buf, size_t n, const char *fmt, const BionicTm *b) {
     tm h = FromBionic(b);

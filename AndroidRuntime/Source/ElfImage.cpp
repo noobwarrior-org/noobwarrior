@@ -21,13 +21,21 @@
 // File: ElfImage.cpp
 // Started by: Hattozo
 // Started on: 12/1/2026
-// Description: Loads an Android x86_64 ELF shared object into a Windows process.
+// Description: Loads an Android x86_64 or arm64 ELF shared object into the host
+//              process.
 #include "ElfImage.h"
 #include "Runtime.h"
 
+#ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
+#else
+#include <libkern/OSCacheControl.h>
+#include <sys/mman.h>
+#include <unistd.h>
+#endif
 
+#include <atomic>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
@@ -55,6 +63,13 @@ struct Elf64_Dyn {
     uint64_t d_val;
 };
 
+struct Elf64_Shdr {
+    uint32_t sh_name, sh_type;
+    uint64_t sh_flags, sh_addr, sh_offset, sh_size;
+    uint32_t sh_link, sh_info;
+    uint64_t sh_addralign, sh_entsize;
+};
+
 struct Elf64_Sym {
     uint32_t st_name;
     uint8_t st_info, st_other;
@@ -67,12 +82,21 @@ constexpr uint32_t PF_X = 1, PF_W = 2;
 constexpr int64_t DT_NULL = 0, DT_STRTAB = 5, DT_SYMTAB = 6, DT_RELA = 7, DT_RELASZ = 8, DT_INIT = 12,
                   DT_JMPREL = 23, DT_PLTRELSZ = 2, DT_INIT_ARRAY = 25, DT_INIT_ARRAYSZ = 27,
                   DT_GNU_HASH = 0x6ffffef5, DT_ANDROID_RELA = 0x60000011, DT_ANDROID_RELASZ = 0x60000012;
-constexpr uint32_t R_X86_64_NONE = 0, R_X86_64_64 = 1, R_X86_64_GLOB_DAT = 6, R_X86_64_JUMP_SLOT = 7,
-                   R_X86_64_RELATIVE = 8, R_X86_64_IRELATIVE = 37;
+constexpr uint64_t SHF_EXECINSTR = 4;
+#if defined(__x86_64__)
+constexpr uint16_t kMachine = 62;
+constexpr uint32_t R_NONE = 0, R_ABS64 = 1, R_GLOB_DAT = 6, R_JUMP_SLOT = 7, R_RELATIVE = 8, R_IRELATIVE = 37;
+constexpr size_t kStubPoolSize = 64 * 1024;
+#elif defined(__aarch64__)
+constexpr uint16_t kMachine = 183;
+constexpr uint32_t R_NONE = 0, R_ABS64 = 257, R_GLOB_DAT = 1025, R_JUMP_SLOT = 1026, R_RELATIVE = 1027,
+                   R_IRELATIVE = 1032;
+constexpr size_t kStubPoolSize = 512 * 1024;
+#endif
 constexpr uint8_t STB_WEAK = 2;
 
 constexpr size_t kStubSize = 32;
-constexpr size_t kStubPoolSize = 64 * 1024;
+constexpr size_t kPageSize = 16384;
 
 const ElfImage *sImage = nullptr;
 volatile long sInitIndex = -1;
@@ -99,8 +123,8 @@ struct Sleb128Decoder {
 }
 
 extern "C" SYSV uint64_t NwUnresolvedImport(uint64_t index) {
-    static long counts[8192];
-    long n = index < 8192 ? InterlockedIncrement(&counts[index]) : 0;
+    static std::atomic<long> counts[8192];
+    long n = index < 8192 ? ++counts[index] : 0;
     if (n <= 3) {
         uintptr_t caller = (uintptr_t)__builtin_return_address(0);
         Log("[unimplemented] %s called from %s%s", sImage ? sImage->ImportName(index) : "?",
@@ -109,8 +133,8 @@ extern "C" SYSV uint64_t NwUnresolvedImport(uint64_t index) {
     return 0;
 }
 
-ElfImage::Response ElfImage::Load(const std::wstring &path) {
-    std::ifstream in(std::filesystem::path(path), std::ios::binary | std::ios::ate);
+ElfImage::Response ElfImage::Load(const std::filesystem::path &path) {
+    std::ifstream in(path, std::ios::binary | std::ios::ate);
     if (!in)
         return Response::FileNotFound;
     mFile.resize((size_t)in.tellg());
@@ -120,7 +144,7 @@ ElfImage::Response ElfImage::Load(const std::wstring &path) {
     if (mFile.size() < sizeof(Elf64_Ehdr) || memcmp(mFile.data(), "\x7f" "ELF", 4) != 0 || mFile[4] != 2)
         return Response::NotElf64;
     auto *eh = (const Elf64_Ehdr *)mFile.data();
-    if (eh->e_machine != 62 || eh->e_phoff + (uint64_t)eh->e_phnum * sizeof(Elf64_Phdr) > mFile.size())
+    if (eh->e_machine != kMachine || eh->e_phoff + (uint64_t)eh->e_phnum * sizeof(Elf64_Phdr) > mFile.size())
         return Response::NotElf64;
     auto *ph = (const Elf64_Phdr *)(mFile.data() + eh->e_phoff);
 
@@ -132,9 +156,15 @@ ElfImage::Response ElfImage::Load(const std::wstring &path) {
         return Response::BadLayout;
     mSize = (span + 0xffff) & ~uint64_t(0xffff);
 
+#ifdef _WIN32
     void *base = VirtualAlloc(nullptr, mSize + kStubPoolSize, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
     if (!base)
         return Response::AllocFailed;
+#else
+    void *base = mmap(nullptr, mSize + kStubPoolSize, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
+    if (base == MAP_FAILED)
+        return Response::AllocFailed;
+#endif
     mBase = (uintptr_t)base;
     mStubPool = (uint8_t *)base + mSize;
     sImage = this;
@@ -167,6 +197,20 @@ ElfImage::Response ElfImage::Load(const std::wstring &path) {
             }
         }
     }
+
+#if defined(__aarch64__)
+    if (eh->e_shoff && eh->e_shentsize == sizeof(Elf64_Shdr) &&
+        eh->e_shoff + (uint64_t)eh->e_shnum * sizeof(Elf64_Shdr) <= mFile.size()) {
+        auto *sh = (const Elf64_Shdr *)(mFile.data() + eh->e_shoff);
+        for (int i = 0; i < eh->e_shnum; i++)
+            if ((sh[i].sh_flags & SHF_EXECINSTR) && sh[i].sh_addr && sh[i].sh_addr + sh[i].sh_size <= mSize)
+                mCode.push_back({mBase + sh[i].sh_addr, sh[i].sh_size});
+    }
+#endif
+    if (mCode.empty())
+        for (const Segment &seg : mSegments)
+            if (seg.flags & PF_X)
+                mCode.push_back({seg.start, seg.size});
 
     for (int i = 0; i < eh->e_phnum; i++)
         if (ph[i].p_type == PT_DYNAMIC) {
@@ -294,10 +338,7 @@ void *ElfImage::MakeUnresolvedStub(const std::string &name) {
     mUnresolved.push_back(name);
     uint8_t *p = mStubPool + mStubUsed;
     mStubUsed += kStubSize;
-    uint64_t handler = (uint64_t)&NwUnresolvedImport;
-    p[0] = 0x48; p[1] = 0xbf; memcpy(p + 2, &index, 8);
-    p[10] = 0x48; p[11] = 0xb8; memcpy(p + 12, &handler, 8);
-    p[20] = 0xff; p[21] = 0xe0;
+    WriteJumpStub(p, index, (const void *)&NwUnresolvedImport);
     return p;
 }
 
@@ -305,20 +346,26 @@ bool ElfImage::ApplyRelocation(uint64_t offset, uint64_t info, int64_t addend) {
     uint32_t type = (uint32_t)info, sym = (uint32_t)(info >> 32);
     auto *where = (uint64_t *)(mBase + offset);
     switch (type) {
-    case R_X86_64_NONE: return true;
-    case R_X86_64_RELATIVE: *where = mBase + addend; return true;
-    case R_X86_64_64: *where = ResolveSymbol(sym) + addend; return true;
-    case R_X86_64_GLOB_DAT:
-    case R_X86_64_JUMP_SLOT: *where = ResolveSymbol(sym); return true;
-    case R_X86_64_IRELATIVE: {
-        auto resolver = (SYSV uint64_t(*)())(mBase + addend);
-        *where = resolver();
+    case R_NONE: return true;
+    case R_RELATIVE: *where = mBase + addend; return true;
+    case R_ABS64: *where = ResolveSymbol(sym) + addend; return true;
+#if defined(__x86_64__)
+    case R_GLOB_DAT:
+    case R_JUMP_SLOT: *where = ResolveSymbol(sym); return true;
+#else
+    case R_GLOB_DAT:
+    case R_JUMP_SLOT: *where = ResolveSymbol(sym) + addend; return true;
+#endif
+    case R_IRELATIVE: {
+        auto resolver = (SYSV uint64_t(*)(uint64_t))(mBase + addend);
+        *where = resolver(0);
         return true;
     }
     default: Log("unsupported relocation type %u at 0x%llx", type, (unsigned long long)offset); return false;
     }
 }
 
+#if defined(__x86_64__)
 void ElfImage::RewriteThreadPointerAccesses(uint32_t cookieDisp, uint32_t selfDisp, ElfPatchStats &stats) {
     for (const Segment &seg : mSegments) {
         if (!(seg.flags & PF_X))
@@ -363,7 +410,104 @@ void ElfImage::NeutralizeSyscalls(ElfPatchStats &stats) {
     }
 }
 
+#elif defined(__aarch64__)
+namespace {
+
+uint32_t BranchTo(uintptr_t from, uintptr_t to) {
+    int64_t delta = (int64_t)to - (int64_t)from;
+    if (delta & 3 || delta < -(int64_t(1) << 27) || delta >= (int64_t(1) << 27))
+        Fatal("branch from 0x%llx to 0x%llx is out of range", (unsigned long long)from, (unsigned long long)to);
+    return 0x14000000u | ((uint32_t)(delta >> 2) & 0x03ffffffu);
+}
+
+uint32_t BranchLinkTo(uintptr_t from, uintptr_t to) { return BranchTo(from, to) | 0x80000000u; }
+
+}
+
+void ElfImage::RewriteThreadPointerReads(uint32_t tsdSlot, ElfPatchStats &stats) {
+    if (tsdSlot > 4095)
+        Fatal("thread pointer TSD slot %u is out of reach", tsdSlot);
+    for (const CodeRange &range : mCode) {
+        auto *code = (uint32_t *)range.start;
+        for (size_t i = 0; i < range.size / 4; i++) {
+            const uint32_t insn = code[i];
+            if ((insn & 0xffffffe0u) != 0xd53bd040u || (insn & 31) == 31)
+                continue;
+            const uint32_t rt = insn & 31;
+            auto *stub = (uint32_t *)AllocateNearImage(16);
+            const uintptr_t site = (uintptr_t)&code[i];
+            stub[0] = 0xd53bd060u | rt;
+            stub[1] = 0x927df000u | (rt << 5) | rt;
+            stub[2] = 0xf9400000u | (tsdSlot << 10) | (rt << 5) | rt;
+            stub[3] = BranchTo((uintptr_t)&stub[3], site + 4);
+            code[i] = BranchTo(site, (uintptr_t)stub);
+            stats.threadPointerReads++;
+        }
+    }
+}
+
+void ElfImage::RewriteCacheTypeReads(uint64_t value, ElfPatchStats &stats) {
+    for (const CodeRange &range : mCode) {
+        auto *code = (uint32_t *)range.start;
+        for (size_t i = 0; i < range.size / 4; i++) {
+            const uint32_t insn = code[i];
+            if ((insn & 0xffffffe0u) != 0xd53b0020u || (insn & 31) == 31)
+                continue;
+            const uintptr_t site = (uintptr_t)&code[i];
+            auto *stub = (uint32_t *)AllocateNearImage(16);
+            stub[0] = 0x58000040u | (insn & 31);
+            stub[1] = BranchTo((uintptr_t)&stub[1], site + 4);
+            memcpy(&stub[2], &value, 8);
+            code[i] = BranchTo(site, (uintptr_t)stub);
+            stats.cacheTypeReads++;
+        }
+    }
+}
+
+void ElfImage::RouteSyscalls(void *gate, ElfPatchStats &stats) {
+    for (const CodeRange &range : mCode) {
+        auto *code = (uint32_t *)range.start;
+        for (size_t i = 0; i < range.size / 4; i++) {
+            if (code[i] != 0xd4000001u)
+                continue;
+            const uintptr_t site = (uintptr_t)&code[i];
+            auto *stub = (uint32_t *)AllocateNearImage(32);
+            stub[0] = 0xa9bf7bf0u;
+            stub[1] = 0x58000070u;
+            stub[2] = 0xd63f0200u;
+            stub[3] = 0x14000003u;
+            memcpy(&stub[4], &gate, 8);
+            stub[6] = 0xa8c17bf0u;
+            stub[7] = BranchTo((uintptr_t)&stub[7], site + 4);
+            code[i] = BranchTo(site, (uintptr_t)stub);
+            stats.syscalls++;
+        }
+    }
+}
+#endif
+
+void ElfImage::WriteCode(uintptr_t address, const void *bytes, size_t size) {
+#ifdef _WIN32
+    DWORD old;
+    VirtualProtect((void *)address, size, PAGE_EXECUTE_READWRITE, &old);
+    memcpy((void *)address, bytes, size);
+    VirtualProtect((void *)address, size, old, &old);
+    FlushInstructionCache(GetCurrentProcess(), (void *)address, size);
+#else
+    if (mProtected) {
+        const uintptr_t first = address & ~(kPageSize - 1);
+        const uintptr_t last = (address + size + kPageSize - 1) & ~(kPageSize - 1);
+        mprotect((void *)first, last - first, PROT_READ | PROT_WRITE);
+        memcpy((void *)address, bytes, size);
+        mprotect((void *)first, last - first, PROT_READ | PROT_EXEC);
+    } else
+        memcpy((void *)address, bytes, size);
+    sys_icache_invalidate((void *)address, size);
+#endif
+}
+
 void ElfImage::ApplyProtections() {
+#ifdef _WIN32
     for (const Segment &seg : mSegments) {
         DWORD old;
         if (seg.flags & PF_X)
@@ -372,6 +516,30 @@ void ElfImage::ApplyProtections() {
     DWORD old;
     VirtualProtect(mStubPool, kStubPoolSize, PAGE_EXECUTE_READWRITE, &old);
     FlushInstructionCache(GetCurrentProcess(), (void *)mBase, mSize + kStubPoolSize);
+#else
+    auto writable = [&](uintptr_t page) {
+        for (const Segment &seg : mSegments)
+            if ((seg.flags & PF_W) && seg.start < page + kPageSize && page < seg.start + seg.size)
+                return true;
+        return false;
+    };
+    for (const Segment &seg : mSegments) {
+        if (!(seg.flags & PF_X))
+            continue;
+        uintptr_t first = seg.start & ~(kPageSize - 1);
+        uintptr_t last = (seg.start + seg.size + kPageSize - 1) & ~(kPageSize - 1);
+        if (writable(first))
+            first += kPageSize;
+        if (last > first && writable(last - kPageSize))
+            last -= kPageSize;
+        if (last > first && mprotect((void *)first, last - first, PROT_READ | PROT_EXEC) != 0)
+            Fatal("could not make the code segment executable (errno %d)", errno);
+    }
+    if (mprotect(mStubPool, kStubPoolSize, PROT_READ | PROT_EXEC) != 0)
+        Fatal("could not make the stub pool executable (errno %d)", errno);
+    sys_icache_invalidate((void *)mBase, mSize + kStubPoolSize);
+    mProtected = true;
+#endif
 }
 
 void ElfImage::RunInitializers(int argc, char **argv, char **envp) {
@@ -399,9 +567,7 @@ std::vector<uintptr_t> ElfImage::FindPattern(const std::string &pattern) const {
         i += 2;
     }
     std::vector<uintptr_t> hits;
-    for (const Segment &seg : mSegments) {
-        if (!(seg.flags & PF_X))
-            continue;
+    for (const CodeRange &seg : mCode) {
         auto *b = (const uint8_t *)seg.start;
         for (size_t i = 0; i + bytes.size() <= seg.size; i++) {
             size_t k = 0;
@@ -416,6 +582,10 @@ std::vector<uintptr_t> ElfImage::FindPattern(const std::string &pattern) const {
 
 uint8_t *ElfImage::AllocateNearImage(size_t size) {
     size = (size + 15) & ~size_t(15);
+#ifndef _WIN32
+    if (mProtected)
+        Fatal("the stub pool is sealed");
+#endif
     if (mStubUsed + size > kStubPoolSize)
         Fatal("stub pool exhausted");
     uint8_t *p = mStubPool + mStubUsed;

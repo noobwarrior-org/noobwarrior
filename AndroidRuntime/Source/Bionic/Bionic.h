@@ -28,6 +28,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <filesystem>
 #include <string>
 
 extern "C" SYSV void *bionic_malloc(size_t size);
@@ -38,7 +39,7 @@ namespace NoobWarrior::Android {
 std::string MapAndroidPath(const char *path);
 bool IsHostAllocation(void *p);
 bool SyntheticFileContents(const char *path, std::string *out);
-void SetFilesystemRoot(const std::wstring &root);
+void SetFilesystemRoot(const std::filesystem::path &root);
 
 class ElfImage;
 void SetLoadedImage(ElfImage *image);

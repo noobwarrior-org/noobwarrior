@@ -1,10 +1,10 @@
 # Android runtime
-The Android runtime runs the Android Roblox client on Windows without an emulator. It loads the client's `libroblox.so` straight into a Windows process, supplies the Linux, Android and Java pieces the library expects, and draws into an SDL3 window. The code lives in `AndroidRuntime/` and builds to `noobwarrior-android.exe`. It only builds with Clang targeting 64-bit Windows.
+The Android runtime runs the Android Roblox client on Windows and Apple silicon Macs without an emulator. It loads the client's `libroblox.so` straight into the host process, supplies the Linux, Android and Java pieces the library expects, and draws into an SDL3 window. The code lives in `AndroidRuntime/` and builds to `noobwarrior-android.exe` on Windows and `noobwarrior-android` on macOS. It builds with Clang targeting 64-bit Windows, which runs the x86_64 library, or arm64 macOS, which runs the arm64-v8a library.
 
-The only tested build is `2.748.1527` (build id `00ce2627…`). Most of the runtime works through stable interfaces (exported JNI functions, NDK and libc calls), but a handful of patches find engine code by byte pattern. Those are listed under [Patches](#patches) and are the first thing to check on a new build.
+The only tested build is `2.748.1527` (x86_64 build id `00ce2627…`, arm64 build id `c9b85f90…`). Most of the runtime works through stable interfaces (exported JNI functions, NDK and libc calls), but a handful of patches find engine code by byte pattern. Those are listed under [Patches](#patches) and are the first thing to check on a new build.
 
 # How it is launched
-Importing an Android engine in Settings > Roblox Installations takes an APK, checks that it has an x86_64 `libroblox.so`, and unpacks it into `<userdata>/engines/android-<version>/`. The library sits at the top of that folder and the rest of the APK goes under `root/`, which becomes the fake Android file system.
+Importing an Android engine in Settings > Roblox Installations takes an APK, checks that it has a `libroblox.so` for the host (x86_64 on Windows, arm64-v8a on a Mac), and unpacks it into `<userdata>/engines/android-<version>/`. The library sits at the top of that folder and the rest of the APK goes under `root/`, which becomes the fake Android file system.
 
 `Core::LaunchAndroidEngine()` in `Engine.cpp` starts the runtime with the library and root as arguments and passes everything else through the environment:
 
@@ -15,9 +15,10 @@ Importing an Android engine in Settings > Roblox Installations takes an APK, che
 | `NW_EXTRA_CA` | The emulator certificate, appended to the APK's CA bundle. |
 | `NW_USERNAME` | The local user's name. |
 | `NW_PLACE_ID` | Place to join once the app is up. |
+| `NW_SESSION_TOKEN` | The launcher's session token, when it has one. Sent as the `.ROBLOSECURITY` cookie. |
 | `NW_GLES` | Set when `android.gles` is on, to use OpenGL ES through ANGLE instead of Vulkan. |
 
-The process is created with `DETACHED_PROCESS`, so it has no console. [Logging](#logging) explains why that is required.
+On Windows the process is created with `DETACHED_PROCESS`, so it has no console. [Logging](#logging) explains why that is required. On macOS it is started with `posix_spawn` in its own session, with its standard streams on `/dev/null`.
 
 # Source layout
 | File | What it does |
@@ -35,7 +36,9 @@ The process is created with `DETACHED_PROCESS`, so it has no console. [Logging](
 | `Audio.cpp` | The Java side of FMOD. |
 | `Bionic/` | Android libc (bionic), pthreads, file descriptors, sockets, and NDK APIs. |
 | `Graphics/` | Vulkan and GLES thunks, plus the ETC1 to BC1 texture converter. |
-| `Variadic.S` | System V varargs shims for `printf`, `syscall` and the like. |
+| `Platform.h` | The wait, lock, tick and thread id primitives shared by both hosts. |
+| `Variadic.S` | Windows: System V varargs shims for `printf`, `syscall` and the like. |
+| `VariadicArm64.S` | macOS: AAPCS64 varargs shims, `setjmp`/`longjmp`, and the gate for rewritten `svc` instructions. |
 
 # Loading the library
 `ElfImage` maps the library's segments with the layout the file asks for, applies its relocations and binds every import to a function from the symbol registry. Imports nobody has implemented yet resolve to stubs that log their name the first time they are called.
@@ -46,6 +49,17 @@ Two things about the code have to change before it can run on Windows:
 - A few places issue raw `syscall` instructions. Those are replaced with a trapping instruction, and the crash handler logs what they were if one is ever reached.
 
 The engine uses the System V calling convention and Windows code uses Microsoft's. Anything the engine calls, and any engine function the runtime calls, is declared with `SYSV`.
+
+## On an Apple silicon Mac
+Running the arm64 library on macOS takes these changes:
+
+- Android arm64 keeps its thread pointer in `TPIDR_EL0`, but macOS reuses that register itself. Every `mrs xN, tpidr_el0` is replaced with a branch to a stub that loads a per-thread block from a pthread TSD slot through `TPIDRRO_EL0`. The block mimics bionic's TLS slots, with the stack guard at `+0x28`. Threads the runtime did not start get their block the first time they call into the runtime.
+- macOS also blocks reads of `CTR_EL0`. The one read in the library, in its cache flush routine, loads a constant built from `hw.cachelinesize` instead.
+- Raw `svc #0` instructions branch to `NwSyscallGate`, which saves every register the kernel would preserve and emulates the Linux arm64 system call.
+- Android passes variadic arguments in registers and Apple passes them on the stack, so variadic imports go through `VariadicArm64.S`, which builds an AAPCS64 `va_list`.
+- Android's `long double` is IEEE binary128 and Apple's is a `double`. The `*l` imports take a 16-byte vector and convert in software.
+- macOS refuses memory that is writable and executable at once. Every stub the loader needs lives in a pool right after the image. The pool and the patches are written first, and only then is the code made executable.
+- Pages are 16 KB, which this library is already aligned for, and `sysconf` reports that size.
 
 # Bionic and the NDK
 `Bionic/` implements the parts of Android's libc and NDK the library imports. Most functions map directly onto a Windows equivalent. The areas below need more work.
@@ -76,6 +90,8 @@ Voice chat creates a Java `WebRtcAudioManager`. Its constructor has to report th
 ## Media
 `Media.cpp` implements `AMediaFormat` and `AMediaCodec` decoders on Media Foundation. H.264 decodes on the GPU through a D3D11 device when one is available and on the CPU otherwise. AAC decodes to 16-bit PCM. Other types fail to create, and the engine then uses its own software decoders (VP9, AV1, Opus, Vorbis).
 
+On macOS the same two decoders use VideoToolbox, which decodes H.264 into NV12 in display order, and AudioToolbox, which decodes AAC to 16-bit PCM. Annex-B input is converted to length-prefixed NAL units, and a change of SPS or PPS starts a new decompression session.
+
 Decoders only work with byte buffers, not output surfaces. Startup sets `Video2YcbcrSamplerFallback`, which makes the VideoFrame player configure the codec without an `AImageReader` surface and read NV12 frames with `getOutputBuffer` instead. The surface path would need `AHardwareBuffer` frames imported into Vulkan.
 
 To join a video that is already playing, the player seeks by feeding the frames before the server's position with `BUFFER_FLAG_DECODE_ONLY`. Android never returns those frames, so the decoder drops them too. Returning them makes the player restart the seek forever.
@@ -91,12 +107,23 @@ The engine expects to be inside a Java app. `Jni.cpp` provides a fake `JNIEnv` w
 - `updateAppUISizes` and `UpdateSurfaceAppWithPlatformParams` run before GameActivity's surface and focus callbacks, which is the order Android uses.
 - The automatic join for `NW_PLACE_ID` waits until the app has presented a frame on its real surface (`WaitForAppSurface`).
 
+## Signing in
+The app opens signed in as the emulator's local user. Before `JNI_OnLoad`, startup asks the emulator's HTTP port for `/v1/users/authenticated` and keeps the answer. It then:
+
+- writes `UserId`, `Username` and `DisplayName` into `appStorage.json`. The app reads its last user from there, and without those keys it opens on the sign-in screen;
+- answers `NativeUserJavaInterface.getUserId`, `getUsername` and `getDisplayName`, and passes the same user in `StartAppParams`;
+- puts a `.ROBLOSECURITY` cookie for `.roblox.com` into the engine's cookie store through `JNICookieManager.setCookie`. Its value is `NW_SESSION_TOKEN`, or a placeholder when the launcher has no token.
+
+If the emulator reports no user, none of this happens and the app asks the player to sign in.
+
 Lua asks the Java app for some things over the MessageBus and waits for the answer. `Permissions.cpp` answers `PermissionsProtocol`: the microphone is granted, and every other permission, the camera included, is reported missing. If nothing answers, voice chat never starts and its topbar button never appears.
 
 Client settings come from the emulator's Android settings endpoint, with a few overrides merged on top. The emulator applies the `client.max_fps` setting there as well.
 
 # Graphics
 Vulkan is the default. `Graphics/Vulkan.cpp` serves `libvulkan.so` from `vulkan-1.dll` through generated thunks, and turns `vkCreateAndroidSurfaceKHR` into a Win32 surface on the game window. The app asks for its first surface without a window, and that gets the game window too. If no Vulkan device exists, or `android.gles` is set, the engine falls back to OpenGL ES, which `Graphics/Gles.cpp` provides through ANGLE.
+
+On macOS the runtime loads `libvulkan.1.dylib` from beside itself and points `VK_DRIVER_FILES` at `kosmickrisp_icd.json`, unless `VK_DRIVER_FILES` or `VK_ICD_FILENAMES` is already set. The build copies the loader and LunarG's KosmicKrisp driver there from the Vulkan SDK (found through `VULKAN_SDK`, `~/VulkanSDK/*/macOS`, or the `NOOBWARRIOR_VULKAN_SDK` cache variable). The Android surface becomes a `VK_EXT_metal_surface` on the window's `CAMetalLayer`. AppKit only allows windows on the process's main thread, so on macOS the main thread runs SDL's event loop, and `CreateGameWindow` posts the window's creation to it. GLES works if ANGLE's `libEGL.dylib` and `libGLESv2.dylib` are placed next to the runtime.
 
 The thunk files are generated, so regenerate them instead of editing them. The generators are the `NoobWarrior.GenerateVulkanThunks` and `NoobWarrior.GenerateGlesThunks` targets, which only build when named:
 
@@ -107,6 +134,9 @@ cmake --build build --target NoobWarrior.GenerateVulkanThunks NoobWarrior.Genera
 ```
 
 The checked-in files came from MSYS2 clang64's `vulkan_core.h` and NDK 28's headers.
+
+# Display density
+`DisplayMetrics`, `Configuration` and `PlatformParams.dpiScale` report the main display's scale, so the app lays out its UI in dp the way a phone does. On a Retina Mac the scale is 2 (320 dpi) and the window is drawn at full pixel resolution. Windows reports 1. Mouse positions go to the engine in SDL's window points, which on a Mac are the same as dp. The engine scales them by the density itself.
 
 # Input
 SDL events are translated on the window thread and queued, and `Input.cpp` delivers them on a thread of its own. Keys go to `nativePassKeyEvent` with Linux scancodes, which the engine maps to USB HID codes.
@@ -129,7 +159,7 @@ Engine natives must be called from threads the engine knows about. Its JNI wrapp
 Closing the window hides it, calls `nativeAppBridgeV2LeaveGame`, and waits up to three seconds for `gameDidLeave` before exiting. Leaving runs on the engine's own thread and finishes in about a tenth of a second. Exiting straight away would skip the disconnect, and the player would stay on the server until it timed them out.
 
 # Patches
-These depend on the exact build. Each one logs `[patch] ...` when it applies and says so when it doesn't, so checking the log is the first step after updating the APK.
+These depend on the exact build. Each patch has an x86_64 pattern and an arm64 pattern; on arm64 the hooks steal one instruction and jump through a gate in the stub pool. Each one logs `[patch] ...` when it applies and says so when it doesn't, so checking the log is the first step after updating the APK.
 
 | Patch | Found by | If it stops matching |
 | --- | --- | --- |

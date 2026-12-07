@@ -30,12 +30,20 @@
 //              messengers are accepted but never created, since the driver
 //              would call their System V callbacks with the Windows convention.
 #define VK_NO_PROTOTYPES
+#ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include <vulkan/vulkan_core.h>
 #include <vulkan/vulkan_win32.h>
+#else
+#define VK_USE_PLATFORM_METAL_EXT
+#include <dlfcn.h>
+#include <vulkan/vulkan_core.h>
+#include <vulkan/vulkan_metal.h>
+#endif
 
 #include "Vulkan.h"
+#include "../Platform.h"
 #include "../Runtime.h"
 #include "../Window.h"
 
@@ -62,7 +70,15 @@ struct AndroidSurfaceCreateInfo {
     GameWindow *window;
 };
 
+#ifdef _WIN32
+constexpr const char *kHostSurface = VK_KHR_WIN32_SURFACE_EXTENSION_NAME;
 HMODULE sLoader = nullptr;
+void *LoaderSymbol(const char *name) { return (void *)GetProcAddress(sLoader, name); }
+#else
+constexpr const char *kHostSurface = VK_EXT_METAL_SURFACE_EXTENSION_NAME;
+void *sLoader = nullptr;
+void *LoaderSymbol(const char *name) { return dlsym(sLoader, name); }
+#endif
 PFN_vkGetInstanceProcAddr sGipa = nullptr;
 PFN_vkGetDeviceProcAddr sGdpa = nullptr;
 PFN_vkCreateInstance sCreateInstance = nullptr;
@@ -149,7 +165,7 @@ extern "C" SYSV VkResult nwvk_vkEnumerateInstanceExtensionProperties(const char 
     VkResult r = sEnumerateInstanceExtensions(layer, count, props);
     if (props && !layer && (r == VK_SUCCESS || r == VK_INCOMPLETE))
         for (uint32_t i = 0; i < *count; i++)
-            if (strcmp(props[i].extensionName, VK_KHR_WIN32_SURFACE_EXTENSION_NAME) == 0) {
+            if (strcmp(props[i].extensionName, kHostSurface) == 0) {
                 strcpy(props[i].extensionName, kAndroidSurface);
                 props[i].specVersion = 6;
             }
@@ -164,7 +180,7 @@ extern "C" SYSV VkResult nwvk_vkCreateInstance(const VkInstanceCreateInfo *ci, c
     for (uint32_t i = 0; i < ci->enabledExtensionCount; i++) {
         const char *name = ci->ppEnabledExtensionNames[i];
         if (strcmp(name, kAndroidSurface) == 0)
-            name = VK_KHR_WIN32_SURFACE_EXTENSION_NAME;
+            name = kHostSurface;
         extensions.push_back(name);
         list += std::string(list.empty() ? "" : " ") + name;
     }
@@ -196,6 +212,24 @@ std::atomic<bool> sWindowSurfaceCreated{false};
 
 extern "C" SYSV VkResult nwvk_vkCreateAndroidSurfaceKHR(VkInstance instance, const AndroidSurfaceCreateInfo *ci,
                                                         const VkAllocationCallbacks *, VkSurfaceKHR *surface) {
+#ifndef _WIN32
+    auto createMetal = (PFN_vkCreateMetalSurfaceEXT)sGipa(instance, "vkCreateMetalSurfaceEXT");
+    GameWindow *target = ci && ci->window ? ci->window : MainGameWindow();
+    if (!createMetal || !ci || ci->sType != kAndroidSurfaceCreateInfo || !target || !target->nativeHandle) {
+        Log("[vulkan] vkCreateAndroidSurfaceKHR cannot make a Metal surface (create=%p sType=%d window=%p)",
+            (void *)createMetal, ci ? (int)ci->sType : -1, (void *)target);
+        return VK_ERROR_INITIALIZATION_FAILED;
+    }
+    VkMetalSurfaceCreateInfoEXT metal{VK_STRUCTURE_TYPE_METAL_SURFACE_CREATE_INFO_EXT};
+    metal.pLayer = (const CAMetalLayer *)target->nativeHandle;
+    VkResult result = createMetal(instance, &metal, nullptr, surface);
+    if (ci->window && result == VK_SUCCESS)
+        sWindowSurfaceCreated = true;
+    Log("[vulkan] vkCreateAndroidSurfaceKHR%s -> Metal surface on layer %p (%dx%d) -> %d",
+        ci->window ? "" : " (no window given; using the game window)", target->nativeHandle, target->width.load(),
+        target->height.load(), (int)result);
+    return result;
+#else
     auto create = (PFN_vkCreateWin32SurfaceKHR)sGipa(instance, "vkCreateWin32SurfaceKHR");
     GameWindow *window = ci && ci->window ? ci->window : MainGameWindow();
     if (!create || !ci || ci->sType != kAndroidSurfaceCreateInfo || !window || !window->nativeHandle) {
@@ -213,6 +247,7 @@ extern "C" SYSV VkResult nwvk_vkCreateAndroidSurfaceKHR(VkInstance instance, con
         ci->window ? "" : " (no window given; using the game window)", win32.hwnd, window->width.load(),
         window->height.load(), (int)r);
     return r;
+#endif
 }
 
 extern "C" SYSV VkResult nwvk_vkCreateDebugUtilsMessengerEXT(VkInstance, const void *, const VkAllocationCallbacks *,
@@ -273,16 +308,33 @@ void *OpenVulkan() {
             Log("[vulkan] disabled by android.gles; the engine will use GLES");
             return;
         }
+#ifdef _WIN32
         sLoader = LoadLibraryW(L"vulkan-1.dll");
         if (!sLoader) {
             Log("[vulkan] vulkan-1.dll is not installed (error %lu); the engine will use GLES", GetLastError());
             return;
         }
-        sGipa = (PFN_vkGetInstanceProcAddr)GetProcAddress(sLoader, "vkGetInstanceProcAddr");
-        sGdpa = (PFN_vkGetDeviceProcAddr)GetProcAddress(sLoader, "vkGetDeviceProcAddr");
-        sCreateInstance = (PFN_vkCreateInstance)GetProcAddress(sLoader, "vkCreateInstance");
+#else
+        const std::filesystem::path dir = ExecutableDir();
+        const std::filesystem::path icd = dir / "kosmickrisp_icd.json";
+        std::error_code ec;
+        if (!getenv("VK_DRIVER_FILES") && !getenv("VK_ICD_FILENAMES") && std::filesystem::exists(icd, ec))
+            setenv("VK_DRIVER_FILES", icd.c_str(), 1);
+        sLoader = dlopen((dir / "libvulkan.1.dylib").c_str(), RTLD_NOW | RTLD_LOCAL);
+        if (!sLoader)
+            sLoader = dlopen("libvulkan.1.dylib", RTLD_NOW | RTLD_LOCAL);
+        if (!sLoader) {
+            Log("[vulkan] libvulkan.1.dylib could not be loaded (%s)", dlerror());
+            return;
+        }
+        Log("[vulkan] loader from %s, drivers from %s", dir.c_str(),
+            getenv("VK_DRIVER_FILES") ? getenv("VK_DRIVER_FILES") : "the default search path");
+#endif
+        sGipa = (PFN_vkGetInstanceProcAddr)LoaderSymbol("vkGetInstanceProcAddr");
+        sGdpa = (PFN_vkGetDeviceProcAddr)LoaderSymbol("vkGetDeviceProcAddr");
+        sCreateInstance = (PFN_vkCreateInstance)LoaderSymbol("vkCreateInstance");
         sEnumerateInstanceExtensions =
-            (PFN_vkEnumerateInstanceExtensionProperties)GetProcAddress(sLoader, "vkEnumerateInstanceExtensionProperties");
+            (PFN_vkEnumerateInstanceExtensionProperties)LoaderSymbol("vkEnumerateInstanceExtensionProperties");
         if (!sGipa || !sGdpa || !sCreateInstance || !sEnumerateInstanceExtensions || !LoaderHasUsableDevice()) {
             Log("[vulkan] no usable Vulkan device; the engine will use GLES");
             return;
@@ -304,23 +356,23 @@ void *OpenVulkan() {
             {"vkAcquireNextImageKHR", (void *)&nwvk_Logged_vkAcquireNextImageKHR},
             {"vkQueuePresentKHR", (void *)&nwvk_Logged_vkQueuePresentKHR},
         };
-        sCreateSwapchain = (PFN_vkCreateSwapchainKHR)GetProcAddress(sLoader, "vkCreateSwapchainKHR");
-        sAcquireNextImage = (PFN_vkAcquireNextImageKHR)GetProcAddress(sLoader, "vkAcquireNextImageKHR");
-        sQueuePresent = (PFN_vkQueuePresentKHR)GetProcAddress(sLoader, "vkQueuePresentKHR");
+        sCreateSwapchain = (PFN_vkCreateSwapchainKHR)LoaderSymbol("vkCreateSwapchainKHR");
+        sAcquireNextImage = (PFN_vkAcquireNextImageKHR)LoaderSymbol("vkAcquireNextImageKHR");
+        sQueuePresent = (PFN_vkQueuePresentKHR)LoaderSymbol("vkQueuePresentKHR");
         for (auto &[name, fn] : sHandWritten)
             RegisterSymbol(name.c_str(), fn);
         size_t exported = 0;
         for (size_t i = 0; i < kVulkanThunkCount; i++) {
             const VulkanThunk &t = kVulkanThunks[i];
             sThunks.emplace(t.name, &t);
-            if (void *p = (void *)GetProcAddress(sLoader, t.name)) {
+            if (void *p = LoaderSymbol(t.name)) {
                 *t.real = p;
                 sExported.insert(t.name);
                 RegisterSymbol(t.name, t.thunk);
                 exported++;
             }
         }
-        Log("[vulkan] serving libvulkan.so from vulkan-1.dll (%zu thunks, %zu loader exports)", kVulkanThunkCount,
+        Log("[vulkan] serving libvulkan.so from the host loader (%zu thunks, %zu loader exports)", kVulkanThunkCount,
             exported);
         static int sHandle;
         handle = &sHandle;

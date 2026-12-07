@@ -27,8 +27,7 @@
 #include "../Graphics/Etc1.h"
 #include "../Graphics/Vulkan.h"
 
-#define WIN32_LEAN_AND_MEAN
-#include <windows.h>
+#include "../Platform.h"
 
 #include <cstring>
 #include <fstream>
@@ -196,14 +195,14 @@ BIONIC_FN(int, ALooper_pollOnce, int timeoutMs, int *outFd, int *outEvents, void
         return -4;
     }
     if (l != sMainLooper && !sAppThreadPolling.exchange(1))
-        WakeByAddressAll(&sAppThreadPolling);
+        WakeAllU32(&sAppThreadPolling);
     if (l != sMainLooper) {
         static std::atomic<long> zeroPolls{0}, blockingPolls{0};
         long n = timeoutMs == 0 ? ++zeroPolls : ++blockingPolls;
         if ((timeoutMs == 0 && n == 1) || (timeoutMs != 0 && n <= 5))
             Log("[looper] app thread poll timeout=%d (zero=%ld blocking=%ld)", timeoutMs, zeroPolls.load(), blockingPolls.load());
     }
-    ULONGLONG deadline = timeoutMs < 0 ? ~0ull : GetTickCount64() + (ULONGLONG)timeoutMs;
+    uint64_t deadline = timeoutMs < 0 ? ~0ull : TickMs() + (uint64_t)timeoutMs;
     for (;;) {
         uint32_t seen = FdActivitySeq();
         std::vector<LooperEntry> entries;
@@ -226,10 +225,10 @@ BIONIC_FN(int, ALooper_pollOnce, int timeoutMs, int *outFd, int *outEvents, void
         }
         if (timeoutMs == 0)
             return kPollTimeout;
-        ULONGLONG now = GetTickCount64();
+        uint64_t now = TickMs();
         if (now >= deadline)
             return kPollTimeout;
-        WaitFdActivity(seen, deadline == ~0ull ? INFINITE : (DWORD)(deadline - now));
+        WaitFdActivity(seen, deadline == ~0ull ? kWaitForever : (uint32_t)(deadline - now));
     }
 }
 
@@ -238,13 +237,12 @@ namespace NoobWarrior::Android {
 void PrepareMainLooper() { sMainLooper = bionic_ALooper_prepare(0); }
 
 bool WaitForAppThreadLooper(unsigned long timeoutMs) {
-    ULONGLONG deadline = GetTickCount64() + timeoutMs;
-    uint32_t zero = 0;
+    uint64_t deadline = TickMs() + timeoutMs;
     while (!sAppThreadPolling.load()) {
-        ULONGLONG now = GetTickCount64();
+        uint64_t now = TickMs();
         if (now >= deadline)
             return false;
-        WaitOnAddress(&sAppThreadPolling, &zero, sizeof(zero), (DWORD)(deadline - now));
+        WaitOnU32(&sAppThreadPolling, 0, (uint32_t)(deadline - now));
     }
     return true;
 }

@@ -154,7 +154,9 @@ void InstallationPage::Refresh() {
         item->setIcon(0, QIcon(sIcons[engine.Side]));
         item->setText(0, QString::fromStdString(EngineSideAsString(engine.Side)));
         item->setText(1, engine.Version.empty() ? QString("Unknown") : QString::fromStdString(engine.Version));
-        item->setText(2, engine.Architecture == EngineArchitecture::x86_64 ? "64-bit" : "32-bit");
+        item->setText(2, engine.Architecture == EngineArchitecture::arm64    ? "ARM64"
+                         : engine.Architecture == EngineArchitecture::x86_64 ? "64-bit"
+                                                                             : "32-bit");
         item->setText(3, QString::fromStdString(engine.Hash));
         item->setToolTip(3, QString::fromStdString(engine.FilePath.parent_path().string()));
         item->setData(0, Qt::UserRole, QString::fromStdString(engine.Hash));

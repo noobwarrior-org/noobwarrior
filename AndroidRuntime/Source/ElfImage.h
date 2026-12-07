@@ -21,10 +21,12 @@
 // File: ElfImage.h
 // Started by: Hattozo
 // Started on: 12/1/2026
-// Description: Loads an Android x86_64 ELF shared object into a Windows process.
+// Description: Loads an Android x86_64 or arm64 ELF shared object into the host
+//              process.
 #pragma once
 
 #include <cstdint>
+#include <filesystem>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -34,6 +36,8 @@ namespace NoobWarrior::Android {
 struct ElfPatchStats {
     size_t fsCookieReads = 0;
     size_t fsSelfReads = 0;
+    size_t threadPointerReads = 0;
+    size_t cacheTypeReads = 0;
     size_t syscalls = 0;
 };
 
@@ -41,9 +45,16 @@ class ElfImage {
 public:
     enum class Response { Ok, FileNotFound, NotElf64, BadLayout, AllocFailed, BadRelocation };
 
-    Response Load(const std::wstring &path);
+    Response Load(const std::filesystem::path &path);
+#if defined(__x86_64__)
     void RewriteThreadPointerAccesses(uint32_t cookieDisp, uint32_t selfDisp, ElfPatchStats &stats);
     void NeutralizeSyscalls(ElfPatchStats &stats);
+#elif defined(__aarch64__)
+    void RewriteThreadPointerReads(uint32_t tsdSlot, ElfPatchStats &stats);
+    void RouteSyscalls(void *gate, ElfPatchStats &stats);
+    void RewriteCacheTypeReads(uint64_t value, ElfPatchStats &stats);
+#endif
+    void WriteCode(uintptr_t address, const void *bytes, size_t size);
     void ApplyProtections();
     void RunInitializers(int argc, char **argv, char **envp);
 
@@ -66,6 +77,10 @@ private:
         size_t size;
         uint32_t flags;
     };
+    struct CodeRange {
+        uintptr_t start;
+        size_t size;
+    };
 
     bool ParseDynamic();
     bool ApplyRelocation(uint64_t offset, uint64_t info, int64_t addend);
@@ -78,6 +93,8 @@ private:
     uintptr_t mBase = 0;
     size_t mSize = 0;
     std::vector<Segment> mSegments;
+    std::vector<CodeRange> mCode;
+    bool mProtected = false;
     const void *mPhdr = nullptr;
     uint16_t mPhnum = 0;
     std::string mBuildId;

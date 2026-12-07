@@ -32,8 +32,10 @@
 #include "Runtime.h"
 #include "Window.h"
 
+#ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
+#endif
 
 #include <atomic>
 #include <chrono>
@@ -149,6 +151,43 @@ struct MouseBehaviorReader {
     }
 };
 
+#if defined(__aarch64__)
+const uint32_t *BranchTarget(const uint32_t *at) {
+    int32_t imm = (int32_t)(*at << 6) >> 6;
+    return at + imm;
+}
+
+MouseBehaviorReader FindMouseBehavior() {
+    MouseBehaviorReader r;
+    auto *ex = (const uint32_t *)sImage->FindExport(
+        "Java_com_roblox_engine_jni_NativeInputInterface_nativeGetMainWindowIsMouseLockedCenter");
+    const uint32_t *calls[2] = {};
+    int found = 0;
+    for (int i = 0; ex && i < 24 && found < 2; i++)
+        if ((ex[i] & 0xfc000000u) == 0x94000000u)
+            calls[found++] = BranchTarget(&ex[i]);
+    if (found < 2 || calls[0][0] != 0x52800080u || (calls[0][1] & 0xfc000000u) != 0x14000000u) {
+        Log("[input] mouse behavior query not recognised (%p); right-click camera lock unavailable", (const void *)ex);
+        return r;
+    }
+    const uint32_t *query = calls[1];
+    int objectReg = -1;
+    for (int i = 0; i < 24; i++) {
+        const uint32_t insn = query[i];
+        if (objectReg < 0 && (insn & 0xffc003e0u) == (0xf9400000u | (19u << 5))) {
+            objectReg = (int)(insn & 31);
+            r.outer = (int32_t)(((insn >> 10) & 0xfff) * 8);
+        } else if (objectReg >= 0 && (insn & 0xffc00000u) == 0xb9400000u && (int)((insn >> 5) & 31) == objectReg) {
+            r.inner = (int32_t)(((insn >> 10) & 0xfff) * 4);
+            r.getter = (SYSV uint8_t *(*)(int32_t))BranchTarget(&calls[0][1]);
+            Log("[input] mouse behavior is at [[object + 0x%x] + 0x%x]", r.outer, r.inner);
+            return r;
+        }
+    }
+    Log("[input] mouse behavior field not recognised (%p); right-click camera lock unavailable", (const void *)query);
+    return r;
+}
+#else
 MouseBehaviorReader FindMouseBehavior() {
     MouseBehaviorReader r;
     auto *ex = (uint8_t *)sImage->FindExport(
@@ -171,6 +210,7 @@ MouseBehaviorReader FindMouseBehavior() {
     r.inner = *(int32_t *)(query + 0x25);
     return r;
 }
+#endif
 
 SYSV void *InputThread(void *) {
     void *env = CurrentJniEnv();

@@ -67,8 +67,10 @@
 #include <unordered_map>
 
 #if (defined(__unix__) || defined(__APPLE__)) && !defined(__ANDROID__)
+#include <fcntl.h>
 #include <spawn.h>
 #include <sys/wait.h>
+#include <unistd.h>
 extern char** environ;
 #endif
 
@@ -101,6 +103,35 @@ const SupportedEngine *NoobWarrior::FindSupportedEngine(const Engine &engine) {
     return nullptr;
 }
 
+namespace {
+
+#if defined(__APPLE__) && defined(__aarch64__)
+constexpr const char *kAndroidAbi = "arm64-v8a";
+constexpr EngineArchitecture kAndroidHostArchitecture = EngineArchitecture::arm64;
+#else
+constexpr const char *kAndroidAbi = "x86_64";
+constexpr EngineArchitecture kAndroidHostArchitecture = EngineArchitecture::x86_64;
+#endif
+
+EngineArchitecture ReadElfArchitecture(const std::filesystem::path &library) {
+    std::ifstream in(library, std::ios::binary);
+    unsigned char header[20] = {};
+    in.read(reinterpret_cast<char *>(header), sizeof(header));
+    const unsigned machine = header[18] | (header[19] << 8);
+    return machine == 183 ? EngineArchitecture::arm64 : machine == 3 ? EngineArchitecture::x86 : EngineArchitecture::x86_64;
+}
+
+const char *ArchitectureAsString(EngineArchitecture arch) {
+    switch (arch) {
+    case EngineArchitecture::x86: return "x86";
+    case EngineArchitecture::x86_64: return "x86_64";
+    case EngineArchitecture::arm64: return "arm64";
+    }
+    return "?";
+}
+
+}
+
 std::optional<Engine> NoobWarrior::InspectEngineDirectory(const std::filesystem::path &dir) {
     {
         std::error_code androidEc;
@@ -117,7 +148,7 @@ std::optional<Engine> NoobWarrior::InspectEngineDirectory(const std::filesystem:
             engine.Side         = EngineSide::Client;
             engine.Hash         = dir.filename().string();
             engine.FilePath     = library;
-            engine.Architecture = EngineArchitecture::x86_64;
+            engine.Architecture = ReadElfArchitecture(library);
             engine.Version      = version;
             return engine;
         }
@@ -177,7 +208,7 @@ std::vector<Engine> Core::GetInstalledEngines() {
             Out("Engine", "Detected engine in \"{}\": side={} arch={} version=\"{}\"",
                 entry.path().filename().string(),
                 EngineSideAsString(engine->Side),
-                engine->Architecture == EngineArchitecture::x86_64 ? "x86_64" : "x86",
+                ArchitectureAsString(engine->Architecture),
                 engine->Version);
             engines.push_back(*engine);
         } else {
@@ -310,7 +341,7 @@ static bool ExtractAndroidApk(const std::filesystem::path &apkPath, const std::f
         return false;
     }
 
-    const std::string libPrefix = "lib/x86_64/";
+    const std::string libPrefix = std::string("lib/") + kAndroidAbi + "/";
     const std::string assetPrefix = "assets/";
     const fs::path assetRoot = staging / "root" / "data" / "app" / "com.roblox.client" / "assets";
     std::vector<std::pair<zip_uint64_t, fs::path>> entries;
@@ -338,7 +369,8 @@ static bool ExtractAndroidApk(const std::filesystem::path &apkPath, const std::f
     }
     if (!hasLibrary) {
         zip_close(apk);
-        error = "\"" + apkPath.string() + "\" has no x86_64 libroblox.so; an APK with x86_64 libraries is required.";
+        error = "\"" + apkPath.string() + "\" has no " + kAndroidAbi + " libroblox.so; an APK with " + kAndroidAbi +
+                " libraries is required.";
         return false;
     }
 
@@ -1016,6 +1048,8 @@ EngineLaunchResponse Core::LaunchAndroidEngine(const std::filesystem::path &engi
         vars.emplace_back("NW_GLES", "1");
     if (params.PlaceId.has_value())
         vars.emplace_back("NW_PLACE_ID", std::to_string(*params.PlaceId));
+    if (params.SessionToken.has_value() && !params.SessionToken->empty())
+        vars.emplace_back("NW_SESSION_TOKEN", *params.SessionToken);
 
     std::string block;
     if (LPCH current = GetEnvironmentStringsA()) {
@@ -1050,8 +1084,76 @@ EngineLaunchResponse Core::LaunchAndroidEngine(const std::filesystem::path &engi
     CloseHandle(pi.hProcess);
     CloseHandle(pi.hThread);
     return EngineLaunchResponse::Success;
+#elif defined(__APPLE__) && defined(__aarch64__)
+    const std::filesystem::path runtime = GetInstallDataDir() / "noobwarrior-android";
+    if (!std::filesystem::exists(runtime)) {
+        Out("LaunchEngine", "The Android runtime is missing (expected \"{}\")", runtime.string());
+        return EngineLaunchResponse::NoValidExecutable;
+    }
+    if (ReadElfArchitecture(library) != kAndroidHostArchitecture) {
+        Out("LaunchEngine", "\"{}\" is not an {} library; import an APK with {} libraries to play on this Mac",
+            library.string(), kAndroidAbi, kAndroidAbi);
+        return EngineLaunchResponse::NoValidExecutable;
+    }
+
+    std::vector<std::pair<std::string, std::string>> vars;
+    vars.emplace_back("NW_EMU_HOST_SUFFIXES", "roblox.com,rbxcdn.com");
+    vars.emplace_back("NW_EMU_HTTP_PORT", std::to_string(mRegistry->GetKeyValue<int>("emu.http_port").value_or(8080)));
+    vars.emplace_back("NW_EMU_HTTPS_PORT", std::to_string(mRegistry->GetKeyValue<int>("emu.https_port").value_or(53640)));
+    vars.emplace_back("NW_EXTRA_CA", (GetUserDataDir() / NW_PATH_SSL / "cert.pem").string());
+    vars.emplace_back("NW_USERNAME", mRegistry->GetKeyValue<std::string>("user.name").value_or(""));
+    if (mRegistry->GetKeyValue<bool>("android.gles").value_or(false))
+        vars.emplace_back("NW_GLES", "1");
+    if (params.PlaceId.has_value())
+        vars.emplace_back("NW_PLACE_ID", std::to_string(*params.PlaceId));
+    if (params.SessionToken.has_value() && !params.SessionToken->empty())
+        vars.emplace_back("NW_SESSION_TOKEN", *params.SessionToken);
+
+    std::vector<std::string> envStrings;
+    for (char **ep = environ; ep && *ep; ep++) {
+        std::string_view text(*ep);
+        bool overridden = false;
+        for (const auto &[name, value] : vars)
+            overridden |= text.size() > name.size() && text[name.size()] == '=' && text.starts_with(name);
+        if (!overridden)
+            envStrings.emplace_back(text);
+    }
+    for (const auto &[name, value] : vars)
+        envStrings.push_back(name + "=" + value);
+    std::vector<char *> envPtrs;
+    for (auto &s : envStrings)
+        envPtrs.push_back(s.data());
+    envPtrs.push_back(nullptr);
+
+    std::string runtimeStr = runtime.string(), libraryStr = library.string(), rootStr = (engineDir / "root").string();
+    std::vector<char *> argvPtrs = {runtimeStr.data(), libraryStr.data(), rootStr.data(), nullptr};
+
+    posix_spawn_file_actions_t actions;
+    posix_spawn_file_actions_init(&actions);
+    posix_spawn_file_actions_addchdir_np(&actions, engineDir.c_str());
+    posix_spawn_file_actions_addopen(&actions, STDIN_FILENO, "/dev/null", O_RDONLY, 0);
+    posix_spawn_file_actions_addopen(&actions, STDOUT_FILENO, "/dev/null", O_WRONLY, 0);
+    posix_spawn_file_actions_addopen(&actions, STDERR_FILENO, "/dev/null", O_WRONLY, 0);
+    posix_spawnattr_t attr;
+    posix_spawnattr_init(&attr);
+    posix_spawnattr_setflags(&attr, POSIX_SPAWN_SETSID);
+
+    Out("LaunchEngine", "Launching Android client: \"{}\" \"{}\" \"{}\"", runtimeStr, libraryStr, rootStr);
+    pid_t pid = 0;
+    const int status = posix_spawn(&pid, runtimeStr.c_str(), &actions, &attr, argvPtrs.data(), envPtrs.data());
+    posix_spawn_file_actions_destroy(&actions);
+    posix_spawnattr_destroy(&attr);
+    if (status != 0) {
+        Out("LaunchEngine", "Failed to start the Android runtime: {}", strerror(status));
+        return EngineLaunchResponse::FailedToCreateProcess;
+    }
+    std::thread([pid] {
+        int code = 0;
+        waitpid(pid, &code, 0);
+    }).detach();
+    return EngineLaunchResponse::Success;
 #else
-    Out("LaunchEngine", "Android clients can only be launched on Windows for now");
+    Out("LaunchEngine", "Android clients can only be launched on Windows and Apple silicon Macs for now");
     return EngineLaunchResponse::FailedToCreateProcess;
 #endif
 }

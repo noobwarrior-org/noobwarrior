@@ -29,10 +29,18 @@
 #include "Bionic.h"
 #include "Fd.h"
 
+#include "../Platform.h"
+
+#ifdef _WIN32
 #include <winsock2.h>
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
-#include <bcrypt.h>
+#else
+#include <poll.h>
+#include <sys/ioctl.h>
+#include <sys/socket.h>
+#include <unistd.h>
+#endif
 
 #include <algorithm>
 #include <atomic>
@@ -47,7 +55,7 @@ namespace NoobWarrior::Android {
 namespace {
 
 constexpr int kFirstVirtualFd = 512;
-constexpr DWORD kSliceMs = 2;
+constexpr uint32_t kSliceMs = 2;
 
 std::mutex sMutex;
 std::map<int, VirtualFile> sTable;
@@ -85,7 +93,7 @@ uint64_t MonotonicNs(int clock) {
 
 void NotifyFdActivity() {
     sSeq.fetch_add(1);
-    WakeByAddressAll(&sSeq);
+    WakeAllU32(&sSeq);
 }
 
 uint32_t FdActivitySeq() { return sSeq.load(); }
@@ -93,7 +101,7 @@ uint32_t FdActivitySeq() { return sSeq.load(); }
 void WaitFdActivity(uint32_t seen, unsigned long ms) {
     if (sSlicedSources.load() > 0)
         ms = std::min<unsigned long>(ms, kSliceMs);
-    WaitOnAddress(&sSeq, &seen, sizeof(seen), ms);
+    WaitOnU32(&sSeq, seen, (uint32_t)std::min<unsigned long>(ms, kWaitForever));
 }
 
 int AddVirtual(VirtualFile vf) {
@@ -137,7 +145,11 @@ bool CloseVirtual(int fd) {
             sSlicedSources--;
     }
     if (vf.sock != kNoSocket)
+#ifdef _WIN32
         closesocket((SOCKET)vf.sock);
+#else
+        ::close((int)vf.sock);
+#endif
     NotifyFdActivity();
     return true;
 }
@@ -158,8 +170,13 @@ void SetVirtualNonblock(int fd, bool nonblock) {
         sock = it->second.sock;
     }
     if (sock != kNoSocket) {
+#ifdef _WIN32
         u_long mode = nonblock ? 1 : 0;
         ioctlsocket((SOCKET)sock, FIONBIO, &mode);
+#else
+        int mode = nonblock ? 1 : 0;
+        ioctl((int)sock, FIONBIO, &mode);
+#endif
     }
 }
 
@@ -168,9 +185,15 @@ short FdReadiness(int fd, short wanted) {
     if (!LookupVirtual(fd, &vf))
         return fd >= 0 ? (short)(wanted & (kPollIn | kPollOut)) : kPollErr;
     if (vf.sock != kNoSocket) {
+#ifdef _WIN32
         WSAPOLLFD p{(SOCKET)vf.sock, (SHORT)((wanted & kPollIn ? POLLRDNORM : 0) | (wanted & kPollOut ? POLLWRNORM : 0)), 0};
         if (WSAPoll(&p, 1, 0) <= 0)
             return 0;
+#else
+        pollfd p{(int)vf.sock, (short)((wanted & kPollIn ? POLLRDNORM : 0) | (wanted & kPollOut ? POLLWRNORM : 0)), 0};
+        if (::poll(&p, 1, 0) <= 0)
+            return 0;
+#endif
         short r = 0;
         if (p.revents & (POLLRDNORM | POLLRDBAND)) r |= kPollIn;
         if (p.revents & POLLWRNORM) r |= kPollOut;
@@ -209,14 +232,20 @@ bool ReadVirtual(int fd, void *buf, size_t n, long long *result) {
     if (!LookupVirtual(fd, &vf))
         return false;
     if (vf.sock != kNoSocket) {
+#ifdef _WIN32
         int r = recv((SOCKET)vf.sock, (char *)buf, (int)n, 0);
         if (r < 0)
             SetErrno(LinuxErrnoFromWsa(WSAGetLastError()));
+#else
+        long long r = ::recv((int)vf.sock, buf, n, 0);
+        if (r < 0)
+            SetErrno(LinuxErrnoFromWsa(errno));
+#endif
         *result = r;
         return true;
     }
     if (vf.random) {
-        BCryptGenRandom(nullptr, (PUCHAR)buf, (ULONG)n, BCRYPT_USE_SYSTEM_PREFERRED_RNG);
+        FillRandom(buf, n);
         *result = (long long)n;
         return true;
     }
@@ -261,7 +290,7 @@ bool ReadVirtual(int fd, void *buf, size_t n, long long *result) {
                 *result = -1;
                 return true;
             }
-            WaitOnAddress(&sSeq, &seen, sizeof(seen), INFINITE);
+            WaitOnU32(&sSeq, seen, kWaitForever);
         }
     }
     std::lock_guard lock(sMutex);
@@ -297,9 +326,15 @@ bool WriteVirtual(int fd, const void *buf, size_t n, long long *result) {
     if (!LookupVirtual(fd, &vf))
         return false;
     if (vf.sock != kNoSocket) {
+#ifdef _WIN32
         int r = send((SOCKET)vf.sock, (const char *)buf, (int)n, 0);
         if (r < 0)
             SetErrno(LinuxErrnoFromWsa(WSAGetLastError()));
+#else
+        long long r = ::send((int)vf.sock, buf, n, 0);
+        if (r < 0)
+            SetErrno(LinuxErrnoFromWsa(errno));
+#endif
         *result = r;
         return true;
     }
@@ -341,6 +376,7 @@ struct BionicItimerspec {
     BionicTimespec interval, value;
 };
 
+#if defined(__x86_64__)
 #pragma pack(push, 1)
 struct BionicEpollEvent {
     uint32_t events;
@@ -348,19 +384,26 @@ struct BionicEpollEvent {
 };
 #pragma pack(pop)
 static_assert(sizeof(BionicEpollEvent) == 12);
+#else
+struct BionicEpollEvent {
+    uint32_t events;
+    uint64_t data;
+};
+static_assert(sizeof(BionicEpollEvent) == 16);
+#endif
 
 template <typename Ready> int WaitUntil(int timeoutMs, Ready ready) {
-    ULONGLONG deadline = timeoutMs < 0 ? ~0ull : GetTickCount64() + (ULONGLONG)timeoutMs;
+    uint64_t deadline = timeoutMs < 0 ? ~0ull : TickMs() + (uint64_t)timeoutMs;
     for (;;) {
         uint32_t seen = FdActivitySeq();
         if (int n = ready())
             return n;
         if (timeoutMs == 0)
             return 0;
-        ULONGLONG now = GetTickCount64();
+        uint64_t now = TickMs();
         if (now >= deadline)
             return 0;
-        WaitFdActivity(seen, deadline == ~0ull ? INFINITE : (DWORD)(deadline - now));
+        WaitFdActivity(seen, deadline == ~0ull ? kWaitForever : (uint32_t)(deadline - now));
     }
 }
 

@@ -83,6 +83,11 @@ HttpServer::~HttpServer() {
 }
 
 static void CFuncToObjectFuncHandler(struct evhttp_request *req, void *userdata) {
+    if (evhttp_request_get_command(req) == EVHTTP_REQ_HEAD) {
+        // evhttp still writes a reply body for HEAD, which a keep-alive client then reads as its next response.
+        evhttp_send_reply(req, HTTP_OK, "OK", nullptr);
+        return;
+    }
     auto tuple = static_cast<std::tuple<Handler*, void*>*>(userdata);
     Handler* handler = std::get<0>(*tuple);
     void* data = std::get<1>(*tuple);

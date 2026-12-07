@@ -33,10 +33,18 @@
 #include "Bionic/Bionic.h"
 
 #include <SDL3/SDL.h>
+#ifndef _WIN32
+#include <SDL3/SDL_metal.h>
+#include <CoreGraphics/CoreGraphics.h>
+#include <objc/message.h>
+#include <objc/runtime.h>
+#endif
 
 #include <chrono>
 #include <condition_variable>
 #include <cstdlib>
+#include <deque>
+#include <functional>
 #include <mutex>
 #include <thread>
 #include <unordered_map>
@@ -418,7 +426,7 @@ GameWindow *CreateGameWindow(int width, int height) {
     std::mutex m;
     std::condition_variable cv;
     bool ready = false;
-    std::thread([&, w] {
+    auto run = [&, w] {
         SDL_SetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS, "1");
         SDL_SetHint(SDL_HINT_MOUSE_FOCUS_CLICKTHROUGH, "1");
         if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMEPAD))
@@ -449,8 +457,20 @@ GameWindow *CreateGameWindow(int width, int height) {
         SDL_GetWindowSizeInPixels(sWindow, &pw, &ph);
         w->width = pw;
         w->height = ph;
+#ifdef _WIN32
         void *handle = SDL_GetPointerProperty(SDL_GetWindowProperties(sWindow), SDL_PROP_WINDOW_WIN32_HWND_POINTER,
                                               nullptr);
+#else
+        SDL_MetalView view = SDL_Metal_CreateView(sWindow);
+        void *handle = view ? SDL_Metal_GetLayer(view) : nullptr;
+        if (!handle)
+            Log("[window] could not create a Metal layer: %s", SDL_GetError());
+        SDL_RaiseWindow(sWindow);
+        if (void *nsWindow = SDL_GetPointerProperty(SDL_GetWindowProperties(sWindow), SDL_PROP_WINDOW_COCOA_WINDOW_POINTER,
+                                                    nullptr))
+            Log("[window] Cocoa window number %ld",
+                ((long (*)(void *, SEL))objc_msgSend)(nsWindow, sel_registerName("windowNumber")));
+#endif
         Log("[window] SDL %d.%d.%d window %dx%d (handle %p)", SDL_MAJOR_VERSION, SDL_MINOR_VERSION, SDL_MICRO_VERSION,
             pw, ph, handle);
         {
@@ -463,7 +483,12 @@ GameWindow *CreateGameWindow(int width, int height) {
         while (SDL_WaitEvent(&ev))
             HandleEvent(ev);
         Log("[window] SDL_WaitEvent failed: %s", SDL_GetError());
-    }).detach();
+    };
+#ifdef _WIN32
+    std::thread(run).detach();
+#else
+    RunOnHostMainThread(run);
+#endif
     std::unique_lock lock(m);
     cv.wait(lock, [&] { return ready; });
     return w;
@@ -472,6 +497,21 @@ GameWindow *CreateGameWindow(int width, int height) {
 int GameWindowWidth(GameWindow *window) { return window ? window->width.load() : 0; }
 int GameWindowHeight(GameWindow *window) { return window ? window->height.load() : 0; }
 GameWindow *MainGameWindow() { return sGameWindow; }
+
+double HostDisplayScale() {
+#ifdef _WIN32
+    return 1.0;
+#else
+    double scale = 1.0;
+    if (CGDisplayModeRef mode = CGDisplayCopyDisplayMode(CGMainDisplayID())) {
+        const size_t points = CGDisplayModeGetWidth(mode), pixels = CGDisplayModeGetPixelWidth(mode);
+        if (points > 0 && pixels > points)
+            scale = (double)pixels / (double)points;
+        CGDisplayModeRelease(mode);
+    }
+    return scale;
+#endif
+}
 
 namespace {
 std::mutex sSurfaceMutex;
@@ -502,6 +542,33 @@ void SetMouseLock(int mode) {
     ev.type = sRelativeMouseEvent;
     ev.user.code = mode;
     SDL_PushEvent(&ev);
+}
+
+namespace {
+std::mutex sMainTaskMutex;
+std::condition_variable sMainTaskCv;
+std::deque<std::function<void()>> sMainTasks;
+}
+
+void RunOnHostMainThread(std::function<void()> task) {
+    {
+        std::lock_guard lock(sMainTaskMutex);
+        sMainTasks.push_back(std::move(task));
+    }
+    sMainTaskCv.notify_all();
+}
+
+void RunHostMainLoop() {
+    for (;;) {
+        std::function<void()> task;
+        {
+            std::unique_lock lock(sMainTaskMutex);
+            sMainTaskCv.wait(lock, [] { return !sMainTasks.empty(); });
+            task = std::move(sMainTasks.front());
+            sMainTasks.pop_front();
+        }
+        task();
+    }
 }
 
 void SetTextInputActive(bool active) {

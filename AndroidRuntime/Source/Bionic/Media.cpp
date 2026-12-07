@@ -25,6 +25,7 @@
 //              when a D3D11 video device is available; output is NV12 or 16-bit PCM in byte buffers.
 #include "Bionic.h"
 
+#ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include <d3d11.h>
@@ -33,7 +34,14 @@
 #include <mfidl.h>
 #include <mftransform.h>
 #include <wmcodecdsp.h>
+#else
+#include <AudioToolbox/AudioToolbox.h>
+#include <CoreMedia/CoreMedia.h>
+#include <CoreVideo/CoreVideo.h>
+#include <VideoToolbox/VideoToolbox.h>
+#endif
 
+#include <atomic>
 #include <condition_variable>
 #include <cstring>
 #include <deque>
@@ -53,7 +61,9 @@ constexpr ssize_t kTryAgainLater = -1, kOutputFormatChanged = -2;
 constexpr uint32_t kFlagEndOfStream = 4, kFlagDecodeOnly = 32;
 constexpr int32_t kColorFormatNv12 = 21;
 constexpr int kInputSlots = 4;
+#ifdef _WIN32
 constexpr GUID kLowLatencyMode = {0x9c27891a, 0xed7a, 0x40e1, {0x88, 0xe8, 0xb2, 0x27, 0x27, 0xa0, 0x24, 0xee}};
+#endif
 
 struct MediaFormat {
     std::map<std::string, std::variant<int32_t, int64_t, float, std::string, std::vector<uint8_t>>> values;
@@ -66,6 +76,7 @@ struct BufferInfo {
     uint32_t flags;
 };
 
+#ifdef _WIN32
 template <typename T> struct Com {
     T *p = nullptr;
     Com() = default;
@@ -395,6 +406,410 @@ Codec *CreateDecoder(const char *mime) {
     c->name = name;
     return c;
 }
+#else
+enum class Kind { Avc, Aac };
+
+struct Output {
+    std::vector<uint8_t> data;
+    int64_t ptsUs = 0;
+    uint32_t flags = 0;
+    bool busy = false;
+};
+
+struct DecodedFrame {
+    std::vector<uint8_t> data;
+    int64_t ptsUs = 0;
+    int32_t width = 0, height = 0;
+};
+
+struct Codec {
+    Kind kind;
+    std::string mime, name;
+    std::mutex m;
+    bool started = false, formatPending = false;
+    std::vector<uint8_t> inputs[kInputSlots];
+    bool inputBusy[kInputSlots] = {};
+    std::vector<Output> outputs;
+    std::deque<size_t> ready;
+    std::set<int64_t> decodeOnly;
+    MediaFormat outputFormat;
+
+    std::vector<uint8_t> sps, pps;
+    CMVideoFormatDescriptionRef videoFormat = nullptr;
+    VTDecompressionSessionRef session = nullptr;
+    int32_t width = 0, height = 0;
+    std::mutex decodedMutex;
+    std::deque<DecodedFrame> decoded;
+
+    AudioConverterRef converter = nullptr;
+    std::vector<uint8_t> audioConfig;
+    bool adts = false;
+    int32_t sampleRate = 0, channels = 0;
+
+    ~Codec() {
+        if (session) {
+            VTDecompressionSessionInvalidate(session);
+            CFRelease(session);
+        }
+        if (videoFormat)
+            CFRelease(videoFormat);
+        if (converter)
+            AudioConverterDispose(converter);
+    }
+};
+
+void SetFormatInt(MediaFormat &f, const char *key, int32_t value) { f.values[key] = value; }
+
+int32_t FormatInt(MediaFormat *format, const char *key) {
+    auto it = format->values.find(key);
+    return it != format->values.end() && std::holds_alternative<int32_t>(it->second) ? std::get<int32_t>(it->second) : 0;
+}
+
+const std::vector<uint8_t> *FormatBytes(MediaFormat *format, const char *key) {
+    auto it = format->values.find(key);
+    return it == format->values.end() ? nullptr : std::get_if<std::vector<uint8_t>>(&it->second);
+}
+
+void PushOutput(Codec &c, std::vector<uint8_t> data, int64_t ptsUs, uint32_t flags) {
+    size_t slot = c.outputs.size();
+    for (size_t i = 0; i < c.outputs.size(); i++)
+        if (!c.outputs[i].busy) {
+            slot = i;
+            break;
+        }
+    if (slot == c.outputs.size())
+        c.outputs.emplace_back();
+    Output &o = c.outputs[slot];
+    o.data = std::move(data);
+    o.ptsUs = ptsUs;
+    o.flags = flags;
+    o.busy = true;
+    c.ready.push_back(slot);
+}
+
+std::vector<std::pair<const uint8_t *, size_t>> SplitNals(const uint8_t *data, size_t size) {
+    std::vector<std::pair<const uint8_t *, size_t>> nals;
+    const bool annexB = size >= 4 && data[0] == 0 && data[1] == 0 && (data[2] == 1 || (data[2] == 0 && data[3] == 1));
+    if (!annexB) {
+        for (size_t at = 0; at + 4 <= size;) {
+            const size_t length = ((size_t)data[at] << 24) | ((size_t)data[at + 1] << 16) | ((size_t)data[at + 2] << 8) | data[at + 3];
+            if (!length || at + 4 + length > size)
+                break;
+            nals.emplace_back(data + at + 4, length);
+            at += 4 + length;
+        }
+        return nals;
+    }
+    size_t start = std::string::npos;
+    for (size_t i = 0; i + 3 <= size;) {
+        if (data[i] == 0 && data[i + 1] == 0 && data[i + 2] == 1) {
+            if (start != std::string::npos) {
+                size_t end = i;
+                while (end > start && data[end - 1] == 0)
+                    end--;
+                nals.emplace_back(data + start, end - start);
+            }
+            i += 3;
+            start = i;
+        } else
+            i++;
+    }
+    if (start != std::string::npos && start < size)
+        nals.emplace_back(data + start, size - start);
+    return nals;
+}
+
+void VideoDecoded(void *refCon, void *frameRef, OSStatus status, VTDecodeInfoFlags, CVImageBufferRef image, CMTime pts,
+                  CMTime) {
+    auto *c = (Codec *)refCon;
+    (void)frameRef;
+    if (status != noErr || !image)
+        return;
+    CVPixelBufferLockBaseAddress(image, kCVPixelBufferLock_ReadOnly);
+    DecodedFrame frame;
+    frame.width = (int32_t)CVPixelBufferGetWidth(image);
+    frame.height = (int32_t)CVPixelBufferGetHeight(image);
+    frame.ptsUs = pts.timescale ? pts.value * 1000000 / pts.timescale : pts.value;
+    const size_t w = (size_t)frame.width, h = (size_t)frame.height;
+    frame.data.resize(w * h + w * ((h + 1) / 2));
+    const auto *y = (const uint8_t *)CVPixelBufferGetBaseAddressOfPlane(image, 0);
+    const size_t yStride = CVPixelBufferGetBytesPerRowOfPlane(image, 0);
+    for (size_t row = 0; row < h; row++)
+        memcpy(frame.data.data() + row * w, y + row * yStride, w);
+    const auto *uv = (const uint8_t *)CVPixelBufferGetBaseAddressOfPlane(image, 1);
+    const size_t uvStride = CVPixelBufferGetBytesPerRowOfPlane(image, 1);
+    for (size_t row = 0; row < (h + 1) / 2; row++)
+        memcpy(frame.data.data() + w * h + row * w, uv + row * uvStride, w);
+    CVPixelBufferUnlockBaseAddress(image, kCVPixelBufferLock_ReadOnly);
+    std::lock_guard lock(c->decodedMutex);
+    c->decoded.push_back(std::move(frame));
+}
+
+void DestroySession(Codec &c) {
+    if (c.session) {
+        VTDecompressionSessionWaitForAsynchronousFrames(c.session);
+        VTDecompressionSessionInvalidate(c.session);
+        CFRelease(c.session);
+        c.session = nullptr;
+    }
+    if (c.videoFormat) {
+        CFRelease(c.videoFormat);
+        c.videoFormat = nullptr;
+    }
+}
+
+bool CreateSession(Codec &c) {
+    DestroySession(c);
+    if (c.sps.empty() || c.pps.empty())
+        return false;
+    const uint8_t *sets[2] = {c.sps.data(), c.pps.data()};
+    const size_t sizes[2] = {c.sps.size(), c.pps.size()};
+    OSStatus status = CMVideoFormatDescriptionCreateFromH264ParameterSets(kCFAllocatorDefault, 2, sets, sizes, 4,
+                                                                          &c.videoFormat);
+    if (status != noErr) {
+        Log("[media] %s parameter sets rejected (%d)", c.mime.c_str(), (int)status);
+        return false;
+    }
+    const int32_t pixelFormat = kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange;
+    CFNumberRef number = CFNumberCreate(kCFAllocatorDefault, kCFNumberSInt32Type, &pixelFormat);
+    const void *keys[] = {kCVPixelBufferPixelFormatTypeKey};
+    const void *values[] = {number};
+    CFDictionaryRef attributes = CFDictionaryCreate(kCFAllocatorDefault, keys, values, 1, &kCFTypeDictionaryKeyCallBacks,
+                                                    &kCFTypeDictionaryValueCallBacks);
+    VTDecompressionOutputCallbackRecord callback{VideoDecoded, &c};
+    status = VTDecompressionSessionCreate(kCFAllocatorDefault, c.videoFormat, nullptr, attributes, &callback, &c.session);
+    CFRelease(attributes);
+    CFRelease(number);
+    if (status != noErr) {
+        Log("[media] %s VTDecompressionSessionCreate failed (%d)", c.mime.c_str(), (int)status);
+        return false;
+    }
+    const CMVideoDimensions dims = CMVideoFormatDescriptionGetDimensions(c.videoFormat);
+    Log("[media] %s decoder ready for %dx%d on VideoToolbox", c.mime.c_str(), dims.width, dims.height);
+    return true;
+}
+
+void CollectDecodedFrames(Codec &c) {
+    std::deque<DecodedFrame> frames;
+    {
+        std::lock_guard lock(c.decodedMutex);
+        frames.swap(c.decoded);
+    }
+    for (DecodedFrame &frame : frames) {
+        if (frame.width != c.width || frame.height != c.height) {
+            c.width = frame.width;
+            c.height = frame.height;
+            MediaFormat &f = c.outputFormat;
+            f.values["mime"] = c.mime;
+            SetFormatInt(f, "color-format", kColorFormatNv12);
+            SetFormatInt(f, "width", c.width);
+            SetFormatInt(f, "height", c.height);
+            SetFormatInt(f, "stride", c.width);
+            SetFormatInt(f, "slice-height", c.height);
+            SetFormatInt(f, "crop-left", 0);
+            SetFormatInt(f, "crop-top", 0);
+            SetFormatInt(f, "crop-right", c.width - 1);
+            SetFormatInt(f, "crop-bottom", c.height - 1);
+            c.formatPending = true;
+            Log("[media] %s decoder output %dx%d NV12", c.mime.c_str(), c.width, c.height);
+        }
+        if (!c.decodeOnly.erase(frame.ptsUs))
+            PushOutput(c, std::move(frame.data), frame.ptsUs, 0);
+    }
+}
+
+bool SubmitVideo(Codec &c, const uint8_t *data, size_t size, int64_t ptsUs) {
+    std::vector<uint8_t> sample;
+    bool parametersChanged = false;
+    for (auto [nal, length] : SplitNals(data, size)) {
+        const uint8_t type = nal[0] & 0x1f;
+        if (type == 7 || type == 8) {
+            std::vector<uint8_t> &slot = type == 7 ? c.sps : c.pps;
+            if (slot.size() != length || memcmp(slot.data(), nal, length) != 0) {
+                slot.assign(nal, nal + length);
+                parametersChanged = true;
+            }
+            continue;
+        }
+        if (type == 9)
+            continue;
+        const uint32_t be = __builtin_bswap32((uint32_t)length);
+        sample.insert(sample.end(), (const uint8_t *)&be, (const uint8_t *)&be + 4);
+        sample.insert(sample.end(), nal, nal + length);
+    }
+    if ((parametersChanged || !c.session) && !CreateSession(c))
+        return !parametersChanged || sample.empty();
+    if (sample.empty())
+        return true;
+    CMBlockBufferRef block = nullptr;
+    OSStatus status = CMBlockBufferCreateWithMemoryBlock(kCFAllocatorDefault, nullptr, sample.size(), kCFAllocatorDefault,
+                                                         nullptr, 0, sample.size(), 0, &block);
+    if (status == noErr)
+        status = CMBlockBufferReplaceDataBytes(sample.data(), block, 0, sample.size());
+    CMSampleBufferRef buffer = nullptr;
+    const CMSampleTimingInfo timing{kCMTimeInvalid, CMTimeMake(ptsUs, 1000000), kCMTimeInvalid};
+    const size_t sampleSize = sample.size();
+    if (status == noErr)
+        status = CMSampleBufferCreateReady(kCFAllocatorDefault, block, c.videoFormat, 1, 1, &timing, 1, &sampleSize, &buffer);
+    if (block)
+        CFRelease(block);
+    if (status != noErr) {
+        Log("[media] %s could not wrap a sample (%d)", c.mime.c_str(), (int)status);
+        return false;
+    }
+    status = VTDecompressionSessionDecodeFrame(c.session, buffer,
+                                               kVTDecodeFrame_EnableAsynchronousDecompression |
+                                                   kVTDecodeFrame_EnableTemporalProcessing,
+                                               nullptr, nullptr);
+    CFRelease(buffer);
+    if (status != noErr) {
+        static std::atomic<int> logged{0};
+        if (logged++ < 5)
+            Log("[media] %s VTDecompressionSessionDecodeFrame failed (%d)", c.mime.c_str(), (int)status);
+        return false;
+    }
+    return true;
+}
+
+std::vector<uint8_t> EsdsCookie(const std::vector<uint8_t> &config) {
+    auto descriptor = [](uint8_t tag, const std::vector<uint8_t> &body) {
+        std::vector<uint8_t> out{tag, (uint8_t)(0x80 | ((body.size() >> 21) & 0x7f)), (uint8_t)(0x80 | ((body.size() >> 14) & 0x7f)),
+                                 (uint8_t)(0x80 | ((body.size() >> 7) & 0x7f)), (uint8_t)(body.size() & 0x7f)};
+        out.insert(out.end(), body.begin(), body.end());
+        return out;
+    };
+    std::vector<uint8_t> decoderConfig{0x40, 0x15, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0};
+    const std::vector<uint8_t> specific = descriptor(0x05, config);
+    decoderConfig.insert(decoderConfig.end(), specific.begin(), specific.end());
+    std::vector<uint8_t> es{0, 0, 0};
+    const std::vector<uint8_t> dc = descriptor(0x04, decoderConfig);
+    es.insert(es.end(), dc.begin(), dc.end());
+    const std::vector<uint8_t> sl = descriptor(0x06, {0x02});
+    es.insert(es.end(), sl.begin(), sl.end());
+    return descriptor(0x03, es);
+}
+
+bool ConfigureAudio(Codec &c, MediaFormat *format) {
+    c.sampleRate = FormatInt(format, "sample-rate");
+    c.channels = FormatInt(format, "channel-count");
+    c.adts = FormatInt(format, "is-adts") != 0;
+    if (const std::vector<uint8_t> *config = FormatBytes(format, "csd-0"))
+        c.audioConfig = *config;
+    if (c.sampleRate <= 0 || c.channels <= 0)
+        return false;
+    AudioStreamBasicDescription in{};
+    in.mSampleRate = c.sampleRate;
+    in.mFormatID = kAudioFormatMPEG4AAC;
+    in.mChannelsPerFrame = (UInt32)c.channels;
+    in.mFramesPerPacket = 1024;
+    AudioStreamBasicDescription out{};
+    out.mSampleRate = c.sampleRate;
+    out.mFormatID = kAudioFormatLinearPCM;
+    out.mFormatFlags = kLinearPCMFormatFlagIsSignedInteger | kLinearPCMFormatFlagIsPacked;
+    out.mChannelsPerFrame = (UInt32)c.channels;
+    out.mBitsPerChannel = 16;
+    out.mBytesPerFrame = 2 * (UInt32)c.channels;
+    out.mFramesPerPacket = 1;
+    out.mBytesPerPacket = out.mBytesPerFrame;
+    OSStatus status = AudioConverterNew(&in, &out, &c.converter);
+    if (status != noErr) {
+        Log("[media] %s AudioConverterNew failed (%d)", c.mime.c_str(), (int)status);
+        return false;
+    }
+    if (!c.audioConfig.empty()) {
+        const std::vector<uint8_t> cookie = EsdsCookie(c.audioConfig);
+        status = AudioConverterSetProperty(c.converter, kAudioConverterDecompressionMagicCookie, (UInt32)cookie.size(),
+                                           cookie.data());
+        if (status != noErr)
+            Log("[media] %s rejected its AudioSpecificConfig (%d)", c.mime.c_str(), (int)status);
+    }
+    MediaFormat &f = c.outputFormat;
+    f.values["mime"] = c.mime;
+    SetFormatInt(f, "sample-rate", c.sampleRate);
+    SetFormatInt(f, "channel-count", c.channels);
+    SetFormatInt(f, "pcm-encoding", 2);
+    c.formatPending = true;
+    Log("[media] %s decoder ready for %d Hz, %d channels on AudioToolbox", c.mime.c_str(), c.sampleRate, c.channels);
+    return true;
+}
+
+struct AudioPacket {
+    const uint8_t *data;
+    UInt32 size;
+    bool consumed;
+    AudioStreamPacketDescription description;
+};
+
+OSStatus FeedAudioPacket(AudioConverterRef, UInt32 *packets, AudioBufferList *io, AudioStreamPacketDescription **descriptions,
+                         void *user) {
+    auto *packet = (AudioPacket *)user;
+    if (packet->consumed) {
+        *packets = 0;
+        return 1;
+    }
+    packet->consumed = true;
+    io->mNumberBuffers = 1;
+    io->mBuffers[0].mData = (void *)packet->data;
+    io->mBuffers[0].mDataByteSize = packet->size;
+    io->mBuffers[0].mNumberChannels = 0;
+    packet->description = {0, 0, packet->size};
+    if (descriptions)
+        *descriptions = &packet->description;
+    *packets = 1;
+    return noErr;
+}
+
+bool SubmitAudio(Codec &c, const uint8_t *data, size_t size, int64_t ptsUs) {
+    if (c.adts && size >= 7 && data[0] == 0xff && (data[1] & 0xf0) == 0xf0) {
+        const size_t header = (data[1] & 1) ? 7 : 9;
+        if (size <= header)
+            return true;
+        data += header;
+        size -= header;
+    }
+    AudioPacket packet{data, (UInt32)size, false, {}};
+    std::vector<uint8_t> pcm(4096 * 2 * (size_t)c.channels);
+    AudioBufferList list{};
+    list.mNumberBuffers = 1;
+    list.mBuffers[0].mNumberChannels = (UInt32)c.channels;
+    list.mBuffers[0].mDataByteSize = (UInt32)pcm.size();
+    list.mBuffers[0].mData = pcm.data();
+    UInt32 frames = 4096;
+    OSStatus status = AudioConverterFillComplexBuffer(c.converter, FeedAudioPacket, &packet, &frames, &list, nullptr);
+    if (status != noErr && status != 1) {
+        static std::atomic<int> logged{0};
+        if (logged++ < 5)
+            Log("[media] %s AudioConverterFillComplexBuffer failed (%d)", c.mime.c_str(), (int)status);
+        return false;
+    }
+    pcm.resize((size_t)frames * 2 * (size_t)c.channels);
+    if (!pcm.empty() && !c.decodeOnly.erase(ptsUs))
+        PushOutput(c, std::move(pcm), ptsUs, 0);
+    return true;
+}
+
+Codec *CreateDecoder(const char *mime) {
+    if (!mime)
+        return nullptr;
+    Kind kind;
+    const char *name;
+    if (!strcmp(mime, "video/avc")) {
+        kind = Kind::Avc;
+        name = "c2.noobwarrior.avc.decoder";
+    } else if (!strcmp(mime, "audio/mp4a-latm")) {
+        kind = Kind::Aac;
+        name = "c2.noobwarrior.aac.decoder";
+    } else {
+        Log("[media] no decoder for %s; the engine falls back to its own", mime);
+        return nullptr;
+    }
+    auto *c = new Codec;
+    c->kind = kind;
+    c->mime = mime;
+    c->name = name;
+    return c;
+}
+#endif
 
 const std::string *FormatString(MediaFormat *f, const char *key) {
     auto it = f->values.find(key);
@@ -486,6 +901,7 @@ BIONIC_FN(Codec *, AMediaCodec_createEncoderByType, const char *mime) {
     Log("[media] no encoder for %s", mime ? mime : "(null)");
     return nullptr;
 }
+#ifdef _WIN32
 BIONIC_FN(int32_t, AMediaCodec_getName, Codec *c, char **out) {
     *out = c ? _strdup(c->name.c_str()) : nullptr;
     return c ? kOk : kErrorInvalidParameter;
@@ -625,3 +1041,167 @@ BIONIC_FN(MediaFormat *, AMediaCodec_getOutputFormat, Codec *c) {
     std::lock_guard lock(c->m);
     return new MediaFormat(c->outputFormat);
 }
+#else
+BIONIC_FN(int32_t, AMediaCodec_getName, Codec *c, char **out) {
+    *out = c ? strdup(c->name.c_str()) : nullptr;
+    return c ? kOk : kErrorInvalidParameter;
+}
+BIONIC_FN(void, AMediaCodec_releaseName, Codec *, char *name) { free(name); }
+
+BIONIC_FN(int32_t, AMediaCodec_configure, Codec *c, MediaFormat *format, void *surface, void *, uint32_t flags) {
+    if (!c || !format)
+        return kErrorInvalidParameter;
+    if (surface || flags)
+        Log("[media] %s configure with surface %p flags %u is not supported; using byte buffers", c->mime.c_str(),
+            surface, flags);
+    std::lock_guard lock(c->m);
+    bool ok;
+    if (c->kind == Kind::Avc) {
+        std::vector<uint8_t> config;
+        for (const char *key : {"csd-0", "csd-1"})
+            if (const std::vector<uint8_t> *bytes = FormatBytes(format, key))
+                config.insert(config.end(), bytes->begin(), bytes->end());
+        for (auto [nal, length] : SplitNals(config.data(), config.size())) {
+            const uint8_t type = nal[0] & 0x1f;
+            if (type == 7)
+                c->sps.assign(nal, nal + length);
+            else if (type == 8)
+                c->pps.assign(nal, nal + length);
+        }
+        ok = c->sps.empty() || CreateSession(*c);
+    } else
+        ok = ConfigureAudio(*c, format);
+    Log("[media] %s configure %s -> %s", c->mime.c_str(), bionic_AMediaFormat_toString(format), ok ? "ok" : "failed");
+    return ok ? kOk : kErrorUnknown;
+}
+
+BIONIC_FN(int32_t, AMediaCodec_start, Codec *c) {
+    std::lock_guard lock(c->m);
+    c->started = true;
+    return kOk;
+}
+
+BIONIC_FN(int32_t, AMediaCodec_stop, Codec *c) {
+    std::lock_guard lock(c->m);
+    if (c->session)
+        VTDecompressionSessionWaitForAsynchronousFrames(c->session);
+    c->started = false;
+    return kOk;
+}
+
+BIONIC_FN(int32_t, AMediaCodec_flush, Codec *c) {
+    std::lock_guard lock(c->m);
+    if (c->session)
+        VTDecompressionSessionWaitForAsynchronousFrames(c->session);
+    if (c->converter)
+        AudioConverterReset(c->converter);
+    {
+        std::lock_guard decodedLock(c->decodedMutex);
+        c->decoded.clear();
+    }
+    c->ready.clear();
+    c->decodeOnly.clear();
+    for (Output &o : c->outputs)
+        o.busy = false;
+    for (bool &busy : c->inputBusy)
+        busy = false;
+    return kOk;
+}
+
+BIONIC_FN(int32_t, AMediaCodec_delete, Codec *c) {
+    if (c && c->session)
+        VTDecompressionSessionWaitForAsynchronousFrames(c->session);
+    delete c;
+    return kOk;
+}
+
+BIONIC_FN(ssize_t, AMediaCodec_dequeueInputBuffer, Codec *c, int64_t) {
+    std::lock_guard lock(c->m);
+    for (int i = 0; i < kInputSlots; i++)
+        if (!c->inputBusy[i]) {
+            c->inputBusy[i] = true;
+            return i;
+        }
+    return kTryAgainLater;
+}
+
+BIONIC_FN(uint8_t *, AMediaCodec_getInputBuffer, Codec *c, size_t index, size_t *size) {
+    std::lock_guard lock(c->m);
+    if (index >= kInputSlots)
+        return nullptr;
+    std::vector<uint8_t> &buffer = c->inputs[index];
+    if (buffer.empty())
+        buffer.resize(4 << 20);
+    *size = buffer.size();
+    return buffer.data();
+}
+
+BIONIC_FN(int32_t, AMediaCodec_queueInputBuffer, Codec *c, size_t index, int64_t offset, size_t size, uint64_t ptsUs,
+          uint32_t flags) {
+    std::lock_guard lock(c->m);
+    if (index >= kInputSlots)
+        return kErrorInvalidParameter;
+    c->inputBusy[index] = false;
+    const uint8_t *data = c->inputs[index].data() + offset;
+    if (flags & kFlagDecodeOnly) {
+        c->decodeOnly.insert((int64_t)ptsUs);
+        if (c->decodeOnly.size() > 256)
+            c->decodeOnly.erase(c->decodeOnly.begin());
+    }
+    if (size) {
+        if (c->kind == Kind::Avc)
+            SubmitVideo(*c, data, size, (int64_t)ptsUs);
+        else
+            SubmitAudio(*c, data, size, (int64_t)ptsUs);
+    }
+    if (flags & kFlagEndOfStream) {
+        if (c->session) {
+            VTDecompressionSessionFinishDelayedFrames(c->session);
+            VTDecompressionSessionWaitForAsynchronousFrames(c->session);
+        }
+        CollectDecodedFrames(*c);
+        PushOutput(*c, {}, (int64_t)ptsUs, kFlagEndOfStream);
+    }
+    return kOk;
+}
+
+BIONIC_FN(ssize_t, AMediaCodec_dequeueOutputBuffer, Codec *c, BufferInfo *info, int64_t) {
+    std::lock_guard lock(c->m);
+    if (c->kind == Kind::Avc)
+        CollectDecodedFrames(*c);
+    if (c->formatPending) {
+        c->formatPending = false;
+        return kOutputFormatChanged;
+    }
+    if (c->ready.empty())
+        return kTryAgainLater;
+    const size_t index = c->ready.front();
+    c->ready.pop_front();
+    const Output &o = c->outputs[index];
+    info->offset = 0;
+    info->size = (int32_t)o.data.size();
+    info->presentationTimeUs = o.ptsUs;
+    info->flags = o.flags;
+    return (ssize_t)index;
+}
+
+BIONIC_FN(uint8_t *, AMediaCodec_getOutputBuffer, Codec *c, size_t index, size_t *size) {
+    std::lock_guard lock(c->m);
+    if (index >= c->outputs.size())
+        return nullptr;
+    *size = c->outputs[index].data.size();
+    return c->outputs[index].data.data();
+}
+
+BIONIC_FN(int32_t, AMediaCodec_releaseOutputBuffer, Codec *c, size_t index, bool) {
+    std::lock_guard lock(c->m);
+    if (index < c->outputs.size())
+        c->outputs[index].busy = false;
+    return kOk;
+}
+
+BIONIC_FN(MediaFormat *, AMediaCodec_getOutputFormat, Codec *c) {
+    std::lock_guard lock(c->m);
+    return new MediaFormat(c->outputFormat);
+}
+#endif

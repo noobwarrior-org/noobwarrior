@@ -33,9 +33,19 @@
 #include <filesystem>
 #include <fstream>
 
+#include "Platform.h"
+
+#ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include <winhttp.h>
+#else
+#include <arpa/inet.h>
+#include <netinet/in.h>
+#include <sys/socket.h>
+#include <sys/time.h>
+#include <unistd.h>
+#endif
 #include "Bionic/Bionic.h"
 #include "Graphics/Gles.h"
 #include "Window.h"
@@ -99,21 +109,27 @@ struct ObjectBuilder {
 
 constexpr const char *kAssetContent = "/data/app/com.roblox.client/assets/content";
 
-std::string FetchEmulatorSettings() {
+#ifdef _WIN32
+std::string EmulatorGet(const char *path, const char *host, unsigned long *statusOut) {
     const char *port = getenv("NW_EMU_HTTP_PORT");
+    *statusOut = 0;
     if (!port)
         return {};
     std::string body;
     DWORD status = 0, statusSize = sizeof(status);
+    const std::wstring widePath(path, path + strlen(path));
+    const char *token = getenv("NW_SESSION_TOKEN");
+    const std::string hostHeader = std::string("Host: ") + host + "\r\n" +
+                                   (token && *token ? std::string("Cookie: .ROBLOSECURITY=") + token + "\r\n" : "");
+    const std::wstring wideHost(hostHeader.begin(), hostHeader.end());
     HINTERNET session = WinHttpOpen(L"noobWarrior", WINHTTP_ACCESS_TYPE_NO_PROXY, WINHTTP_NO_PROXY_NAME,
                                     WINHTTP_NO_PROXY_BYPASS, 0);
     HINTERNET connection = session ? WinHttpConnect(session, L"127.0.0.1", (INTERNET_PORT)atoi(port), 0) : nullptr;
-    HINTERNET request = connection ? WinHttpOpenRequest(connection, L"GET", L"/v2/settings/application/AndroidApp",
-                                                        nullptr, WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES, 0)
+    HINTERNET request = connection ? WinHttpOpenRequest(connection, L"GET", widePath.c_str(), nullptr,
+                                                        WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES, 0)
                                    : nullptr;
     if (request &&
-        WinHttpSendRequest(request, L"Host: clientsettingscdn.roblox.com\r\n", (DWORD)-1, WINHTTP_NO_REQUEST_DATA, 0,
-                           0, 0) &&
+        WinHttpSendRequest(request, wideHost.c_str(), (DWORD)-1, WINHTTP_NO_REQUEST_DATA, 0, 0, 0) &&
         WinHttpReceiveResponse(request, nullptr) &&
         WinHttpQueryHeaders(request, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER, WINHTTP_HEADER_NAME_BY_INDEX,
                             &status, &statusSize, WINHTTP_NO_HEADER_INDEX) &&
@@ -132,6 +148,57 @@ std::string FetchEmulatorSettings() {
     for (HINTERNET h : {request, connection, session})
         if (h)
             WinHttpCloseHandle(h);
+    *statusOut = status;
+    return body;
+}
+#else
+std::string EmulatorGet(const char *path, const char *host, unsigned long *statusOut) {
+    const char *port = getenv("NW_EMU_HTTP_PORT");
+    *statusOut = 0;
+    if (!port)
+        return {};
+    std::string body;
+    int s = socket(AF_INET, SOCK_STREAM, 0);
+    sockaddr_in addr{};
+    addr.sin_family = AF_INET;
+    addr.sin_port = htons((uint16_t)atoi(port));
+    addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    timeval timeout{10, 0};
+    if (s >= 0) {
+        setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout));
+        setsockopt(s, SOL_SOCKET, SO_SNDTIMEO, &timeout, sizeof(timeout));
+        int one = 1;
+        setsockopt(s, SOL_SOCKET, SO_NOSIGPIPE, &one, sizeof(one));
+    }
+    if (s >= 0 && connect(s, (sockaddr *)&addr, sizeof(addr)) == 0) {
+        const char *token = getenv("NW_SESSION_TOKEN");
+        const std::string cookie = token && *token ? std::string("Cookie: .ROBLOSECURITY=") + token + "\r\n" : "";
+        const std::string request = std::string("GET ") + path + " HTTP/1.0\r\nHost: " + host + "\r\n" + cookie +
+                                    "Connection: close\r\n\r\n";
+        if (send(s, request.data(), request.size(), 0) == (ssize_t)request.size()) {
+            std::string response;
+            char buf[16384];
+            ssize_t n;
+            while ((n = recv(s, buf, sizeof(buf), 0)) > 0)
+                response.append(buf, (size_t)n);
+            const size_t headerEnd = response.find("\r\n\r\n");
+            if (response.rfind("HTTP/", 0) == 0 && headerEnd != std::string::npos) {
+                const size_t space = response.find(' ');
+                *statusOut = strtoul(response.c_str() + space + 1, nullptr, 10);
+                if (*statusOut == 200)
+                    body = response.substr(headerEnd + 4);
+            }
+        }
+    }
+    if (s >= 0)
+        close(s);
+    return body;
+}
+#endif
+
+std::string FetchEmulatorSettings() {
+    unsigned long status = 0;
+    std::string body = EmulatorGet("/v2/settings/application/AndroidApp", "clientsettingscdn.roblox.com", &status);
     if (body.find("\"applicationSettings\"") == std::string::npos) {
         Log("[startup] could not load AndroidApp settings from the emulator (status %lu, %zu bytes)", status,
             body.size());
@@ -139,6 +206,50 @@ std::string FetchEmulatorSettings() {
     }
     Log("[startup] loaded %zu bytes of AndroidApp settings from the emulator", body.size());
     return body;
+}
+
+struct LocalUser {
+    int64_t id = 0;
+    std::string name, displayName;
+};
+
+LocalUser sLocalUser;
+
+std::string JsonString(const std::string &json, const char *key) {
+    const std::string needle = std::string("\"") + key + "\":\"";
+    const size_t at = json.find(needle);
+    if (at == std::string::npos)
+        return {};
+    std::string out;
+    for (size_t i = at + needle.size(); i < json.size() && json[i] != '"'; i++) {
+        if (json[i] == '\\' && i + 1 < json.size())
+            i++;
+        out += json[i];
+    }
+    return out;
+}
+
+int64_t JsonInteger(const std::string &json, const char *key) {
+    const std::string needle = std::string("\"") + key + "\":";
+    const size_t at = json.find(needle);
+    return at == std::string::npos ? 0 : strtoll(json.c_str() + at + needle.size(), nullptr, 10);
+}
+
+LocalUser FetchLocalUser() {
+    unsigned long status = 0;
+    const std::string body = EmulatorGet("/v1/users/authenticated", "users.roblox.com", &status);
+    LocalUser user;
+    user.id = JsonInteger(body, "id");
+    user.name = JsonString(body, "name");
+    user.displayName = JsonString(body, "displayName");
+    if (user.id <= 0) {
+        Log("[startup] the emulator did not report a signed-in user (status %lu); the app will ask to sign in", status);
+        return {};
+    }
+    if (user.displayName.empty())
+        user.displayName = user.name;
+    Log("[startup] signing in as %s (%lld)", user.name.c_str(), (long long)user.id);
+    return user;
 }
 
 void MergeSettingsEntries(std::string &json, const std::string &entries) {
@@ -163,18 +274,57 @@ void RegisterPlatformJava(const StartupOptions &options) {
     for (const char *field : {"MANUFACTURER", "BRAND", "MODEL", "HARDWARE", "BOARD"})
         build->fields[field] = JValue::Object(Str("noobWarrior"));
     for (const char *field : {"DEVICE", "PRODUCT"})
-        build->fields[field] = JValue::Object(Str("noobwarrior_x86_64"));
+        build->fields[field] = JValue::Object(Str(std::string("noobwarrior_") + kKernelMachine));
     JObject *deviceStatic = ObjectBuilder("com/roblox/engine/jni/model/DeviceStaticParams")
                                 .S("osVersion", std::to_string(options.sdkVersion)).S("deviceName", "noobWarrior")
                                 .S("appVersion", options.appVersion).S("manufacturer", "noobWarrior")
-                                .S("deviceSku", "noobwarrior_x86_64").S("appBuildVariant", "googleProdRelease")
-                                .I("cpu64Bit", 1).S("socModel", "x86_64");
+                                .S("deviceSku", std::string("noobwarrior_") + kKernelMachine).S("appBuildVariant", "googleProdRelease")
+                                .I("cpu64Bit", 1).S("socModel", kKernelMachine);
     RegisterJavaMethod("com/roblox/engine/jni/NativeGLJavaInterface", "getDeviceStaticParams",
                        "()Lcom/roblox/engine/jni/model/DeviceStaticParams;",
                        [deviceStatic](JObject *, const std::vector<JValue> &) { return JValue::Object(deviceStatic); });
+
+    sLocalUser = FetchLocalUser();
+    const char *user = "com/roblox/engine/jni/user/NativeUserJavaInterface";
+    auto string = [&](const char *name, const std::string &value) {
+        RegisterJavaMethod(user, name, "()Ljava/lang/String;",
+                           [value](JObject *, const std::vector<JValue> &) { return JValue::Object(Str(value)); });
+    };
+    RegisterJavaMethod(user, "getUserId", "()J",
+                       [](JObject *, const std::vector<JValue> &) { return JValue::Int(sLocalUser.id); });
+    string("getUsername", sLocalUser.name);
+    string("getDisplayName", sLocalUser.displayName);
 }
 
-void SeedKeyboardSession() {
+std::string JsonEscape(const std::string &value) {
+    std::string out;
+    for (char c : value) {
+        if (c == '"' || c == '\\')
+            out += '\\';
+        out += c;
+    }
+    return out;
+}
+
+void SetStorageValue(std::string &json, const std::string &key, const std::string &value) {
+    const std::string entry = "\"" + key + "\":\"" + JsonEscape(value) + "\"";
+    const std::string needle = "\"" + key + "\":\"";
+    if (size_t at = json.find(needle); at != std::string::npos) {
+        size_t end = at + needle.size();
+        while (end < json.size() && json[end] != '"')
+            end += json[end] == '\\' ? 2 : 1;
+        json.replace(at, end + 1 - at, entry);
+        return;
+    }
+    const size_t open = json.find('{');
+    const size_t next = open == std::string::npos ? open : json.find_first_not_of(" \t\r\n", open + 1);
+    if (next == std::string::npos)
+        json = "{" + entry + "}";
+    else
+        json.insert(open + 1, json[next] == '}' ? entry : entry + ",");
+}
+
+void SeedAppStorage() {
     const std::string dir = MapAndroidPath((std::string(kPackageData) + "/files/appData/LocalStorage").c_str());
     const std::string path = dir + "/appStorage.json";
     std::string json;
@@ -183,18 +333,17 @@ void SeedKeyboardSession() {
         if (in)
             json.assign(std::istreambuf_iterator<char>(in), {});
     }
-    if (json.find("\"SessionWithKeyboardAndMouse\"") != std::string::npos)
-        return;
-    const std::string entry = "\"SessionWithKeyboardAndMouse\":\"True\"";
-    const size_t open = json.find('{');
-    const size_t next = open == std::string::npos ? open : json.find_first_not_of(" \t\r\n", open + 1);
-    if (next == std::string::npos)
-        json = "{" + entry + "}";
-    else
-        json.insert(open + 1, json[next] == '}' ? entry : entry + ",");
+    if (json.find("\"SessionWithKeyboardAndMouse\"") == std::string::npos) {
+        SetStorageValue(json, "SessionWithKeyboardAndMouse", "True");
+        Log("[startup] seeded a keyboard-and-mouse session so the engine starts in keyboard mode");
+    }
+    if (sLocalUser.id > 0) {
+        SetStorageValue(json, "UserId", std::to_string(sLocalUser.id));
+        SetStorageValue(json, "Username", sLocalUser.name);
+        SetStorageValue(json, "DisplayName", sLocalUser.displayName);
+    }
     std::filesystem::create_directories(dir);
     std::ofstream(path, std::ios::binary) << json;
-    Log("[startup] seeded a keyboard-and-mouse session so the engine starts in keyboard mode");
 }
 
 void InstallCertificateBundle() {
@@ -223,14 +372,15 @@ void InstallCertificateBundle() {
 void RunStartup(ElfImage &image, const StartupOptions &options) {
     void *env = CurrentJniEnv();
     InstallCertificateBundle();
-    SeedKeyboardSession();
+    SeedAppStorage();
     RegisterAudioMethods();
     JObject *platformParams = ObjectBuilder("com/roblox/engine/jni/model/PlatformParams")
-                                  .S("assetFolderPath", kAssetContent).F("dpiScale", 1.0).I("isTouchDevice", 0);
+                                  .S("assetFolderPath", kAssetContent).F("dpiScale", HostDisplayScale()).I("isTouchDevice", 0);
     JObject *assetManager = NewJavaObject("android/content/res/AssetManager");
     JObject *activity = NewJavaObject("com/roblox/client/startup/MainGameActivity");
-    const int dpi = 160;
-    const double density = dpi / 160.0;
+    const double density = HostDisplayScale();
+    const int dpi = (int)(160 * density);
+    Log("[startup] display density %.2f (%d dpi)", density, dpi);
     JObject *configuration = ObjectBuilder("android/content/res/Configuration")
                                  .I("densityDpi", dpi).F("fontScale", 1.0)
                                  .I("screenWidthDp", (int64_t)(options.width / density))
@@ -297,6 +447,14 @@ void RunStartup(ElfImage &image, const StartupOptions &options) {
                               .S("baseURL", options.baseUrl).S("userAgent", options.userAgent)
                               .O("platformParams", platformParams).I("isTablet", 0).I("isPotato", 0)
                               .S("buildVariant", "googleProdRelease").I("isVrDevice", 0).I("pioneerPlaceId", 0);
+    if (sLocalUser.id > 0) {
+        const char *token = getenv("NW_SESSION_TOKEN");
+        const std::string cookie = std::string(".ROBLOSECURITY=") + (token && *token ? token : "noobwarrior-local") +
+                                   "; domain=.roblox.com; path=/; secure; HttpOnly";
+        CallNative<void>(image, "Java_com_roblox_universalapp_cookie_JNICookieManager_setCookie", env,
+                         FindJavaClass("com/roblox/universalapp/cookie/JNICookieManager"), Str("https://www.roblox.com"),
+                         Str(cookie));
+    }
     CallNative<void>(image, "Java_com_roblox_client_startup_MainGameActivity_nativeAppBridgeSetInitParams", env,
                      startupClass, initParams);
     CallNative<void>(image, "Java_com_roblox_engine_jni_NativeGLInterface_nativeAppBridgeV2InitWithParams", env, glClass,
@@ -310,8 +468,8 @@ void RunStartup(ElfImage &image, const StartupOptions &options) {
     JObject *startAppParams = ObjectBuilder("com/roblox/engine/jni/autovalue/StartAppParams")
                                   .O("platformParams", platformParams)
                                   .O("surface", nullptr)
-                                  .S("appStarterScript", "LuaAppStarterScript").I("appUserId", 0).I("isUnder13", 0)
-                                  .S("username", "").I("membershipType", 0).S("selectedTheme", "dark")
+                                  .S("appStarterScript", "LuaAppStarterScript").I("appUserId", sLocalUser.id).I("isUnder13", 0)
+                                  .S("username", sLocalUser.name).I("membershipType", 0).S("selectedTheme", "dark")
                                   .S("appParams", "{\"launchMode\":\"normal\",\"placeId\":0}")
                                   .S("appParamsJson", "{}").S("launchParams", "")
                                   .O("activity", activity).O("robloxActivity", activity).O("mainActivity", activity)
@@ -378,7 +536,7 @@ void RunStartup(ElfImage &image, const StartupOptions &options) {
                 auto *r = (GameLaunchRequest *)p;
                 if (!WaitForAppSurface(60000))
                     Log("[startup] the app never presented; launching the game anyway");
-                Sleep(1000);
+                SleepMs(1000);
                 LaunchGame(*r);
                 delete r;
                 return nullptr;
@@ -406,9 +564,10 @@ void NotifySurfaceResized(int width, int height) {
                 const int w = s->width, h = s->height;
                 Log("[startup] surface resized to %dx%d", w, h);
                 const char *ga = "com/google/androidgamesdk/GameActivity";
-                s->configuration->fields["screenWidthDp"].i = w;
-                s->configuration->fields["screenHeightDp"].i = h;
-                s->configuration->fields["smallestScreenWidthDp"].i = std::min(w, h);
+                const double density = s->metrics->fields["density"].d > 0 ? s->metrics->fields["density"].d : 1.0;
+                s->configuration->fields["screenWidthDp"].i = (int64_t)(w / density);
+                s->configuration->fields["screenHeightDp"].i = (int64_t)(h / density);
+                s->configuration->fields["smallestScreenWidthDp"].i = (int64_t)(std::min(w, h) / density);
                 s->metrics->fields["widthPixels"].i = w;
                 s->metrics->fields["heightPixels"].i = h;
                 if (auto changed = (SYSV void (*)(void *, JObject *, int64_t, JObject *, int32_t, int32_t,

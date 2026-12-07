@@ -30,9 +30,28 @@
 #include <cstdint>
 #include <string>
 
+#if defined(__x86_64__)
 #define SYSV __attribute__((sysv_abi))
+#else
+#define SYSV
+#endif
 
 namespace NoobWarrior::Android {
+
+#if defined(__x86_64__)
+constexpr const char *kAndroidAbi = "x86_64";
+constexpr const char *kKernelMachine = "x86_64";
+#elif defined(__aarch64__)
+constexpr const char *kAndroidAbi = "arm64-v8a";
+constexpr const char *kKernelMachine = "aarch64";
+#endif
+constexpr const char *kLibraryPath = "/data/app/com.roblox.client/lib/" 
+#if defined(__x86_64__)
+    "x86_64"
+#else
+    "arm64"
+#endif
+    "/libroblox.so";
 
 void Log(const char *fmt, ...);
 [[noreturn]] void Fatal(const char *fmt, ...);
@@ -45,7 +64,12 @@ struct SymbolRegistrar {
     SymbolRegistrar(const char *name, void *address) { RegisterSymbol(name, address); }
 };
 
-struct SysvVaList {
+#if defined(__x86_64__)
+using ElfLongDouble = __float128;
+inline double LongDoubleToDouble(ElfLongDouble v) { return (double)v; }
+inline ElfLongDouble DoubleToLongDouble(double v) { return (ElfLongDouble)v; }
+
+struct ElfVaList {
     uint32_t gp_offset;
     uint32_t fp_offset;
     uint8_t *overflow_arg_area;
@@ -53,12 +77,37 @@ struct SysvVaList {
 
     uint64_t NextGp();
     double NextFp();
+    double NextLongDouble();
+    static ElfVaList Empty() { return {48, 176, nullptr, nullptr}; }
 };
+#elif defined(__aarch64__)
+typedef uint64_t ElfLongDouble __attribute__((vector_size(16)));
+double LongDoubleToDouble(ElfLongDouble v);
+ElfLongDouble DoubleToLongDouble(double v);
 
-std::string FormatSysv(const char *fmt, SysvVaList *ap);
+struct ElfVaList {
+    uint8_t *stack;
+    uint8_t *gr_top;
+    uint8_t *vr_top;
+    int32_t gr_offs;
+    int32_t vr_offs;
+
+    uint64_t NextGp();
+    double NextFp();
+    double NextLongDouble();
+    static ElfVaList Empty() { return {nullptr, nullptr, nullptr, 0, 0}; }
+};
+#endif
+
+std::string FormatVa(const char *fmt, ElfVaList *ap);
 
 int *ErrnoLocation();
 void SetErrno(int linuxErrno);
+
+constexpr size_t kJumpStubSize = 32;
+void WriteJumpStub(uint8_t *at, uint64_t firstArgument, const void *handler);
+uint8_t *AllocateCodePages(size_t size);
+void SealCodePages(uint8_t *pages, size_t size);
 
 uintptr_t ImageBase();
 uintptr_t ImageEnd();

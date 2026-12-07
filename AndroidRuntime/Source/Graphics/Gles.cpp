@@ -29,10 +29,15 @@
 #include "Gles.h"
 #include "../Window.h"
 #include "../Jni.h"
+#include "../Platform.h"
 #include "../Runtime.h"
 
+#ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
+#else
+#include <dlfcn.h>
+#endif
 
 #include <atomic>
 #include <condition_variable>
@@ -47,22 +52,33 @@ namespace NoobWarrior::Android {
 
 namespace {
 
-std::mutex sLibMutex;
-std::unordered_map<std::string, HMODULE> sLibs;
+#ifdef _WIN32
+using LibraryHandle = HMODULE;
+void *LibrarySymbol(LibraryHandle m, const char *name) { return (void *)GetProcAddress(m, name); }
+#else
+using LibraryHandle = void *;
+void *LibrarySymbol(LibraryHandle m, const char *name) { return dlsym(m, name); }
+#endif
 
-HMODULE LoadAngle(const char *library) {
+std::mutex sLibMutex;
+std::unordered_map<std::string, LibraryHandle> sLibs;
+
+LibraryHandle LoadAngle(const char *library) {
     std::lock_guard lock(sLibMutex);
     auto it = sLibs.find(library);
     if (it != sLibs.end())
         return it->second;
-    wchar_t exe[MAX_PATH];
-    GetModuleFileNameW(nullptr, exe, MAX_PATH);
-    std::wstring path = exe;
-    path = path.substr(0, path.find_last_of(L"\\/") + 1);
-    path += std::wstring(library, library + strlen(library)) + L".dll";
+#ifdef _WIN32
+    std::wstring path = (ExecutableDir() / (std::string(library) + ".dll")).wstring();
     HMODULE m = LoadLibraryW(path.c_str());
     if (!m)
         Log("[gles] could not load %s.dll next to the runtime (error %lu)", library, GetLastError());
+#else
+    const std::filesystem::path path = ExecutableDir() / (std::string(library) + ".dylib");
+    void *m = dlopen(path.c_str(), RTLD_NOW | RTLD_LOCAL);
+    if (!m)
+        Log("[gles] could not load %s.dylib next to the runtime (%s)", library, dlerror());
+#endif
     sLibs[library] = m;
     return m;
 }
@@ -89,11 +105,11 @@ void RegisterGlesThunks() {
 }
 
 void *ResolveGles(const char *library, const char *name) {
-    HMODULE m = LoadAngle(library);
-    void *p = m ? (void *)GetProcAddress(m, name) : nullptr;
+    LibraryHandle m = LoadAngle(library);
+    void *p = m ? LibrarySymbol(m, name) : nullptr;
     if (!p && strcmp(library, "libEGL") != 0)
-        if (HMODULE egl = LoadAngle("libEGL"))
-            p = (void *)GetProcAddress(egl, name);
+        if (LibraryHandle egl = LoadAngle("libEGL"))
+            p = LibrarySymbol(egl, name);
     if (!p)
         Log("[gles] %s is not provided by ANGLE", name);
     return p;
@@ -205,7 +221,7 @@ std::atomic<long> sClears{0}, sDraws{0};
 BIONIC_FN(void, glClear, uint32_t mask) {
     long n = ++sClears;
     if (n <= 3 || n % 600 == 0)
-        Log("[gles] glClear #%ld (thread %lu)", n, GetCurrentThreadId());
+        Log("[gles] glClear #%ld (thread %lu)", n, (unsigned long)HostThreadId());
     nw_glClear(mask);
 }
 BIONIC_FN(void, glDrawElements, uint32_t mode, int32_t count, uint32_t type, const void *idx) {
