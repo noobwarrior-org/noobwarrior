@@ -3,19 +3,19 @@
 -- noobWarrior
 -- Plugin: Master Server
 -- File: userprofile.lhp
--- Description:
+-- Description: User profile page on the master server, rendered inside a Shadow DOM
+--              via http-base's shared profile_page.lhp.
 -- Started by: Hattozo
 -- Started on: 6/25/2026
 -- ////////////////////////////////////////////////////////////////////////////////
 local raw = _PARAMS["username"]
 local idParam = tonumber(_PARAMS["userId"])
 
-local name, displayname, bio, joindate, identity, isRemote
+local userId, name, displayName, bio, statusText, joinDate, rank, profileCss, identity, isRemote, userDb
 
 if raw and not raw:match("^%s*$") then
     local uname, domain = _G.MASTERSERVER_FEDERATION.ParseIdentity(raw)
     if uname and domain and not _G.MASTERSERVER_FEDERATION.IsLocalDomain(domain) then
-        -- Federated user on another server, resolve their public profile.
         local p = _G.MASTERSERVER_FEDERATION.ResolveUser(raw)
         if not p then
             http_response_code(404)
@@ -23,173 +23,350 @@ if raw and not raw:match("^%s*$") then
         end
         isRemote    = true
         name        = p.Name or uname
-        displayname = p.DisplayName or name
+        displayName = p.DisplayName or name
         identity    = p.Identity or raw
     else
-        -- Local user ("name" or "name@<our domain>")
         local lookupName = uname or raw
         local m = core.GetMasterDatabase()
         if m == nil then http_response_code(500) die("No master database available") end
-        local rows = m:QueryTyped("SELECT Name, DisplayName, Bio, JoinDate FROM User WHERE Name = ? COLLATE NOCASE;", lookupName)
+        local rows = m:QueryTyped(
+            "SELECT Id, Name, COALESCE(NULLIF(DisplayName, ''), Name) AS DisplayName, Bio, Status, JoinDate, Rank, ProfileCss " ..
+            "FROM User WHERE Name = ? COLLATE NOCASE;", lookupName)
         if not rows or rows == false or not rows[1] then http_response_code(404) die("No user found!") end
         local u = rows[1]
-        name, displayname, bio, joindate = u.Name, u.DisplayName or u.Name, u.Bio, u.JoinDate
-        identity = _G.MASTERSERVER_FULL_IDENTITY(name)
+        userDb      = m
+        userId      = tonumber(u.Id)
+        name        = u.Name
+        displayName = u.DisplayName or u.Name
+        bio         = u.Bio
+        statusText  = u.Status
+        joinDate    = u.JoinDate
+        rank        = u.Rank
+        profileCss  = u.ProfileCss
+        identity    = _G.MASTERSERVER_FULL_IDENTITY(name)
     end
 elseif idParam then
     local d = core.GetEmuDbManager():GetFirstDbWhereItemExists(ItemType.User, idParam)
     if d == nil then http_response_code(404) die("No user found!") end
-    local rows = d:QueryTyped("SELECT Name, DisplayName, Bio, JoinDate FROM User WHERE Id = ?;", idParam)
+    local rows = d:QueryTyped(
+        "SELECT Id, Name, COALESCE(NULLIF(DisplayName, ''), Name) AS DisplayName, Bio, Status, JoinDate, Rank, ProfileCss " ..
+        "FROM User WHERE Id = ?;", idParam)
     if not rows or rows == false or not rows[1] then http_response_code(404) die("No user found!") end
     local u = rows[1]
-    name, displayname, bio, joindate = u.Name, u.DisplayName or u.Name, u.Bio, u.JoinDate
-    identity = _G.MASTERSERVER_FULL_IDENTITY(name)
+    userDb      = d
+    userId      = tonumber(u.Id)
+    name        = u.Name
+    displayName = u.DisplayName or u.Name
+    bio         = u.Bio
+    statusText  = u.Status
+    joinDate    = u.JoinDate
+    rank        = u.Rank
+    profileCss  = u.ProfileCss
+    identity    = _G.MASTERSERVER_FULL_IDENTITY(name)
 else
     http_response_code(400)
     die("No user specified")
 end
 
-if bio == nil or tostring(bio):match("^%s*$") then
-    bio = "This user hasn't set a bio yet."
-end
-
-pageTitle = displayname
+pageTitle = displayName
+siteContentClass = "content-flush"
 include("header.lhp")
+include("plugin://http-base@noobwarrior.org/src/games_common.lhp")
+include("plugin://http-base@noobwarrior.org/src/profile_common.lhp")
 
 local esc = _G.MASTERSERVER_HTML_ESCAPE
-local function fdate(ts)
-    ts = tonumber(ts)
-    if not ts then return "Unknown" end
-    return os.date("%m/%d/%Y", ts)
+local urlEnc = _G.MASTERSERVER_URL_ENCODE
+local profileUrl = _G.MASTERSERVER_PROFILE_URL(identity)
+local isOwner = (not isRemote and _USER ~= nil and userId ~= nil and tonumber(_USER.Id) == userId)
+
+-- Presence
+local rawPres = _G.MASTERSERVER_FRIENDS.PresenceOf(userId, identity) or { Type = 0 }
+local presence = {
+    Type = tonumber(rawPres.Type) or 0,
+    GameName = rawPres.Game and rawPres.Game.Name or nil,
+}
+
+-- Friend controls for signed-in visitors viewing another user
+local headerActions = {}
+local handle = isRemote and identity or name
+if _SESSION.User and tostring(_SESSION.User.Name):lower() ~= tostring(handle):lower() then
+    local function friendBtn(action, label, cls)
+        return string.format(
+            [[<form action="/v1/friends/%s" method="post"><input type="hidden" name="username" value="%s"><input type="hidden" name="back" value="%s"><button type="submit"%s>%s</button></form>]],
+            action, esc(handle), esc(profileUrl), cls and (' class="' .. cls .. '"') or "", esc(label))
+    end
+    local fstatus = _G.MASTERSERVER_FRIENDS.Status(_SESSION.User.Id, handle)
+    if fstatus == "none" then
+        headerActions[#headerActions + 1] = friendBtn("request", "Add friend", "nw-btn-accent")
+    elseif fstatus == "outgoing" then
+        headerActions[#headerActions + 1] = friendBtn("remove", "Cancel request")
+    elseif fstatus == "incoming" then
+        headerActions[#headerActions + 1] = friendBtn("accept", "Accept friend", "nw-btn-accent")
+        headerActions[#headerActions + 1] = friendBtn("remove", "Decline")
+    elseif fstatus == "friends" then
+        headerActions[#headerActions + 1] = friendBtn("remove", "Unfriend")
+    end
+    headerActions[#headerActions + 1] = string.format('<a class="nw-btn-link" href="/messages?to=%s">Message</a>', esc(urlEnc(handle)))
 end
-?>
 
-<template shadowrootmode="open">
-    <style>
-    table {
-        background-color: var(--nw-surface-strong);
-    }
-    table, th, td {
-        border: 1px solid var(--nw-border);
-        border-collapse: collapse;
-    }
-    </style>
+local avatarUrl = nil
+if not isRemote and profile.has_avatar(userDb, userId) then
+    avatarUrl = "/fed/v1/headshot?handle=" .. urlEnc(name)
+end
 
-    <table style="width: 420px;">
-        <tr>
-            <th colspan="2" style="font-size: 16pt;"><?lua echo(esc(displayname)) ?>'s Profile</th>
-        </tr>
-        <tr>
-            <th colspan="2">Offline</th>
-        </tr>
-        <tr>
-            <td colspan="2"><img src="" /></td>
-        </tr>
-        <?lua if not isRemote then ?>
-        <tr>
-            <th colspan="2">Bio</th>
-        </tr>
-        <tr>
-            <td colspan="2" style="text-align: center;"><?lua echo(esc(bio)) ?></td>
-        </tr>
-        <?lua end ?>
-        <tr>
-            <th colspan="2">Information</th>
-        </tr>
-        <tr>
-            <td>Username</td>
-            <td>@<?lua echo(esc(name)) ?></td>
-        </tr>
-        <tr>
-            <td>Identity</td>
-            <td><?lua echo(esc(identity)) ?><?lua if isRemote then echo(" (federated)") end ?></td>
-        </tr>
-        <?lua if not isRemote then ?>
-        <tr>
-            <td>Date Joined</td>
-            <td>
-                <?lua echo(fdate(joindate)) ?>
-            </td>
-        </tr>
-        <?lua end ?>
-    </table>
+profileContext = {
+    Site              = "master",
+    IsMaster          = true,
+    IsRemote          = isRemote == true,
+    UserId            = userId,
+    Db                = userDb,
+    Name              = name,
+    DisplayName       = displayName,
+    Identity          = identity,
+    Bio               = bio or "",
+    Status            = statusText or "",
+    JoinDate          = joinDate,
+    Rank              = rank,
+    ProfileCss        = profileCss or "",
+    ProfileUrl        = profileUrl,
+    AvatarUrl         = avatarUrl,
+    Presence          = presence,
+    CanEdit           = isOwner,
+    CanReport         = not isRemote and _USER ~= nil and userId ~= nil and tonumber(_USER.Id) ~= userId and has_permission("report"),
+    ReportUrl         = userId and string.format("/report?type=user&id=%d&back=%s", userId, urlEnc(profileUrl)) or nil,
+    HeaderActionsHtml = table.concat(headerActions, " "),
 
-    <?lua
-    local handle = isRemote and identity or name
-    if _SESSION.User and tostring(_SESSION.User.Name):lower() ~= tostring(handle):lower() then
-        local b, back = _G.MASTERSERVER_FRIEND_BUTTON, _G.MASTERSERVER_PROFILE_URL(identity)
-        local controls = ({
-            none     = b("request", handle, "Add friend", back),
-            outgoing = "Friend request sent. " .. b("remove", handle, "Cancel request", back),
-            incoming = b("accept", handle, "Accept friend request", back) .. " " .. b("remove", handle, "Decline", back),
-            friends  = "You're friends. " .. b("remove", handle, "Unfriend", back),
-        })[_G.MASTERSERVER_FRIENDS.Status(_SESSION.User.Id, handle)]
-        echo("<p>" .. controls .. "</p>")
-    end
-    ?>
-
-    <?lua
-    if not isRemote and _USER ~= nil and has_permission("report") then
-        local m = core.GetMasterDatabase()
-        local u = m and _G.MASTERSERVER_FIRST_ROW(m:QueryTyped("SELECT Id FROM User WHERE Name = ? COLLATE NOCASE;", name))
-        if u and u.Id ~= _USER.Id then
-            echo(string.format('<p style="width: 420px; text-align: right;"><a href="/report?type=user&amp;id=%d&amp;back=%s">Report this account</a></p>',
-                u.Id, esc(_G.MASTERSERVER_URL_ENCODE("/@" .. name))))
-        end
-    end
-    ?>
-
-    <table style="width: 420px;">
-        <tr>
-            <th style="font-size: 16pt;">Posts</th>
-        </tr>
-        <?lua
+    LoadFeed = function(page, perPage)
+        perPage = tonumber(perPage) or 6
         if isRemote then
-            echo([[<tr><td>This is a federated user, their statuses live on their home server.</td></tr>]])
-        else
-            local statuses = _G.MASTERSERVER_FEDERATION.StatusesByAuthor(identity, 20)
-            if statuses == nil or #statuses == 0 then
-                echo([[<tr><td>No statuses yet.</td></tr>]])
-            else
-                echo("<tr><td>")
-                for _, s in ipairs(statuses) do
-                    local cls = s.ParentId and " feed-reply" or ""
-                    local meta = fdate(s.Created)
-                    if not s.ParentId then
-                        meta = string.format([[<a href="/feed?origin=local&status=%d">%s</a>]], tonumber(s.Id) or 0, fdate(s.Created))
+            return {
+                CanPost = false,
+                CanReply = false,
+                Items = {},
+                Total = 0,
+                Page = 1,
+                PerPage = perPage,
+                EmptyNote = "This is a federated user; their statuses live on their home server.",
+            }
+        end
+        local items = {}
+        local mdb = _G.MASTERSERVER_DB
+        local countRows = mdb and mdb:QueryTyped(
+            "SELECT COUNT(*) AS N FROM Status WHERE AuthorIdentity = ? AND ParentId IS NULL;", identity) or nil
+        local total = type(countRows) == "table" and countRows[1] and tonumber(countRows[1].N) or 0
+        local pages = math.max(1, math.ceil(total / perPage))
+        page = math.min(pages, math.max(1, math.floor(tonumber(page) or 1)))
+
+        local masterUsersDb = core.GetMasterDatabase()
+        local viewerIdentity = (_SESSION.User and _SESSION.User.Name) and _G.MASTERSERVER_FULL_IDENTITY(_SESSION.User.Name):lower() or nil
+        local canMod = has_permission("forums.moderate")
+
+        local authorCache = {
+            [tostring(identity):lower()] = {
+                Name = displayName,
+                Handle = name,
+                Url = profileUrl,
+                AvatarUrl = avatarUrl,
+            }
+        }
+        local function resolveAuthor(authorIdent)
+            authorIdent = tostring(authorIdent or "")
+            local key = authorIdent:lower()
+            if authorCache[key] then return authorCache[key] end
+            local uname, dom = _G.MASTERSERVER_FEDERATION.ParseIdentity(authorIdent)
+            local isLoc = dom == nil or _G.MASTERSERVER_FEDERATION.IsLocalDomain(dom)
+            local disp, hdl, av = uname or authorIdent, isLoc and (uname or authorIdent) or authorIdent, nil
+            if isLoc and masterUsersDb and uname then
+                local urows = masterUsersDb:QueryTyped(
+                    "SELECT Id, Name, COALESCE(NULLIF(DisplayName, ''), Name) AS DisplayName FROM User WHERE Name = ? COLLATE NOCASE;",
+                    uname)
+                local ur = type(urows) == "table" and urows[1] or nil
+                if ur then
+                    disp = tostring(ur.DisplayName or ur.Name)
+                    hdl = tostring(ur.Name)
+                    if profile.has_avatar(masterUsersDb, ur.Id) then
+                        av = "/fed/v1/headshot?handle=" .. urlEnc(ur.Name)
                     end
-                    echo(string.format([[<div class="feed-item%s"><div class="feed-body">%s</div><div class="feed-meta">%s</div></div>]],
-                        cls, (esc(s.Body):gsub("\n", "<br>")), meta))
                 end
-                echo("</td></tr>")
+            end
+            local info = {
+                Name = disp,
+                Handle = hdl,
+                Url = _G.MASTERSERVER_PROFILE_URL(authorIdent),
+                AvatarUrl = av,
+            }
+            authorCache[key] = info
+            return info
+        end
+
+        local function loadReplies(parentId, depth, budget)
+            if not parentId or not mdb or depth > 6 or budget.n <= 0 then return {} end
+            local out = {}
+            local rrows = mdb:QueryTyped(
+                "SELECT Id, AuthorIdentity, Body, Created FROM Status WHERE ParentId = ? ORDER BY Created ASC LIMIT 50;",
+                parentId)
+            for _, r in ipairs(type(rrows) == "table" and rrows or {}) do
+                if budget.n <= 0 then break end
+                budget.n = budget.n - 1
+                local rid = tonumber(r.Id)
+                local rauthor = resolveAuthor(r.AuthorIdentity)
+                local rMine = viewerIdentity ~= nil and tostring(r.AuthorIdentity or ""):lower() == viewerIdentity
+                out[#out + 1] = {
+                    Id = rid,
+                    Body = tostring(r.Body or ""),
+                    Created = tonumber(r.Created) or 0,
+                    AuthorName = rauthor.Name,
+                    AuthorHandle = rauthor.Handle,
+                    AuthorUrl = rauthor.Url,
+                    AuthorAvatarUrl = rauthor.AvatarUrl,
+                    CanDelete = rMine or canMod,
+                    Replies = loadReplies(rid, depth + 1, budget),
+                }
+            end
+            return out
+        end
+
+        local topRows = mdb and mdb:QueryTyped(
+            "SELECT Id, AuthorIdentity, Body, Created FROM Status WHERE AuthorIdentity = ? AND ParentId IS NULL ORDER BY Created DESC, Id DESC LIMIT ? OFFSET ?;",
+            identity, perPage, (page - 1) * perPage) or nil
+        for _, s in ipairs(type(topRows) == "table" and topRows or {}) do
+            local sid = tonumber(s.Id)
+            local author = resolveAuthor(s.AuthorIdentity)
+            items[#items + 1] = {
+                Id = sid,
+                Body = tostring(s.Body or ""),
+                Created = tonumber(s.Created) or 0,
+                AuthorName = author.Name,
+                AuthorHandle = author.Handle,
+                AuthorUrl = author.Url,
+                AuthorAvatarUrl = author.AvatarUrl,
+                ThreadUrl = sid and string.format("/feed?origin=local&status=%d", sid) or nil,
+                CanDelete = isOwner or canMod,
+                Replies = loadReplies(sid, 1, { n = 100 }),
+            }
+        end
+        return {
+            CanPost = isOwner,
+            CanReply = _SESSION.User ~= nil,
+            ReplyOrigin = "local",
+            PostAction = "/v1/feed/post",
+            DeleteAction = "/v1/feed/delete",
+            Items = items,
+            Total = total,
+            Page = page,
+            PerPage = perPage,
+            EmptyNote = "No statuses yet.",
+        }
+    end,
+
+    LoadGames = function()
+        local out, seen = {}, {}
+        local idLower = tostring(identity or ""):lower()
+        local nameLower = tostring(name or ""):lower()
+
+        local source = isRemote and _G.MASTERSERVER_FEDERATION.AggregatePeerGames() or _G.MASTERSERVER_FEDERATION.LocalGames()
+        for _, g in ipairs(type(source) == "table" and source or {}) do
+            local hostId = tostring(g.HostIdentity or ""):lower()
+            local hostName = tostring(g.HostName or ""):lower()
+            local creatorMatch = (not isRemote) and g.CreatorType == "User" and tostring(g.CreatorName or ""):lower() == nameLower
+            if (hostId ~= "" and hostId == idLower) or (not isRemote and hostName ~= "" and hostName == nameLower) or creatorMatch then
+                local key = tostring(g.RootPlaceId) .. "@" .. tostring(g.EmulatorIp or "") .. ":" .. tostring(g.EmulatorPort or 0)
+                if not seen[key] then
+                    seen[key] = true
+                    local iconUrl = nil
+                    if g.IconHash and g.IconHash ~= "" then
+                        iconUrl = g.PeerDomain
+                            and ("/fed/v1/game-icon?hash=" .. urlEnc(g.IconHash) .. "&domain=" .. urlEnc(g.PeerDomain))
+                            or ("/v1/emu-game-icon?hash=" .. urlEnc(g.IconHash))
+                    end
+                    local players = tonumber(g.Players) or 0
+                    out[#out + 1] = {
+                        Name = g.Name or "Untitled game",
+                        Url = string.format("/join?emu=%s&port=%d&placeId=%d",
+                            urlEnc(tostring(g.EmulatorIp or "")), tonumber(g.EmulatorPort) or 0, tonumber(g.RootPlaceId) or 0),
+                        IconUrl = iconUrl,
+                        HasIcon = iconUrl ~= nil,
+                        Meta = players > 0 and (games.number(players) .. " playing") or ("Hosted on " .. tostring(g.EmulatorName or "emulator")),
+                        Live = players > 0,
+                        Players = players,
+                        Updated = tonumber(g.Updated) or 0,
+                    }
+                end
             end
         end
-        ?>
-    </table>
 
-    <h2>Recent statuses</h2>
-    <?lua
-    if isRemote then
-        echo([[<p class="server-list-empty">This is a federated user, their statuses live on their home server.</p>]])
-    else
-        local statuses = _G.MASTERSERVER_FEDERATION.StatusesByAuthor(identity, 20)
-        if statuses == nil or #statuses == 0 then
-            echo([[<p class="server-list-empty">No statuses yet.</p>]])
-        else
-            echo([[<div class="feed">]])
-            for _, s in ipairs(statuses) do
-                local cls = s.ParentId and " feed-reply" or ""
-                local meta = fdate(s.Created)
-                if not s.ParentId then
-                    meta = string.format([[<a href="/feed?origin=local&status=%d">%s</a>]], tonumber(s.Id) or 0, fdate(s.Created))
+        if not isRemote and userId then
+            for _, g in ipairs(games.list()) do
+                if tonumber(g.UserId) == userId then
+                    local key = "local:" .. tostring(g.PlaceId)
+                    if not seen[key] then
+                        seen[key] = true
+                        out[#out + 1] = {
+                            Name = g.Name,
+                            Url = games.url(g),
+                            IconUrl = nil,
+                            HasIcon = false,
+                            Meta = g.Visits > 0 and (games.number(g.Visits) .. " visits") or "Place",
+                            Live = false,
+                            Players = 0,
+                            Updated = g.Updated,
+                        }
+                    end
                 end
-                echo(string.format([[<div class="feed-item%s"><div class="feed-body">%s</div><div class="feed-meta">%s</div></div>]],
-                    cls, (esc(s.Body):gsub("\n", "<br>")), meta))
             end
-            echo([[</div>]])
         end
-    end
-    ?>
-</template>
 
-<?lua include("footer.lhp") ?>
+        table.sort(out, function(a, b)
+            if a.Players ~= b.Players then return a.Players > b.Players end
+            if a.Updated ~= b.Updated then return a.Updated > b.Updated end
+            return a.Name:lower() < b.Name:lower()
+        end)
+        return out
+    end,
+
+    LoadFriends = function()
+        if isRemote or not userId then return {} end
+        local out = {}
+        for _, f in ipairs(_G.MASTERSERVER_FRIENDS.List(userId)) do
+            local pres = f.Presence or {}
+            local ptext = ""
+            if pres.Type == 2 then
+                ptext = "Playing " .. tostring((pres.Game and pres.Game.Name) or "a game")
+            elseif pres.Type == 1 then
+                ptext = "Online"
+            end
+            out[#out + 1] = {
+                Name = f.Name,
+                DisplayName = f.DisplayName,
+                Handle = f.Handle,
+                Url = _G.MASTERSERVER_PROFILE_URL(f.Identity),
+                AvatarUrl = (not f.Remote and profile.has_avatar(core.GetMasterDatabase(), f.Id)) and ("/fed/v1/headshot?handle=" .. urlEnc(f.Name)) or nil,
+                PresenceType = tonumber(pres.Type) or 0,
+                PresenceText = ptext,
+            }
+        end
+        return out
+    end,
+
+    LoadWorkshop = function()
+        if isRemote or not userId or _G.MASTERSERVER_DB == nil then return {} end
+        local rows = _G.MASTERSERVER_DB:QueryTyped(
+            "SELECT Id, Name, Type, SizeBytes, ThumbnailHash, CreatedTimestamp FROM WorkshopSubmission WHERE UploaderId = ? ORDER BY CreatedTimestamp DESC LIMIT 12;",
+            userId)
+        local out = {}
+        for _, w in ipairs(type(rows) == "table" and rows or {}) do
+            out[#out + 1] = {
+                Id = tonumber(w.Id) or 0,
+                Name = tostring(w.Name or "Untitled"),
+                Type = tostring(w.Type or "Item"),
+                HasThumb = w.ThumbnailHash ~= nil and tostring(w.ThumbnailHash) ~= "",
+                Meta = _G.MASTERSERVER_HUMAN_SIZE(w.SizeBytes),
+            }
+        end
+        return out
+    end,
+}
+
+include("plugin://http-base@noobwarrior.org/src/profile_page.lhp")
+include("footer.lhp")
+?>

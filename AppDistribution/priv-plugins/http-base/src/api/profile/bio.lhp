@@ -1,0 +1,57 @@
+<?lua
+-- ////////////////////////////////////////////////////////////////////////////////
+-- noobWarrior
+-- Plugin: HTTP Server Base
+-- File: api/profile/bio.lhp
+-- Description: Saves the signed-in user's profile bio.
+-- Started by: Hattozo
+-- Started on: 12/6/2026
+-- ////////////////////////////////////////////////////////////////////////////////
+include("plugin://http-base@noobwarrior.org/src/profile_common.lhp")
+
+local ajax = _POST["ajax"] == "1"
+local function reply(ok, code, message, extra)
+    if ajax then
+        header("Content-Type: application/json")
+        header("Cache-Control: no-store")
+        if not ok then http_response_code(code) end
+        local body = { Ok = ok, Message = message }
+        if type(extra) == "table" then
+            for k, v in pairs(extra) do body[k] = v end
+        end
+        die(json.stringify(body))
+    end
+    local back = profile.safe_back(_POST["back"], "/")
+    local sep = back:find("?", 1, true) and "&" or "?"
+    header(string.format("Location: %s%s%s=%s", back, sep, ok and "msg" or "err", profile.enc(message)))
+    http_response_code(302)
+    die("")
+end
+
+if _SERVER.REQUEST_METHOD ~= "POST" then
+    http_response_code(405)
+    die("Request method needs to be POST")
+end
+if _USER == nil or not _USER.Id or _USER.Id <= 0 then
+    reply(false, 401, "You need to be signed in to edit your profile.")
+end
+
+local db = core.GetMasterDatabase()
+if db == nil then
+    reply(false, 500, "No master database available.")
+end
+
+local bio = (_POST["bio"] or ""):gsub("\r\n", "\n"):gsub("^%s+", ""):gsub("%s+$", "")
+if #bio > 1000 then
+    reply(false, 400, "Keep your bio under 1000 characters.")
+end
+
+if bio == "" then
+    db:QueryTyped("UPDATE User SET Bio = NULL WHERE Id = ?;", _USER.Id)
+else
+    db:QueryTyped("UPDATE User SET Bio = ? WHERE Id = ?;", bio, _USER.Id)
+end
+db:MarkDirty()
+
+reply(true, 200, "Saved your bio.", { Bio = bio })
+?>

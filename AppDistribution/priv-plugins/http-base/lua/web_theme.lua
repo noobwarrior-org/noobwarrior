@@ -305,6 +305,48 @@ function web_theme.ExpandCustomCss(target, css)
     end))
 end
 
+web_theme.PROFILE_CSS_LIMIT = 64 * 1024
+
+function web_theme.CheckProfileCss(css)
+    if type(css) ~= "string" then
+        return "CSS must be text."
+    end
+    if #css > web_theme.PROFILE_CSS_LIMIT then
+        return "Keep profile CSS under 64 KB."
+    end
+    if css:find("</", 1, true) then
+        return "Profile CSS cannot contain </."
+    end
+    local decoded = css:gsub("\\(%x%x?%x?%x?%x?%x?)%s?", function(hex)
+        local code = tonumber(hex, 16)
+        return (code and code > 0 and code < 128) and string.char(code) or "?"
+    end):gsub("\\(.)", "%1")
+    local lower = decoded:lower()
+    if lower:find("</", 1, true) then
+        return "Profile CSS cannot contain </."
+    end
+    if lower:find("@import", 1, true) then
+        return "@import isn't allowed. Paste the CSS in directly."
+    end
+    if lower:find("expression%s*%(") or lower:find("javascript:", 1, true) or lower:find("%-moz%-binding") or lower:find("behavior%s*:") then
+        return "That CSS uses something browsers can run as code, which isn't allowed."
+    end
+    for value in lower:gmatch("url%s*%(%s*([^%)]*)%)") do
+        value = value:gsub("^[\"']", ""):gsub("[\"']%s*$", ""):gsub("%s+$", "")
+        if not (value:match("^/[^/]") or value:match("^data:image/") or value:match("^#")) then
+            return string.format("External URLs aren't allowed in profile CSS, so url(%s) can't be used.", value)
+        end
+    end
+    if lower:find("https?:") or lower:find("[\"'%(%s]//") then
+        return "Profile CSS can't point at other websites, even in comments."
+    end
+    return nil
+end
+
+function web_theme.SafeInlineStyle(css)
+    return (tostring(css or ""):gsub("</", "<\\2f "))
+end
+
 -- A few of a style's colours for previews: backdrop, page, controls, text and accent.
 function web_theme.Swatches(style)
     local colors = colors_for_scheme(style, only_scheme(style) or "dark")

@@ -1,0 +1,222 @@
+<?lua
+-- ////////////////////////////////////////////////////////////////////////////////
+-- noobWarrior
+-- Plugin: HTTP Server Base
+-- File: profile_common.lhp
+-- Description: Shared helpers and panel catalog for the redesigned profile page on both the
+--              server emulator and master server.
+-- Started by: Hattozo
+-- Started on: 12/6/2026
+-- ////////////////////////////////////////////////////////////////////////////////
+profile = {}
+
+if not _G.NW_PROFILE_SCHEMA_CHECKED then
+    local mdb = core.GetMasterDatabase()
+    if mdb ~= nil and mdb:AllowsRuntimeWrites() then
+        local function hasCol(tbl, col)
+            local rows = mdb:Query("PRAGMA table_info(\"" .. tbl .. "\");")
+            for _, r in ipairs(type(rows) == "table" and rows or {}) do
+                if r.name == col then return true end
+            end
+            return false
+        end
+        if not hasCol("UserProfilePanel", "Span") then
+            mdb:ExecStatement('ALTER TABLE "UserProfilePanel" ADD "Span" TEXT NOT NULL DEFAULT \'col\';')
+        end
+        if not hasCol("UserProfilePanel", "Height") then
+            mdb:ExecStatement('ALTER TABLE "UserProfilePanel" ADD "Height" INTEGER NOT NULL DEFAULT 0;')
+        end
+        if not hasCol("UserStatus", "AuthorId") then
+            mdb:ExecStatement('ALTER TABLE "UserStatus" ADD "AuthorId" INTEGER REFERENCES "User"("Id");')
+        end
+        if not hasCol("UserStatus", "ParentId") then
+            mdb:ExecStatement('ALTER TABLE "UserStatus" ADD "ParentId" INTEGER;')
+            mdb:ExecStatement('CREATE INDEX IF NOT EXISTS "UserStatus_ParentId" ON "UserStatus"("ParentId", "Created" ASC);')
+        end
+    end
+    _G.NW_PROFILE_SCHEMA_CHECKED = true
+end
+
+function profile.esc(v)
+    return (tostring(v or ""):gsub("[&<>\"']", {
+        ["&"] = "&amp;", ["<"] = "&lt;", [">"] = "&gt;", ["\""] = "&quot;", ["'"] = "&#39;"
+    }))
+end
+
+function profile.enc(s)
+    return (tostring(s or ""):gsub("[^%w%-_%.~]", function(c)
+        return string.format("%%%02X", string.byte(c))
+    end))
+end
+
+function profile.format_text(s)
+    return (profile.esc(s):gsub("\r\n", "\n"):gsub("\n", "<br>"))
+end
+
+function profile.date(ts)
+    ts = tonumber(ts)
+    if not ts or ts <= 0 then return "Unknown" end
+    return os.date("%m/%d/%Y", ts)
+end
+
+function profile.datetime(ts)
+    ts = tonumber(ts)
+    if not ts or ts <= 0 then return "Unknown" end
+    return os.date("%b %d, %Y @ %I:%M %p", ts)
+end
+
+function profile.safe_back(target, fallback)
+    if type(target) == "string" and target:sub(1, 1) == "/" and target:sub(2, 2) ~= "/" and not target:find("[%c]") then
+        return target
+    end
+    return fallback or "/"
+end
+
+function profile.normalize_column(col, fallback)
+    if col == "left" or col == "side" then return "left" end
+    if col == "right" or col == "main" then return "right" end
+    return fallback or "right"
+end
+
+function profile.normalize_span(span)
+    return span == "full" and "full" or "col"
+end
+
+function profile.normalize_height(height)
+    local h = math.floor(tonumber(height) or 0)
+    if h <= 0 then return 0 end
+    if h < 100 then return 100 end
+    if h > 1000 then return 1000 end
+    return h
+end
+
+profile.PANEL_CATALOG = {
+    { Kind = "identity",    DefaultTitle = "Profile",      DefaultColumn = "left",  Multi = false, Required = true, Description = "Your avatar, name, presence, actions and bio." },
+    { Kind = "info",        DefaultTitle = "Statistics",   DefaultColumn = "left",  Multi = false, Description = "Username, join date, rank and account stats." },
+    { Kind = "games",       DefaultTitle = "Games",        DefaultColumn = "right", Multi = false, Description = "Games and places you created or host." },
+    { Kind = "feed",        DefaultTitle = "Feed",         DefaultColumn = "right", Multi = false, Description = "Your status updates and recent posts." },
+    { Kind = "friends",     DefaultTitle = "Friends",      DefaultColumn = "right", Multi = false, Description = "Your friends list and online status." },
+    { Kind = "about",       DefaultTitle = "About",        DefaultColumn = "left",  Multi = false, Description = "A separate box for your bio." },
+    { Kind = "forum_posts", DefaultTitle = "Forum Posts",  DefaultColumn = "right", Multi = false, Description = "Your latest posts on the forums." },
+    { Kind = "workshop",    DefaultTitle = "Workshop",     DefaultColumn = "right", Multi = false, MasterOnly = true, Description = "Your uploaded workshop submissions." },
+    { Kind = "groups",      DefaultTitle = "Groups",       DefaultColumn = "left",  Multi = false, Description = "Groups you belong to." },
+    { Kind = "favorites",   DefaultTitle = "Favorites",    DefaultColumn = "right", Multi = false, Description = "Games and items you favorited." },
+    { Kind = "text",        DefaultTitle = "Custom Panel", DefaultColumn = "right", Multi = true,  Description = "A text panel with your own heading and content." },
+}
+
+profile.PANEL_BY_KIND = {}
+for _, item in ipairs(profile.PANEL_CATALOG) do
+    profile.PANEL_BY_KIND[item.Kind] = item
+end
+
+profile.DEFAULT_PANELS = {
+    { Kind = "identity",    Title = "Profile",     Content = "", Column = "left",  Span = "col", Height = 0, SortOrder = 1, Visible = 1 },
+    { Kind = "about",       Title = "About",       Content = "", Column = "left",  Span = "col", Height = 0, SortOrder = 2, Visible = 1 },
+    { Kind = "info",        Title = "Statistics",  Content = "", Column = "left",  Span = "col", Height = 0, SortOrder = 3, Visible = 1 },
+    { Kind = "groups",      Title = "Groups",      Content = "", Column = "left",  Span = "col", Height = 0, SortOrder = 4, Visible = 1 },
+    { Kind = "games",       Title = "Games",       Content = "", Column = "right", Span = "col", Height = 0, SortOrder = 1, Visible = 1 },
+    { Kind = "feed",        Title = "Feed",        Content = "", Column = "right", Span = "col", Height = 0, SortOrder = 2, Visible = 1 },
+    { Kind = "friends",     Title = "Friends",     Content = "", Column = "right", Span = "col", Height = 0, SortOrder = 3, Visible = 1 },
+    { Kind = "favorites",   Title = "Favorites",   Content = "", Column = "right", Span = "col", Height = 0, SortOrder = 4, Visible = 1 },
+    { Kind = "forum_posts", Title = "Forum Posts", Content = "", Column = "right", Span = "col", Height = 0, SortOrder = 5, Visible = 1 },
+}
+
+function profile.catalog_for_site(isMaster)
+    local out = {}
+    for _, item in ipairs(profile.PANEL_CATALOG) do
+        if not item.MasterOnly or isMaster then
+            out[#out + 1] = {
+                Kind = item.Kind,
+                DefaultTitle = item.DefaultTitle,
+                DefaultColumn = item.DefaultColumn,
+                Multi = item.Multi == true,
+                Required = item.Required == true,
+                Description = item.Description,
+            }
+        end
+    end
+    return out
+end
+
+function profile.default_panels()
+    local out = {}
+    for i, p in ipairs(profile.DEFAULT_PANELS) do
+        out[i] = {
+            Id = i,
+            Kind = p.Kind,
+            Title = p.Title,
+            Content = p.Content,
+            Column = p.Column,
+            Span = p.Span,
+            Height = p.Height,
+            SortOrder = p.SortOrder,
+            Visible = p.Visible,
+        }
+    end
+    return out
+end
+
+function profile.load_panels(db, userId, isMaster)
+    if db == nil or userId == nil then
+        return profile.default_panels(), false
+    end
+    local rows = db:QueryTyped(
+        "SELECT Id, Kind, Title, Content, Column, Span, Height, SortOrder, Visible FROM UserProfilePanel WHERE UserId = ? ORDER BY SortOrder ASC, Id ASC;",
+        userId)
+    if type(rows) ~= "table" or #rows == 0 then
+        return profile.default_panels(), false
+    end
+    local out = {}
+    local hasIdentity = false
+    for _, r in ipairs(rows) do
+        local meta = profile.PANEL_BY_KIND[tostring(r.Kind or "")]
+        if meta ~= nil and (not meta.MasterOnly or isMaster) then
+            local title = tostring(r.Title or "")
+            if title:match("^%s*$") then title = meta.DefaultTitle end
+            if meta.Kind == "identity" then hasIdentity = true end
+            out[#out + 1] = {
+                Id = tonumber(r.Id) or #out + 1,
+                Kind = meta.Kind,
+                Title = title,
+                Content = meta.Kind == "text" and tostring(r.Content or "") or "",
+                Column = profile.normalize_column(r.Column, meta.DefaultColumn),
+                Span = profile.normalize_span(r.Span),
+                Height = profile.normalize_height(r.Height),
+                SortOrder = tonumber(r.SortOrder) or #out + 1,
+                Visible = (meta.Required or tonumber(r.Visible) ~= 0) and 1 or 0,
+            }
+        end
+    end
+    if not hasIdentity then
+        table.insert(out, 1, {
+            Id = 0, Kind = "identity", Title = "Profile", Content = "",
+            Column = "left", Span = "col", Height = 0, SortOrder = 0, Visible = 1,
+        })
+    end
+    return out, true
+end
+
+function profile.has_avatar(db, userId)
+    if db == nil or userId == nil then return false end
+    local customOnly = reg.GetKeyValue("emu.auth.enable_custom_pfp") == true
+    local sql = customOnly
+        and "SELECT (ProfilePictureHash IS NOT NULL AND ProfilePictureHash <> '') AS HasAvatar FROM User WHERE Id = ?;"
+        or "SELECT ((HeadshotThumbnailHash IS NOT NULL AND HeadshotThumbnailHash <> '') OR (ProfilePictureHash IS NOT NULL AND ProfilePictureHash <> '')) AS HasAvatar FROM User WHERE Id = ?;"
+    local rows = db:QueryTyped(sql, userId)
+    return type(rows) == "table" and rows[1] ~= nil and tonumber(rows[1].HasAvatar) == 1
+end
+
+function profile.rank_name(rank)
+    rank = tonumber(rank) or 0
+    if rank == 255 then return "Owner" end
+    local ok, ranks = pcall(function() return reg.GetKeyValue("emu.ranks.list") end)
+    if ok and type(ranks) == "table" then
+        for _, r in ipairs(ranks) do
+            if type(r) == "table" and tonumber(r.rank) == rank and type(r.name) == "string" and r.name ~= "" then
+                return r.name
+            end
+        end
+    end
+    return nil
+end
+?>

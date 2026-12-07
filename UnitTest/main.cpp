@@ -1735,6 +1735,27 @@ TEST(LineEditor, EscapeSequenceSplitAcrossReads) {
     EXPECT_EQ(t.Lines[0], "abc");
 }
 
+TEST(Database, ProfileTablesAndDeleteCascade) {
+    EmuDb db(":memory:");
+    ASSERT_FALSE(db.Fail());
+    ASSERT_TRUE(db.IsSchemaUpToDate());
+
+    ASSERT_TRUE(db.ExecStatement("INSERT INTO User (Id, Name, DisplayName, ProfileCss) VALUES (77, 'alice', 'Alice', '.nw-profile { color: red; }');"));
+    ASSERT_TRUE(db.ExecStatement("INSERT INTO UserProfilePanel (UserId, Kind, Title, Content, Column, Span, Height, SortOrder, Visible) VALUES (77, 'text', 'Links', 'hello', 'left', 'col', 0, 1, 1);"));
+    ASSERT_TRUE(db.ExecStatement("INSERT INTO UserStatus (Id, UserId, AuthorId, Body) VALUES (10, 77, 77, 'first status');"));
+    ASSERT_TRUE(db.ExecStatement("INSERT INTO UserStatus (Id, UserId, AuthorId, ParentId, Body) VALUES (11, 77, 77, 10, 'nested reply');"));
+
+    EXPECT_EQ(db.DeleteItem(ItemType::User, 77), SqlDb::Response::Success);
+
+    Statement pStmt = db.PrepareStatement("SELECT COUNT(*) FROM UserProfilePanel WHERE UserId = 77;");
+    ASSERT_EQ(pStmt.Step(), SQLITE_ROW);
+    EXPECT_EQ(pStmt.GetInt64FromColumnIndex(0), 0);
+
+    Statement sStmt = db.PrepareStatement("SELECT COUNT(*) FROM UserStatus WHERE UserId = 77;");
+    ASSERT_EQ(sStmt.Step(), SQLITE_ROW);
+    EXPECT_EQ(sStmt.GetInt64FromColumnIndex(0), 0);
+}
+
 
 int main(int argc, char** argv) {
     #if defined(_WIN32)

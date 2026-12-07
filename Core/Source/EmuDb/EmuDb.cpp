@@ -71,6 +71,7 @@
 #include "migrations/v26.sql.inc.cpp"
 #include "migrations/v27.sql.inc.cpp"
 #include "migrations/v28.sql.inc.cpp"
+#include "migrations/v29.sql.inc.cpp"
 
 using namespace NoobWarrior;
 
@@ -334,6 +335,8 @@ bool EmuDb::MigrateToLatestVersion() {
 	MIGRATE(v27)
 	/* V28: added EngineDate and EngineEra to Universe and Asset, for which engine a game runs on */
 	MIGRATE(v28)
+	/* V29: added User.ProfileCss, UserProfilePanel and UserStatus for customizable user profiles */
+	MIGRATE(v29)
 
 	/* !!! When you append a MIGRATE() above, bump kLatestMigrationName below to match. It is what
 	   IsSchemaUpToDate() checks, and a read-only database is refused when it lacks that migration. !!! */
@@ -358,7 +361,7 @@ bool EmuDb::MigrateToLatestVersion() {
 
 // The newest migration this build knows about. Kept beside the MIGRATE() list in
 // MigrateToLatestVersion() so the two are edited together.
-static const char *kLatestMigrationName = "v28";
+static const char *kLatestMigrationName = "v29";
 
 bool EmuDb::IsSchemaUpToDate() {
 	Statement stmt(this, "SELECT 1 FROM Migration WHERE Version = ?;");

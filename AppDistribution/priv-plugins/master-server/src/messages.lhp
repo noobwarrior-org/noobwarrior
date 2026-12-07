@@ -27,7 +27,7 @@ local rows = _G.MASTERSERVER_DB:QueryTyped(
 
 <div class="msg-compose">
     <form action="/v1/messages/send" method="post">
-        <input type="text" name="to" placeholder="recipient (username or username@domain)" required>
+        <input type="text" name="to" value="<?lua echo(_G.MASTERSERVER_HTML_ESCAPE(_GET["to"] or "")) ?>" placeholder="recipient (username or username@domain)" required>
         <textarea name="body" placeholder="Your message..." required></textarea>
         <button type="submit" class="ws-button">Send</button>
     </form>

@@ -63,4 +63,4 @@ local logo = siteLogo or {}
                 </nav>
             </div>
             <?lua include("plugin://http-base@noobwarrior.org/src/site_banner.lhp") ?>
-            <div class="content">
+            <div class="content<?lua if siteContentClass and siteContentClass ~= "" then echo(" " .. esc(siteContentClass)) end ?>">

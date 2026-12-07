@@ -1,6 +1,14 @@
 <?lua
-local id = _PARAMS["userId"]
-id = tonumber(id)
+-- ////////////////////////////////////////////////////////////////////////////////
+-- noobWarrior
+-- Plugin: Server Emulator Frontend
+-- File: profile.lhp
+-- Description: User profile page on the server emulator, rendered inside a Shadow DOM
+--              via http-base's shared profile_page.lhp.
+-- Started by: Hattozo
+-- Started on: 12/6/2026
+-- ////////////////////////////////////////////////////////////////////////////////
+local id = tonumber(_PARAMS["userId"])
 if id == nil then
     http_response_code(400)
     die("Invalid id")
@@ -11,8 +19,9 @@ if db == nil then
     http_response_code(404)
     die("No user found!")
 end
+
 local userRows = db:QueryTyped(
-    "SELECT Name, COALESCE(NULLIF(DisplayName, ''), Name) AS DisplayName, Bio, JoinDate " ..
+    "SELECT Name, COALESCE(NULLIF(DisplayName, ''), Name) AS DisplayName, Bio, Status, JoinDate, Rank, ProfileCss " ..
     "FROM User WHERE Id = ?;", id)
 if userRows == nil then
     http_response_code(404)
@@ -21,92 +30,233 @@ elseif userRows == false then
     http_response_code(500)
     die("Failed to prepare statement")
 end
-local userRow = userRows[1]
-local name = userRow["Name"]
-local displayname = userRow["DisplayName"]
-local bio = userRow["Bio"]
-local joindate = userRow["JoinDate"]
 
-local function pesc(v)
-    return (tostring(v or ""):gsub("[&<>\"']", { ["&"] = "&amp;", ["<"] = "&lt;", [">"] = "&gt;", ["\""] = "&quot;", ["'"] = "&#39;" }))
-end
+local u = userRows[1]
+local name = tostring(u.Name or "")
+local displayName = tostring(u.DisplayName or name)
+local profileUrl = string.format("/users/%d/profile", id)
 
-if bio == nil or bio == "" then
-    bio = "This user has not set their bio. That's pretty lame."
-end
-?>
-
-<?lua
-pageTitle = name
+pageTitle = displayName
+siteContentClass = "content-flush"
 include("header.lhp")
-?>
+include("plugin://http-base@noobwarrior.org/src/games_common.lhp")
+include("plugin://http-base@noobwarrior.org/src/profile_common.lhp")
 
-<style>
-table {
-    background-color: var(--nw-surface-strong);
-}
-table, th, td {
-    border: 1px solid var(--nw-border);
-    border-collapse: collapse;
-}
-</style>
+local isOwner = (_USER ~= nil and tonumber(_USER.Id) == id)
 
-<table style="width: 420px;">
-    <tr>
-        <th colspan="2" style="font-size: 16pt;"><?lua echo(pesc(displayname)) ?>'s Profile</th>
-    </tr>
-    <tr>
-        <th colspan="2">Offline</th>
-    </tr>
-    <tr>
-        <td colspan="2" style="text-align: center;"><img src="/emu-thumbnail?assetId=<?lua echo(string.format("%d", id)) ?>&amp;type=AvatarHeadShot" alt="" width="150" height="150" onerror="this.hidden = true;" /></td>
-    </tr>
-    <tr>
-        <th colspan="2">Bio</th>
-    </tr>
-    <tr>
-        <td colspan="2" style="text-align: center;"><?lua echo(pesc(bio)) ?></td>
-    </tr>
-    <tr>
-        <th colspan="2">Information</th>
-    </tr>
-    <tr>
-        <td>Username</td>
-        <td>@<?lua echo(pesc(name)) ?></td>
-    </tr>
-    <tr>
-        <td>Date Joined</td>
-        <td>
-            <?lua
-                local date_string = os.date("%m/%d/%Y %I:%M:%S %p", joindate)
-                echo(date_string)
-            ?>
-        </td>
-    </tr>
-</table>
-
-<?lua
-if _USER ~= nil and _USER.Id ~= id and has_permission("report") then
-    echo(string.format('<p style="width: 420px; text-align: right;"><a href="/report?type=user&amp;id=%d&amp;back=%%2Fusers%%2F%d%%2Fprofile">Report this account</a></p>', id, id))
-end
-?>
-
-<?lua
-if _G.MASTERSERVER_FEDERATION ~= nil and _G.MASTERSERVER_FULL_IDENTITY ~= nil then
-    local function sesc(s)
-        return (tostring(s or ""):gsub("[&<>\"']", {
-            ["&"]="&amp;", ["<"]="&lt;", [">"]="&gt;", ["\""]="&quot;", ["'"]="&#39;" }))
-    end
-    local statuses = _G.MASTERSERVER_FEDERATION.StatusesByAuthor(_G.MASTERSERVER_FULL_IDENTITY(name), 20)
-    if statuses ~= nil and #statuses > 0 then
-        echo("<h3 style=\"width: 420px;\">Recent statuses</h3>")
-        echo("<table style=\"width: 420px;\">")
-        for _, s in ipairs(statuses) do
-            echo("<tr><td>" .. (sesc(s.Body):gsub("\n", "<br>")) .. "</td></tr>")
+-- Presence: playing in a live server, recently active session, or offline.
+local presence = { Type = 0 }
+for _, srv in ipairs(games.servers()) do
+    for _, pid in ipairs(srv.PlayerIds or {}) do
+        if tonumber(pid) == id then
+            local placeId = tonumber(srv.PlaceId)
+            local gameName = nil
+            if placeId then
+                local adb = core.GetEmuDbManager():GetFirstDbWhereItemExists(ItemType.Asset, placeId)
+                local arows = adb and adb:QueryTyped("SELECT Name FROM Asset WHERE Id = ?;", placeId)
+                gameName = type(arows) == "table" and arows[1] and arows[1].Name or nil
+            end
+            presence = { Type = 2, GameName = gameName or "a game" }
+            break
         end
-        echo("</table>")
+    end
+    if presence.Type == 2 then break end
+end
+if presence.Type == 0 then
+    local masterDb = core.GetMasterDatabase()
+    if masterDb then
+        local active = masterDb:QueryTyped(
+            "SELECT 1 FROM LoginSession WHERE UserId = ? AND (unixepoch() - LastUsedTimestamp) < 300 LIMIT 1;", id)
+        if type(active) == "table" and active[1] then
+            presence = { Type = 1 }
+        end
     end
 end
-?>
 
-<?lua include("footer.lhp") ?>
+profileContext = {
+    Site        = "emu",
+    IsMaster    = false,
+    IsRemote    = false,
+    UserId      = id,
+    Db          = db,
+    Name        = name,
+    DisplayName = displayName,
+    Bio         = u.Bio or "",
+    Status      = u.Status or "",
+    JoinDate    = u.JoinDate,
+    Rank        = u.Rank,
+    ProfileCss  = u.ProfileCss or "",
+    ProfileUrl  = profileUrl,
+    AvatarUrl   = profile.has_avatar(db, id) and string.format("/emu-thumbnail?assetId=%d&type=AvatarHeadShot", id) or nil,
+    Presence    = presence,
+    CanEdit     = isOwner,
+    CanReport   = _USER ~= nil and tonumber(_USER.Id) ~= id and has_permission("report"),
+    ReportUrl   = string.format("/report?type=user&id=%d&back=%%2Fusers%%2F%d%%2Fprofile", id, id),
+
+    LoadFeed = function(page, perPage)
+        perPage = tonumber(perPage) or 6
+        local countRows = db:QueryTyped(
+            "SELECT COUNT(*) AS N FROM UserStatus WHERE UserId = ? AND ParentId IS NULL;", id)
+        local total = type(countRows) == "table" and countRows[1] and tonumber(countRows[1].N) or 0
+        local pages = math.max(1, math.ceil(total / perPage))
+        page = math.min(pages, math.max(1, math.floor(tonumber(page) or 1)))
+
+        local items = {}
+        local viewerId = _USER and tonumber(_USER.Id) or nil
+        local canMod = has_permission("forums.moderate")
+        local selfAvatar = profile.has_avatar(db, id) and string.format("/emu-thumbnail?assetId=%d&type=AvatarHeadShot", id) or nil
+        local authorCache = {
+            [id] = { Name = displayName, Handle = name, Url = profileUrl, AvatarUrl = selfAvatar }
+        }
+        local function resolveAuthor(aid)
+            aid = tonumber(aid) or id
+            if authorCache[aid] then return authorCache[aid] end
+            local adb = core.GetEmuDbManager():GetFirstDbWhereItemExists(ItemType.User, aid) or db
+            local arows = adb and adb:QueryTyped(
+                "SELECT Name, COALESCE(NULLIF(DisplayName, ''), Name) AS DisplayName FROM User WHERE Id = ?;", aid)
+            local ar = type(arows) == "table" and arows[1] or nil
+            local aname = ar and tostring(ar.Name or "") or ("user" .. tostring(aid))
+            local adisp = ar and tostring(ar.DisplayName or aname) or aname
+            local info = {
+                Name = adisp,
+                Handle = aname,
+                Url = string.format("/users/%d/profile", aid),
+                AvatarUrl = profile.has_avatar(adb, aid) and string.format("/emu-thumbnail?assetId=%d&type=AvatarHeadShot", aid) or nil,
+            }
+            authorCache[aid] = info
+            return info
+        end
+
+        local function loadReplies(parentId, depth, budget)
+            if not parentId or depth > 6 or budget.n <= 0 then return {} end
+            local out = {}
+            local rrows = db:QueryTyped(
+                "SELECT Id, AuthorId, Body, Created FROM UserStatus WHERE ParentId = ? ORDER BY Created ASC, Id ASC LIMIT 50;",
+                parentId)
+            for _, r in ipairs(type(rrows) == "table" and rrows or {}) do
+                if budget.n <= 0 then break end
+                budget.n = budget.n - 1
+                local rid = tonumber(r.Id)
+                local raid = tonumber(r.AuthorId) or id
+                local rauthor = resolveAuthor(raid)
+                out[#out + 1] = {
+                    Id = rid,
+                    Body = tostring(r.Body or ""),
+                    Created = tonumber(r.Created) or 0,
+                    AuthorName = rauthor.Name,
+                    AuthorHandle = rauthor.Handle,
+                    AuthorUrl = rauthor.Url,
+                    AuthorAvatarUrl = rauthor.AvatarUrl,
+                    CanDelete = isOwner or (viewerId ~= nil and viewerId == raid) or canMod,
+                    Replies = loadReplies(rid, depth + 1, budget),
+                }
+            end
+            return out
+        end
+
+        local rows = db:QueryTyped(
+            "SELECT Id, AuthorId, Body, Created FROM UserStatus WHERE UserId = ? AND ParentId IS NULL ORDER BY Created DESC, Id DESC LIMIT ? OFFSET ?;",
+            id, perPage, (page - 1) * perPage)
+        for _, s in ipairs(type(rows) == "table" and rows or {}) do
+            local sid = tonumber(s.Id)
+            local aid = tonumber(s.AuthorId) or id
+            local author = resolveAuthor(aid)
+            items[#items + 1] = {
+                Id = sid,
+                Body = tostring(s.Body or ""),
+                Created = tonumber(s.Created) or 0,
+                AuthorName = author.Name,
+                AuthorHandle = author.Handle,
+                AuthorUrl = author.Url,
+                AuthorAvatarUrl = author.AvatarUrl,
+                CanDelete = isOwner or (viewerId ~= nil and viewerId == aid) or canMod,
+                Replies = loadReplies(sid, 1, { n = 100 }),
+            }
+        end
+        if total == 0 and #items == 0 and u.Status ~= nil and tostring(u.Status):match("%S") then
+            total = 1
+            items[#items + 1] = {
+                Body = tostring(u.Status),
+                Created = 0,
+                AuthorName = displayName,
+                AuthorHandle = name,
+                AuthorUrl = profileUrl,
+                AuthorAvatarUrl = selfAvatar,
+                CanDelete = false,
+                Replies = {},
+            }
+        end
+        return {
+            CanPost = isOwner,
+            CanReply = viewerId ~= nil and viewerId > 0,
+            PostAction = "/v1/profile/status",
+            DeleteAction = "/v1/profile/status",
+            Items = items,
+            Total = total,
+            Page = page,
+            PerPage = perPage,
+            EmptyNote = "No updates yet.",
+        }
+    end,
+
+    LoadGames = function()
+        local out = {}
+        local all = games.list()
+        for _, g in ipairs(all) do
+            if tonumber(g.UserId) == id then
+                local meta, live
+                if g.Players > 0 then
+                    meta = games.number(g.Players) .. " playing"
+                    live = true
+                elseif g.Servers > 0 then
+                    meta = string.format("%d server%s up", g.Servers, g.Servers == 1 and "" or "s")
+                    live = true
+                elseif g.Visits > 0 then
+                    meta = games.number(g.Visits) .. " visits"
+                else
+                    meta = "Place"
+                end
+                out[#out + 1] = {
+                    Name = g.Name,
+                    Url = games.url(g),
+                    IconUrl = string.format("/emu-thumbnail?assetId=%d&type=GameIcon", g.UniverseId or g.PlaceId),
+                    HasIcon = g.HasIcon,
+                    Meta = meta,
+                    Live = live,
+                    Players = g.Players,
+                    Updated = g.Updated,
+                }
+            end
+        end
+        table.sort(out, function(a, b)
+            if a.Players ~= b.Players then return a.Players > b.Players end
+            if a.Updated ~= b.Updated then return a.Updated > b.Updated end
+            return a.Name:lower() < b.Name:lower()
+        end)
+        return out
+    end,
+
+    LoadFriends = function()
+        local out = {}
+        local rows = db:QueryTyped([[
+            SELECT u.Id, u.Name, COALESCE(NULLIF(u.DisplayName, ''), u.Name) AS DisplayName
+            FROM UserFriends uf JOIN User u ON u.Id = uf.FriendId
+            WHERE uf.Id = ? AND (uf.UnfriendedSince IS NULL OR uf.UnfriendedSince = 0)
+            GROUP BY u.Id ORDER BY u.Name ASC LIMIT 24;]], id)
+        for _, f in ipairs(type(rows) == "table" and rows or {}) do
+            local fid = tonumber(f.Id) or 0
+            out[#out + 1] = {
+                Name = tostring(f.Name or ""),
+                DisplayName = tostring(f.DisplayName or f.Name or ""),
+                Handle = tostring(f.Name or ""),
+                Url = string.format("/users/%d/profile", fid),
+                AvatarUrl = profile.has_avatar(db, fid) and string.format("/emu-thumbnail?assetId=%d&type=AvatarHeadShot", fid) or nil,
+            }
+        end
+        return out
+    end,
+}
+
+include("plugin://http-base@noobwarrior.org/src/profile_page.lhp")
+include("footer.lhp")
+?>

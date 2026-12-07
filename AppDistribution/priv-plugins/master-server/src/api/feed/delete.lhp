@@ -30,13 +30,32 @@ if moderating and not has_permission("forums.moderate") then
     die("You can only delete your own statuses")
 end
 
-db:QueryTyped("DELETE FROM Status WHERE ParentId = ?;", statusId)
-db:QueryTyped("DELETE FROM Status WHERE Id = ?;", statusId)
+local queue, toDelete = { statusId }, { statusId }
+local head = 1
+while head <= #queue do
+    local cur = queue[head]
+    head = head + 1
+    for _, k in ipairs(db:QueryTyped("SELECT Id FROM Status WHERE ParentId = ?;", cur) or {}) do
+        local kid = tonumber(k.Id)
+        if kid then
+            queue[#queue + 1] = kid
+            toDelete[#toDelete + 1] = kid
+        end
+    end
+end
+for i = #toDelete, 1, -1 do
+    db:QueryTyped("DELETE FROM Status WHERE Id = ?;", toDelete[i])
+end
 if moderating then
     audit("feed.moderate", row.AuthorIdentity, string.format("Deleted a %s by %s.", row.ParentId and "status reply" or "status", row.AuthorIdentity))
 end
 
-header("Location: " .. (row.ParentId and ("/feed?status=" .. row.ParentId) or "/"))
+local back = _POST["back"]
+if type(back) == "string" and back:sub(1, 1) == "/" and back:sub(2, 2) ~= "/" and not back:find("[%c]") then
+    header("Location: " .. back)
+else
+    header("Location: " .. (row.ParentId and ("/feed?status=" .. row.ParentId) or "/"))
+end
 http_response_code(302)
 die("")
 ?>

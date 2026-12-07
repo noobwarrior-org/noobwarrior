@@ -1,0 +1,110 @@
+<?lua
+-- ////////////////////////////////////////////////////////////////////////////////
+-- noobWarrior
+-- Plugin: HTTP Server Base
+-- File: api/profile/status.lhp
+-- Description: Posts, replies to, or deletes status updates on the server emulator user feed.
+-- Started by: Hattozo
+-- Started on: 12/6/2026
+-- ////////////////////////////////////////////////////////////////////////////////
+include("plugin://http-base@noobwarrior.org/src/profile_common.lhp")
+
+local function back(param, message)
+    local dest = profile.safe_back(_POST["back"], _USER and ("/users/" .. tostring(_USER.Id) .. "/profile") or "/")
+    local sep = dest:find("?", 1, true) and "&" or "?"
+    header(string.format("Location: %s%s%s=%s", dest, sep, param, profile.enc(message)))
+    http_response_code(302)
+    die("")
+end
+
+if _SERVER.REQUEST_METHOD ~= "POST" then
+    http_response_code(405)
+    die("Request method needs to be POST")
+end
+if _USER == nil or not _USER.Id or _USER.Id <= 0 then
+    http_response_code(401)
+    die("You must be logged in")
+end
+
+local db = core.GetMasterDatabase()
+if db == nil then
+    http_response_code(500)
+    die("No master database available")
+end
+
+if _POST["action"] == "delete" then
+    local statusId = tonumber(_POST["statusId"])
+    if not statusId then
+        back("err", "Missing status id.")
+    end
+    local rows = db:QueryTyped("SELECT Id, UserId, AuthorId, ParentId FROM UserStatus WHERE Id = ?;", statusId)
+    local row = type(rows) == "table" and rows[1] or nil
+    if row == nil then
+        back("err", "That status doesn't exist.")
+    end
+    local isFeedOwner = tonumber(row.UserId) == tonumber(_USER.Id)
+    local isAuthor = tonumber(row.AuthorId or row.UserId) == tonumber(_USER.Id)
+    if not isFeedOwner and not isAuthor and not has_permission("forums.moderate") then
+        http_response_code(403)
+        die("You can only delete your own statuses.")
+    end
+    local queue, toDelete = { statusId }, { statusId }
+    local head = 1
+    while head <= #queue do
+        local cur = queue[head]
+        head = head + 1
+        local kids = db:QueryTyped("SELECT Id FROM UserStatus WHERE ParentId = ?;", cur)
+        for _, k in ipairs(type(kids) == "table" and kids or {}) do
+            local kid = tonumber(k.Id)
+            if kid then
+                queue[#queue + 1] = kid
+                toDelete[#toDelete + 1] = kid
+            end
+        end
+    end
+    for i = #toDelete, 1, -1 do
+        db:QueryTyped("DELETE FROM UserStatus WHERE Id = ?;", toDelete[i])
+    end
+    if row.ParentId == nil then
+        local latest = db:QueryTyped("SELECT Body FROM UserStatus WHERE UserId = ? AND ParentId IS NULL ORDER BY Created DESC, Id DESC LIMIT 1;", row.UserId)
+        local latestBody = type(latest) == "table" and latest[1] and latest[1].Body or nil
+        if latestBody then
+            db:QueryTyped("UPDATE User SET Status = ? WHERE Id = ?;", latestBody, row.UserId)
+        else
+            db:QueryTyped("UPDATE User SET Status = NULL WHERE Id = ?;", row.UserId)
+        end
+    end
+    db:MarkDirty()
+    back("msg", row.ParentId and "Deleted reply." or "Deleted status.")
+end
+
+local body = (_POST["body"] or ""):gsub("\r\n", "\n"):gsub("^%s+", ""):gsub("%s+$", "")
+if body == "" then
+    back("err", "Status cannot be empty.")
+end
+if #body > 500 then
+    back("err", "Status can be up to 500 characters.")
+end
+
+local parentId = tonumber(_POST["parentStatusId"])
+if parentId then
+    local prows = db:QueryTyped("SELECT Id, UserId FROM UserStatus WHERE Id = ?;", parentId)
+    local parent = type(prows) == "table" and prows[1] or nil
+    if parent == nil then
+        back("err", "That status doesn't exist.")
+    end
+    db:QueryTyped(
+        "INSERT INTO UserStatus (UserId, AuthorId, ParentId, Body, Created) VALUES (?, ?, ?, ?, unixepoch());",
+        parent.UserId, _USER.Id, parent.Id, body)
+    db:MarkDirty()
+    back("msg", "Posted reply.")
+end
+
+db:QueryTyped(
+    "INSERT INTO UserStatus (UserId, AuthorId, Body, Created) VALUES (?, ?, ?, unixepoch());",
+    _USER.Id, _USER.Id, body)
+db:QueryTyped("UPDATE User SET Status = ? WHERE Id = ?;", body, _USER.Id)
+db:MarkDirty()
+
+back("msg", "Posted status.")
+?>

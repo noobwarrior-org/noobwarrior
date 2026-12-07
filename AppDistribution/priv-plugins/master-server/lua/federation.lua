@@ -1025,7 +1025,7 @@ function fed.ReplyToStatus(fromUserId, fromUsername, parentOrigin, parentStatusI
     if not parentStatusId then return false, "invalid parent status" end
 
     if parentOrigin == nil or parentOrigin == "local" or fed.IsLocalDomain(parentOrigin) then
-        if not firstRow(db():QueryTyped("SELECT 1 FROM Status WHERE Id = ? AND ParentId IS NULL;", parentStatusId)) then
+        if not firstRow(db():QueryTyped("SELECT 1 FROM Status WHERE Id = ?;", parentStatusId)) then
             return false, "that status doesn't exist"
         end
         db():QueryTyped("INSERT INTO Status (AuthorIdentity, Body, ParentId) VALUES (?, ?, ?);",
@@ -1054,7 +1054,7 @@ function fed.ReceiveStatusReply(from, parentStatusId, body, actionId, signature)
     if blank(body) then return false, "empty reply" end
     body = tostring(body)
 
-    if not firstRow(db():QueryTyped("SELECT 1 FROM Status WHERE Id = ? AND ParentId IS NULL;", parentStatusId)) then
+    if not firstRow(db():QueryTyped("SELECT 1 FROM Status WHERE Id = ?;", parentStatusId)) then
         return false, "no such status"
     end
 

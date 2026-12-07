@@ -1,0 +1,270 @@
+/* noobWarrior - HTTP Server Base
+   profile-editor.css: full-bleed light-DOM container for the Shadow DOM profile host
+   and the owner's customization controls (outside the shadow root so broken CSS
+   can never hide or break them). */
+
+.content.content-flush {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    max-width: none;
+    padding: 0;
+}
+
+.nw-profile-host {
+    display: flex !important;
+    flex-direction: column !important;
+    flex: 1 0 auto !important;
+    width: 100% !important;
+    position: relative !important;
+    z-index: 0 !important;
+    isolation: isolate !important;
+    contain: layout style !important;
+    overflow: clip !important;
+    inset: auto !important;
+    transform: none !important;
+}
+
+.nw-profile-flash-wrap {
+    box-sizing: border-box;
+    width: 100%;
+    max-width: var(--nw-column-width, 1200px);
+    margin: 0 auto;
+    padding: 0.5em 3em 0;
+}
+
+.nw-profile-bar {
+    position: absolute;
+    top: 0.5em;
+    right: max(1em, calc((100% - var(--nw-column-width, 1200px)) / 2 + 3em));
+    z-index: 10;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.4em;
+}
+
+.nw-profile-bar button {
+    font-size: 0.85em;
+    padding: 0.2em 0.6em;
+    box-shadow: 0 1px 4px var(--nw-shadow-soft);
+}
+
+.nw-profile-editor-wrap {
+    box-sizing: border-box;
+    width: 100%;
+    max-width: var(--nw-column-width, 1200px);
+    margin: 0 auto;
+    padding: 2.4em 3em 0.6em;
+    position: relative;
+    z-index: 5;
+}
+
+.nw-profile-editor-wrap[hidden] {
+    display: none;
+}
+
+.nw-profile-editor {
+    border: 1px solid var(--nw-border);
+    border-radius: 4px;
+    background-color: var(--nw-surface);
+    overflow: hidden;
+}
+
+.nw-pe-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5em 0.8em;
+    padding: 0.45em 0.75em;
+    border-bottom: 1px solid var(--nw-border);
+    background-color: var(--nw-surface-raised);
+}
+
+.nw-pe-tabs {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.35em;
+}
+
+.nw-pe-tab {
+    padding: 0.22em 0.65em;
+    border: 1px solid transparent;
+    border-radius: 3px;
+    background: none;
+    color: var(--nw-text-muted);
+}
+
+.nw-pe-tab:hover {
+    color: var(--nw-text);
+    background-color: var(--nw-hover);
+}
+
+.nw-pe-tab[aria-selected="true"] {
+    border-color: var(--nw-input-border);
+    background-color: var(--nw-content);
+    color: var(--nw-text);
+}
+
+.nw-pe-pane {
+    padding: 0.75em 0.85em;
+}
+
+.nw-pe-pane[hidden] {
+    display: none;
+}
+
+.nw-pe-bio-box {
+    width: 100%;
+    box-sizing: border-box;
+    min-height: 5em;
+    resize: vertical;
+}
+
+.nw-pe-css-box {
+    display: block;
+    width: 100%;
+    box-sizing: border-box;
+    min-height: 14em;
+    font-family: ui-monospace, "Cascadia Mono", Consolas, "Liberation Mono", monospace;
+    font-size: 0.88em;
+    line-height: 1.45;
+    tab-size: 4;
+    resize: vertical;
+}
+
+.nw-pe-msg {
+    color: var(--nw-text-muted);
+    font-size: 0.88em;
+    align-self: center;
+}
+
+.nw-pe-msg.nw-pe-err {
+    color: var(--nw-danger-text);
+}
+
+.nw-pe-msg.nw-pe-ok {
+    color: var(--nw-success-text);
+}
+
+.nw-pe-panel-list {
+    display: flex;
+    flex-direction: column;
+    gap: 0.45em;
+    margin: 0.4em 0 0.75em;
+}
+
+.nw-pe-panel-row {
+    display: grid;
+    gap: 0.4em;
+    padding: 0.45em 0.65em;
+    border: 1px solid var(--nw-border);
+    border-radius: 4px;
+    background-color: var(--nw-inset);
+}
+
+.nw-pe-panel-top {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.4em;
+}
+
+.nw-pe-panel-kind {
+    padding: 0.08em 0.45em;
+    border: 1px solid var(--nw-border);
+    border-radius: 3px;
+    background-color: var(--nw-surface);
+    color: var(--nw-text-muted);
+    font-size: 0.8em;
+    white-space: nowrap;
+}
+
+.nw-pe-panel-title {
+    flex: 1 1 10em;
+    min-width: 7em;
+}
+
+.nw-pe-panel-col,
+.nw-pe-panel-span {
+    flex: 0 0 auto;
+}
+
+.nw-pe-panel-height {
+    width: 5.2em;
+}
+
+.nw-pe-panel-btns {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.25em;
+}
+
+.nw-pe-panel-content {
+    width: 100%;
+    box-sizing: border-box;
+    min-height: 4em;
+    resize: vertical;
+}
+
+.nw-pe-add-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(14em, 1fr));
+    gap: 0.45em;
+    margin: 0.4em 0 0.75em;
+}
+
+.nw-pe-add-card {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5em;
+    padding: 0.4em 0.6em;
+    border: 1px solid var(--nw-border);
+    border-radius: 4px;
+    background-color: var(--nw-inset);
+}
+
+.nw-pe-add-info {
+    min-width: 0;
+}
+
+.nw-pe-add-info .nw-pe-add-title {
+    display: block;
+    font-size: 0.92em;
+}
+
+.nw-pe-add-info span {
+    display: block;
+    color: var(--nw-text-muted);
+    font-size: 0.8em;
+}
+
+.nw-pe-help {
+    margin: 0.6em 0;
+}
+
+.nw-pe-help summary {
+    cursor: pointer;
+    color: var(--nw-text-muted);
+    font-size: 0.9em;
+}
+
+.nw-pe-help p {
+    margin: 0.35em 0;
+    font-size: 0.88em;
+    line-height: 1.55;
+}
+
+@media (max-width: 760px) {
+    .nw-profile-bar {
+        right: 12px;
+    }
+
+    .nw-profile-editor-wrap,
+    .nw-profile-flash-wrap {
+        padding-left: 12px;
+        padding-right: 12px;
+    }
+}

@@ -1,0 +1,56 @@
+<?lua
+-- ////////////////////////////////////////////////////////////////////////////////
+-- noobWarrior
+-- Plugin: HTTP Server Base
+-- File: api/profile/css.lhp
+-- Description: Saves the signed-in user's custom profile CSS after validation.
+-- Started by: Hattozo
+-- Started on: 12/6/2026
+-- ////////////////////////////////////////////////////////////////////////////////
+include("plugin://http-base@noobwarrior.org/src/profile_common.lhp")
+local web_theme = require("plugin://http-base@noobwarrior.org/lua/web_theme.lua")
+
+local ajax = _POST["ajax"] == "1"
+local function reply(ok, code, message)
+    if ajax then
+        header("Content-Type: application/json")
+        header("Cache-Control: no-store")
+        if not ok then http_response_code(code) end
+        die(json.stringify({ Ok = ok, Message = message }))
+    end
+    local back = profile.safe_back(_POST["back"], "/")
+    local sep = back:find("?", 1, true) and "&" or "?"
+    header(string.format("Location: %s%s%s=%s", back, sep, ok and "msg" or "err", profile.enc(message)))
+    http_response_code(302)
+    die("")
+end
+
+if _SERVER.REQUEST_METHOD ~= "POST" then
+    http_response_code(405)
+    die("Request method needs to be POST")
+end
+if _USER == nil or not _USER.Id or _USER.Id <= 0 then
+    reply(false, 401, "You need to be signed in to edit your profile.")
+end
+
+local db = core.GetMasterDatabase()
+if db == nil then
+    reply(false, 500, "No master database available.")
+end
+
+local css = (_POST["css"] or ""):gsub("\r\n", "\n")
+local problem = web_theme.CheckProfileCss(css)
+if problem then
+    reply(false, 400, problem)
+end
+
+local trimmed = css:match("^%s*$") and "" or css
+if trimmed == "" then
+    db:QueryTyped("UPDATE User SET ProfileCss = NULL WHERE Id = ?;", _USER.Id)
+else
+    db:QueryTyped("UPDATE User SET ProfileCss = ? WHERE Id = ?;", trimmed, _USER.Id)
+end
+db:MarkDirty()
+
+reply(true, 200, trimmed == "" and "Cleared your profile CSS." or "Saved your profile CSS.")
+?>

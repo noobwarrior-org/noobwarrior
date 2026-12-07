@@ -1,0 +1,1024 @@
+/* noobWarrior - HTTP Server Base
+   profile.css: base stylesheet loaded inside the profile Shadow DOM.
+   Classic two-column split layout with compact spacing, normal-weight headings,
+   and full-bleed :host background support. */
+
+:host {
+    display: flex;
+    flex-direction: column;
+    flex: 1 0 auto;
+    width: 100%;
+    color: var(--nw-text);
+    font-family: "Source Sans Pro", "Helvetica", "Arial", "Noto Sans", sans-serif;
+    line-height: 1.45;
+}
+
+*, *::before, *::after {
+    box-sizing: border-box;
+}
+
+a {
+    color: var(--nw-link);
+}
+
+a:visited {
+    color: var(--nw-link);
+}
+
+a:hover {
+    color: var(--nw-link-hover);
+}
+
+img {
+    max-width: 100%;
+}
+
+button,
+textarea,
+input:not([type=checkbox]):not([type=radio]) {
+    font: inherit;
+    color: var(--nw-text);
+    background-color: var(--nw-surface-sunken);
+    border: 1px solid var(--nw-input-border);
+    border-radius: 3px;
+    padding: 0.25em 0.6em;
+}
+
+button {
+    background-color: var(--nw-surface);
+    cursor: pointer;
+}
+
+button:hover {
+    background-color: var(--nw-hover);
+}
+
+.nw-btn-accent {
+    background-color: var(--nw-accent);
+    color: var(--nw-on-accent);
+    border-color: var(--nw-accent-pressed);
+}
+
+.nw-btn-accent:hover {
+    background-color: var(--nw-accent-pressed);
+    color: var(--nw-on-accent);
+}
+
+.nw-btn-link,
+.nw-btn-link:visited {
+    display: inline-block;
+    padding: 0.25em 0.65em;
+    border: 1px solid var(--nw-input-border);
+    border-radius: 3px;
+    background-color: var(--nw-surface);
+    color: var(--nw-text);
+    text-decoration: none;
+    white-space: nowrap;
+}
+
+.nw-btn-link:hover {
+    background-color: var(--nw-hover);
+    color: var(--nw-text);
+}
+
+/* Main centered column inside full-bleed :host */
+
+.nw-profile {
+    width: 100%;
+    max-width: var(--nw-column-width, 1200px);
+    margin: 0 auto;
+    padding: 0.75em 3em 1.25em;
+    display: flex;
+    flex-direction: column;
+    gap: 0.75em;
+}
+
+.nw-profile-columns {
+    display: grid;
+    grid-template-columns: minmax(260px, 43%) minmax(0, 1fr);
+    gap: 0;
+    align-items: start;
+}
+
+.nw-profile-columns-single {
+    grid-template-columns: minmax(0, 1fr);
+}
+
+.nw-profile-col {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+}
+
+.nw-profile-col-left {
+    padding-right: 1.25em;
+}
+
+.nw-profile-col-right {
+    padding-left: 1.25em;
+    border-left: 1px solid var(--nw-divider);
+}
+
+.nw-profile-columns-single .nw-profile-col-left,
+.nw-profile-columns-single .nw-profile-col-right {
+    padding-left: 0;
+    padding-right: 0;
+    border-left: none;
+}
+
+.nw-profile-full {
+    display: flex;
+    flex-direction: column;
+    gap: 0.5em;
+}
+
+/* Panels */
+
+.nw-panel {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    padding: 0.7em 0;
+    border-top: 1px solid var(--nw-divider);
+    min-width: 0;
+}
+
+.nw-profile-col > .nw-panel:first-child,
+.nw-profile-full > .nw-panel:first-child {
+    border-top: none;
+    padding-top: 0;
+}
+
+.nw-panel-sized .nw-panel-body {
+    flex: 1 1 auto;
+    overflow-y: auto;
+    min-height: 0;
+}
+
+.nw-panel-head {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 0.5em;
+    margin-bottom: 0.45em;
+}
+
+.nw-panel-title {
+    margin: 0;
+    font-size: 1.25em;
+    font-weight: normal;
+    line-height: 1.25;
+    overflow-wrap: anywhere;
+}
+
+.nw-panel-count {
+    color: var(--nw-text-muted);
+    font-size: 0.92em;
+    font-weight: normal;
+}
+
+.nw-panel-body {
+    min-width: 0;
+}
+
+.nw-empty {
+    margin: 0;
+    color: var(--nw-text-muted);
+    font-style: italic;
+    font-size: 0.94em;
+}
+
+/* Identity panel (classic Roblox left-column top) */
+
+.nw-panel-identity .nw-panel-head {
+    display: none;
+}
+
+.nw-identity-top {
+    margin-bottom: 0.4em;
+}
+
+.nw-profile-displayname {
+    margin: 0;
+    font-size: 1.55em;
+    font-weight: normal;
+    line-height: 1.2;
+    overflow-wrap: anywhere;
+}
+
+.nw-profile-handle {
+    margin-top: 0.1em;
+    color: var(--nw-text-muted);
+    font-size: 0.9em;
+    overflow-wrap: anywhere;
+}
+
+.nw-identity-center {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    text-align: center;
+    gap: 0.45em;
+    padding: 0.3em 0 0.2em;
+}
+
+.nw-profile-presence {
+    font-size: 0.9em;
+    color: var(--nw-text-muted);
+}
+
+.nw-presence-online {
+    color: var(--nw-success-text);
+}
+
+.nw-presence-playing {
+    color: var(--nw-primary-text);
+}
+
+.nw-profile-summary {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 0.25em 0.85em;
+    font-size: 0.88em;
+    color: var(--nw-highlight);
+}
+
+.nw-profile-avatar {
+    position: relative;
+    width: 156px;
+    height: 156px;
+    overflow: hidden;
+    border: 1px solid var(--nw-border);
+    border-radius: 4px;
+    background-color: var(--nw-inset);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+}
+
+.nw-avatar-fallback {
+    font-size: 3em;
+    font-weight: normal;
+    color: var(--nw-text-faint);
+    user-select: none;
+}
+
+.nw-profile-avatar img {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    display: block;
+}
+
+.nw-profile-actions {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 0.4em;
+}
+
+.nw-profile-actions form {
+    margin: 0;
+    display: inline-block;
+}
+
+.nw-identity-bio {
+    max-width: 34em;
+    margin: 0.15em 0 0;
+    color: var(--nw-text-soft);
+    font-size: 0.94em;
+    overflow-wrap: anywhere;
+}
+
+.nw-identity-foot {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 0.6em;
+    margin-top: 0.4em;
+    font-size: 0.84em;
+}
+
+.nw-report-link,
+.nw-report-link:visited {
+    color: var(--nw-danger-link);
+    text-decoration: none;
+}
+
+.nw-report-link:hover {
+    color: var(--nw-danger-link-hover);
+    text-decoration: underline;
+}
+
+.nw-profile-badge {
+    display: inline-block;
+    padding: 0 0.4em;
+    border: 1px solid var(--nw-border);
+    border-radius: 3px;
+    background-color: var(--nw-inset);
+    color: var(--nw-text-soft);
+    font-size: 0.82em;
+    margin-left: 0.35em;
+}
+
+/* About & Custom Text */
+
+.nw-bio-text,
+.nw-custom-text {
+    margin: 0;
+    overflow-wrap: anywhere;
+    line-height: 1.5;
+    font-size: 0.95em;
+}
+
+/* Statistics / Information */
+
+.nw-info-list {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    gap: 0.25em 0.9em;
+    margin: 0;
+    font-size: 0.94em;
+}
+
+.nw-info-list dt {
+    color: var(--nw-text-muted);
+    text-align: right;
+    text-decoration: underline;
+    text-decoration-color: var(--nw-divider-strong);
+    text-underline-offset: 2px;
+}
+
+.nw-info-list dd {
+    margin: 0;
+    overflow-wrap: anywhere;
+}
+
+/* Feed (Twitter-style threaded posts & nested replies) */
+
+.nw-feed-compose {
+    display: flex;
+    flex-direction: column;
+    gap: 0.4em;
+    margin-bottom: 0.65em;
+}
+
+.nw-feed-compose textarea,
+.nw-feed-reply-form textarea {
+    width: 100%;
+    min-height: 3.2em;
+    resize: vertical;
+}
+
+.nw-feed-compose-foot {
+    display: flex;
+    justify-content: flex-end;
+}
+
+.nw-feed-list {
+    display: flex;
+    flex-direction: column;
+    gap: 0.5em;
+}
+
+.nw-feed-item {
+    display: flex;
+    gap: 0.55em;
+    padding: 0.55em 0.65em;
+    border: 1px solid var(--nw-border);
+    border-radius: 4px;
+    background-color: var(--nw-surface);
+    min-width: 0;
+}
+
+.nw-feed-reply {
+    padding: 0.45em 0 0;
+    border: none;
+    border-radius: 0;
+    background: none;
+}
+
+.nw-feed-gutter {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    flex: 0 0 auto;
+}
+
+.nw-feed-av,
+.nw-feed-av:visited {
+    position: relative;
+    width: 30px;
+    height: 30px;
+    overflow: hidden;
+    border: 1px solid var(--nw-border);
+    border-radius: 4px;
+    background-color: var(--nw-inset);
+    color: var(--nw-text-faint);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 0.85em;
+    text-decoration: none;
+    flex: 0 0 auto;
+}
+
+.nw-feed-av-sm,
+.nw-feed-av-sm:visited {
+    width: 24px;
+    height: 24px;
+    font-size: 0.75em;
+}
+
+.nw-feed-av img {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+}
+
+.nw-feed-line {
+    width: 2px;
+    flex: 1 1 auto;
+    min-height: 8px;
+    margin-top: 4px;
+    background-color: var(--nw-divider-strong);
+    border-radius: 1px;
+}
+
+.nw-feed-main {
+    flex: 1 1 auto;
+    min-width: 0;
+}
+
+.nw-feed-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 0 0.35em;
+    font-size: 0.88em;
+    line-height: 1.3;
+}
+
+.nw-feed-author {
+    color: var(--nw-text);
+    text-decoration: none;
+}
+
+.nw-feed-author:hover {
+    text-decoration: underline;
+}
+
+.nw-feed-handle,
+.nw-feed-time {
+    color: var(--nw-text-muted);
+    font-size: 0.92em;
+}
+
+a.nw-feed-time {
+    text-decoration: none;
+}
+
+a.nw-feed-time:hover {
+    text-decoration: underline;
+}
+
+.nw-feed-body {
+    margin-top: 0.15em;
+    overflow-wrap: anywhere;
+    font-size: 0.94em;
+}
+
+.nw-feed-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-start;
+    gap: 0.3em 0.8em;
+    margin-top: 0.25em;
+    font-size: 0.82em;
+}
+
+.nw-feed-reply-box {
+    flex: 1 1 auto;
+    min-width: 0;
+}
+
+.nw-feed-reply-box > summary {
+    display: inline-block;
+    cursor: pointer;
+    list-style: none;
+    color: var(--nw-text-muted);
+}
+
+.nw-feed-reply-box > summary::-webkit-details-marker {
+    display: none;
+}
+
+.nw-feed-reply-box > summary:hover {
+    color: var(--nw-text);
+    text-decoration: underline;
+}
+
+.nw-feed-reply-form {
+    display: flex;
+    flex-direction: column;
+    gap: 0.35em;
+    margin-top: 0.4em;
+}
+
+.nw-feed-del-form {
+    margin: 0;
+    display: inline;
+}
+
+.nw-feed-delete {
+    padding: 0;
+    border: none;
+    background: none;
+    color: var(--nw-danger-link);
+    font-size: inherit;
+}
+
+.nw-feed-delete:hover {
+    background: none;
+    color: var(--nw-danger-link-hover);
+    text-decoration: underline;
+}
+
+.nw-feed-thread-toggle {
+    margin-top: 0.3em;
+}
+
+.nw-feed-thread-toggle > summary {
+    display: inline-block;
+    cursor: pointer;
+    list-style: none;
+    color: var(--nw-highlight);
+    font-size: 0.84em;
+    user-select: none;
+}
+
+.nw-feed-thread-toggle > summary::-webkit-details-marker {
+    display: none;
+}
+
+.nw-feed-thread-toggle > summary:hover {
+    text-decoration: underline;
+}
+
+.nw-feed-thread-toggle .nw-thread-open {
+    display: none;
+}
+
+.nw-feed-thread-toggle[open] > summary .nw-thread-closed {
+    display: none;
+}
+
+.nw-feed-thread-toggle[open] > summary .nw-thread-open {
+    display: inline;
+}
+
+.nw-feed-replies {
+    display: flex;
+    flex-direction: column;
+    gap: 0.2em;
+    margin-top: 0.3em;
+    padding-left: 0.65em;
+    border-left: 2px solid var(--nw-divider-strong);
+}
+
+.nw-feed-replies-flat {
+    margin-left: -1.4em;
+}
+
+.nw-pager {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.6em;
+    margin-top: 0.6em;
+    font-size: 0.86em;
+}
+
+.nw-pager-btn,
+.nw-pager-btn:visited {
+    display: inline-block;
+    padding: 0.18em 0.55em;
+    border: 1px solid var(--nw-input-border);
+    border-radius: 3px;
+    background-color: var(--nw-surface);
+    color: var(--nw-text);
+    text-decoration: none;
+}
+
+.nw-pager-btn:hover {
+    background-color: var(--nw-hover);
+    color: var(--nw-text);
+}
+
+.nw-pager-info {
+    color: var(--nw-text-muted);
+}
+
+/* Games (compact cards) */
+
+.nw-game-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, 114px);
+    gap: 0.6em;
+}
+
+.nw-game-card,
+.nw-game-card:visited {
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    border: 1px solid var(--nw-border);
+    border-radius: 4px;
+    background-color: var(--nw-surface);
+    color: var(--nw-text);
+    text-decoration: none;
+    transition: border-color 0.1s ease;
+}
+
+.nw-game-card:hover {
+    border-color: var(--nw-text-muted);
+    color: var(--nw-text);
+}
+
+.nw-game-thumb {
+    position: relative;
+    display: block;
+    width: 100%;
+    aspect-ratio: 1;
+    overflow: hidden;
+    border-bottom: 1px solid var(--nw-border);
+    background-color: var(--nw-inset);
+}
+
+.nw-game-thumb-fallback {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    color: var(--nw-text-faint);
+    font-size: 1.6em;
+    font-weight: normal;
+}
+
+.nw-game-thumb img {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+}
+
+.nw-game-body {
+    display: grid;
+    gap: 0.1em;
+    padding: 0.35em 0.45em 0.4em;
+}
+
+.nw-game-title {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: 0.88em;
+}
+
+.nw-game-meta {
+    color: var(--nw-text-muted);
+    font-size: 0.78em;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.nw-game-live {
+    color: var(--nw-success-text);
+}
+
+/* Friends (compact portrait row like classic Roblox) */
+
+.nw-friend-list {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, 84px);
+    gap: 0.6em;
+}
+
+.nw-friend-item,
+.nw-friend-item:visited {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 0.25em;
+    padding: 0.3em;
+    border: 1px solid transparent;
+    border-radius: 4px;
+    color: var(--nw-text);
+    text-decoration: none;
+    text-align: center;
+    min-width: 0;
+}
+
+.nw-friend-item:hover {
+    border-color: var(--nw-border);
+    background-color: var(--nw-surface);
+    color: var(--nw-text);
+}
+
+.nw-friend-av {
+    position: relative;
+    width: 66px;
+    height: 66px;
+    overflow: hidden;
+    border: 1px solid var(--nw-border);
+    border-radius: 4px;
+    background-color: var(--nw-inset);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 1.3em;
+    color: var(--nw-text-faint);
+}
+
+.nw-friend-av img {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+}
+
+.nw-friend-text {
+    width: 100%;
+    min-width: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.25em;
+}
+
+.nw-friend-dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    flex: 0 0 auto;
+    background-color: var(--nw-text-faint);
+}
+
+.nw-friend-dot-online {
+    background-color: var(--nw-success);
+}
+
+.nw-friend-dot-playing {
+    background-color: var(--nw-primary);
+}
+
+.nw-friend-name {
+    font-size: 0.82em;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+/* Forum Posts */
+
+.nw-forum-list {
+    display: flex;
+    flex-direction: column;
+    gap: 0.45em;
+}
+
+.nw-forum-item {
+    padding: 0.45em 0.65em;
+    border: 1px solid var(--nw-border);
+    border-radius: 3px;
+    background-color: var(--nw-surface);
+}
+
+.nw-forum-subject {
+    text-decoration: none;
+    font-size: 0.95em;
+}
+
+.nw-forum-subject:hover {
+    text-decoration: underline;
+}
+
+.nw-forum-excerpt {
+    margin: 0.2em 0 0.25em;
+    color: var(--nw-text-soft);
+    font-size: 0.88em;
+    overflow-wrap: anywhere;
+}
+
+.nw-forum-meta {
+    color: var(--nw-text-faint);
+    font-size: 0.8em;
+}
+
+/* Workshop & Favorites */
+
+.nw-workshop-grid,
+.nw-fav-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, 128px);
+    gap: 0.6em;
+}
+
+.nw-workshop-card,
+.nw-workshop-card:visited,
+.nw-fav-card,
+.nw-fav-card:visited {
+    display: flex;
+    flex-direction: column;
+    gap: 0.2em;
+    padding: 0.45em 0.55em;
+    border: 1px solid var(--nw-border);
+    border-radius: 4px;
+    background-color: var(--nw-surface);
+    color: var(--nw-text);
+    text-decoration: none;
+    min-width: 0;
+}
+
+.nw-workshop-card:hover,
+.nw-fav-card:hover {
+    border-color: var(--nw-text-muted);
+    color: var(--nw-text);
+}
+
+.nw-workshop-thumb {
+    width: 100%;
+    aspect-ratio: 16 / 9;
+    object-fit: cover;
+    border-radius: 3px;
+    border: 1px solid var(--nw-border);
+    background-color: var(--nw-inset);
+}
+
+.nw-card-tag {
+    align-self: flex-start;
+    padding: 0 0.35em;
+    border-radius: 3px;
+    background-color: var(--nw-inset);
+    color: var(--nw-text-muted);
+    font-size: 0.75em;
+}
+
+.nw-card-title {
+    font-size: 0.88em;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.nw-card-sub {
+    color: var(--nw-text-muted);
+    font-size: 0.78em;
+}
+
+/* Groups */
+
+.nw-group-list {
+    display: flex;
+    flex-direction: column;
+    gap: 0.35em;
+}
+
+.nw-group-item {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5em;
+    padding: 0.35em 0.55em;
+    border: 1px solid var(--nw-border);
+    border-radius: 3px;
+    background-color: var(--nw-surface);
+    font-size: 0.92em;
+}
+
+.nw-group-name {
+    overflow-wrap: anywhere;
+}
+
+.nw-group-rank {
+    color: var(--nw-text-muted);
+    font-size: 0.84em;
+    white-space: nowrap;
+}
+
+/* Edit-mode drag & resize affordances inside Shadow DOM */
+
+.nw-panel-edit-bar,
+.nw-panel-resize-handle {
+    display: none;
+}
+
+.nw-profile.nw-editing .nw-panel {
+    border: 1px dashed var(--nw-divider-strong);
+    border-radius: 4px;
+    padding: 0.45em 0.6em 0.65em;
+    margin-bottom: 0.55em;
+}
+
+.nw-profile.nw-editing .nw-panel.nw-dragging {
+    opacity: 0.45;
+}
+
+.nw-profile.nw-editing .nw-panel.nw-drop-before {
+    box-shadow: 0 -2px 0 0 var(--nw-accent);
+}
+
+.nw-profile.nw-editing .nw-panel.nw-drop-after {
+    box-shadow: 0 2px 0 0 var(--nw-accent);
+}
+
+.nw-profile.nw-editing .nw-profile-col.nw-drop-empty {
+    min-height: 4em;
+    border: 1px dashed var(--nw-accent);
+    border-radius: 4px;
+}
+
+.nw-profile.nw-editing .nw-panel-edit-bar {
+    display: flex;
+    align-items: center;
+    gap: 0.35em;
+    margin-bottom: 0.4em;
+    padding-bottom: 0.3em;
+    border-bottom: 1px dashed var(--nw-border);
+    font-size: 0.78em;
+    color: var(--nw-text-muted);
+    user-select: none;
+}
+
+.nw-drag-grip {
+    cursor: grab;
+    padding: 0.1em 0.4em;
+    border: 1px solid var(--nw-border);
+    border-radius: 3px;
+    background-color: var(--nw-surface);
+    color: var(--nw-text);
+}
+
+.nw-drag-grip:active {
+    cursor: grabbing;
+}
+
+.nw-edit-mini-btn {
+    padding: 0.08em 0.45em;
+    font-size: 1em;
+}
+
+.nw-profile.nw-editing .nw-panel-resize-handle {
+    display: block;
+    position: absolute;
+    left: 0.5em;
+    right: 0.5em;
+    bottom: 0;
+    height: 8px;
+    cursor: ns-resize;
+}
+
+.nw-profile.nw-editing .nw-panel-resize-handle::after {
+    content: "";
+    display: block;
+    width: 28px;
+    height: 3px;
+    margin: 2px auto 0;
+    border-radius: 2px;
+    background-color: var(--nw-divider-strong);
+}
+
+.nw-profile.nw-editing .nw-panel-resize-handle:hover::after {
+    background-color: var(--nw-accent);
+}
+
+@media (max-width: 760px) {
+    .nw-profile {
+        padding: 0.65em 12px 1em;
+    }
+
+    .nw-profile-columns {
+        grid-template-columns: minmax(0, 1fr);
+    }
+
+    .nw-profile-col-left {
+        padding-right: 0;
+    }
+
+    .nw-profile-col-right {
+        padding-left: 0;
+        border-left: none;
+        border-top: 1px solid var(--nw-divider);
+        padding-top: 0.65em;
+        margin-top: 0.25em;
+    }
+}

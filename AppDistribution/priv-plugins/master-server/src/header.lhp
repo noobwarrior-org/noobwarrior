@@ -64,7 +64,7 @@ if _SESSION.User then
         { "/v1/logout", "Logout" },
     }
 else
-    siteNavRight = { { "/login", "Login" } }
+    siteNavRight = { { "/settings", "Settings" }, { "/login", "Login" } }
 end
 
 include("plugin://http-base@noobwarrior.org/src/site_header.lhp")

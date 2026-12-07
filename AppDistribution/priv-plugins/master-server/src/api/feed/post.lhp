@@ -18,6 +18,8 @@ if not body or body:match("^%s*$") then
 end
 
 local parentStatusId = tonumber(_POST["parentStatusId"])
+local back = _POST["back"]
+local safeBack = (type(back) == "string" and back:sub(1, 1) == "/" and back:sub(2, 2) ~= "/" and not back:find("[%c]")) and back or nil
 if parentStatusId then
     local parentOrigin = _POST["parentOrigin"] or "local"
     local ok, err = _G.MASTERSERVER_FEDERATION.ReplyToStatus(user.Id, user.Name, parentOrigin, parentStatusId, body)
@@ -25,14 +27,14 @@ if parentStatusId then
         http_response_code(400)
         die(tostring(err or "Failed to reply"))
     end
-    header("Location: /feed?origin=" .. _G.MASTERSERVER_URL_ENCODE(parentOrigin) .. "&status=" .. tostring(parentStatusId))
+    header("Location: " .. (safeBack or ("/feed?origin=" .. _G.MASTERSERVER_URL_ENCODE(parentOrigin) .. "&status=" .. tostring(parentStatusId))))
 else
     local ok, idOrErr = _G.MASTERSERVER_FEDERATION.PostStatus(_G.MASTERSERVER_FULL_IDENTITY(user.Name), body)
     if not ok then
         http_response_code(400)
         die(tostring(idOrErr or "Failed to post status"))
     end
-    header("Location: /")
+    header("Location: " .. (safeBack or "/"))
 end
 http_response_code(302)
 die("")

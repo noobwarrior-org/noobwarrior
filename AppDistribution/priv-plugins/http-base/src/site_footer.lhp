@@ -13,7 +13,6 @@
                 <div class="footer">
                     <p>Powered by <a href="https://noobwarrior.org">noobWarrior</a> <?lua echo(siteFooterProduct or "") ?></p>
                     <p>This page was rendered in <?lua echo(string.format("%.2fms", os.clock() - (startRenderTime or os.clock()))) ?></p>
-                    <?lua include("plugin://http-base@noobwarrior.org/src/style_picker.lhp") ?>
                 </div>
             </div>
         </div>

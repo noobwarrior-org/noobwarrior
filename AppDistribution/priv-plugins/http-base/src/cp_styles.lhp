@@ -76,13 +76,12 @@ local preview = background ~= "" and not background:find("[\"'\\<>%s]")
     and string.format('<div class="cp-bg-preview" style="background-image: url(&quot;%s&quot;)"></div>', esc(background))
     or '<div class="cp-bg-preview"></div>'
 
-echo(string.format([[<p class="cp-note">The style every visitor sees unless they pick another one at the bottom of the page. Plugins can add more styles.</p>
+echo(string.format([[<p class="cp-note">The style every visitor sees unless they pick another one in Settings. Plugins can add more styles.</p>
 <form action="/v1/styles/save" method="post" enctype="multipart/form-data" class="cp-form" style="max-width: none;">
     <input type="hidden" name="target" value="%s">
     <div class="cp-styles">%s</div>
 
     <h3>Background</h3>
-    <p class="cp-note" style="margin: 0;">An image behind the site. With one set, the site becomes a centred column so the image shows around it.</p>
     <div class="cp-icon-row">
         %s
         <div class="cp-field" style="flex: 1 1 16em;">

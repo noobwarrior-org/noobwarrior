@@ -32,11 +32,20 @@ function EmergencyRemove(db, targetType, targetId)
     elseif targetType == "status" and mdb then
         local status = mdb:QueryTyped("SELECT Id FROM Status WHERE Id = ?;", targetId)
         if not (status and status[1]) then return false end
-        for _, reply in ipairs(mdb:QueryTyped("SELECT Id FROM Status WHERE ParentId = ?;", targetId) or {}) do
-            scrubReports(db, "status", reply.Id)
+        local queue, toDelete = { targetId }, { targetId }
+        local head = 1
+        while head <= #queue do
+            local cur = queue[head]
+            head = head + 1
+            for _, reply in ipairs(mdb:QueryTyped("SELECT Id FROM Status WHERE ParentId = ?;", cur) or {}) do
+                scrubReports(db, "status", reply.Id)
+                queue[#queue + 1] = reply.Id
+                toDelete[#toDelete + 1] = reply.Id
+            end
         end
-        mdb:QueryTyped("DELETE FROM Status WHERE ParentId = ?;", targetId)
-        mdb:QueryTyped("DELETE FROM Status WHERE Id = ?;", targetId)
+        for i = #toDelete, 1, -1 do
+            mdb:QueryTyped("DELETE FROM Status WHERE Id = ?;", toDelete[i])
+        end
     else
         return false
     end
@@ -76,7 +85,9 @@ function EmergencyPurge(db, user, ban, reason)
         mdb:QueryTyped("DELETE FROM Message WHERE FromIdentity = ? COLLATE NOCASE;", identity)
     end
 
-    db:QueryTyped("UPDATE User SET Bio = NULL, Status = NULL WHERE Id = ?;", user.Id)
+    db:QueryTyped("DELETE FROM UserProfilePanel WHERE UserId = ?;", user.Id)
+    db:QueryTyped("DELETE FROM UserStatus WHERE UserId = ? OR AuthorId = ?;", user.Id, user.Id)
+    db:QueryTyped("UPDATE User SET Bio = NULL, Status = NULL, ProfileCss = NULL WHERE Id = ?;", user.Id)
     if ban then
         EmergencyBan(db, user.Id, reason)
     end

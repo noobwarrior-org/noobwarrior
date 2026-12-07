@@ -13,8 +13,10 @@ local esc = account.esc
 
 echo('<link rel="stylesheet" href="/css/account.css"><h1>Settings</h1>')
 
+include("plugin://http-base@noobwarrior.org/src/style_picker.lhp")
+
 if _USER == nil or not _USER.Id or _USER.Id <= 0 then
-    include("plugin://http-base@noobwarrior.org/src/login-required.lhp")
+    echo('<p class="cp-note">You need to be <a href="/login">logged in</a> to change your account settings.</p>')
     return
 end
 
