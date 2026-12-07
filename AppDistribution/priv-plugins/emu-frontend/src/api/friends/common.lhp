@@ -1,0 +1,169 @@
+<?lua
+-- ////////////////////////////////////////////////////////////////////////////////
+-- noobWarrior
+-- Plugin: Server Emulator Frontend
+-- File: api/friends/common.lhp
+-- Description: Local friends and friend-request helpers backed by UserFriends and UserFriendRequest.
+-- Started by: Hattozo
+-- Started on: 12/6/2026
+-- ////////////////////////////////////////////////////////////////////////////////
+emu_friends = {}
+
+if not _G.NW_SOCIAL_SCHEMA_CHECKED then
+    local mdb = core.GetMasterDatabase()
+    if mdb ~= nil and mdb:AllowsRuntimeWrites() then
+        mdb:ExecStatement([[
+            CREATE TABLE IF NOT EXISTS "UserFriendRequest" (
+                "FromUserId" INTEGER NOT NULL,
+                "ToUserId"   INTEGER NOT NULL,
+                "Created"    INTEGER NOT NULL DEFAULT (unixepoch()),
+                PRIMARY KEY("FromUserId", "ToUserId"),
+                FOREIGN KEY("FromUserId") REFERENCES "User"("Id"),
+                FOREIGN KEY("ToUserId") REFERENCES "User"("Id")
+            );]])
+        mdb:ExecStatement([[
+            CREATE TABLE IF NOT EXISTS "UserMessage" (
+                "Id"         INTEGER PRIMARY KEY,
+                "FromUserId" INTEGER NOT NULL,
+                "ToUserId"   INTEGER NOT NULL,
+                "Subject"    TEXT NOT NULL DEFAULT '',
+                "Body"       TEXT NOT NULL,
+                "ReadFlag"   INTEGER NOT NULL DEFAULT 0,
+                "Created"    INTEGER NOT NULL DEFAULT (unixepoch()),
+                FOREIGN KEY("FromUserId") REFERENCES "User"("Id"),
+                FOREIGN KEY("ToUserId") REFERENCES "User"("Id")
+            );]])
+    end
+    _G.NW_SOCIAL_SCHEMA_CHECKED = true
+end
+
+local function firstRow(rows)
+    return type(rows) == "table" and rows[1] or nil
+end
+
+function emu_friends.find_user(db, usernameOrId)
+    if db == nil or usernameOrId == nil then return nil end
+    local s = tostring(usernameOrId):gsub("^%s+", ""):gsub("%s+$", "")
+    if s == "" then return nil end
+    local row = firstRow(db:QueryTyped(
+        "SELECT Id, Name, COALESCE(NULLIF(DisplayName, ''), Name) AS DisplayName FROM User WHERE Name = ? COLLATE NOCASE LIMIT 1;", s))
+    if row then return row end
+    local numId = tonumber(s)
+    if numId and numId > 0 then
+        return firstRow(db:QueryTyped(
+            "SELECT Id, Name, COALESCE(NULLIF(DisplayName, ''), Name) AS DisplayName FROM User WHERE Id = ? LIMIT 1;", math.floor(numId)))
+    end
+    return nil
+end
+
+function emu_friends.status(db, viewerId, otherId)
+    viewerId, otherId = tonumber(viewerId), tonumber(otherId)
+    if db == nil or not viewerId or not otherId or viewerId == otherId then
+        return "none"
+    end
+    local f = firstRow(db:QueryTyped([[
+        SELECT 1 AS ok FROM UserFriends
+        WHERE ((Id = ? AND FriendId = ?) OR (Id = ? AND FriendId = ?))
+          AND (UnfriendedSince IS NULL OR UnfriendedSince = 0)
+        LIMIT 1;]], viewerId, otherId, otherId, viewerId))
+    if f then return "friends" end
+
+    local outReq = firstRow(db:QueryTyped(
+        "SELECT 1 AS ok FROM UserFriendRequest WHERE FromUserId = ? AND ToUserId = ? LIMIT 1;",
+        viewerId, otherId))
+    if outReq then return "outgoing" end
+
+    local inReq = firstRow(db:QueryTyped(
+        "SELECT 1 AS ok FROM UserFriendRequest WHERE FromUserId = ? AND ToUserId = ? LIMIT 1;",
+        otherId, viewerId))
+    if inReq then return "incoming" end
+
+    return "none"
+end
+
+function emu_friends.make_friends(db, a, b)
+    local now = os.time()
+    db:QueryTyped("DELETE FROM UserFriendRequest WHERE (FromUserId = ? AND ToUserId = ?) OR (FromUserId = ? AND ToUserId = ?);", a, b, b, a)
+    db:QueryTyped("DELETE FROM UserFriends WHERE (Id = ? AND FriendId = ?) OR (Id = ? AND FriendId = ?);", a, b, b, a)
+    db:QueryTyped("INSERT INTO UserFriends (Id, FriendId, FriendedSince) VALUES (?, ?, ?);", a, b, now)
+    db:MarkDirty()
+end
+
+function emu_friends.request(db, viewerId, targetName)
+    local other = emu_friends.find_user(db, targetName)
+    if not other then return false, "User not found." end
+    local otherId = tonumber(other.Id)
+    if otherId == tonumber(viewerId) then return false, "You cannot friend yourself." end
+
+    local st = emu_friends.status(db, viewerId, otherId)
+    if st == "friends" then return true end
+    if st == "incoming" then
+        emu_friends.make_friends(db, viewerId, otherId)
+        return true
+    end
+    if st == "outgoing" then return true end
+
+    db:QueryTyped("INSERT OR REPLACE INTO UserFriendRequest (FromUserId, ToUserId, Created) VALUES (?, ?, unixepoch());", viewerId, otherId)
+    db:MarkDirty()
+    return true
+end
+
+function emu_friends.accept(db, viewerId, targetName)
+    local other = emu_friends.find_user(db, targetName)
+    if not other then return false, "User not found." end
+    local otherId = tonumber(other.Id)
+    local req = firstRow(db:QueryTyped(
+        "SELECT 1 AS ok FROM UserFriendRequest WHERE FromUserId = ? AND ToUserId = ? LIMIT 1;",
+        otherId, viewerId))
+    if not req then return false, "No pending friend request from that user." end
+    emu_friends.make_friends(db, viewerId, otherId)
+    return true
+end
+
+function emu_friends.remove(db, viewerId, targetName)
+    local other = emu_friends.find_user(db, targetName)
+    if not other then return false, "User not found." end
+    local otherId = tonumber(other.Id)
+    db:QueryTyped("DELETE FROM UserFriendRequest WHERE (FromUserId = ? AND ToUserId = ?) OR (FromUserId = ? AND ToUserId = ?);", viewerId, otherId, otherId, viewerId)
+    db:QueryTyped("DELETE FROM UserFriends WHERE (Id = ? AND FriendId = ?) OR (Id = ? AND FriendId = ?);", viewerId, otherId, otherId, viewerId)
+    db:MarkDirty()
+    return true
+end
+
+function emu_friends.list(db, userId, limit)
+    limit = tonumber(limit) or 24
+    if db == nil or not userId then return {} end
+    local rows = db:QueryTyped([[
+        SELECT u.Id, u.Name, COALESCE(NULLIF(u.DisplayName, ''), u.Name) AS DisplayName, u.Status
+        FROM (
+            SELECT FriendId AS OtherId FROM UserFriends WHERE Id = ?1 AND (UnfriendedSince IS NULL OR UnfriendedSince = 0)
+            UNION
+            SELECT Id AS OtherId FROM UserFriends WHERE FriendId = ?1 AND (UnfriendedSince IS NULL OR UnfriendedSince = 0)
+        ) f
+        JOIN User u ON u.Id = f.OtherId
+        ORDER BY u.Name ASC LIMIT ?2;]], userId, limit)
+    return type(rows) == "table" and rows or {}
+end
+
+function emu_friends.incoming(db, userId)
+    if db == nil or not userId then return {} end
+    local rows = db:QueryTyped([[
+        SELECT u.Id, u.Name, COALESCE(NULLIF(u.DisplayName, ''), u.Name) AS DisplayName, r.Created
+        FROM UserFriendRequest r
+        JOIN User u ON u.Id = r.FromUserId
+        WHERE r.ToUserId = ?
+        ORDER BY r.Created DESC LIMIT 20;]], userId)
+    return type(rows) == "table" and rows or {}
+end
+
+function emu_friends.outgoing(db, userId)
+    if db == nil or not userId then return {} end
+    local rows = db:QueryTyped([[
+        SELECT u.Id, u.Name, COALESCE(NULLIF(u.DisplayName, ''), u.Name) AS DisplayName, r.Created
+        FROM UserFriendRequest r
+        JOIN User u ON u.Id = r.ToUserId
+        WHERE r.FromUserId = ?
+        ORDER BY r.Created DESC LIMIT 20;]], userId)
+    return type(rows) == "table" and rows or {}
+end
+?>

@@ -1,0 +1,316 @@
+<?lua
+-- ////////////////////////////////////////////////////////////////////////////////
+-- noobWarrior
+-- Plugin: HTTP Server Base
+-- File: avatar_page.lhp
+-- Description: Shared Web Avatar Editor page for server emulator and master server.
+-- Started by: Hattozo
+-- Started on: 12/6/2026
+-- ////////////////////////////////////////////////////////////////////////////////
+include("plugin://http-base@noobwarrior.org/src/profile_common.lhp")
+local esc = profile.esc
+local enc = profile.enc
+
+echo('<link rel="stylesheet" href="/css/avatar.css">')
+
+if _USER == nil or _USER.Id == nil then
+    echo('<div class="av-page"><h1>Avatar Editor</h1><p class="av-empty">You must <a href="/login">log in</a> to customize your avatar.</p></div>')
+    return
+end
+
+local userId = tonumber(_USER.Id)
+local db = core.GetMasterDatabase()
+local dbm = core.GetEmuDbManager()
+local rules = json.parse(core.GetAvatarRulesJson())
+local palette = rules.bodyColorsPalette or {}
+local hexByName = {}
+for _, c in ipairs(palette) do
+    hexByName[c.name] = c.hexColor
+end
+
+local wearableTypeInfo = {}
+local limitsMap = {}
+for _, wt in ipairs(rules.wearableAssetTypes or {}) do
+    local tid = tonumber(wt.id)
+    if tid then
+        wearableTypeInfo[tid] = wt.name
+        limitsMap[tostring(tid)] = tonumber(wt.maxNumber) or 0
+    end
+end
+
+local function catForType(tid)
+    if tid == 2 or tid == 11 or tid == 12 then return "clothing" end
+    if tid == 17 or tid == 18 or tid == 79 then return "faces" end
+    if tid == 19 then return "gear" end
+    if (tid >= 27 and tid <= 32) or (tid >= 48 and tid <= 56) or tid == 61 or tid == 78 then return "body" end
+    return "accessories"
+end
+
+-- Server default preset
+local function presetHex(partKey, fallback)
+    local name = reg.GetKeyValue("emu.avatar.default.colors." .. partKey)
+    return (name and hexByName[name]) or fallback
+end
+
+local defaultAvatarType = reg.GetKeyValue("emu.avatar.default.avatar_type") or "R6"
+local allowedAvatarTypes = reg.GetKeyValue("emu.avatar.avatar_types") or "both"
+if allowedAvatarTypes == "R6" or allowedAvatarTypes == "R15" then
+    defaultAvatarType = allowedAvatarTypes
+end
+
+local defaultWorn = {}
+local defList = reg.GetKeyValue("emu.avatar.default.items")
+if type(defList) == "table" then
+    for _, id in ipairs(defList) do
+        local n = math.floor(tonumber(id) or 0)
+        if n > 0 then defaultWorn[#defaultWorn + 1] = n end
+    end
+end
+
+local defaults = {
+    avatarType = defaultAvatarType,
+    colors = {
+        head     = presetHex("head", "#F5CD30"),
+        torso    = presetHex("torso", "#0D69AC"),
+        rightArm = presetHex("right_arm", "#F5CD30"),
+        leftArm  = presetHex("left_arm", "#F5CD30"),
+        rightLeg = presetHex("right_leg", "#A4BD47"),
+        leftLeg  = presetHex("left_leg", "#A4BD47"),
+    },
+    scales = {
+        height = 1.0, width = 1.0, head = 1.0,
+        proportion = 0.0, bodyType = defaultAvatarType == "R15" and 1.0 or 0.0,
+    },
+    worn = defaultWorn,
+}
+
+-- Current saved avatar (mirrors AvatarAppearance::ReadAppearanceFromDb)
+local current = {
+    avatarType = defaults.avatarType,
+    colors = {
+        head = defaults.colors.head, torso = defaults.colors.torso,
+        rightArm = defaults.colors.rightArm, leftArm = defaults.colors.leftArm,
+        rightLeg = defaults.colors.rightLeg, leftLeg = defaults.colors.leftLeg,
+    },
+    scales = {
+        height = defaults.scales.height, width = defaults.scales.width,
+        head = defaults.scales.head, proportion = defaults.scales.proportion,
+        bodyType = defaults.scales.bodyType,
+    },
+    worn = {},
+}
+
+local hasSaved = false
+if db ~= nil then
+    local savedRows = db:QueryTyped("SELECT BodyPart, Color3 FROM UserCharacterBodyColor WHERE Id = ?;", userId)
+    if type(savedRows) == "table" and #savedRows > 0 then
+        hasSaved = true
+        local partKeyByIdx = { [0] = "head", [1] = "torso", [2] = "rightArm", [3] = "leftArm", [4] = "rightLeg", [5] = "leftLeg" }
+        for _, r in ipairs(savedRows) do
+            local key = partKeyByIdx[tonumber(r.BodyPart)]
+            local packed = tonumber(r.Color3)
+            if key and packed then
+                current.colors[key] = string.format("#%06X", math.floor(packed) % 16777216)
+            end
+        end
+        local itemRows = db:QueryTyped("SELECT AssetId FROM UserCharacterItem WHERE Id = ?;", userId)
+        for _, r in ipairs(type(itemRows) == "table" and itemRows or {}) do
+            local aid = tonumber(r.AssetId)
+            if aid and aid > 0 then current.worn[#current.worn + 1] = aid end
+        end
+        local urows = db:QueryTyped(
+            "SELECT CharacterBodyType, CharacterWidth, CharacterHeight, CharacterHead, CharacterProportions FROM User WHERE Id = ? LIMIT 1;",
+            userId)
+        if type(urows) == "table" and urows[1] then
+            local u = urows[1]
+            if u.CharacterBodyType ~= nil then current.scales.bodyType = tonumber(u.CharacterBodyType) or 0.0 end
+            if u.CharacterWidth ~= nil and tonumber(u.CharacterWidth) > 0 then current.scales.width = tonumber(u.CharacterWidth) end
+            if u.CharacterHeight ~= nil and tonumber(u.CharacterHeight) > 0 then current.scales.height = tonumber(u.CharacterHeight) end
+            if u.CharacterHead ~= nil and tonumber(u.CharacterHead) > 0 then current.scales.head = tonumber(u.CharacterHead) end
+            if u.CharacterProportions ~= nil then current.scales.proportion = tonumber(u.CharacterProportions) or 0.0 end
+            current.avatarType = current.scales.bodyType >= 1.0 and "R15" or "R6"
+            if allowedAvatarTypes == "R6" or allowedAvatarTypes == "R15" then
+                current.avatarType = allowedAvatarTypes
+            end
+        end
+    end
+end
+if not hasSaved then
+    for _, id in ipairs(defaultWorn) do current.worn[#current.worn + 1] = id end
+end
+
+-- Gather wearable items: user's owned inventory items + currently worn items
+local candidateIds, seenCand = {}, {}
+local function addCandidate(aid)
+    aid = tonumber(aid)
+    if aid and aid > 0 and not seenCand[aid] then
+        seenCand[aid] = true
+        candidateIds[#candidateIds + 1] = aid
+    end
+end
+
+for _, aid in ipairs(current.worn) do addCandidate(aid) end
+if db ~= nil then
+    local invRows = db:QueryTyped("SELECT AssetId FROM UserInventory WHERE Id = ? AND AssetId IS NOT NULL ORDER BY PurchasedTimestamp DESC LIMIT 300;", userId)
+    for _, r in ipairs(type(invRows) == "table" and invRows or {}) do
+        addCandidate(r.AssetId)
+    end
+    local bRows = db:QueryTyped([[
+        SELECT ba.AssetId FROM UserInventory ui
+        JOIN BundleAsset ba ON ba.Id = ui.BundleId
+        WHERE ui.Id = ? AND ui.BundleId IS NOT NULL LIMIT 200;]], userId)
+    for _, r in ipairs(type(bRows) == "table" and bRows or {}) do
+        addCandidate(r.AssetId)
+    end
+end
+
+local wardrobe = {}
+for _, aid in ipairs(candidateIds) do
+    local adb = dbm and dbm:GetFirstDbWhereItemExists(ItemType.Asset, aid) or nil
+    if adb ~= nil then
+        local ar = adb:QueryTyped("SELECT Name, Type FROM Asset WHERE Id = ? LIMIT 1;", aid)
+        if type(ar) == "table" and ar[1] then
+            local tid = tonumber(ar[1].Type)
+            if tid and wearableTypeInfo[tid] then
+                wardrobe[#wardrobe + 1] = {
+                    id = aid,
+                    name = (ar[1].Name and ar[1].Name ~= "") and tostring(ar[1].Name) or ("Asset #" .. tostring(aid)),
+                    typeId = tid,
+                    typeName = wearableTypeInfo[tid],
+                    cat = catForType(tid),
+                    iconUrl = string.format("/v1/items/icon?db=%s&type=Asset&id=%d", enc(adb:GetFileName()), aid),
+                }
+            end
+        end
+    end
+end
+
+local editorCfg = {
+    avatarType = current.avatarType,
+    colors = current.colors,
+    scales = current.scales,
+    worn = current.worn,
+    defaults = defaults,
+    limits = limitsMap,
+    items = wardrobe,
+}
+local cfgJson = json.stringify(editorCfg):gsub("</", "<\\/")
+
+local SCALE_SPECS = {
+    { key = "height",     label = "Height" },
+    { key = "width",      label = "Width" },
+    { key = "head",       label = "Head" },
+    { key = "proportion", label = "Proportions" },
+    { key = "bodyType",   label = "Body Type" },
+}
+?>
+<div class="av-page" id="nw-avatar-editor">
+    <div class="av-head">
+        <h1>Avatar Editor</h1>
+        <div class="av-head-actions">
+            <span class="av-status" id="av-status"></span>
+            <a class="av-btn" href="/catalog">Browse Catalog</a>
+            <button type="button" class="av-btn" id="av-reset-btn">Reset Default</button>
+            <button type="button" class="av-btn av-btn-primary" id="av-save-btn">Save Avatar</button>
+        </div>
+    </div>
+
+    <div class="av-layout">
+        <div class="av-preview-card">
+            <div class="av-stage">
+                <div class="av-placeholder">
+                    <span>Avatar preview</span>
+                </div>
+            </div>
+
+            <div class="av-subhead">Currently Wearing</div>
+            <div class="av-worn-list" id="av-worn-list"></div>
+        </div>
+
+        <div class="av-panel">
+            <div class="av-tabs">
+                <button type="button" class="av-tab active" data-tab="wardrobe">Wardrobe</button>
+                <button type="button" class="av-tab" data-tab="colors">Body Colors</button>
+                <button type="button" class="av-tab" data-tab="scales">Rig &amp; Scales</button>
+            </div>
+
+            <div class="av-tab-pane active" data-pane="wardrobe">
+                <div class="av-filter-bar">
+                    <input type="search" id="av-item-search" placeholder="Filter owned items...">
+                    <select id="av-item-cat">
+                        <option value="all">All Categories</option>
+                        <option value="accessories">Hats &amp; Accessories</option>
+                        <option value="clothing">Clothing</option>
+                        <option value="faces">Faces &amp; Heads</option>
+                        <option value="gear">Gear</option>
+                        <option value="body">Body &amp; Animations</option>
+                    </select>
+                </div>
+                <?lua if #wardrobe == 0 then ?>
+                    <p class="av-empty">Your wardrobe is empty. Visit the <a href="/catalog">Catalog</a> to pick up hats, shirts, pants, and gear.</p>
+                <?lua else ?>
+                    <div class="av-item-grid">
+                        <?lua for _, it in ipairs(wardrobe) do ?>
+                            <button type="button" class="av-item-card" data-id="<?lua echo(string.format("%d", it.id)) ?>" data-name="<?lua echo(esc(it.name)) ?>" data-cat="<?lua echo(esc(it.cat)) ?>">
+                                <span class="av-item-thumb">
+                                    <img src="<?lua echo(esc(it.iconUrl)) ?>" alt="" loading="lazy" onerror="this.style.display='none'">
+                                    <span class="av-item-tag">Worn</span>
+                                </span>
+                                <span class="av-item-name"><?lua echo(esc(it.name)) ?></span>
+                                <span class="av-item-type"><?lua echo(esc(it.typeName)) ?></span>
+                            </button>
+                        <?lua end ?>
+                    </div>
+                <?lua end ?>
+            </div>
+
+            <div class="av-tab-pane" data-pane="colors">
+                <div class="av-part-bar">
+                    <button type="button" class="av-part-btn active" data-part="all">All</button>
+                    <button type="button" class="av-part-btn" data-part="head"><span class="av-part-dot"></span>Head</button>
+                    <button type="button" class="av-part-btn" data-part="torso"><span class="av-part-dot"></span>Torso</button>
+                    <button type="button" class="av-part-btn" data-part="leftArm"><span class="av-part-dot"></span>Left Arm</button>
+                    <button type="button" class="av-part-btn" data-part="rightArm"><span class="av-part-dot"></span>Right Arm</button>
+                    <button type="button" class="av-part-btn" data-part="leftLeg"><span class="av-part-dot"></span>Left Leg</button>
+                    <button type="button" class="av-part-btn" data-part="rightLeg"><span class="av-part-dot"></span>Right Leg</button>
+                </div>
+                <div class="av-palette">
+                    <?lua for _, c in ipairs(palette) do ?>
+                        <button type="button" class="av-swatch-btn" data-hex="<?lua echo(esc(c.hexColor)) ?>" title="<?lua echo(esc(c.name)) ?>" style="background-color: <?lua echo(esc(c.hexColor)) ?>;"></button>
+                    <?lua end ?>
+                </div>
+            </div>
+
+            <div class="av-tab-pane" data-pane="scales">
+                <div class="av-subhead">Avatar Type</div>
+                <div class="av-rig-row">
+                    <button type="button" class="av-rig-btn" data-rig="R6"<?lua echo(allowedAvatarTypes == "R15" and " disabled" or "") ?>>R6</button>
+                    <button type="button" class="av-rig-btn" data-rig="R15"<?lua echo(allowedAvatarTypes == "R6" and " disabled" or "") ?>>R15</button>
+                </div>
+                <div class="av-subhead">Body Proportions</div>
+                <div class="av-scale-list">
+                    <?lua for _, sp in ipairs(SCALE_SPECS) do
+                        local r = rules.scales and rules.scales[sp.key] or {}
+                        local mn = tonumber(r.min) or 0.0
+                        local mx = tonumber(r.max) or 1.0
+                        local step = tonumber(r.increment) or 0.05
+                        if step <= 0 then step = 0.05 end
+                        local cur = tonumber(current.scales[sp.key]) or mn
+                    ?>
+                        <label class="av-scale-row">
+                            <span><?lua echo(esc(sp.label)) ?></span>
+                            <input type="range" class="av-scale-input" data-scale="<?lua echo(esc(sp.key)) ?>"
+                                min="<?lua echo(string.format("%.2f", mn)) ?>"
+                                max="<?lua echo(string.format("%.2f", mx)) ?>"
+                                step="<?lua echo(string.format("%.2f", step)) ?>"
+                                value="<?lua echo(string.format("%.2f", cur)) ?>">
+                            <span class="av-scale-val" id="av-scale-val-<?lua echo(esc(sp.key)) ?>"><?lua echo(string.format("%.2f", cur)) ?></span>
+                        </label>
+                    <?lua end ?>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+<script type="application/json" id="nw-avatar-data"><?lua echo(cfgJson) ?></script>
+<script src="/js/avatar-editor.js"></script>

@@ -44,10 +44,10 @@ if isMaster then
     if tagline ~= "" and tagline ~= "My noobWarrior server" then
         lead = tagline
     else
-        lead = "Sign in to catch up on your feed, keep track of friends across federated servers, browse live games, and share files on the workshop."
+        lead = "Log in to see your feed, message friends across federated servers, and join running games."
     end
 else
-    lead = "Sign in to join games hosted on this server, post on the forums, and customize your homepage and profile."
+    lead = "Log in to play games on this server, post on the forums, and set up your profile."
 end
 
 local actions = {
@@ -94,15 +94,15 @@ if isMaster then
         <p>%s</p>
         <p><a href="/workshop">Open workshop</a></p>
     </div>]], workshopCount > 0
-        and string.format("%d shared database%s and asset pack%s ready to browse.", workshopCount, workshopCount == 1 and "" or "s", workshopCount == 1 and "" or "s")
-        or "Browse and share .nwdb worlds, models, and game packs with the community.")
+        and string.format("%d .nwdb upload%s ready to download.", workshopCount, workshopCount == 1 and "" or "s")
+        or "Download or share .nwdb worlds and asset packs.")
 
     cards[#cards + 1] = string.format([[<div class="nw-guest-card">
-        <h2>Community &amp; Federation</h2>
-        <p>%d forum thread%s%s. Sign in to add friends, post to the feed, and send messages.</p>
-        <p><a href="/forums">Visit the forums</a></p>
+        <h2>Forums &amp; Peers</h2>
+        <p>%d forum thread%s%s. Log in to add friends, post statuses, or send messages.</p>
+        <p><a href="/forums">Open forums</a></p>
     </div>]], forumThreads, forumThreads == 1 and "" or "s",
-        peerCount > 0 and string.format(" and %d federated peer%s", peerCount, peerCount == 1 and "" or "s") or "")
+        peerCount > 0 and string.format(" across %d linked peer%s", peerCount, peerCount == 1 and "" or "s") or "")
 else
     local gameList = ctx.LoadGames and ctx.LoadGames(8) or {}
     local liveServers = ctx.LoadServers and ctx.LoadServers() or {}
@@ -112,22 +112,22 @@ else
         <p>%s</p>
         <p><a href="/games">See all games</a></p>
     </div>]], #gameList > 0
-        and string.format("%d game%s available on this server%s.", #gameList, #gameList == 1 and "" or "s",
-            #liveServers > 0 and string.format(", with %d live server%s running", #liveServers, #liveServers == 1 and "" or "s") or "")
-        or "Mounted places and universes show up here once a database is loaded.")
+        and string.format("%d game%s hosted here%s.", #gameList, #gameList == 1 and "" or "s",
+            #liveServers > 0 and string.format(", %d running right now", #liveServers) or "")
+        or "Mounted places show up here once a database is loaded.")
 
     cards[#cards + 1] = string.format([[<div class="nw-guest-card">
         <h2>Forums</h2>
         <p>%s</p>
         <p><a href="/forums">Open forums</a></p>
     </div>]], forumThreads > 0
-        and string.format("%d discussion thread%s active on this server.", forumThreads, forumThreads == 1 and "" or "s")
-        or "Talk with other players, share builds, and follow server updates.")
+        and string.format("%d thread%s posted so far.", forumThreads, forumThreads == 1 and "" or "s")
+        or "No threads yet. Log in to start one.")
 
     cards[#cards + 1] = [[<div class="nw-guest-card">
-        <h2>Your Space</h2>
-        <p>Sign in to arrange your own homepage, post updates on your feed, and style your profile with custom CSS.</p>
-        <p><a href="/settings">Website style settings</a></p>
+        <h2>Profile &amp; Styles</h2>
+        <p>Log in to arrange your homepage panels or theme your profile with custom CSS.</p>
+        <p><a href="/settings">Site style settings</a></p>
     </div>]]
 end
 
@@ -171,8 +171,8 @@ if #featuredGames > 0 then
 end
 
 if userCount == 0 then
-    local extra = isMaster and "" or ' You can also set a custom welcome message via <code>emu.homepage.guest_msg</code> in <code>registry.lua</code>.'
-    echo('<div class="nw-guest-note">Setting up this server? Create your first account from the desktop app or CLI, then configure registration, branding, and styles from the <a href="/control-panel">Control Panel</a>.' .. extra .. "</div>")
+    local extra = isMaster and "" or ' You can replace this page by setting <code>emu.homepage.guest_msg</code> in <code>registry.lua</code>.'
+    echo('<div class="nw-guest-note">First time running this server? Make an admin account in the desktop app or CLI, then open the <a href="/control-panel">Control Panel</a>.' .. extra .. "</div>")
 end
 
 echo("</div>")

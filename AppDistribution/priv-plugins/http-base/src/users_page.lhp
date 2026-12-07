@@ -1,0 +1,130 @@
+<?lua
+-- ////////////////////////////////////////////////////////////////////////////////
+-- noobWarrior
+-- Plugin: HTTP Server Base
+-- File: users_page.lhp
+-- Description: Shared searchable, paginated Users directory page.
+-- Started by: Hattozo
+-- Started on: 12/6/2026
+-- ////////////////////////////////////////////////////////////////////////////////
+include("plugin://http-base@noobwarrior.org/src/profile_common.lhp")
+local esc = profile.esc
+local enc = profile.enc
+local ctx = usersContext or {}
+local isMaster = ctx.IsMaster == true
+local db = core.GetMasterDatabase()
+
+local q = tostring(_GET["q"] or ""):gsub("^%s+", ""):gsub("%s+$", "")
+local page = math.max(1, math.floor(tonumber(_GET["page"]) or 1))
+local perPage = 24
+local total = 0
+local rows = {}
+
+if db ~= nil then
+    if q ~= "" then
+        local like = "%" .. q .. "%"
+        local c = db:QueryTyped(
+            "SELECT COUNT(*) AS N FROM User WHERE Name LIKE ? COLLATE NOCASE OR DisplayName LIKE ? COLLATE NOCASE;",
+            like, like)
+        total = (type(c) == "table" and c[1] and tonumber(c[1].N)) or 0
+        local pages = math.max(1, math.ceil(total / perPage))
+        if page > pages then page = pages end
+        rows = db:QueryTyped([[
+            SELECT Id, Name, COALESCE(NULLIF(DisplayName, ''), Name) AS DisplayName, Bio, JoinDate
+            FROM User
+            WHERE Name LIKE ? COLLATE NOCASE OR DisplayName LIKE ? COLLATE NOCASE
+            ORDER BY Id ASC LIMIT ? OFFSET ?;]],
+            like, like, perPage, (page - 1) * perPage) or {}
+    else
+        local c = db:QueryTyped("SELECT COUNT(*) AS N FROM User;")
+        total = (type(c) == "table" and c[1] and tonumber(c[1].N)) or 0
+        local pages = math.max(1, math.ceil(total / perPage))
+        if page > pages then page = pages end
+        rows = db:QueryTyped([[
+            SELECT Id, Name, COALESCE(NULLIF(DisplayName, ''), Name) AS DisplayName, Bio, JoinDate
+            FROM User ORDER BY Id ASC LIMIT ? OFFSET ?;]],
+            perPage, (page - 1) * perPage) or {}
+    end
+end
+
+local pages = math.max(1, math.ceil(total / perPage))
+local function pageUrl(p)
+    local parts = {}
+    if q ~= "" then parts[#parts + 1] = "q=" .. enc(q) end
+    if p > 1 then parts[#parts + 1] = "page=" .. tostring(p) end
+    return "/users" .. (#parts > 0 and ("?" .. table.concat(parts, "&")) or "")
+end
+?>
+<link rel="stylesheet" href="/css/social.css">
+<div class="soc-page">
+    <div class="soc-head">
+        <h1>Users</h1>
+        <form class="soc-search" action="/users" method="get">
+            <input type="search" name="q" value="<?lua echo(esc(q)) ?>" placeholder="Search players...">
+            <button type="submit" class="soc-btn">Search</button>
+            <?lua if q ~= "" then ?>
+                <a class="soc-btn" href="/users">Clear</a>
+            <?lua end ?>
+        </form>
+    </div>
+
+    <p class="soc-count"><?lua
+        if q ~= "" then
+            echo(string.format("%d player%s matching \"%s\"", total, total == 1 and "" or "s", esc(q)))
+        else
+            echo(string.format("%d registered player%s", total, total == 1 and "" or "s"))
+        end
+    ?></p>
+
+    <?lua if type(rows) ~= "table" or #rows == 0 then ?>
+        <p class="soc-empty">No players found.</p>
+    <?lua else ?>
+        <div class="soc-user-grid">
+            <?lua for _, u in ipairs(rows) do
+                local uid = tonumber(u.Id) or 0
+                local uname = tostring(u.Name or "")
+                local disp = tostring(u.DisplayName or uname)
+                local url = isMaster and ("/@" .. enc(uname)) or string.format("/users/%d/profile", uid)
+                local initial = disp:sub(1, 1):upper()
+                if initial == "" then initial = "?" end
+                local hasAv = profile.has_avatar(db, uid)
+                local avUrl = nil
+                if hasAv then
+                    avUrl = isMaster and ("/fed/v1/headshot?handle=" .. enc(uname)) or string.format("/emu-thumbnail?assetId=%d&type=AvatarHeadShot", uid)
+                end
+                local bio = tostring(u.Bio or ""):gsub("%s+", " "):gsub("^%s+", ""):gsub("%s+$", "")
+            ?>
+                <a class="soc-user-card" href="<?lua echo(esc(url)) ?>">
+                    <span class="soc-avatar">
+                        <?lua if avUrl then ?>
+                            <img src="<?lua echo(esc(avUrl)) ?>" alt="">
+                        <?lua else ?>
+                            <?lua echo(esc(initial)) ?>
+                        <?lua end ?>
+                    </span>
+                    <span class="soc-user-meta">
+                        <div class="soc-user-name"><?lua echo(esc(disp)) ?></div>
+                        <div class="soc-user-handle">@<?lua echo(esc(uname)) ?></div>
+                        <?lua if bio ~= "" then ?>
+                            <div class="soc-user-bio"><?lua echo(esc(bio)) ?></div>
+                        <?lua end ?>
+                    </span>
+                </a>
+            <?lua end ?>
+        </div>
+
+        <?lua if pages > 1 then ?>
+            <div class="soc-pager">
+                <span>Page <?lua echo(tostring(page)) ?> of <?lua echo(tostring(pages)) ?></span>
+                <div class="soc-pager-links">
+                    <?lua if page > 1 then ?>
+                        <a class="soc-btn" href="<?lua echo(esc(pageUrl(page - 1))) ?>">Previous</a>
+                    <?lua end ?>
+                    <?lua if page < pages then ?>
+                        <a class="soc-btn" href="<?lua echo(esc(pageUrl(page + 1))) ?>">Next</a>
+                    <?lua end ?>
+                </div>
+            </div>
+        <?lua end ?>
+    <?lua end ?>
+</div>

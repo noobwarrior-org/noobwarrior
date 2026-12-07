@@ -1,0 +1,14 @@
+<?lua
+-- ////////////////////////////////////////////////////////////////////////////////
+-- noobWarrior
+-- Plugin: Server Emulator Frontend
+-- File: avatar.lhp
+-- Description: Web Avatar Editor page on the server emulator.
+-- Started by: Hattozo
+-- Started on: 12/6/2026
+-- ////////////////////////////////////////////////////////////////////////////////
+pageTitle = "Avatar"
+include("header.lhp")
+include("plugin://http-base@noobwarrior.org/src/avatar_page.lhp")
+include("footer.lhp")
+?>

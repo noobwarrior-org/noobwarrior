@@ -100,6 +100,7 @@ local function renderPanelBody(panel)
             <a class="nw-home-avatar" href="%s" aria-label="Your profile"><span>%s</span>%s</a>
             <div class="nw-home-avatar-links">
                 <a href="%s">Profile</a>
+                <a href="/avatar">Avatar</a>
                 <a href="/settings">Settings</a>
             </div>
         </div>]], esc(ctx.ProfileUrl or "/"), esc(initial), avImg, esc(ctx.ProfileUrl or "/")), nil, nil
@@ -260,14 +261,28 @@ local function renderPanelBody(panel)
                 </details>]], label, label, flatCls, table.concat(childParts))
             end
 
+            local handleHtml = s.IsGroupShout
+                and '<span class="nw-home-feed-handle">Group Shout</span>'
+                or string.format('<span class="nw-home-feed-handle">@%s</span>', esc(authorHandle))
+            local postedByHtml = ""
+            if s.IsGroupShout and s.PostedByName then
+                if s.PostedByUrl then
+                    postedByHtml = string.format('<div class="nw-home-feed-time">(posted by <a href="%s">%s</a>)</div>',
+                        esc(s.PostedByUrl), esc(s.PostedByName))
+                else
+                    postedByHtml = string.format('<div class="nw-home-feed-time">(posted by %s)</div>', esc(s.PostedByName))
+                end
+            end
+
             return string.format([[<article class="nw-home-feed-item%s">
                 <a class="nw-home-feed-av%s" href="%s" aria-label="%s"><span>%s</span>%s</a>
                 <div class="nw-home-feed-main">
                     <div class="nw-home-feed-head">
                         <a class="nw-home-feed-author" href="%s">%s</a>
-                        <span class="nw-home-feed-handle">@%s</span>%s
+                        %s%s
                     </div>
                     <div class="nw-home-feed-body">%s</div>
+                    %s
                     %s
                     %s
                 </div>
@@ -275,8 +290,9 @@ local function renderPanelBody(panel)
                 isReply and " nw-home-feed-reply" or "",
                 isReply and " nw-home-feed-av-sm" or "",
                 esc(authorUrl), esc(authorName), esc(avInit), avImg,
-                esc(authorUrl), esc(authorName), esc(authorHandle), timeHtml,
+                esc(authorUrl), esc(authorName), handleHtml, timeHtml,
                 profile.format_text(s.Body or ""),
+                postedByHtml,
                 actionsHtml,
                 repliesHtml)
         end
@@ -378,14 +394,14 @@ local function renderPanelBody(panel)
     elseif kind == "groups" then
         local list = loadGroups()
         if #list == 0 then
-            return '<p class="nw-hempty">Not a member of any groups yet.</p>', nil, nil
+            return '<p class="nw-hempty">Not a member of any groups yet.</p>', nil, "/groups"
         end
         local rows = {}
         for _, g in ipairs(list) do
-            rows[#rows + 1] = string.format([[<div class="nw-home-row-item"><span>%s</span><span class="nw-home-row-meta">Rank %d</span></div>]],
-                esc(g.Name or "Group"), tonumber(g.Rank) or 0)
+            rows[#rows + 1] = string.format([[<div class="nw-home-row-item"><a href="/groups/%d">%s</a><span class="nw-home-row-meta">Rank %d</span></div>]],
+                tonumber(g.Id) or 0, esc(g.Name or "Group"), tonumber(g.Rank) or 0)
         end
-        return '<div class="nw-home-list">' .. table.concat(rows) .. "</div>", #list, nil
+        return '<div class="nw-home-list">' .. table.concat(rows) .. "</div>", #list, "/groups"
 
     elseif kind == "text" then
         local text = tostring(panel.Content or "")

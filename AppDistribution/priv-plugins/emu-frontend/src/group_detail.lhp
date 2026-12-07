@@ -1,0 +1,15 @@
+<?lua
+-- ////////////////////////////////////////////////////////////////////////////////
+-- noobWarrior
+-- Plugin: Server Emulator Frontend
+-- File: group_detail.lhp
+-- Description: Group detail page on the server emulator.
+-- Started by: Hattozo
+-- Started on: 12/6/2026
+-- ////////////////////////////////////////////////////////////////////////////////
+pageTitle = "Group"
+include("header.lhp")
+groupContext = { IsMaster = false }
+include("plugin://http-base@noobwarrior.org/src/group_detail.lhp")
+include("footer.lhp")
+?>

@@ -287,19 +287,50 @@ if invCol and _USER and _USER.Id then
     end
 end
 
+local FAVORITE_COL = {
+    Asset    = "AssetId",
+    Badge    = "BadgeId",
+    Bundle   = "BundleId",
+    Group    = "GroupId",
+    Pass     = "PassId",
+    Universe = "UniverseId",
+}
+
+local isFavorited = false
+local favCol = FAVORITE_COL[itemTypeName]
+local localFavCount = 0
+if favCol then
+    local master = core.GetMasterDatabase()
+    if master then
+        local cf = firstRow(master:QueryTyped(
+            string.format("SELECT COUNT(*) AS C FROM UserFavorites WHERE %s = ?;", favCol), id))
+        localFavCount = cf and tonumber(cf.C) or 0
+        if _USER and _USER.Id then
+            local mf = firstRow(master:QueryTyped(
+                string.format("SELECT 1 AS ok FROM UserFavorites WHERE Id = ? AND %s = ? LIMIT 1;", favCol),
+                tonumber(_USER.Id), id))
+            isFavorited = (mf ~= nil)
+        end
+    end
+end
+
 -- Favorites & voting bar + extra stats
 local favCount, likeCount, dislikeCount = nil, nil, nil
 local extraStats = {}
 
 if isAsset and historical then
-    favCount = tonumber(historical.Favorites)
+    favCount = (tonumber(historical.Favorites) or 0) + localFavCount
     likeCount = tonumber(historical.Likes)
     dislikeCount = tonumber(historical.Dislikes)
     if tonumber(historical.Sales) then extraStats[#extraStats + 1] = { "Sales", formatNumber(historical.Sales) } end
 elseif itemTypeName == "Bundle" then
-    favCount = tonumber(row.Historical_Favorites)
+    favCount = (tonumber(row.Historical_Favorites) or 0) + localFavCount
     if tonumber(row.Historical_Sales) then extraStats[#extraStats + 1] = { "Sales", formatNumber(row.Historical_Sales) } end
-elseif itemTypeName == "Pass" then
+elseif favCol then
+    favCount = localFavCount
+end
+
+if itemTypeName == "Pass" then
     likeCount = tonumber(row.Historical_Likes)
     dislikeCount = tonumber(row.Historical_Dislikes)
 elseif itemTypeName == "Badge" then
@@ -480,7 +511,25 @@ end
                 local pct = totalVotes > 0 and math.floor((likes / totalVotes) * 100 + 0.5) or 0
             ?>
                 <div class="ip-social-row">
-                    <?lua if favCount ~= nil then ?>
+                    <?lua if favCount ~= nil and favCol then ?>
+                        <?lua if _USER and _USER.Id then ?>
+                            <form class="ip-fav-form" action="/v1/items/favorite" method="post">
+                                <input type="hidden" name="itemType" value="<?lua echo(esc(itemTypeName)) ?>">
+                                <input type="hidden" name="id" value="<?lua echo(esc(id)) ?>">
+                                <input type="hidden" name="action" value="<?lua echo(isFavorited and "remove" or "add") ?>">
+                                <input type="hidden" name="returnTo" value="<?lua echo(esc(currentPath)) ?>">
+                                <button type="submit" class="ip-fav ip-fav-btn<?lua echo(isFavorited and " ip-fav-active" or "") ?>" title="<?lua echo(isFavorited and "Remove from Favorites" or "Add to Favorites") ?>">
+                                    <svg width="16" height="16" viewBox="0 0 16 16" fill="<?lua echo(isFavorited and "currentColor" or "none") ?>" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round" aria-hidden="true"><path d="M8 1.6l1.9 3.9 4.3.6-3.1 3 .7 4.3L8 11.4l-3.8 2 .7-4.3-3.1-3 4.3-.6z"/></svg>
+                                    <span><?lua echo(esc(formatNumber(favCount))) ?></span>
+                                </button>
+                            </form>
+                        <?lua else ?>
+                            <a class="ip-fav ip-fav-btn" href="/login" title="Log in to favorite">
+                                <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round" aria-hidden="true"><path d="M8 1.6l1.9 3.9 4.3.6-3.1 3 .7 4.3L8 11.4l-3.8 2 .7-4.3-3.1-3 4.3-.6z"/></svg>
+                                <span><?lua echo(esc(formatNumber(favCount))) ?></span>
+                            </a>
+                        <?lua end ?>
+                    <?lua elseif favCount ~= nil then ?>
                         <span class="ip-fav" title="Favorites">
                             <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round" aria-hidden="true"><path d="M8 1.6l1.9 3.9 4.3.6-3.1 3 .7 4.3L8 11.4l-3.8 2 .7-4.3-3.1-3 4.3-.6z"/></svg>
                             <span><?lua echo(esc(formatNumber(favCount))) ?></span>

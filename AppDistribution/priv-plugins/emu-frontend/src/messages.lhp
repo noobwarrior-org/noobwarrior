@@ -1,0 +1,114 @@
+<?lua
+-- ////////////////////////////////////////////////////////////////////////////////
+-- noobWarrior
+-- Plugin: Server Emulator Frontend
+-- File: messages.lhp
+-- Description: Private messages (Inbox / Sent) on the server emulator.
+-- Started by: Hattozo
+-- Started on: 12/6/2026
+-- ////////////////////////////////////////////////////////////////////////////////
+pageTitle = "Messages"
+include("header.lhp")
+include("plugin://http-base@noobwarrior.org/src/profile_common.lhp")
+include("api/friends/common.lhp")
+local esc = profile.esc
+local enc = profile.enc
+?>
+<link rel="stylesheet" href="/css/social.css">
+<div class="soc-page">
+<?lua
+if not _SESSION.User then
+    echo('<h1>Messages</h1><p class="soc-empty">You must <a href="/login">log in</a> to view your messages.</p></div>')
+    include("footer.lhp")
+    die("")
+end
+
+local db = core.GetMasterDatabase()
+local meId = tonumber(_SESSION.User.Id)
+local tab = _GET["tab"] == "sent" and "sent" or "inbox"
+local toPrefill = tostring(_GET["to"] or "")
+local subjectPrefill = tostring(_GET["subject"] or "")
+?>
+    <div class="soc-head">
+        <h1>Messages</h1>
+    </div>
+
+    <?lua if _GET["msg"] then ?>
+        <div class="soc-flash soc-flash-ok"><?lua echo(esc(_GET["msg"])) ?></div>
+    <?lua elseif _GET["err"] then ?>
+        <div class="soc-flash soc-flash-err"><?lua echo(esc(_GET["err"])) ?></div>
+    <?lua end ?>
+
+    <div class="soc-compose">
+        <form action="/v1/messages/send" method="post">
+            <div class="soc-compose-row">
+                <input type="text" name="to" value="<?lua echo(esc(toPrefill)) ?>" placeholder="Recipient username" required>
+                <input type="text" name="subject" value="<?lua echo(esc(subjectPrefill)) ?>" placeholder="Subject (optional)" maxlength="140">
+            </div>
+            <textarea name="body" placeholder="Write a message..." maxlength="4000" required></textarea>
+            <button type="submit" class="soc-btn soc-btn-primary">Send Message</button>
+        </form>
+    </div>
+
+    <div class="soc-tabs">
+        <a class="soc-tab<?lua echo(tab == 'inbox' and ' active' or '') ?>" href="/messages">Inbox</a>
+        <a class="soc-tab<?lua echo(tab == 'sent' and ' active' or '') ?>" href="/messages?tab=sent">Sent</a>
+    </div>
+
+<?lua
+local rows = {}
+if db ~= nil then
+    if tab == "sent" then
+        rows = db:QueryTyped([[
+            SELECT m.Id, m.ToUserId AS OtherId, u.Name AS OtherName,
+                   COALESCE(NULLIF(u.DisplayName, ''), u.Name) AS OtherDisplay,
+                   m.Subject, m.Body, m.ReadFlag, m.Created
+            FROM UserMessage m
+            JOIN User u ON u.Id = m.ToUserId
+            WHERE m.FromUserId = ?
+            ORDER BY m.Created DESC, m.Id DESC LIMIT 100;]], meId) or {}
+    else
+        rows = db:QueryTyped([[
+            SELECT m.Id, m.FromUserId AS OtherId, u.Name AS OtherName,
+                   COALESCE(NULLIF(u.DisplayName, ''), u.Name) AS OtherDisplay,
+                   m.Subject, m.Body, m.ReadFlag, m.Created
+            FROM UserMessage m
+            JOIN User u ON u.Id = m.FromUserId
+            WHERE m.ToUserId = ?
+            ORDER BY m.Created DESC, m.Id DESC LIMIT 100;]], meId) or {}
+        if type(rows) == "table" and #rows > 0 then
+            db:QueryTyped("UPDATE UserMessage SET ReadFlag = 1 WHERE ToUserId = ? AND ReadFlag = 0;", meId)
+            db:MarkDirty()
+        end
+    end
+end
+
+if type(rows) ~= "table" or #rows == 0 then
+    echo(tab == "sent" and '<p class="soc-empty">No sent messages yet.</p>' or '<p class="soc-empty">Your inbox is empty.</p>')
+else
+    echo('<div class="soc-msg-list">')
+    for _, m in ipairs(rows) do
+        local otherId = tonumber(m.OtherId) or 0
+        local otherName = tostring(m.OtherName or "")
+        local otherDisp = tostring(m.OtherDisplay or otherName)
+        local subj = tostring(m.Subject or "")
+        local unread = (tab == "inbox") and (tonumber(m.ReadFlag) == 0)
+        local prefix = tab == "sent" and "To " or "From "
+        local replySubj = subj ~= "" and (subj:sub(1, 3):lower() == "re:" and subj or ("Re: " .. subj)) or ""
+        echo(string.format('<div class="soc-msg-item%s">', unread and " soc-msg-unread" or ""))
+        echo(string.format(
+            '<div class="soc-msg-head"><div>%s<a href="/users/%d/profile">%s</a> <span class="soc-msg-meta">@%s</span></div><div class="soc-msg-meta">%s%s</div></div>',
+            prefix, otherId, esc(otherDisp), esc(otherName), esc(profile.datetime(m.Created)),
+            tab == "inbox" and string.format(' &middot; <a href="/messages?to=%s%s">Reply</a>',
+                enc(otherName), replySubj ~= "" and ("&subject=" .. enc(replySubj)) or "") or ""))
+        if subj ~= "" then
+            echo('<div class="soc-msg-subject">' .. esc(subj) .. '</div>')
+        end
+        echo('<div class="soc-msg-body">' .. esc(m.Body or "") .. '</div>')
+        echo('</div>')
+    end
+    echo('</div>')
+end
+?>
+</div>
+<?lua include("footer.lhp") ?>

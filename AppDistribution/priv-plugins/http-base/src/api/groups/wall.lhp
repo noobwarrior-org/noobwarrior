@@ -1,0 +1,83 @@
+<?lua
+-- ////////////////////////////////////////////////////////////////////////////////
+-- noobWarrior
+-- Plugin: HTTP Server Base
+-- File: api/groups/wall.lhp
+-- Description: Posts or deletes a message on a group's wall.
+-- Started by: Hattozo
+-- Started on: 12/6/2026
+-- ////////////////////////////////////////////////////////////////////////////////
+if _SERVER.REQUEST_METHOD ~= "POST" then
+    http_response_code(405)
+    die("Request method must be POST")
+end
+
+if _USER == nil or _USER.Id == nil then
+    header("Location: /login")
+    http_response_code(302)
+    die("")
+end
+
+include("plugin://http-base@noobwarrior.org/src/groups_common.lhp")
+
+local db = core.GetMasterDatabase()
+local groupId = tonumber(_POST["groupId"])
+if db == nil or not groupId or groupId <= 0 then
+    http_response_code(400)
+    die("Invalid group.")
+end
+groupId = math.floor(groupId)
+local uid = tonumber(_USER.Id)
+local back = "/groups/" .. tostring(groupId)
+local rank = groups.member_rank(db, groupId, uid)
+local isMod = has_permission("forums.moderate")
+
+if _POST["action"] == "delete" then
+    local postId = tonumber(_POST["postId"])
+    if not postId then
+        http_response_code(400)
+        die("Invalid post.")
+    end
+    local rows = db:QueryTyped("SELECT UserId FROM GroupWall WHERE Id = ? AND PostId = ? LIMIT 1;", groupId, math.floor(postId))
+    local row = type(rows) == "table" and rows[1] or nil
+    if not row then
+        header("Location: " .. back)
+        http_response_code(302)
+        die("")
+    end
+    if tonumber(row.UserId) ~= uid and not groups.can_manage(rank, isMod) then
+        http_response_code(403)
+        die("Not allowed to delete that wall post.")
+    end
+    db:QueryTyped("DELETE FROM GroupWall WHERE Id = ? AND PostId = ?;", groupId, math.floor(postId))
+    db:MarkDirty()
+    header("Location: " .. back .. "?msg=" .. profile.enc("Wall post deleted."))
+    http_response_code(302)
+    die("")
+end
+
+if rank == nil then
+    header("Location: " .. back .. "?err=" .. profile.enc("Join the group to post on the wall."))
+    http_response_code(302)
+    die("")
+end
+
+local body = tostring(_POST["message"] or ""):gsub("\r\n", "\n"):gsub("^%s+", ""):gsub("%s+$", "")
+if body == "" then
+    header("Location: " .. back .. "?err=" .. profile.enc("Wall post cannot be empty."))
+    http_response_code(302)
+    die("")
+end
+if #body > 1000 then body = body:sub(1, 1000) end
+
+local mRow = db:QueryTyped("SELECT COALESCE(MAX(PostId), 0) + 1 AS NextId FROM GroupWall WHERE Id = ?;", groupId)
+local nextPostId = (type(mRow) == "table" and mRow[1] and tonumber(mRow[1].NextId)) or 1
+db:QueryTyped(
+    "INSERT INTO GroupWall (Id, PostId, UserId, Message, Date) VALUES (?, ?, ?, ?, unixepoch());",
+    groupId, nextPostId, uid, body)
+db:MarkDirty()
+
+header("Location: " .. back .. "?msg=" .. profile.enc("Posted to group wall."))
+http_response_code(302)
+die("")
+?>

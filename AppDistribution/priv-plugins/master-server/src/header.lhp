@@ -53,7 +53,7 @@ siteNavLeft = {
     { "/catalog", "Catalog" },
     { "/forums", "Forums" },
     { "/groups", "Groups" },
-    { "/help", "Help" },
+    { "/avatar", "Avatar" },
 }
 if _SESSION.User then
     siteNavRight = {

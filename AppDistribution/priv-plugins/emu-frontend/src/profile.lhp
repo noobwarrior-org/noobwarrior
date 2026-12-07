@@ -41,8 +41,30 @@ siteContentClass = "content-flush"
 include("header.lhp")
 include("plugin://http-base@noobwarrior.org/src/games_common.lhp")
 include("plugin://http-base@noobwarrior.org/src/profile_common.lhp")
+include("api/friends/common.lhp")
 
 local isOwner = (_USER ~= nil and tonumber(_USER.Id) == id)
+local masterDb = core.GetMasterDatabase()
+local headerActions = {}
+if _USER ~= nil and tonumber(_USER.Id) ~= id and masterDb ~= nil then
+    local function friendBtn(action, label, cls)
+        return string.format(
+            [[<form action="/v1/friends/%s" method="post"><input type="hidden" name="username" value="%s"><input type="hidden" name="back" value="%s"><button type="submit"%s>%s</button></form>]],
+            action, profile.esc(name), profile.esc(profileUrl), cls and (' class="' .. cls .. '"') or "", profile.esc(label))
+    end
+    local fstatus = emu_friends.status(masterDb, tonumber(_USER.Id), id)
+    if fstatus == "none" then
+        headerActions[#headerActions + 1] = friendBtn("request", "Add friend", "nw-btn-accent")
+    elseif fstatus == "outgoing" then
+        headerActions[#headerActions + 1] = friendBtn("remove", "Cancel request")
+    elseif fstatus == "incoming" then
+        headerActions[#headerActions + 1] = friendBtn("accept", "Accept friend", "nw-btn-accent")
+        headerActions[#headerActions + 1] = friendBtn("remove", "Decline")
+    elseif fstatus == "friends" then
+        headerActions[#headerActions + 1] = friendBtn("remove", "Unfriend")
+    end
+    headerActions[#headerActions + 1] = string.format('<a class="nw-btn-link" href="/messages?to=%s">Message</a>', profile.esc(profile.enc(name)))
+end
 
 -- Presence: playing in a live server, recently active session, or offline.
 local presence = { Type = 0 }
@@ -89,9 +111,10 @@ profileContext = {
     ProfileUrl  = profileUrl,
     AvatarUrl   = profile.has_avatar(db, id) and string.format("/emu-thumbnail?assetId=%d&type=AvatarHeadShot", id) or nil,
     Presence    = presence,
-    CanEdit     = isOwner,
-    CanReport   = _USER ~= nil and tonumber(_USER.Id) ~= id and has_permission("report"),
-    ReportUrl   = string.format("/report?type=user&id=%d&back=%%2Fusers%%2F%d%%2Fprofile", id, id),
+    CanEdit           = isOwner,
+    CanReport         = _USER ~= nil and tonumber(_USER.Id) ~= id and has_permission("report"),
+    ReportUrl         = string.format("/report?type=user&id=%d&back=%%2Fusers%%2F%d%%2Fprofile", id, id),
+    HeaderActionsHtml = table.concat(headerActions, " "),
 
     LoadFeed = function(page, perPage)
         perPage = tonumber(perPage) or 6
@@ -238,12 +261,7 @@ profileContext = {
 
     LoadFriends = function()
         local out = {}
-        local rows = db:QueryTyped([[
-            SELECT u.Id, u.Name, COALESCE(NULLIF(u.DisplayName, ''), u.Name) AS DisplayName
-            FROM UserFriends uf JOIN User u ON u.Id = uf.FriendId
-            WHERE uf.Id = ? AND (uf.UnfriendedSince IS NULL OR uf.UnfriendedSince = 0)
-            GROUP BY u.Id ORDER BY u.Name ASC LIMIT 24;]], id)
-        for _, f in ipairs(type(rows) == "table" and rows or {}) do
+        for _, f in ipairs(emu_friends.list(db, id, 24)) do
             local fid = tonumber(f.Id) or 0
             out[#out + 1] = {
                 Name = tostring(f.Name or ""),

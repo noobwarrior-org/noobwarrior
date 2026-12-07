@@ -1,0 +1,187 @@
+<?lua
+-- ////////////////////////////////////////////////////////////////////////////////
+-- noobWarrior
+-- Plugin: HTTP Server Base
+-- File: groups_page.lhp
+-- Description: Shared Groups directory and group creation page.
+-- Started by: Hattozo
+-- Started on: 12/6/2026
+-- ////////////////////////////////////////////////////////////////////////////////
+include("plugin://http-base@noobwarrior.org/src/groups_common.lhp")
+local esc = profile.esc
+local enc = profile.enc
+local db = core.GetMasterDatabase()
+local dbm = core.GetEmuDbManager()
+
+local q = tostring(_GET["q"] or ""):gsub("^%s+", ""):gsub("%s+$", "")
+local qLower = q:lower()
+local page = math.max(1, math.floor(tonumber(_GET["page"]) or 1))
+local perPage = 18
+
+local myGroups = {}
+if db ~= nil and _USER and _USER.Id then
+    local rows = db:QueryTyped([[
+        SELECT g.Id, g.Name, g.Description, g.ImageId, g.Shout, ug.Rank,
+               (SELECT COUNT(*) FROM UserGroups m WHERE m.GroupId = g.Id AND (m.LeftTimestamp IS NULL OR m.LeftTimestamp = 0)) AS Members
+        FROM UserGroups ug
+        JOIN "Group" g ON g.Id = ug.GroupId
+        WHERE ug.Id = ? AND (ug.LeftTimestamp IS NULL OR ug.LeftTimestamp = 0)
+        ORDER BY g.Name ASC LIMIT 24;]], tonumber(_USER.Id))
+    for _, r in ipairs(type(rows) == "table" and rows or {}) do
+        myGroups[#myGroups + 1] = {
+            Id = tonumber(r.Id) or 0,
+            Name = tostring(r.Name or ("Group #" .. tostring(r.Id))),
+            Description = tostring(r.Description or ""),
+            Shout = tostring(r.Shout or ""),
+            Members = tonumber(r.Members) or 0,
+            RoleName = groups.role_name(db, tonumber(r.Id), tonumber(r.Rank)),
+            IconUrl = groups.icon_url(db, r),
+        }
+    end
+end
+
+local allGroups, seenGroup = {}, {}
+for _, gdb in ipairs(dbm and dbm:GetMountedDatabases() or {}) do
+    local rows = gdb:QueryTyped([[
+        SELECT g.Id, g.Name, g.Description, g.ImageId, g.Created,
+               u.Name AS OwnerName,
+               (SELECT COUNT(*) FROM UserGroups m WHERE m.GroupId = g.Id AND (m.LeftTimestamp IS NULL OR m.LeftTimestamp = 0)) AS Members
+        FROM "Group" g
+        LEFT JOIN User u ON u.Id = g.OwnerId
+        ORDER BY Members DESC, g.Id DESC LIMIT 300;]])
+    for _, r in ipairs(type(rows) == "table" and rows or {}) do
+        local gid = tonumber(r.Id)
+        if gid and not seenGroup[gid] then
+            seenGroup[gid] = true
+            local name = (r.Name and r.Name ~= "") and tostring(r.Name) or ("Group #" .. tostring(gid))
+            local desc = tostring(r.Description or "")
+            local match = (qLower == "") or name:lower():find(qLower, 1, true) or desc:lower():find(qLower, 1, true)
+            if match then
+                allGroups[#allGroups + 1] = {
+                    Id = gid,
+                    Name = name,
+                    Description = desc,
+                    OwnerName = (r.OwnerName and r.OwnerName ~= "") and tostring(r.OwnerName) or nil,
+                    Members = tonumber(r.Members) or 0,
+                    IconUrl = groups.icon_url(gdb, r),
+                }
+            end
+        end
+    end
+end
+
+table.sort(allGroups, function(a, b)
+    if a.Members ~= b.Members then return a.Members > b.Members end
+    return a.Name:lower() < b.Name:lower()
+end)
+
+local total = #allGroups
+local pages = math.max(1, math.ceil(total / perPage))
+if page > pages then page = pages end
+local startIdx = (page - 1) * perPage + 1
+local endIdx = math.min(total, page * perPage)
+
+local function pageUrl(p)
+    local parts = {}
+    if q ~= "" then parts[#parts + 1] = "q=" .. enc(q) end
+    if p > 1 then parts[#parts + 1] = "page=" .. tostring(p) end
+    return "/groups" .. (#parts > 0 and ("?" .. table.concat(parts, "&")) or "")
+end
+?>
+<link rel="stylesheet" href="/css/groups.css">
+<div class="grp-page">
+    <div class="grp-head">
+        <h1>Groups</h1>
+        <form class="grp-form-row" action="/groups" method="get">
+            <input type="search" name="q" value="<?lua echo(esc(q)) ?>" placeholder="Search groups..."
+                style="padding:6px 10px;border:1px solid var(--nw-border,#333);border-radius:4px;background:var(--nw-surface,#1b1b1b);color:var(--nw-text,#eee);font:inherit;font-size:0.88em;">
+            <button type="submit" class="grp-btn">Search</button>
+            <?lua if q ~= "" then ?><a class="grp-btn" href="/groups">Clear</a><?lua end ?>
+        </form>
+    </div>
+
+    <?lua if _GET["msg"] then ?>
+        <div class="grp-flash grp-flash-ok"><?lua echo(esc(_GET["msg"])) ?></div>
+    <?lua elseif _GET["err"] then ?>
+        <div class="grp-flash grp-flash-err"><?lua echo(esc(_GET["err"])) ?></div>
+    <?lua end ?>
+
+    <?lua if _USER and _USER.Id then ?>
+        <div class="grp-card grp-create-box">
+            <details>
+                <summary>+ Create a new group</summary>
+                <form class="grp-form" action="/v1/groups/create" method="post">
+                    <input type="text" name="name" placeholder="Group name (2-50 characters)" minlength="2" maxlength="50" required>
+                    <textarea name="description" placeholder="What is this group about?" maxlength="1000"></textarea>
+                    <div class="grp-form-row">
+                        <label style="font-size:0.88em;display:inline-flex;align-items:center;gap:6px;">
+                            <input type="checkbox" name="public" value="1" checked> Anyone can join
+                        </label>
+                        <button type="submit" class="grp-btn grp-btn-primary">Create Group</button>
+                    </div>
+                </form>
+            </details>
+        </div>
+    <?lua end ?>
+
+    <?lua if #myGroups > 0 and q == "" then ?>
+        <h2 class="grp-section-title">My Groups (<?lua echo(tostring(#myGroups)) ?>)</h2>
+        <div class="grp-grid" style="margin-bottom:18px;">
+            <?lua for _, g in ipairs(myGroups) do
+                local init = g.Name:sub(1, 1):upper()
+                if init == "" then init = "G" end
+            ?>
+                <a class="grp-tile" href="/groups/<?lua echo(string.format("%d", g.Id)) ?>">
+                    <span class="grp-emblem">
+                        <?lua if g.IconUrl then ?><img src="<?lua echo(esc(g.IconUrl)) ?>" alt="" onerror="this.remove()"><?lua else echo(esc(init)) end ?>
+                    </span>
+                    <span class="grp-tile-info">
+                        <div class="grp-tile-name"><?lua echo(esc(g.Name)) ?></div>
+                        <div class="grp-tile-meta"><?lua echo(esc(g.RoleName)) ?> &middot; <?lua echo(string.format("%d member%s", g.Members, g.Members == 1 and "" or "s")) ?></div>
+                        <?lua if g.Shout ~= "" then ?>
+                            <div class="grp-tile-desc">&ldquo;<?lua echo(esc(g.Shout)) ?>&rdquo;</div>
+                        <?lua elseif g.Description ~= "" then ?>
+                            <div class="grp-tile-desc"><?lua echo(esc(g.Description)) ?></div>
+                        <?lua end ?>
+                    </span>
+                </a>
+            <?lua end ?>
+        </div>
+    <?lua end ?>
+
+    <h2 class="grp-section-title"><?lua echo(q ~= "" and ("Results (" .. tostring(total) .. ")") or ("All Groups (" .. tostring(total) .. ")")) ?></h2>
+    <?lua if total == 0 then ?>
+        <p class="grp-empty">No groups found yet.</p>
+    <?lua else ?>
+        <div class="grp-grid">
+            <?lua for i = startIdx, endIdx do
+                local g = allGroups[i]
+                local init = g.Name:sub(1, 1):upper()
+                if init == "" then init = "G" end
+            ?>
+                <a class="grp-tile" href="/groups/<?lua echo(string.format("%d", g.Id)) ?>">
+                    <span class="grp-emblem">
+                        <?lua if g.IconUrl then ?><img src="<?lua echo(esc(g.IconUrl)) ?>" alt="" onerror="this.remove()"><?lua else echo(esc(init)) end ?>
+                    </span>
+                    <span class="grp-tile-info">
+                        <div class="grp-tile-name"><?lua echo(esc(g.Name)) ?></div>
+                        <div class="grp-tile-meta"><?lua echo(string.format("%d member%s", g.Members, g.Members == 1 and "" or "s")) ?><?lua if g.OwnerName then echo(" &middot; By " .. esc(g.OwnerName)) end ?></div>
+                        <?lua if g.Description ~= "" then ?>
+                            <div class="grp-tile-desc"><?lua echo(esc(g.Description)) ?></div>
+                        <?lua end ?>
+                    </span>
+                </a>
+            <?lua end ?>
+        </div>
+
+        <?lua if pages > 1 then ?>
+            <div class="grp-pager">
+                <span>Page <?lua echo(tostring(page)) ?> of <?lua echo(tostring(pages)) ?></span>
+                <div class="grp-pager-links">
+                    <?lua if page > 1 then ?><a class="grp-btn" href="<?lua echo(esc(pageUrl(page - 1))) ?>">Previous</a><?lua end ?>
+                    <?lua if page < pages then ?><a class="grp-btn" href="<?lua echo(esc(pageUrl(page + 1))) ?>">Next</a><?lua end ?>
+                </div>
+            </div>
+        <?lua end ?>
+    <?lua end ?>
+</div>

@@ -1741,9 +1741,12 @@ TEST(Database, ProfileTablesAndDeleteCascade) {
     ASSERT_TRUE(db.IsSchemaUpToDate());
 
     ASSERT_TRUE(db.ExecStatement("INSERT INTO User (Id, Name, DisplayName, ProfileCss) VALUES (77, 'alice', 'Alice', '.nw-profile { color: red; }');"));
+    ASSERT_TRUE(db.ExecStatement("INSERT INTO User (Id, Name, DisplayName) VALUES (78, 'bob', 'Bob');"));
     ASSERT_TRUE(db.ExecStatement("INSERT INTO UserProfilePanel (UserId, Kind, Title, Content, Column, Span, Height, SortOrder, Visible) VALUES (77, 'text', 'Links', 'hello', 'left', 'col', 0, 1, 1);"));
     ASSERT_TRUE(db.ExecStatement("INSERT INTO UserHomePanel (UserId, Kind, Title, Content, Column, Span, Height, SortOrder, Visible) VALUES (77, 'feed', 'My Feed', '', 'center', 'col', 0, 1, 1);"));
     ASSERT_TRUE(db.ExecStatement("INSERT INTO UserRecentGame (UserId, PlaceId, Name) VALUES (77, 1001, 'Crossroads');"));
+    ASSERT_TRUE(db.ExecStatement("INSERT INTO UserFriendRequest (FromUserId, ToUserId) VALUES (77, 78);"));
+    ASSERT_TRUE(db.ExecStatement("INSERT INTO UserMessage (FromUserId, ToUserId, Subject, Body) VALUES (77, 78, 'Hi', 'Hello Bob');"));
     ASSERT_TRUE(db.ExecStatement("INSERT INTO UserStatus (Id, UserId, AuthorId, Body) VALUES (10, 77, 77, 'first status');"));
     ASSERT_TRUE(db.ExecStatement("INSERT INTO UserStatus (Id, UserId, AuthorId, ParentId, Body) VALUES (11, 77, 77, 10, 'nested reply');"));
 
@@ -1760,6 +1763,14 @@ TEST(Database, ProfileTablesAndDeleteCascade) {
     Statement rStmt = db.PrepareStatement("SELECT COUNT(*) FROM UserRecentGame WHERE UserId = 77;");
     ASSERT_EQ(rStmt.Step(), SQLITE_ROW);
     EXPECT_EQ(rStmt.GetInt64FromColumnIndex(0), 0);
+
+    Statement frStmt = db.PrepareStatement("SELECT COUNT(*) FROM UserFriendRequest WHERE FromUserId = 77;");
+    ASSERT_EQ(frStmt.Step(), SQLITE_ROW);
+    EXPECT_EQ(frStmt.GetInt64FromColumnIndex(0), 0);
+
+    Statement mStmt = db.PrepareStatement("SELECT COUNT(*) FROM UserMessage WHERE FromUserId = 77;");
+    ASSERT_EQ(mStmt.Step(), SQLITE_ROW);
+    EXPECT_EQ(mStmt.GetInt64FromColumnIndex(0), 0);
 
     Statement sStmt = db.PrepareStatement("SELECT COUNT(*) FROM UserStatus WHERE UserId = 77;");
     ASSERT_EQ(sStmt.Step(), SQLITE_ROW);

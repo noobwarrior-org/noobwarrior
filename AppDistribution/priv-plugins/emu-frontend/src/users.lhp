@@ -1,0 +1,15 @@
+<?lua
+-- ////////////////////////////////////////////////////////////////////////////////
+-- noobWarrior
+-- Plugin: Server Emulator Frontend
+-- File: users.lhp
+-- Description: Users directory page on the server emulator.
+-- Started by: Hattozo
+-- Started on: 12/6/2026
+-- ////////////////////////////////////////////////////////////////////////////////
+pageTitle = "Users"
+include("header.lhp")
+usersContext = { IsMaster = false }
+include("plugin://http-base@noobwarrior.org/src/users_page.lhp")
+include("footer.lhp")
+?>

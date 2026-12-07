@@ -1,0 +1,14 @@
+<?lua
+-- ////////////////////////////////////////////////////////////////////////////////
+-- noobWarrior
+-- Plugin: Server Emulator Frontend
+-- File: groups.lhp
+-- Description: Groups directory on the server emulator.
+-- Started by: Hattozo
+-- Started on: 12/6/2026
+-- ////////////////////////////////////////////////////////////////////////////////
+pageTitle = "Groups"
+include("header.lhp")
+include("plugin://http-base@noobwarrior.org/src/groups_page.lhp")
+include("footer.lhp")
+?>

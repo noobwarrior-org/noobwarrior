@@ -1,0 +1,80 @@
+<?lua
+-- ////////////////////////////////////////////////////////////////////////////////
+-- noobWarrior
+-- Plugin: HTTP Server Base
+-- File: api/items/favorite.lhp
+-- Description: Adds or removes an item from the signed-in user's favorites.
+-- Started by: Hattozo
+-- Started on: 12/6/2026
+-- ////////////////////////////////////////////////////////////////////////////////
+if _SERVER.REQUEST_METHOD ~= "POST" then
+    http_response_code(405)
+    die("Request method must be POST")
+end
+
+local master = core.GetMasterDatabase()
+if master == nil then
+    http_response_code(500)
+    die("No master database available")
+end
+
+if _USER == nil or _USER.Id == nil then
+    header("Location: /login")
+    http_response_code(302)
+    die("")
+end
+
+local function firstRow(rows)
+    return type(rows) == "table" and rows[1] or nil
+end
+
+local itemTypeName = tostring(_POST["itemType"] or "Asset")
+local id = tonumber(_POST["id"])
+local action = tostring(_POST["action"] or "toggle")
+local returnTo = _POST["returnTo"]
+if type(returnTo) ~= "string" or returnTo:sub(1, 1) ~= "/" or returnTo:sub(1, 2) == "//" or returnTo:find("[%c]") then
+    returnTo = "/"
+end
+
+local colMap = {
+    Asset    = { col = "AssetId",    enum = ItemType.Asset },
+    Badge    = { col = "BadgeId",    enum = ItemType.Badge },
+    Bundle   = { col = "BundleId",   enum = ItemType.Bundle },
+    Group    = { col = "GroupId",    enum = ItemType.Group },
+    Pass     = { col = "PassId",     enum = ItemType.Pass },
+    Universe = { col = "UniverseId", enum = ItemType.Universe },
+}
+
+local mapping = colMap[itemTypeName]
+if mapping == nil or id == nil or id <= 0 then
+    http_response_code(400)
+    die("Invalid item.")
+end
+id = math.floor(id)
+
+local userId = tonumber(_USER.Id)
+local existing = firstRow(master:QueryTyped(
+    string.format("SELECT 1 AS ok FROM UserFavorites WHERE Id = ? AND %s = ? LIMIT 1;", mapping.col),
+    userId, id))
+
+local shouldAdd = (action == "add") or (action == "toggle" and existing == nil)
+if shouldAdd then
+    if existing == nil then
+        master:QueryTyped(
+            string.format("INSERT INTO UserFavorites (Id, %s, FavoritedTimestamp) VALUES (?, ?, unixepoch());", mapping.col),
+            userId, id)
+        master:MarkDirty()
+    end
+else
+    if existing ~= nil then
+        master:QueryTyped(
+            string.format("DELETE FROM UserFavorites WHERE Id = ? AND %s = ?;", mapping.col),
+            userId, id)
+        master:MarkDirty()
+    end
+end
+
+header("Location: " .. returnTo)
+http_response_code(302)
+die("")
+?>

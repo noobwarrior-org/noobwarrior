@@ -1,0 +1,318 @@
+<?lua
+-- ////////////////////////////////////////////////////////////////////////////////
+-- noobWarrior
+-- Plugin: HTTP Server Base
+-- File: catalog_page.lhp
+-- Description: Shared Catalog browser across mounted EmuDbs (avatar items, bundles, library).
+-- Started by: Hattozo
+-- Started on: 12/6/2026
+-- ////////////////////////////////////////////////////////////////////////////////
+include("plugin://http-base@noobwarrior.org/src/profile_common.lhp")
+local esc = profile.esc
+local enc = profile.enc
+
+local ASSET_TYPE_LABEL = {
+    [1] = "Image", [2] = "T-Shirt", [3] = "Audio", [4] = "Mesh",
+    [8] = "Hat", [10] = "Model", [11] = "Shirt", [12] = "Pants",
+    [13] = "Decal", [17] = "Head", [18] = "Face", [19] = "Gear",
+    [24] = "Animation", [27] = "Torso", [28] = "Right Arm", [29] = "Left Arm",
+    [30] = "Left Leg", [31] = "Right Leg", [32] = "Package", [38] = "Plugin",
+    [41] = "Hair", [42] = "Face Acc.", [43] = "Neck Acc.", [44] = "Shoulder",
+    [45] = "Front Acc.", [46] = "Back Acc.", [47] = "Waist Acc.",
+    [48] = "Climb", [49] = "Death", [50] = "Fall", [51] = "Idle",
+    [52] = "Jump", [53] = "Run", [54] = "Swim", [55] = "Walk", [56] = "Pose",
+    [57] = "Ear Acc.", [58] = "Eye Acc.", [61] = "Emote", [62] = "Video",
+    [64] = "T-Shirt", [65] = "Shirt", [66] = "Pants", [67] = "Jacket",
+    [68] = "Sweater", [69] = "Shorts", [70] = "Left Shoe", [71] = "Right Shoe",
+    [72] = "Skirt", [76] = "Eyebrow", [77] = "Eyelash", [78] = "Mood", [79] = "Head",
+}
+
+local CATEGORIES = {
+    { Key = "all",         Label = "All Avatar Items",   Types = { 2,8,11,12,17,18,19,27,28,29,30,31,32,41,42,43,44,45,46,47,48,49,50,51,52,53,54,55,56,57,58,61,64,65,66,67,68,69,70,71,72,76,77,78,79 }, Bundles = true },
+    { Key = "accessories", Label = "Hats & Accessories", Types = { 8,41,42,43,44,45,46,47,57,58,64,65,66,67,68,69,70,71,72,76,77 }, Bundles = false },
+    { Key = "clothing",    Label = "Clothing",           Types = { 2,11,12 }, Bundles = false },
+    { Key = "faces",       Label = "Faces & Heads",      Types = { 17,18,79 }, Bundles = false },
+    { Key = "gear",        Label = "Gear",               Types = { 19 }, Bundles = false },
+    { Key = "body",        Label = "Body & Bundles",     Types = { 27,28,29,30,31,32 }, Bundles = true },
+    { Key = "animations",  Label = "Animations & Emotes",Types = { 48,49,50,51,52,53,54,55,56,61,78 }, Bundles = false },
+    { Key = "library",     Label = "Models & Library",   Types = { 3,10,13,38,62 }, Bundles = false },
+}
+
+local catByKey = {}
+for _, c in ipairs(CATEGORIES) do catByKey[c.Key] = c end
+
+local catKey = tostring(_GET["cat"] or "all")
+local activeCat = catByKey[catKey] or CATEGORIES[1]
+catKey = activeCat.Key
+
+local q = tostring(_GET["q"] or ""):gsub("^%s+", ""):gsub("%s+$", "")
+local qLower = q:lower()
+local sort = tostring(_GET["sort"] or "newest")
+if sort ~= "newest" and sort ~= "name" and sort ~= "price_asc" and sort ~= "price_desc" then
+    sort = "newest"
+end
+local saleOnly = (_GET["sale"] == "1")
+local page = math.max(1, math.floor(tonumber(_GET["page"]) or 1))
+local perPage = 24
+
+local function slugify(s)
+    local slug = tostring(s or ""):gsub("[^%w]+", "-"):gsub("^%-+", ""):gsub("%-+$", "")
+    return slug ~= "" and slug or "unnamed"
+end
+
+local function formatNumber(n)
+    n = tonumber(n) or 0
+    local s = tostring(math.floor(n))
+    return (s:reverse():gsub("(%d%d%d)", "%1,"):reverse():gsub("^,", ""))
+end
+
+-- Owned item lookup for current user
+local ownedAssets, ownedBundles = {}, {}
+local masterDb = core.GetMasterDatabase()
+if masterDb ~= nil and _USER and _USER.Id then
+    local rows = masterDb:QueryTyped("SELECT AssetId, BundleId FROM UserInventory WHERE Id = ?;", tonumber(_USER.Id))
+    for _, r in ipairs(type(rows) == "table" and rows or {}) do
+        if r.AssetId then ownedAssets[tonumber(r.AssetId)] = true end
+        if r.BundleId then ownedBundles[tonumber(r.BundleId)] = true end
+    end
+end
+
+local items = {}
+local seenAsset, seenBundle = {}, {}
+local dbm = core.GetEmuDbManager()
+local typeListSql = table.concat(activeCat.Types, ",")
+
+for _, db in ipairs(dbm and dbm:GetMountedDatabases() or {}) do
+    local dbFile = db:GetFileName()
+    local arows = db:QueryTyped([[
+        SELECT a.Id, a.Name, a.Type, a.Public, a.Updated, a.Created,
+               u.Name AS UserName, g.Name AS GroupName,
+               m.CurrencyType, m.Price
+        FROM Asset a
+        LEFT JOIN User u ON u.Id = a.UserId
+        LEFT JOIN "Group" g ON g.Id = a.GroupId
+        LEFT JOIN AssetMicrotransaction m ON m.Id = a.Id
+        WHERE a.Type IN (]] .. typeListSql .. [[)
+        ORDER BY COALESCE(a.Updated, a.Created, a.Id) DESC
+        LIMIT 600;]])
+    for _, r in ipairs(type(arows) == "table" and arows or {}) do
+        local id = tonumber(r.Id)
+        if id and not seenAsset[id] then
+            seenAsset[id] = true
+            local name = (r.Name and r.Name ~= "") and tostring(r.Name) or ("Asset #" .. tostring(id))
+            local creator = (r.GroupName and r.GroupName ~= "" and tostring(r.GroupName))
+                or (r.UserName and r.UserName ~= "" and tostring(r.UserName))
+                or "ROBLOX"
+            local matchQ = (qLower == "") or name:lower():find(qLower, 1, true) or creator:lower():find(qLower, 1, true)
+            local isForSale, isFree, priceVal, priceLabel = false, false, 999999999, "Off Sale"
+            if r.CurrencyType ~= nil and r.Price ~= nil then
+                isForSale = true
+                local p = tonumber(r.Price) or 0
+                priceVal = p
+                if p == 0 then
+                    isFree = true
+                    priceLabel = "Free"
+                elseif tonumber(r.CurrencyType) == 2 then
+                    priceLabel = formatNumber(p) .. " Tix"
+                else
+                    priceLabel = "R$ " .. formatNumber(p)
+                end
+            elseif tonumber(r.Public) == 1 then
+                isForSale = true
+                isFree = true
+                priceVal = 0
+                priceLabel = "Free"
+            end
+            if matchQ and (not saleOnly or isForSale) then
+                items[#items + 1] = {
+                    Kind = "Asset",
+                    Id = id,
+                    Name = name,
+                    Creator = creator,
+                    TypeLabel = ASSET_TYPE_LABEL[tonumber(r.Type)] or "Item",
+                    Url = string.format("/library/%d/%s?db=%s", id, slugify(name), enc(dbFile)),
+                    IconUrl = string.format("/v1/items/icon?db=%s&type=Asset&id=%d", enc(dbFile), id),
+                    PriceLabel = priceLabel,
+                    PriceVal = priceVal,
+                    IsForSale = isForSale,
+                    IsFree = isFree,
+                    Owned = ownedAssets[id] == true,
+                    Updated = tonumber(r.Updated) or tonumber(r.Created) or id,
+                }
+            end
+        end
+    end
+
+    if activeCat.Bundles then
+        local brows = db:QueryTyped([[
+            SELECT b.Id, b.Name, b.IsForSale, b.PriceInRobux, b.Updated, b.Created,
+                   u.Name AS UserName, g.Name AS GroupName
+            FROM Bundle b
+            LEFT JOIN User u ON u.Id = b.UserId
+            LEFT JOIN "Group" g ON g.Id = b.GroupId
+            ORDER BY COALESCE(b.Updated, b.Created, b.Id) DESC
+            LIMIT 200;]])
+        for _, r in ipairs(type(brows) == "table" and brows or {}) do
+            local id = tonumber(r.Id)
+            if id and not seenBundle[id] then
+                seenBundle[id] = true
+                local name = (r.Name and r.Name ~= "") and tostring(r.Name) or ("Bundle #" .. tostring(id))
+                local creator = (r.GroupName and r.GroupName ~= "" and tostring(r.GroupName))
+                    or (r.UserName and r.UserName ~= "" and tostring(r.UserName))
+                    or "ROBLOX"
+                local matchQ = (qLower == "") or name:lower():find(qLower, 1, true) or creator:lower():find(qLower, 1, true)
+                local isForSale = tonumber(r.IsForSale) == 1
+                local p = tonumber(r.PriceInRobux) or 0
+                local isFree = isForSale and p == 0
+                local priceVal = isForSale and p or 999999999
+                local priceLabel = not isForSale and "Off Sale" or (isFree and "Free" or ("R$ " .. formatNumber(p)))
+                if matchQ and (not saleOnly or isForSale) then
+                    items[#items + 1] = {
+                        Kind = "Bundle",
+                        Id = id,
+                        Name = name,
+                        Creator = creator,
+                        TypeLabel = "Bundle",
+                        Url = string.format("/item/Bundle/%d?db=%s", id, enc(dbFile)),
+                        IconUrl = string.format("/v1/items/icon?db=%s&type=Bundle&id=%d", enc(dbFile), id),
+                        PriceLabel = priceLabel,
+                        PriceVal = priceVal,
+                        IsForSale = isForSale,
+                        IsFree = isFree,
+                        Owned = ownedBundles[id] == true,
+                        Updated = tonumber(r.Updated) or tonumber(r.Created) or id,
+                    }
+                end
+            end
+        end
+    end
+end
+
+if sort == "name" then
+    table.sort(items, function(a, b) return a.Name:lower() < b.Name:lower() end)
+elseif sort == "price_asc" then
+    table.sort(items, function(a, b)
+        if a.PriceVal ~= b.PriceVal then return a.PriceVal < b.PriceVal end
+        return a.Name:lower() < b.Name:lower()
+    end)
+elseif sort == "price_desc" then
+    table.sort(items, function(a, b)
+        local pa = a.IsForSale and a.PriceVal or -1
+        local pb = b.IsForSale and b.PriceVal or -1
+        if pa ~= pb then return pa > pb end
+        return a.Name:lower() < b.Name:lower()
+    end)
+else
+    table.sort(items, function(a, b)
+        if a.Updated ~= b.Updated then return a.Updated > b.Updated end
+        return a.Id > b.Id
+    end)
+end
+
+local total = #items
+local pages = math.max(1, math.ceil(total / perPage))
+if page > pages then page = pages end
+local startIdx = (page - 1) * perPage + 1
+local endIdx = math.min(total, page * perPage)
+
+local function buildUrl(overrides)
+    local c = (overrides and overrides.cat) or catKey
+    local qq = (overrides and overrides.q ~= nil) and overrides.q or q
+    local ss = (overrides and overrides.sort) or sort
+    local so = (overrides and overrides.sale ~= nil) and overrides.sale or saleOnly
+    local pp = (overrides and overrides.page) or 1
+    local parts = {}
+    if c ~= "all" then parts[#parts + 1] = "cat=" .. enc(c) end
+    if qq ~= "" then parts[#parts + 1] = "q=" .. enc(qq) end
+    if ss ~= "newest" then parts[#parts + 1] = "sort=" .. enc(ss) end
+    if so then parts[#parts + 1] = "sale=1" end
+    if pp > 1 then parts[#parts + 1] = "page=" .. tostring(pp) end
+    return "/catalog" .. (#parts > 0 and ("?" .. table.concat(parts, "&")) or "")
+end
+?>
+<link rel="stylesheet" href="/css/catalog.css">
+<div class="cat-page">
+    <div class="cat-head">
+        <h1>Catalog</h1>
+    </div>
+
+    <div class="cat-layout">
+        <aside class="cat-sidebar">
+            <div class="cat-side-title">Categories</div>
+            <nav class="cat-nav">
+                <?lua for _, c in ipairs(CATEGORIES) do ?>
+                    <a class="<?lua echo(c.Key == catKey and 'active' or '') ?>" href="<?lua echo(esc(buildUrl({ cat = c.Key, page = 1 }))) ?>">
+                        <span><?lua echo(esc(c.Label)) ?></span>
+                    </a>
+                <?lua end ?>
+            </nav>
+        </aside>
+
+        <section>
+            <div class="cat-toolbar">
+                <form class="cat-search" action="/catalog" method="get">
+                    <?lua if catKey ~= "all" then ?>
+                        <input type="hidden" name="cat" value="<?lua echo(esc(catKey)) ?>">
+                    <?lua end ?>
+                    <input type="search" name="q" value="<?lua echo(esc(q)) ?>" placeholder="Search catalog...">
+                    <select name="sort" onchange="this.form.submit()">
+                        <option value="newest"<?lua echo(sort == 'newest' and ' selected' or '') ?>>Recently Updated</option>
+                        <option value="name"<?lua echo(sort == 'name' and ' selected' or '') ?>>Name (A-Z)</option>
+                        <option value="price_asc"<?lua echo(sort == 'price_asc' and ' selected' or '') ?>>Price: Low to High</option>
+                        <option value="price_desc"<?lua echo(sort == 'price_desc' and ' selected' or '') ?>>Price: High to Low</option>
+                    </select>
+                    <label class="cat-btn" style="gap:5px;">
+                        <input type="checkbox" name="sale" value="1"<?lua echo(saleOnly and ' checked' or '') ?> onchange="this.form.submit()">
+                        On sale
+                    </label>
+                    <button type="submit" class="cat-btn">Search</button>
+                </form>
+                <span class="cat-count"><?lua echo(string.format("%d item%s", total, total == 1 and "" or "s")) ?></span>
+            </div>
+
+            <?lua if total == 0 then ?>
+                <p class="cat-empty">No catalog items found in this category.</p>
+            <?lua else ?>
+                <div class="cat-grid">
+                    <?lua for i = startIdx, endIdx do
+                        local it = items[i]
+                        local initial = it.Name:sub(1, 1):upper()
+                        if initial == "" then initial = "?" end
+                        local pCls = it.IsFree and " cat-price-free" or (not it.IsForSale and " cat-price-off" or "")
+                    ?>
+                        <a class="cat-card" href="<?lua echo(esc(it.Url)) ?>">
+                            <div class="cat-thumb">
+                                <img src="<?lua echo(esc(it.IconUrl)) ?>" alt="<?lua echo(esc(it.Name)) ?>" loading="lazy"
+                                    onerror="this.style.display='none';this.nextElementSibling.style.display='block';">
+                                <span class="cat-thumb-fallback" style="display:none;"><?lua echo(esc(initial)) ?></span>
+                                <span class="cat-pill"><?lua echo(esc(it.TypeLabel)) ?></span>
+                                <?lua if it.Owned then ?>
+                                    <span class="cat-owned">Owned</span>
+                                <?lua end ?>
+                            </div>
+                            <div class="cat-body">
+                                <div class="cat-name"><?lua echo(esc(it.Name)) ?></div>
+                                <div class="cat-creator">By <?lua echo(esc(it.Creator)) ?></div>
+                                <div class="cat-price<?lua echo(pCls) ?>"><?lua echo(esc(it.PriceLabel)) ?></div>
+                            </div>
+                        </a>
+                    <?lua end ?>
+                </div>
+
+                <?lua if pages > 1 then ?>
+                    <div class="cat-pager">
+                        <span>Page <?lua echo(tostring(page)) ?> of <?lua echo(tostring(pages)) ?></span>
+                        <div class="cat-pager-links">
+                            <?lua if page > 1 then ?>
+                                <a class="cat-btn" href="<?lua echo(esc(buildUrl({ page = page - 1 }))) ?>">Previous</a>
+                            <?lua end ?>
+                            <?lua if page < pages then ?>
+                                <a class="cat-btn" href="<?lua echo(esc(buildUrl({ page = page + 1 }))) ?>">Next</a>
+                            <?lua end ?>
+                        </div>
+                    </div>
+                <?lua end ?>
+            <?lua end ?>
+        </section>
+    </div>
+</div>

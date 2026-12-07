@@ -175,12 +175,39 @@
     font-size: 0.88em;
 }
 
+.ip-fav-form {
+    display: inline-flex;
+    margin: 0;
+}
+
 .ip-fav {
     display: inline-flex;
     align-items: center;
     gap: 5px;
     color: var(--nw-accent);
     font-weight: 600;
+}
+
+.ip-fav-btn {
+    background: transparent;
+    border: 1px solid transparent;
+    border-radius: 4px;
+    padding: 3px 7px;
+    margin: -3px -7px;
+    font: inherit;
+    cursor: pointer;
+    text-decoration: none;
+    transition: background-color 0.12s, border-color 0.12s;
+}
+
+.ip-fav-btn:hover {
+    background: rgba(255, 255, 255, 0.06);
+    border-color: var(--nw-border);
+    text-decoration: none;
+}
+
+.ip-fav-active {
+    color: #f5b942;
 }
 
 .ip-votes {

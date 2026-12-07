@@ -1,0 +1,412 @@
+<?lua
+-- ////////////////////////////////////////////////////////////////////////////////
+-- noobWarrior
+-- Plugin: HTTP Server Base
+-- File: group_detail.lhp
+-- Description: Shared Group detail page (header, shout, wall, members, settings).
+-- Started by: Hattozo
+-- Started on: 12/6/2026
+-- ////////////////////////////////////////////////////////////////////////////////
+include("plugin://http-base@noobwarrior.org/src/groups_common.lhp")
+local esc = profile.esc
+local enc = profile.enc
+local ctx = groupContext or {}
+local isMaster = ctx.IsMaster == true
+
+echo('<link rel="stylesheet" href="/css/groups.css">')
+
+local groupId = tonumber(_PARAMS["id"] or _GET["id"])
+if groupId == nil or groupId <= 0 then
+    http_response_code(400)
+    echo('<div class="grp-page"><h1>Invalid Group</h1><p class="grp-empty">No valid group ID was specified.</p></div>')
+    return
+end
+groupId = math.floor(groupId)
+
+local dbm = core.GetEmuDbManager()
+local masterDb = core.GetMasterDatabase()
+local targetDb = (masterDb and masterDb:DoesItemExist(ItemType.Group, groupId)) and masterDb
+    or (dbm and dbm:GetFirstDbWhereItemExists(ItemType.Group, groupId))
+if targetDb == nil then
+    http_response_code(404)
+    echo('<div class="grp-page"><h1>Group Not Found</h1><p class="grp-empty">That group does not exist. <a href="/groups">Back to Groups</a>.</p></div>')
+    return
+end
+
+local isWritable = (masterDb ~= nil and targetDb:GetFileName() == masterDb:GetFileName())
+local gRows = targetDb:QueryTyped('SELECT * FROM "Group" WHERE Id = ? LIMIT 1;', groupId)
+local grp = type(gRows) == "table" and gRows[1] or nil
+if not grp then
+    http_response_code(404)
+    echo('<div class="grp-page"><h1>Group Not Found</h1><p class="grp-empty">That group does not exist.</p></div>')
+    return
+end
+
+local groupName = (grp.Name and grp.Name ~= "") and tostring(grp.Name) or ("Group #" .. tostring(groupId))
+local groupDesc = tostring(grp.Description or "")
+local iconUrl = groups.icon_url(targetDb, grp)
+local initial = groupName:sub(1, 1):upper()
+if initial == "" then initial = "G" end
+
+local function userUrl(uid, uname)
+    if isMaster and uname and uname ~= "" then
+        return "/@" .. enc(uname)
+    end
+    return "/users/" .. tostring(uid) .. "/profile"
+end
+
+local ownerName, ownerUrl = nil, nil
+if tonumber(grp.OwnerId) and tonumber(grp.OwnerId) > 0 then
+    local oRows = targetDb:QueryTyped("SELECT Name, COALESCE(NULLIF(DisplayName, ''), Name) AS DisplayName FROM User WHERE Id = ? LIMIT 1;", tonumber(grp.OwnerId))
+    if type(oRows) == "table" and oRows[1] then
+        ownerName = tostring(oRows[1].DisplayName or oRows[1].Name)
+        ownerUrl = userUrl(tonumber(grp.OwnerId), oRows[1].Name)
+    end
+end
+
+local memCountRow = targetDb:QueryTyped(
+    "SELECT COUNT(*) AS N FROM UserGroups WHERE GroupId = ? AND (LeftTimestamp IS NULL OR LeftTimestamp = 0);", groupId)
+local memberCount = (type(memCountRow) == "table" and memCountRow[1] and tonumber(memCountRow[1].N)) or 0
+
+local viewerId = _USER and tonumber(_USER.Id) or nil
+local myRank = (viewerId and isWritable) and groups.member_rank(targetDb, groupId, viewerId) or nil
+local isSiteMod = has_permission("forums.moderate")
+local canShout = isWritable and (groups.can_shout(myRank) or isSiteMod)
+local canManage = isWritable and groups.can_manage(myRank, isSiteMod)
+local isOwner = (viewerId ~= nil and tonumber(grp.OwnerId) == viewerId)
+local isPublic = (tonumber(grp.PublicEntryAllowed) ~= 0)
+
+local isFavorited = false
+if viewerId and masterDb then
+    local f = masterDb:QueryTyped("SELECT 1 AS ok FROM UserFavorites WHERE Id = ? AND GroupId = ? LIMIT 1;", viewerId, groupId)
+    isFavorited = (type(f) == "table" and f[1] ~= nil)
+end
+
+local tab = tostring(_GET["tab"] or "about")
+if tab ~= "members" and tab ~= "settings" then tab = "about" end
+if tab == "settings" and not canManage then tab = "about" end
+local baseUrl = "/groups/" .. tostring(groupId)
+
+-- Shout poster
+local shoutText = tostring(grp.Shout or "")
+local shoutPosterName, shoutPosterUrl = nil, nil
+if shoutText ~= "" and tonumber(grp.ShoutUserId) and tonumber(grp.ShoutUserId) > 0 then
+    local sp = targetDb:QueryTyped("SELECT Name, COALESCE(NULLIF(DisplayName, ''), Name) AS DisplayName FROM User WHERE Id = ? LIMIT 1;", tonumber(grp.ShoutUserId))
+    if type(sp) == "table" and sp[1] then
+        shoutPosterName = tostring(sp[1].DisplayName or sp[1].Name)
+        shoutPosterUrl = userUrl(tonumber(grp.ShoutUserId), sp[1].Name)
+    end
+end
+local roles = groups.list_roles(targetDb, groupId)
+?>
+<div class="grp-page">
+    <?lua if _GET["msg"] then ?>
+        <div class="grp-flash grp-flash-ok"><?lua echo(esc(_GET["msg"])) ?></div>
+    <?lua elseif _GET["err"] then ?>
+        <div class="grp-flash grp-flash-err"><?lua echo(esc(_GET["err"])) ?></div>
+    <?lua end ?>
+
+    <div class="grp-card">
+        <div class="grp-hero">
+            <div class="grp-hero-left">
+                <div class="grp-emblem grp-emblem-lg">
+                    <?lua if iconUrl then ?><img src="<?lua echo(esc(iconUrl)) ?>" alt="" onerror="this.remove()"><?lua else echo(esc(initial)) end ?>
+                </div>
+                <div class="grp-hero-text">
+                    <h1><?lua echo(esc(groupName)) ?></h1>
+                    <div class="grp-hero-meta">
+                        <?lua if ownerName then ?>
+                            <span>By <a href="<?lua echo(esc(ownerUrl)) ?>"><?lua echo(esc(ownerName)) ?></a></span>
+                        <?lua end ?>
+                        <span><?lua echo(string.format("%d member%s", memberCount, memberCount == 1 and "" or "s")) ?></span>
+                        <?lua if myRank ~= nil then ?>
+                            <span>Your role: <?lua echo(esc(groups.role_name(targetDb, groupId, myRank))) ?></span>
+                        <?lua end ?>
+                    </div>
+                </div>
+            </div>
+
+            <div class="grp-hero-actions">
+                <?lua if viewerId and isWritable then ?>
+                    <?lua if myRank == nil then ?>
+                        <?lua if isPublic then ?>
+                            <form action="/v1/groups/membership" method="post" style="margin:0;">
+                                <input type="hidden" name="groupId" value="<?lua echo(string.format("%d", groupId)) ?>">
+                                <input type="hidden" name="action" value="join">
+                                <button type="submit" class="grp-btn grp-btn-primary">Join Group</button>
+                            </form>
+                        <?lua else ?>
+                            <span class="grp-btn" style="opacity:0.6;cursor:default;">Closed Group</span>
+                        <?lua end ?>
+                    <?lua elseif not isOwner then ?>
+                        <form action="/v1/groups/membership" method="post" style="margin:0;">
+                            <input type="hidden" name="groupId" value="<?lua echo(string.format("%d", groupId)) ?>">
+                            <input type="hidden" name="action" value="leave">
+                            <button type="submit" class="grp-btn">Leave Group</button>
+                        </form>
+                    <?lua end ?>
+                    <form action="/v1/items/favorite" method="post" style="margin:0;">
+                        <input type="hidden" name="itemType" value="Group">
+                        <input type="hidden" name="id" value="<?lua echo(string.format("%d", groupId)) ?>">
+                        <input type="hidden" name="action" value="<?lua echo(isFavorited and "remove" or "add") ?>">
+                        <input type="hidden" name="returnTo" value="<?lua echo(esc(baseUrl)) ?>">
+                        <button type="submit" class="grp-btn"><?lua echo(isFavorited and "Unfavorite" or "Favorite") ?></button>
+                    </form>
+                <?lua elseif not viewerId then ?>
+                    <a class="grp-btn grp-btn-primary" href="/login">Log in to Join</a>
+                <?lua end ?>
+            </div>
+        </div>
+    </div>
+
+    <?lua if shoutText ~= "" or canShout then ?>
+        <div class="grp-shout">
+            <div class="grp-shout-label">Group Shout</div>
+            <?lua if shoutText ~= "" then ?>
+                <div class="grp-shout-text"><?lua echo(esc(shoutText)) ?></div>
+                <div class="grp-shout-by">
+                    <?lua if shoutPosterName then ?>
+                        Posted by <a href="<?lua echo(esc(shoutPosterUrl)) ?>"><?lua echo(esc(shoutPosterName)) ?></a>
+                    <?lua end ?>
+                    <?lua if tonumber(grp.ShoutTimestamp) and tonumber(grp.ShoutTimestamp) > 0 then ?>
+                        &middot; <?lua echo(esc(profile.datetime(grp.ShoutTimestamp))) ?>
+                    <?lua end ?>
+                </div>
+            <?lua else ?>
+                <div class="grp-empty" style="padding:0;">No shout yet. Shouts appear in members' homepage feeds.</div>
+            <?lua end ?>
+            <?lua if canShout then ?>
+                <form class="grp-shout-form" action="/v1/groups/shout" method="post">
+                    <input type="hidden" name="groupId" value="<?lua echo(string.format("%d", groupId)) ?>">
+                    <input type="text" name="shout" value="<?lua echo(esc(shoutText)) ?>" maxlength="255" placeholder="Post a shout to members' feeds (leave blank to clear)...">
+                    <button type="submit" class="grp-btn grp-btn-primary">Update Shout</button>
+                </form>
+            <?lua end ?>
+        </div>
+    <?lua end ?>
+
+    <div class="grp-tabs">
+        <a class="grp-tab<?lua echo(tab == 'about' and ' active' or '') ?>" href="<?lua echo(baseUrl) ?>">About &amp; Wall</a>
+        <a class="grp-tab<?lua echo(tab == 'members' and ' active' or '') ?>" href="<?lua echo(baseUrl) ?>?tab=members">Members (<?lua echo(tostring(memberCount)) ?>)</a>
+        <?lua if canManage then ?>
+            <a class="grp-tab<?lua echo(tab == 'settings' and ' active' or '') ?>" href="<?lua echo(baseUrl) ?>?tab=settings">Settings</a>
+        <?lua end ?>
+    </div>
+
+    <?lua if tab == "about" then ?>
+        <div class="grp-card">
+            <h2 class="grp-section-title">Description</h2>
+            <?lua if groupDesc ~= "" then ?>
+                <p style="margin:0;white-space:pre-wrap;font-size:0.92em;"><?lua echo(esc(groupDesc)) ?></p>
+            <?lua else ?>
+                <p class="grp-empty" style="margin:0;">No description provided.</p>
+            <?lua end ?>
+        </div>
+
+        <?lua
+        local gGames, seenG = {}, {}
+        local function addGroupGame(pid, name, dbFile, visits)
+            pid = tonumber(pid)
+            if not pid or pid <= 0 or seenG[pid] or #gGames >= 12 then return end
+            seenG[pid] = true
+            local label = (name and tostring(name) ~= "") and tostring(name) or ("Place #" .. tostring(pid))
+            gGames[#gGames + 1] = {
+                PlaceId = pid,
+                Name = label,
+                IconUrl = string.format("/v1/items/icon?db=%s&type=Asset&id=%d", enc(dbFile), pid),
+                Meta = (tonumber(visits) and tonumber(visits) > 0) and (tostring(math.floor(tonumber(visits))) .. " visits") or "Place",
+            }
+        end
+        for _, gdb in ipairs(dbm and dbm:GetMountedDatabases() or { targetDb }) do
+            local dbf = gdb:GetFileName()
+            local uRows = gdb:QueryTyped([[
+                SELECT u.StartPlaceId, COALESCE(NULLIF(u.Name, ''), a.Name) AS Name, u.Visits
+                FROM Universe u LEFT JOIN Asset a ON a.Id = u.StartPlaceId
+                WHERE u.GroupId = ? AND u.StartPlaceId IS NOT NULL
+                ORDER BY COALESCE(u.Updated, u.Id) DESC LIMIT 12;]], groupId) or {}
+            for _, r in ipairs(type(uRows) == "table" and uRows or {}) do
+                addGroupGame(r.StartPlaceId, r.Name, dbf, r.Visits)
+            end
+            local pRows = gdb:QueryTyped(
+                "SELECT Id, Name FROM Asset WHERE GroupId = ? AND Type = 9 ORDER BY COALESCE(Updated, Id) DESC LIMIT 12;",
+                groupId) or {}
+            for _, r in ipairs(type(pRows) == "table" and pRows or {}) do
+                addGroupGame(r.Id, r.Name, dbf, 0)
+            end
+        end
+        if #gGames > 0 then
+        ?>
+            <div class="grp-card">
+                <h2 class="grp-section-title">Group Games</h2>
+                <div class="grp-grid">
+                    <?lua for _, gg in ipairs(gGames) do
+                        local gInit = gg.Name:sub(1, 1):upper()
+                        if gInit == "" then gInit = "G" end
+                    ?>
+                        <a class="grp-tile" href="/games/<?lua echo(string.format("%d", gg.PlaceId)) ?>">
+                            <span class="grp-emblem">
+                                <img src="<?lua echo(esc(gg.IconUrl)) ?>" alt="" loading="lazy" onerror="this.style.display='none';this.nextElementSibling.style.display='inline';">
+                                <span style="display:none;"><?lua echo(esc(gInit)) ?></span>
+                            </span>
+                            <span class="grp-tile-info">
+                                <div class="grp-tile-name"><?lua echo(esc(gg.Name)) ?></div>
+                                <div class="grp-tile-meta"><?lua echo(esc(gg.Meta)) ?></div>
+                            </span>
+                        </a>
+                    <?lua end ?>
+                </div>
+            </div>
+        <?lua end ?>
+
+        <div class="grp-card">
+            <h2 class="grp-section-title">Group Wall</h2>
+            <?lua if myRank ~= nil and isWritable then ?>
+                <form class="grp-form" action="/v1/groups/wall" method="post" style="margin-top:0;margin-bottom:12px;">
+                    <input type="hidden" name="groupId" value="<?lua echo(string.format("%d", groupId)) ?>">
+                    <textarea name="message" placeholder="Say something on the group wall..." maxlength="1000" required></textarea>
+                    <div><button type="submit" class="grp-btn grp-btn-primary">Post</button></div>
+                </form>
+            <?lua elseif viewerId == nil then ?>
+                <p class="grp-empty"><a href="/login">Log in</a> and join this group to post on the wall.</p>
+            <?lua elseif isWritable then ?>
+                <p class="grp-empty">Join this group to post on the wall.</p>
+            <?lua end ?>
+
+            <?lua
+            local wPage = math.max(1, math.floor(tonumber(_GET["page"]) or 1))
+            local wPer = 10
+            local wc = targetDb:QueryTyped("SELECT COUNT(*) AS N FROM GroupWall WHERE Id = ?;", groupId)
+            local wTotal = (type(wc) == "table" and wc[1] and tonumber(wc[1].N)) or 0
+            local wPages = math.max(1, math.ceil(wTotal / wPer))
+            if wPage > wPages then wPage = wPages end
+            local wRows = targetDb:QueryTyped([[
+                SELECT w.PostId, w.UserId, w.Message, w.Date,
+                       u.Name AS UserName, COALESCE(NULLIF(u.DisplayName, ''), u.Name) AS DisplayName
+                FROM GroupWall w
+                LEFT JOIN User u ON u.Id = w.UserId
+                WHERE w.Id = ?
+                ORDER BY COALESCE(w.Date, 0) DESC, w.PostId DESC
+                LIMIT ? OFFSET ?;]], groupId, wPer, (wPage - 1) * wPer) or {}
+            if type(wRows) ~= "table" or #wRows == 0 then
+                echo('<p class="grp-empty">No wall posts yet.</p>')
+            else
+                echo('<div class="grp-wall-list">')
+                for _, wp in ipairs(wRows) do
+                    local wuid = tonumber(wp.UserId) or 0
+                    local wname = tostring(wp.DisplayName or wp.UserName or ("User #" .. tostring(wuid)))
+                    local wurl = userUrl(wuid, wp.UserName)
+                    local canDel = isWritable and (canManage or (viewerId ~= nil and viewerId == wuid))
+                    echo('<div class="grp-wall-post"><div class="grp-wall-head">')
+                    echo(string.format('<div><a href="%s">%s</a></div><div style="color:var(--nw-muted,#888);">%s',
+                        esc(wurl), esc(wname), esc(profile.datetime(wp.Date))))
+                    if canDel then
+                        echo(string.format(
+                            ' <form action="/v1/groups/wall" method="post" style="display:inline;margin-left:6px;"><input type="hidden" name="groupId" value="%d"><input type="hidden" name="postId" value="%d"><input type="hidden" name="action" value="delete"><button type="submit" class="grp-btn grp-btn-sm grp-btn-danger">Delete</button></form>',
+                            groupId, tonumber(wp.PostId) or 0))
+                    end
+                    echo('</div></div>')
+                    echo('<div class="grp-wall-body">' .. esc(wp.Message or "") .. '</div></div>')
+                end
+                echo('</div>')
+                if wPages > 1 then
+                    echo('<div class="grp-pager"><span>Page ' .. tostring(wPage) .. ' of ' .. tostring(wPages) .. '</span><div class="grp-pager-links">')
+                    if wPage > 1 then echo('<a class="grp-btn" href="' .. baseUrl .. '?page=' .. tostring(wPage - 1) .. '">Previous</a>') end
+                    if wPage < wPages then echo('<a class="grp-btn" href="' .. baseUrl .. '?page=' .. tostring(wPage + 1) .. '">Next</a>') end
+                    echo('</div></div>')
+                end
+            end
+            ?>
+        </div>
+
+    <?lua elseif tab == "members" then ?>
+        <div class="grp-card">
+            <h2 class="grp-section-title">Members</h2>
+            <?lua
+            local mPage = math.max(1, math.floor(tonumber(_GET["page"]) or 1))
+            local mPer = 24
+            local mPages = math.max(1, math.ceil(memberCount / mPer))
+            if mPage > mPages then mPage = mPages end
+            local mRows = targetDb:QueryTyped([[
+                SELECT ug.Id AS UserId, ug.Rank, u.Name, COALESCE(NULLIF(u.DisplayName, ''), u.Name) AS DisplayName
+                FROM UserGroups ug
+                JOIN User u ON u.Id = ug.Id
+                WHERE ug.GroupId = ? AND (ug.LeftTimestamp IS NULL OR ug.LeftTimestamp = 0)
+                ORDER BY ug.Rank DESC, u.Name ASC
+                LIMIT ? OFFSET ?;]], groupId, mPer, (mPage - 1) * mPer) or {}
+            if type(mRows) ~= "table" or #mRows == 0 then
+                echo('<p class="grp-empty">No members yet.</p>')
+            else
+                echo('<div class="grp-member-list">')
+                for _, m in ipairs(mRows) do
+                    local muid = tonumber(m.UserId) or 0
+                    local mrk = tonumber(m.Rank) or 1
+                    local rName = groups.role_name(targetDb, groupId, mrk)
+                    echo('<div class="grp-member-row"><div class="grp-member-info">')
+                    echo(string.format('<a href="%s">%s</a><div class="grp-member-role">%s (%d)</div>',
+                        esc(userUrl(muid, m.Name)), esc(m.DisplayName or m.Name), esc(rName), mrk))
+                    echo('</div>')
+                    if canManage and muid ~= viewerId and mrk < 255 then
+                        echo('<div class="grp-form-row">')
+                        echo(string.format('<form action="/v1/groups/manage" method="post" style="display:inline-flex;gap:4px;margin:0;"><input type="hidden" name="groupId" value="%d"><input type="hidden" name="action" value="set_rank"><input type="hidden" name="userId" value="%d"><select name="rank" onchange="this.form.submit()" style="padding:3px 6px;font-size:0.8em;background:var(--nw-surface,#222);color:var(--nw-text,#eee);border:1px solid var(--nw-border,#333);border-radius:3px;">', groupId, muid))
+                        for _, rl in ipairs(roles) do
+                            if rl.Rank < 255 then
+                                echo(string.format('<option value="%d"%s>%s</option>', rl.Rank, rl.Rank == mrk and ' selected' or '', esc(rl.Name)))
+                            end
+                        end
+                        echo('</select></form>')
+                        echo(string.format('<form action="/v1/groups/manage" method="post" style="margin:0;"><input type="hidden" name="groupId" value="%d"><input type="hidden" name="action" value="kick"><input type="hidden" name="userId" value="%d"><button type="submit" class="grp-btn grp-btn-sm grp-btn-danger">Kick</button></form>', groupId, muid))
+                        echo('</div>')
+                    end
+                    echo('</div>')
+                end
+                echo('</div>')
+                if mPages > 1 then
+                    echo('<div class="grp-pager"><span>Page ' .. tostring(mPage) .. ' of ' .. tostring(mPages) .. '</span><div class="grp-pager-links">')
+                    if mPage > 1 then echo('<a class="grp-btn" href="' .. baseUrl .. '?tab=members&page=' .. tostring(mPage - 1) .. '">Previous</a>') end
+                    if mPage < mPages then echo('<a class="grp-btn" href="' .. baseUrl .. '?tab=members&page=' .. tostring(mPage + 1) .. '">Next</a>') end
+                    echo('</div></div>')
+                end
+            end
+            ?>
+        </div>
+
+    <?lua elseif tab == "settings" and canManage then ?>
+        <div class="grp-card">
+            <h2 class="grp-section-title">Group Settings</h2>
+            <form class="grp-form" action="/v1/groups/manage" method="post" style="margin-top:0;">
+                <input type="hidden" name="groupId" value="<?lua echo(string.format("%d", groupId)) ?>">
+                <input type="hidden" name="action" value="settings">
+                <label style="font-size:0.86em;color:var(--nw-muted,#aaa);">Description</label>
+                <textarea name="description" maxlength="1000"><?lua echo(esc(groupDesc)) ?></textarea>
+                <label style="font-size:0.88em;display:inline-flex;align-items:center;gap:6px;">
+                    <input type="checkbox" name="public" value="1"<?lua echo(isPublic and " checked" or "") ?>>
+                    Allow anyone to join this group
+                </label>
+                <div><button type="submit" class="grp-btn grp-btn-primary">Save Settings</button></div>
+            </form>
+        </div>
+
+        <div class="grp-card">
+            <h2 class="grp-section-title">Roles</h2>
+            <p class="grp-empty" style="margin-top:0;font-style:normal;">Rank 200+ can post group shouts. Rank 255 is Owner.</p>
+            <?lua for _, rl in ipairs(roles) do ?>
+                <form class="grp-form-row" action="/v1/groups/manage" method="post" style="margin-bottom:6px;">
+                    <input type="hidden" name="groupId" value="<?lua echo(string.format("%d", groupId)) ?>">
+                    <input type="hidden" name="action" value="save_role">
+                    <input type="hidden" name="rank" value="<?lua echo(string.format("%d", rl.Rank)) ?>">
+                    <span style="min-width:68px;font-size:0.86em;color:var(--nw-muted,#aaa);">Rank <?lua echo(tostring(rl.Rank)) ?></span>
+                    <input type="text" name="roleName" value="<?lua echo(esc(rl.Name)) ?>" maxlength="40" required
+                        style="padding:5px 8px;border:1px solid var(--nw-border,#333);border-radius:4px;background:var(--nw-bg,#121212);color:var(--nw-text,#eee);font:inherit;font-size:0.88em;">
+                    <button type="submit" class="grp-btn grp-btn-sm">Rename</button>
+                </form>
+            <?lua end ?>
+            <form class="grp-form-row" action="/v1/groups/manage" method="post" style="margin-top:10px;">
+                <input type="hidden" name="groupId" value="<?lua echo(string.format("%d", groupId)) ?>">
+                <input type="hidden" name="action" value="save_role">
+                <input type="number" name="rank" min="1" max="254" placeholder="Rank (1-254)" required style="width:120px;padding:5px 8px;border:1px solid var(--nw-border,#333);border-radius:4px;background:var(--nw-bg,#121212);color:var(--nw-text,#eee);font:inherit;font-size:0.88em;">
+                <input type="text" name="roleName" placeholder="New role name" maxlength="40" required style="padding:5px 8px;border:1px solid var(--nw-border,#333);border-radius:4px;background:var(--nw-bg,#121212);color:var(--nw-text,#eee);font:inherit;font-size:0.88em;">
+                <button type="submit" class="grp-btn grp-btn-sm grp-btn-primary">Add Role</button>
+            </form>
+        </div>
+    <?lua end ?>
+</div>

@@ -12,6 +12,8 @@ pageTitle = "Home"
 include("header.lhp")
 include("plugin://http-base@noobwarrior.org/src/games_common.lhp")
 include("plugin://http-base@noobwarrior.org/src/profile_common.lhp")
+include("plugin://http-base@noobwarrior.org/src/groups_common.lhp")
+include("api/friends/common.lhp")
 
 local me = _SESSION.User
 local meId = me and tonumber(me.Id) or nil
@@ -82,15 +84,14 @@ homeContext = {
             return out
         end
 
-        local items = {}
+        local combined = {}
         local rows = db:QueryTyped(
-            "SELECT Id, UserId, AuthorId, Body, Created FROM UserStatus WHERE ParentId IS NULL ORDER BY Created DESC, Id DESC LIMIT ? OFFSET ?;",
-            perPage, (page - 1) * perPage)
+            "SELECT Id, UserId, AuthorId, Body, Created FROM UserStatus WHERE ParentId IS NULL ORDER BY Created DESC, Id DESC LIMIT 120;")
         for _, s in ipairs(type(rows) == "table" and rows or {}) do
             local sid = tonumber(s.Id)
             local aid = tonumber(s.AuthorId) or tonumber(s.UserId)
             local author = resolveAuthor(aid)
-            items[#items + 1] = {
+            combined[#combined + 1] = {
                 Id = sid,
                 Body = tostring(s.Body or ""),
                 Created = tonumber(s.Created) or 0,
@@ -101,6 +102,29 @@ homeContext = {
                 CanDelete = (meId ~= nil and (meId == aid or meId == tonumber(s.UserId))) or canMod,
                 Replies = loadReplies(sid, 1, { n = 100 }),
             }
+        end
+
+        if meId then
+            for _, sh in ipairs(groups.joined_shouts(db, meId, false, 30)) do
+                combined[#combined + 1] = sh
+            end
+        end
+
+        table.sort(combined, function(a, b)
+            if (a.Created or 0) ~= (b.Created or 0) then
+                return (a.Created or 0) > (b.Created or 0)
+            end
+            return (a.Id or a.GroupId or 0) > (b.Id or b.GroupId or 0)
+        end)
+
+        total = #combined
+        pages = math.max(1, math.ceil(total / perPage))
+        page = math.min(pages, math.max(1, math.floor(tonumber(page) or 1)))
+        local items = {}
+        local startIdx = (page - 1) * perPage + 1
+        local endIdx = math.min(total, page * perPage)
+        for i = startIdx, endIdx do
+            items[#items + 1] = combined[i]
         end
 
         return {
@@ -292,14 +316,9 @@ homeContext = {
     end,
 
     LoadFriends = function()
-        local list = {}
+        local list, incoming, outgoing = {}, {}, {}
         if meId and db then
-            local rows = db:QueryTyped([[
-                SELECT u.Id, u.Name, COALESCE(NULLIF(u.DisplayName, ''), u.Name) AS DisplayName, u.Status
-                FROM UserFriends uf JOIN User u ON u.Id = uf.FriendId
-                WHERE uf.Id = ? AND (uf.UnfriendedSince IS NULL OR uf.UnfriendedSince = 0)
-                GROUP BY u.Id ORDER BY u.Name ASC LIMIT 12;]], meId)
-            for _, f in ipairs(type(rows) == "table" and rows or {}) do
+            for _, f in ipairs(emu_friends.list(db, meId, 12)) do
                 local fid = tonumber(f.Id) or 0
                 list[#list + 1] = {
                     Name = tostring(f.Name or ""),
@@ -311,8 +330,34 @@ homeContext = {
                     PresenceText = f.Status and tostring(f.Status) or "",
                 }
             end
+            for _, r in ipairs(emu_friends.incoming(db, meId)) do
+                local fid = tonumber(r.Id) or 0
+                incoming[#incoming + 1] = {
+                    Name = tostring(r.Name or ""),
+                    DisplayName = tostring(r.DisplayName or r.Name or ""),
+                    Handle = tostring(r.Name or ""),
+                    Url = string.format("/users/%d/profile", fid),
+                }
+            end
+            for _, r in ipairs(emu_friends.outgoing(db, meId)) do
+                local fid = tonumber(r.Id) or 0
+                outgoing[#outgoing + 1] = {
+                    Name = tostring(r.Name or ""),
+                    DisplayName = tostring(r.DisplayName or r.Name or ""),
+                    Handle = tostring(r.Name or ""),
+                    Url = string.format("/users/%d/profile", fid),
+                }
+            end
         end
-        return { List = list, Incoming = {}, Outgoing = {}, CanAdd = false }
+        return {
+            List = list,
+            Incoming = incoming,
+            Outgoing = outgoing,
+            CanAdd = true,
+            RequestAction = "/v1/friends/request",
+            AcceptAction = "/v1/friends/accept",
+            RemoveAction = "/v1/friends/remove",
+        }
     end,
 }
 

@@ -1,0 +1,141 @@
+<?lua
+-- ////////////////////////////////////////////////////////////////////////////////
+-- noobWarrior
+-- Plugin: HTTP Server Base
+-- File: api/avatar/save.lhp
+-- Description: Saves the signed-in user's avatar (worn items, body colors, rig, scales)
+--              into UserCharacterItem, UserCharacterBodyColor, and User.Character*.
+-- Started by: Hattozo
+-- Started on: 12/6/2026
+-- ////////////////////////////////////////////////////////////////////////////////
+header("Content-Type: application/json")
+
+local function reply(code, ok, msg)
+    http_response_code(code)
+    echo(json.stringify({ Ok = ok, Message = msg or "" }))
+    die("")
+end
+
+if _SERVER.REQUEST_METHOD ~= "POST" then
+    reply(405, false, "POST required.")
+end
+
+if _USER == nil or _USER.Id == nil then
+    reply(401, false, "You must be signed in to edit your avatar.")
+end
+
+local db = core.GetMasterDatabase()
+if db == nil then
+    reply(500, false, "No master database available.")
+end
+
+local okParse, body = pcall(function() return json.parse(_RAW_POST or "") end)
+if not okParse or type(body) ~= "table" then
+    reply(400, false, "Invalid JSON payload.")
+end
+
+local rules = json.parse(core.GetAvatarRulesJson())
+local limitsByType = {}
+for _, wt in ipairs(rules.wearableAssetTypes or {}) do
+    limitsByType[tonumber(wt.id)] = tonumber(wt.maxNumber) or 0
+end
+
+local allowedTypes = reg.GetKeyValue("emu.avatar.avatar_types") or "both"
+local avatarType = tostring(body.avatarType or "R6")
+if allowedTypes == "R6" or allowedTypes == "R15" then
+    avatarType = allowedTypes
+elseif avatarType ~= "R6" and avatarType ~= "R15" then
+    avatarType = "R6"
+end
+
+local function parseHex(h)
+    if type(h) ~= "string" then return nil end
+    local s = h:gsub("^#", "")
+    if not s:match("^%x%x%x%x%x%x$") then return nil end
+    return tonumber(s, 16)
+end
+
+local colorsIn = type(body.colors) == "table" and body.colors or {}
+local partSpecs = {
+    { key = "head",     part = 0, fallback = 0xF5CD30 },
+    { key = "torso",    part = 1, fallback = 0x0D69AC },
+    { key = "rightArm", part = 2, fallback = 0xF5CD30 },
+    { key = "leftArm",  part = 3, fallback = 0xF5CD30 },
+    { key = "rightLeg", part = 4, fallback = 0xA4BD47 },
+    { key = "leftLeg",  part = 5, fallback = 0xA4BD47 },
+}
+
+local packedColors = {}
+for _, ps in ipairs(partSpecs) do
+    local p = parseHex(colorsIn[ps.key]) or ps.fallback
+    packedColors[#packedColors + 1] = { part = ps.part, color = p }
+end
+
+local function clampScale(name, val, fallback)
+    local r = rules.scales and rules.scales[name] or {}
+    local mn = tonumber(r.min) or 0.0
+    local mx = tonumber(r.max) or 2.0
+    local n = tonumber(val)
+    if n == nil then n = fallback end
+    if n < mn then n = mn end
+    if n > mx then n = mx end
+    return n
+end
+
+local scalesIn = type(body.scales) == "table" and body.scales or {}
+local sHeight     = clampScale("height", scalesIn.height, 1.0)
+local sWidth      = clampScale("width", scalesIn.width, 1.0)
+local sHead       = clampScale("head", scalesIn.head, 1.0)
+local sProportion = clampScale("proportion", scalesIn.proportion, 0.0)
+local sBodyType   = clampScale("bodyType", scalesIn.bodyType, avatarType == "R15" and 1.0 or 0.0)
+if avatarType == "R15" and sBodyType < 1.0 then
+    sBodyType = 1.0
+elseif avatarType == "R6" and sBodyType >= 1.0 then
+    sBodyType = 0.0
+end
+
+local dbm = core.GetEmuDbManager()
+local wornIn = type(body.worn) == "table" and body.worn or {}
+local wornOut, seenWorn, countByType = {}, {}, {}
+for _, rawId in ipairs(wornIn) do
+    local aid = math.floor(tonumber(rawId) or 0)
+    if aid > 0 and not seenWorn[aid] and #wornOut < 32 then
+        seenWorn[aid] = true
+        local adb = dbm and dbm:GetFirstDbWhereItemExists(ItemType.Asset, aid) or nil
+        if adb ~= nil then
+            local arows = adb:QueryTyped("SELECT Type FROM Asset WHERE Id = ? LIMIT 1;", aid)
+            local tId = type(arows) == "table" and arows[1] and tonumber(arows[1].Type) or nil
+            local lim = tId and limitsByType[tId] or nil
+            if lim ~= nil then
+                local cur = countByType[tId] or 0
+                if cur >= lim then
+                    reply(400, false, "Too many worn items of the same type.")
+                end
+                countByType[tId] = cur + 1
+                wornOut[#wornOut + 1] = aid
+            end
+        end
+    end
+end
+
+local userId = tonumber(_USER.Id)
+db:QueryTyped("DELETE FROM UserCharacterItem WHERE Id = ?;", userId)
+for _, aid in ipairs(wornOut) do
+    db:QueryTyped("INSERT OR IGNORE INTO UserCharacterItem (Id, AssetId) VALUES (?, ?);", userId, aid)
+end
+
+for _, pc in ipairs(packedColors) do
+    db:QueryTyped(
+        "INSERT OR REPLACE INTO UserCharacterBodyColor (Id, BodyPart, Color3) VALUES (?, ?, ?);",
+        userId, pc.part, pc.color)
+end
+
+db:QueryTyped([[
+    UPDATE User
+    SET CharacterBodyType = ?, CharacterWidth = ?, CharacterHeight = ?, CharacterHead = ?, CharacterProportions = ?
+    WHERE Id = ?;]],
+    sBodyType, sWidth, sHeight, sHead, sProportion, userId)
+db:MarkDirty()
+
+reply(200, true, "Avatar saved.")
+?>

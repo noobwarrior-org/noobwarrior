@@ -1,0 +1,68 @@
+<?lua
+-- ////////////////////////////////////////////////////////////////////////////////
+-- noobWarrior
+-- Plugin: HTTP Server Base
+-- File: api/groups/create.lhp
+-- Description: Creates a new group on the master database and makes the creator its owner.
+-- Started by: Hattozo
+-- Started on: 12/6/2026
+-- ////////////////////////////////////////////////////////////////////////////////
+if _SERVER.REQUEST_METHOD ~= "POST" then
+    http_response_code(405)
+    die("Request method must be POST")
+end
+
+if _USER == nil or _USER.Id == nil then
+    header("Location: /login")
+    http_response_code(302)
+    die("")
+end
+
+include("plugin://http-base@noobwarrior.org/src/groups_common.lhp")
+
+local db = core.GetMasterDatabase()
+if db == nil then
+    http_response_code(500)
+    die("No master database available")
+end
+
+local name = tostring(_POST["name"] or ""):gsub("%c", " "):gsub("^%s+", ""):gsub("%s+$", "")
+local desc = tostring(_POST["description"] or ""):gsub("\r\n", "\n"):gsub("^%s+", ""):gsub("%s+$", "")
+local isPublic = (_POST["public"] == "0") and 0 or 1
+
+local function fail(msg)
+    header("Location: /groups?err=" .. profile.enc(msg))
+    http_response_code(302)
+    die("")
+end
+
+if #name < 2 or #name > 50 then fail("Group name must be between 2 and 50 characters.") end
+if #desc > 1000 then desc = desc:sub(1, 1000) end
+
+local dup = db:QueryTyped('SELECT 1 AS ok FROM "Group" WHERE Name = ? COLLATE NOCASE LIMIT 1;', name)
+if type(dup) == "table" and dup[1] then
+    fail("A group with that name already exists.")
+end
+
+local maxRow = db:QueryTyped('SELECT COALESCE(MAX(Id), 0) + 1 AS NextId FROM "Group";')
+local nextId = (type(maxRow) == "table" and maxRow[1] and tonumber(maxRow[1].NextId)) or 1
+local uid = tonumber(_USER.Id)
+local now = os.time()
+
+db:QueryTyped([[
+    INSERT INTO "Group" (Id, Name, Description, Created, OwnerId, Funds, EnemyDeclarationsEnabled, PublicEntryAllowed)
+    VALUES (?, ?, ?, ?, ?, 0, 0, ?);]], nextId, name, desc, now, uid, isPublic)
+
+db:QueryTyped('INSERT OR IGNORE INTO "GroupRole" (Id, Rank, Name, Created, Updated) VALUES (?, 1, ?, ?, ?);', nextId, "Member", now, now)
+db:QueryTyped('INSERT OR IGNORE INTO "GroupRole" (Id, Rank, Name, Created, Updated) VALUES (?, 200, ?, ?, ?);', nextId, "Admin", now, now)
+db:QueryTyped('INSERT OR IGNORE INTO "GroupRole" (Id, Rank, Name, Created, Updated) VALUES (?, 255, ?, ?, ?);', nextId, "Owner", now, now)
+
+db:QueryTyped(
+    "INSERT OR REPLACE INTO UserGroups (Id, GroupId, JoinedTimestamp, LeftTimestamp, Rank) VALUES (?, ?, ?, NULL, 255);",
+    uid, nextId, now)
+db:MarkDirty()
+
+header("Location: /groups/" .. tostring(nextId) .. "?msg=" .. profile.enc("Group created."))
+http_response_code(302)
+die("")
+?>

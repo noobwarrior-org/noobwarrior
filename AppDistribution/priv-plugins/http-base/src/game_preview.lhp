@@ -151,7 +151,7 @@ elseif creatorGroupId and creatorGroupId > 0 then
         end
     end
     creatorName = (gRow and gRow.Name) or ("Group #" .. tostring(creatorGroupId))
-    creatorUrl = "/item/Group/" .. tostring(creatorGroupId) .. "?db=" .. urlEncode(dbFile)
+    creatorUrl = "/groups/" .. tostring(creatorGroupId)
 end
 
 -- Place attributes, historical stats, thumbnails, and raw data
@@ -235,12 +235,31 @@ local canStartOnDemand = onDemand and has_permission("remote_start_server")
 local canPlay = (#placeServers > 0) or canStartOnDemand
 
 
-local favCount = (historical and tonumber(historical.Favorites)) or 0
+local favTargetType = (universeId and universeId > 0) and "Universe" or "Asset"
+local favTargetId = (universeId and universeId > 0) and universeId or placeId
+local favCol = (favTargetType == "Universe") and "UniverseId" or "AssetId"
+local isFavorited = false
+local localFavs = 0
+local masterDb = core.GetMasterDatabase()
+if masterDb ~= nil then
+    local cf = firstRow(masterDb:QueryTyped(
+        string.format("SELECT COUNT(*) AS C FROM UserFavorites WHERE %s = ?;", favCol), favTargetId))
+    localFavs = cf and tonumber(cf.C) or 0
+    if _USER and _USER.Id then
+        local mf = firstRow(masterDb:QueryTyped(
+            string.format("SELECT 1 AS ok FROM UserFavorites WHERE Id = ? AND %s = ? LIMIT 1;", favCol),
+            tonumber(_USER.Id), favTargetId))
+        isFavorited = (mf ~= nil)
+    end
+end
+
+local favCount = ((historical and tonumber(historical.Favorites)) or 0) + localFavs
 local likes = (historical and tonumber(historical.Likes)) or 0
 local dislikes = (historical and tonumber(historical.Dislikes)) or 0
 local totalVotes = likes + dislikes
 local votePct = totalVotes > 0 and math.floor((likes / totalVotes) * 100 + 0.5) or 0
 local storeCount = #passes + #devProducts
+local currentGameUrl = baseGameUrl .. "?" .. dbQs .. (tab ~= "about" and ("&tab=" .. tab) or "")
 ?>
 
 <div class="gp-page">
@@ -340,10 +359,23 @@ local storeCount = #passes + #devProducts
             </div>
 
             <div class="gp-social-row">
-                <span class="gp-fav" title="Favorites">
-                    <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round" aria-hidden="true"><path d="M8 1.6l1.9 3.9 4.3.6-3.1 3 .7 4.3L8 11.4l-3.8 2 .7-4.3-3.1-3 4.3-.6z"/></svg>
-                    <span><?lua echo(esc(formatNumber(favCount))) ?></span>
-                </span>
+                <?lua if _USER and _USER.Id then ?>
+                    <form class="gp-fav-form" action="/v1/items/favorite" method="post">
+                        <input type="hidden" name="itemType" value="<?lua echo(esc(favTargetType)) ?>">
+                        <input type="hidden" name="id" value="<?lua echo(string.format("%d", favTargetId)) ?>">
+                        <input type="hidden" name="action" value="<?lua echo(isFavorited and "remove" or "add") ?>">
+                        <input type="hidden" name="returnTo" value="<?lua echo(esc(currentGameUrl)) ?>">
+                        <button type="submit" class="gp-fav gp-fav-btn<?lua echo(isFavorited and " gp-fav-active" or "") ?>" title="<?lua echo(isFavorited and "Remove from Favorites" or "Add to Favorites") ?>">
+                            <svg width="16" height="16" viewBox="0 0 16 16" fill="<?lua echo(isFavorited and "currentColor" or "none") ?>" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round" aria-hidden="true"><path d="M8 1.6l1.9 3.9 4.3.6-3.1 3 .7 4.3L8 11.4l-3.8 2 .7-4.3-3.1-3 4.3-.6z"/></svg>
+                            <span><?lua echo(esc(formatNumber(favCount))) ?></span>
+                        </button>
+                    </form>
+                <?lua else ?>
+                    <a class="gp-fav gp-fav-btn" href="/login" title="Log in to favorite">
+                        <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round" aria-hidden="true"><path d="M8 1.6l1.9 3.9 4.3.6-3.1 3 .7 4.3L8 11.4l-3.8 2 .7-4.3-3.1-3 4.3-.6z"/></svg>
+                        <span><?lua echo(esc(formatNumber(favCount))) ?></span>
+                    </a>
+                <?lua end ?>
                 <div class="gp-votes" title="<?lua echo(string.format('%s likes, %s dislikes', formatNumber(likes), formatNumber(dislikes))) ?>">
                     <span class="gp-vote-up">
                         <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 7.5V14H2.5a1 1 0 0 1-1-1V8.5a1 1 0 0 1 1-1H5zm0 0L7.5 2a1.4 1.4 0 0 1 2 1.3L9 6h4.1a1.2 1.2 0 0 1 1.2 1.4l-.8 5.2a1.4 1.4 0 0 1-1.4 1.4H5"/></svg>

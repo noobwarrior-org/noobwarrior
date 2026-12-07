@@ -1,0 +1,151 @@
+<?lua
+-- ////////////////////////////////////////////////////////////////////////////////
+-- noobWarrior
+-- Plugin: HTTP Server Base
+-- File: groups_common.lhp
+-- Description: Shared group helpers (roles, membership, shouts for homepage feed).
+-- Started by: Hattozo
+-- Started on: 12/6/2026
+-- ////////////////////////////////////////////////////////////////////////////////
+include("plugin://http-base@noobwarrior.org/src/profile_common.lhp")
+groups = {}
+
+if not _G.NW_GROUPS_SCHEMA_CHECKED then
+    local mdb = core.GetMasterDatabase()
+    if mdb ~= nil and mdb:AllowsRuntimeWrites() then
+        local function hasCol(tbl, col)
+            local rows = mdb:Query('PRAGMA table_info("' .. tbl .. '");')
+            for _, r in ipairs(type(rows) == "table" and rows or {}) do
+                if r.name == col then return true end
+            end
+            return false
+        end
+        if not hasCol("GroupRole", "Name") then
+            mdb:ExecStatement('ALTER TABLE "GroupRole" ADD COLUMN "Name" TEXT;')
+        end
+        if not hasCol("Group", "PublicEntryAllowed") then
+            mdb:ExecStatement('ALTER TABLE "Group" ADD COLUMN "PublicEntryAllowed" INTEGER NOT NULL DEFAULT 1;')
+        end
+    end
+    _G.NW_GROUPS_SCHEMA_CHECKED = true
+end
+
+local function firstRow(rows)
+    return type(rows) == "table" and rows[1] or nil
+end
+
+function groups.default_role_name(rank)
+    rank = tonumber(rank) or 0
+    if rank >= 255 then return "Owner" end
+    if rank >= 200 then return "Admin" end
+    if rank >= 100 then return "Officer" end
+    if rank > 0 then return "Member" end
+    return "Guest"
+end
+
+function groups.list_roles(db, groupId)
+    local out = {}
+    if db ~= nil then
+        local rows = db:QueryTyped('SELECT Rank, Name FROM "GroupRole" WHERE Id = ? ORDER BY Rank ASC;', groupId)
+        for _, r in ipairs(type(rows) == "table" and rows or {}) do
+            local rk = tonumber(r.Rank) or 0
+            local nm = (r.Name and tostring(r.Name) ~= "") and tostring(r.Name) or groups.default_role_name(rk)
+            out[#out + 1] = { Rank = rk, Name = nm }
+        end
+    end
+    if #out == 0 then
+        out = {
+            { Rank = 1,   Name = "Member" },
+            { Rank = 200, Name = "Admin" },
+            { Rank = 255, Name = "Owner" },
+        }
+    end
+    return out
+end
+
+function groups.role_name(db, groupId, rank)
+    rank = tonumber(rank) or 0
+    if db ~= nil then
+        local r = firstRow(db:QueryTyped('SELECT Name FROM "GroupRole" WHERE Id = ? AND Rank = ? LIMIT 1;', groupId, rank))
+        if r and r.Name and tostring(r.Name) ~= "" then
+            return tostring(r.Name)
+        end
+    end
+    return groups.default_role_name(rank)
+end
+
+function groups.member_rank(db, groupId, userId)
+    if db == nil or not groupId or not userId then return nil end
+    local r = firstRow(db:QueryTyped([[
+        SELECT Rank FROM UserGroups
+        WHERE Id = ? AND GroupId = ? AND (LeftTimestamp IS NULL OR LeftTimestamp = 0)
+        LIMIT 1;]], tonumber(userId), tonumber(groupId)))
+    if r and r.Rank ~= nil then return tonumber(r.Rank) end
+    local g = firstRow(db:QueryTyped('SELECT OwnerId FROM "Group" WHERE Id = ? LIMIT 1;', tonumber(groupId)))
+    if g and tonumber(g.OwnerId) == tonumber(userId) then return 255 end
+    return nil
+end
+
+function groups.can_shout(rank)
+    return rank ~= nil and tonumber(rank) >= 200
+end
+
+function groups.can_manage(rank, isSiteMod)
+    return (rank ~= nil and tonumber(rank) >= 255) or (isSiteMod == true)
+end
+
+function groups.icon_url(db, groupRow)
+    if db == nil or groupRow == nil then return nil end
+    local imgId = tonumber(groupRow.ImageId)
+    if imgId and imgId > 0 then
+        return string.format("/v1/items/icon?db=%s&type=Asset&id=%d", profile.enc(db:GetFileName()), imgId)
+    end
+    return nil
+end
+
+-- Returns feed items for shouts from groups the user belongs to.
+function groups.joined_shouts(db, userId, isMaster, limit)
+    limit = tonumber(limit) or 20
+    if db == nil or not userId then return {} end
+    local rows = db:QueryTyped([[
+        SELECT g.Id AS GroupId, g.Name AS GroupName, g.ImageId,
+               g.Shout, g.ShoutUserId, g.ShoutTimestamp,
+               u.Name AS PosterName, COALESCE(NULLIF(u.DisplayName, ''), u.Name) AS PosterDisplay
+        FROM UserGroups ug
+        JOIN "Group" g ON g.Id = ug.GroupId
+        LEFT JOIN User u ON u.Id = g.ShoutUserId
+        WHERE ug.Id = ?
+          AND (ug.LeftTimestamp IS NULL OR ug.LeftTimestamp = 0)
+          AND g.Shout IS NOT NULL AND TRIM(g.Shout) <> ''
+        ORDER BY COALESCE(g.ShoutTimestamp, 0) DESC, g.Id DESC
+        LIMIT ?;]], tonumber(userId), limit)
+    local out = {}
+    for _, r in ipairs(type(rows) == "table" and rows or {}) do
+        local gid = tonumber(r.GroupId) or 0
+        local gname = (r.GroupName and r.GroupName ~= "") and tostring(r.GroupName) or ("Group #" .. tostring(gid))
+        local posterId = tonumber(r.ShoutUserId) or 0
+        local posterName = (r.PosterName and r.PosterName ~= "") and tostring(r.PosterName) or nil
+        local posterDisplay = (r.PosterDisplay and r.PosterDisplay ~= "") and tostring(r.PosterDisplay) or posterName
+        local posterUrl = nil
+        if posterName then
+            posterUrl = isMaster and ("/@" .. profile.enc(posterName)) or string.format("/users/%d/profile", posterId)
+        end
+        out[#out + 1] = {
+            IsGroupShout = true,
+            GroupId = gid,
+            AuthorName = gname,
+            AuthorHandle = "group",
+            AuthorUrl = "/groups/" .. tostring(gid),
+            AuthorAvatarUrl = groups.icon_url(db, r),
+            PostedByName = posterDisplay,
+            PostedByUrl = posterUrl,
+            Body = tostring(r.Shout or ""),
+            Created = tonumber(r.ShoutTimestamp) or 0,
+            CanReply = false,
+            CanDelete = false,
+            Replies = {},
+        }
+    end
+    return out
+end
+?>

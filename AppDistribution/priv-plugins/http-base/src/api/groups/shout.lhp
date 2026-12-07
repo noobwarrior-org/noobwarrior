@@ -1,0 +1,50 @@
+<?lua
+-- ////////////////////////////////////////////////////////////////////////////////
+-- noobWarrior
+-- Plugin: HTTP Server Base
+-- File: api/groups/shout.lhp
+-- Description: Updates a group's shout (owner/admins or site moderators).
+-- Started by: Hattozo
+-- Started on: 12/6/2026
+-- ////////////////////////////////////////////////////////////////////////////////
+if _SERVER.REQUEST_METHOD ~= "POST" then
+    http_response_code(405)
+    die("Request method must be POST")
+end
+
+if _USER == nil or _USER.Id == nil then
+    header("Location: /login")
+    http_response_code(302)
+    die("")
+end
+
+include("plugin://http-base@noobwarrior.org/src/groups_common.lhp")
+
+local db = core.GetMasterDatabase()
+local groupId = tonumber(_POST["groupId"])
+if db == nil or not groupId or groupId <= 0 then
+    http_response_code(400)
+    die("Invalid group.")
+end
+groupId = math.floor(groupId)
+local uid = tonumber(_USER.Id)
+local back = "/groups/" .. tostring(groupId)
+
+local rank = groups.member_rank(db, groupId, uid)
+if not groups.can_shout(rank) and not has_permission("forums.moderate") then
+    http_response_code(403)
+    die("You do not have permission to shout in this group.")
+end
+
+local text = tostring(_POST["shout"] or ""):gsub("%c", " "):gsub("^%s+", ""):gsub("%s+$", ""):sub(1, 255)
+if text == "" then
+    db:QueryTyped('UPDATE "Group" SET Shout = NULL, ShoutUserId = NULL, ShoutTimestamp = NULL WHERE Id = ?;', groupId)
+else
+    db:QueryTyped('UPDATE "Group" SET Shout = ?, ShoutUserId = ?, ShoutTimestamp = unixepoch() WHERE Id = ?;', text, uid, groupId)
+end
+db:MarkDirty()
+
+header("Location: " .. back .. "?msg=" .. profile.enc(text == "" and "Shout cleared." or "Shout updated."))
+http_response_code(302)
+die("")
+?>

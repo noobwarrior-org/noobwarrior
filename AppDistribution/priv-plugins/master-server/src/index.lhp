@@ -12,6 +12,7 @@ pageTitle = "noobWarrior - Home"
 include("header.lhp")
 include("plugin://http-base@noobwarrior.org/src/games_common.lhp")
 include("plugin://http-base@noobwarrior.org/src/profile_common.lhp")
+include("plugin://http-base@noobwarrior.org/src/groups_common.lhp")
 
 local me = _SESSION.User
 local meId = me and tonumber(me.Id) or nil
@@ -90,20 +91,13 @@ homeContext = {
         end
 
         local all = _G.MASTERSERVER_FEDERATION.AggregateFeed(100) or {}
-        local total = #all
-        local pages = math.max(1, math.ceil(total / perPage))
-        page = math.min(pages, math.max(1, math.floor(tonumber(page) or 1)))
-
-        local items = {}
-        local startIdx = (page - 1) * perPage + 1
-        local endIdx = math.min(total, page * perPage)
-        for i = startIdx, endIdx do
-            local s = all[i]
+        local combined = {}
+        for _, s in ipairs(all) do
             local sid = tonumber(s.StatusId)
             local isLocal = s.Origin == "local"
             local author = resolveAuthor(s.AuthorIdentity)
             local isMine = isLocal and viewerIdentity ~= nil and tostring(s.AuthorIdentity or ""):lower() == viewerIdentity
-            items[#items + 1] = {
+            combined[#combined + 1] = {
                 Id = sid,
                 Body = tostring(s.Body or ""),
                 Created = tonumber(s.Created) or 0,
@@ -118,6 +112,29 @@ homeContext = {
                 RemoteReplyCount = (not isLocal) and (tonumber(s.ReplyCount) or 0) or 0,
                 Replies = isLocal and loadLocalReplies(sid, 1, { n = 100 }) or {},
             }
+        end
+
+        if meId and db ~= nil then
+            for _, sh in ipairs(groups.joined_shouts(db, meId, true, 30)) do
+                combined[#combined + 1] = sh
+            end
+        end
+
+        table.sort(combined, function(a, b)
+            if (a.Created or 0) ~= (b.Created or 0) then
+                return (a.Created or 0) > (b.Created or 0)
+            end
+            return (a.Id or a.GroupId or 0) > (b.Id or b.GroupId or 0)
+        end)
+
+        local total = #combined
+        local pages = math.max(1, math.ceil(total / perPage))
+        page = math.min(pages, math.max(1, math.floor(tonumber(page) or 1)))
+        local items = {}
+        local startIdx = (page - 1) * perPage + 1
+        local endIdx = math.min(total, page * perPage)
+        for i = startIdx, endIdx do
+            items[#items + 1] = combined[i]
         end
 
         return {

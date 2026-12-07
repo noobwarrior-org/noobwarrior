@@ -1,0 +1,69 @@
+<?lua
+-- ////////////////////////////////////////////////////////////////////////////////
+-- noobWarrior
+-- Plugin: HTTP Server Base
+-- File: api/groups/membership.lhp
+-- Description: Join or leave a group.
+-- Started by: Hattozo
+-- Started on: 12/6/2026
+-- ////////////////////////////////////////////////////////////////////////////////
+if _SERVER.REQUEST_METHOD ~= "POST" then
+    http_response_code(405)
+    die("Request method must be POST")
+end
+
+if _USER == nil or _USER.Id == nil then
+    header("Location: /login")
+    http_response_code(302)
+    die("")
+end
+
+include("plugin://http-base@noobwarrior.org/src/groups_common.lhp")
+
+local db = core.GetMasterDatabase()
+local groupId = tonumber(_POST["groupId"])
+local action = tostring(_POST["action"] or "join")
+if db == nil or not groupId or groupId <= 0 then
+    http_response_code(400)
+    die("Invalid group.")
+end
+groupId = math.floor(groupId)
+local uid = tonumber(_USER.Id)
+local back = "/groups/" .. tostring(groupId)
+
+local gRow = db:QueryTyped('SELECT Id, OwnerId, PublicEntryAllowed FROM "Group" WHERE Id = ? LIMIT 1;', groupId)
+gRow = type(gRow) == "table" and gRow[1] or nil
+if not gRow then
+    http_response_code(404)
+    die("Group not found.")
+end
+
+if action == "leave" then
+    if tonumber(gRow.OwnerId) == uid then
+        header("Location: " .. back .. "?err=" .. profile.enc("The group owner cannot leave without transferring ownership."))
+        http_response_code(302)
+        die("")
+    end
+    db:QueryTyped("UPDATE UserGroups SET LeftTimestamp = unixepoch() WHERE Id = ? AND GroupId = ?;", uid, groupId)
+    db:MarkDirty()
+    header("Location: " .. back .. "?msg=" .. profile.enc("You left the group."))
+    http_response_code(302)
+    die("")
+end
+
+if tonumber(gRow.PublicEntryAllowed) == 0 and tonumber(gRow.OwnerId) ~= uid then
+    header("Location: " .. back .. "?err=" .. profile.enc("This group is closed to new members."))
+    http_response_code(302)
+    die("")
+end
+
+local rank = tonumber(gRow.OwnerId) == uid and 255 or 1
+db:QueryTyped(
+    "INSERT OR REPLACE INTO UserGroups (Id, GroupId, JoinedTimestamp, LeftTimestamp, Rank) VALUES (?, ?, unixepoch(), NULL, ?);",
+    uid, groupId, rank)
+db:MarkDirty()
+
+header("Location: " .. back .. "?msg=" .. profile.enc("Joined group."))
+http_response_code(302)
+die("")
+?>

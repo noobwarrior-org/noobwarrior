@@ -467,8 +467,8 @@ local function renderPanelBody(panel)
         end
         local items = {}
         for _, g in ipairs(list) do
-            items[#items + 1] = string.format([[<div class="nw-group-item"><span class="nw-group-name">%s</span><span class="nw-group-rank">Rank %d</span></div>]],
-                esc(g.Name or "Group"), tonumber(g.Rank) or 0)
+            items[#items + 1] = string.format([[<div class="nw-group-item"><a class="nw-group-name" href="/groups/%d">%s</a><span class="nw-group-rank">Rank %d</span></div>]],
+                tonumber(g.Id) or 0, esc(g.Name or "Group"), tonumber(g.Rank) or 0)
         end
         return '<div class="nw-group-list">' .. table.concat(items) .. "</div>", #list
 

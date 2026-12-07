@@ -1,0 +1,56 @@
+<?lua
+-- ////////////////////////////////////////////////////////////////////////////////
+-- noobWarrior
+-- Plugin: Server Emulator Frontend
+-- File: api/messages/send.lhp
+-- Description: Sends a local private message to another user on the server emulator.
+-- Started by: Hattozo
+-- Started on: 12/6/2026
+-- ////////////////////////////////////////////////////////////////////////////////
+if _SERVER.REQUEST_METHOD ~= "POST" then
+    http_response_code(405)
+    die("Request method must be POST")
+end
+
+if _USER == nil or _USER.Id == nil then
+    header("Location: /login")
+    http_response_code(302)
+    die("")
+end
+
+include("plugin://http-base@noobwarrior.org/src/profile_common.lhp")
+include("../friends/common.lhp")
+
+local db = core.GetMasterDatabase()
+if db == nil then
+    http_response_code(500)
+    die("No master database available")
+end
+
+local toName = tostring(_POST["to"] or ""):gsub("^%s+", ""):gsub("%s+$", "")
+local subject = tostring(_POST["subject"] or ""):gsub("%c", " "):gsub("^%s+", ""):gsub("%s+$", ""):sub(1, 140)
+local body = tostring(_POST["body"] or ""):gsub("\r\n", "\n"):gsub("^%s+", ""):gsub("%s+$", "")
+
+local function fail(msg)
+    header("Location: /messages?err=" .. profile.enc(msg) .. "&to=" .. profile.enc(toName))
+    http_response_code(302)
+    die("")
+end
+
+if toName == "" then fail("Enter a recipient username.") end
+if body == "" then fail("Message body cannot be empty.") end
+if #body > 4000 then body = body:sub(1, 4000) end
+
+local target = emu_friends.find_user(db, toName)
+if not target then fail("Player not found: " .. toName) end
+if tonumber(target.Id) == tonumber(_USER.Id) then fail("You cannot message yourself.") end
+
+db:QueryTyped(
+    "INSERT INTO UserMessage (FromUserId, ToUserId, Subject, Body, ReadFlag, Created) VALUES (?, ?, ?, ?, 0, unixepoch());",
+    tonumber(_USER.Id), tonumber(target.Id), subject, body)
+db:MarkDirty()
+
+header("Location: /messages?msg=" .. profile.enc("Message sent to " .. tostring(target.Name)))
+http_response_code(302)
+die("")
+?>

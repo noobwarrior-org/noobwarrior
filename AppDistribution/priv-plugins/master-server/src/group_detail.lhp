@@ -1,0 +1,15 @@
+<?lua
+-- ////////////////////////////////////////////////////////////////////////////////
+-- noobWarrior
+-- Plugin: Master Server
+-- File: group_detail.lhp
+-- Description: Group detail page on the master server.
+-- Started by: Hattozo
+-- Started on: 12/6/2026
+-- ////////////////////////////////////////////////////////////////////////////////
+pageTitle = "Group"
+include("header.lhp")
+groupContext = { IsMaster = true }
+include("plugin://http-base@noobwarrior.org/src/group_detail.lhp")
+include("footer.lhp")
+?>

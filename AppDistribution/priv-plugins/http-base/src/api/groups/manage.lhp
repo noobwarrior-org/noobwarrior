@@ -1,0 +1,96 @@
+<?lua
+-- ////////////////////////////////////////////////////////////////////////////////
+-- noobWarrior
+-- Plugin: HTTP Server Base
+-- File: api/groups/manage.lhp
+-- Description: Owner/moderator group management (settings, roles, member ranks, kick).
+-- Started by: Hattozo
+-- Started on: 12/6/2026
+-- ////////////////////////////////////////////////////////////////////////////////
+if _SERVER.REQUEST_METHOD ~= "POST" then
+    http_response_code(405)
+    die("Request method must be POST")
+end
+
+if _USER == nil or _USER.Id == nil then
+    header("Location: /login")
+    http_response_code(302)
+    die("")
+end
+
+include("plugin://http-base@noobwarrior.org/src/groups_common.lhp")
+
+local db = core.GetMasterDatabase()
+local groupId = tonumber(_POST["groupId"])
+if db == nil or not groupId or groupId <= 0 then
+    http_response_code(400)
+    die("Invalid group.")
+end
+groupId = math.floor(groupId)
+local uid = tonumber(_USER.Id)
+local rank = groups.member_rank(db, groupId, uid)
+local isMod = has_permission("forums.moderate")
+
+if not groups.can_manage(rank, isMod) then
+    http_response_code(403)
+    die("Only the group owner can manage this group.")
+end
+
+local action = tostring(_POST["action"] or "")
+local backTab = (action == "set_rank" or action == "kick") and "members" or "settings"
+local back = "/groups/" .. tostring(groupId) .. "?tab=" .. backTab
+
+if action == "settings" then
+    local desc = tostring(_POST["description"] or ""):gsub("\r\n", "\n"):gsub("^%s+", ""):gsub("%s+$", ""):sub(1, 1000)
+    local isPub = (_POST["public"] == "1") and 1 or 0
+    db:QueryTyped('UPDATE "Group" SET Description = ?, PublicEntryAllowed = ? WHERE Id = ?;', desc, isPub, groupId)
+    db:MarkDirty()
+    header("Location: " .. back .. "&msg=" .. profile.enc("Group settings saved."))
+    http_response_code(302)
+    die("")
+elseif action == "save_role" then
+    local rNum = math.floor(tonumber(_POST["rank"]) or 0)
+    local rName = tostring(_POST["roleName"] or ""):gsub("%c", " "):gsub("^%s+", ""):gsub("%s+$", ""):sub(1, 40)
+    if rNum < 1 or rNum > 255 or rName == "" then
+        header("Location: " .. back .. "&err=" .. profile.enc("Role rank must be 1-255 and name cannot be empty."))
+        http_response_code(302)
+        die("")
+    end
+    local now = os.time()
+    db:QueryTyped('INSERT OR REPLACE INTO "GroupRole" (Id, Rank, Name, Created, Updated) VALUES (?, ?, ?, ?, ?);',
+        groupId, rNum, rName, now, now)
+    db:MarkDirty()
+    header("Location: " .. back .. "&msg=" .. profile.enc("Role saved."))
+    http_response_code(302)
+    die("")
+elseif action == "set_rank" then
+    local targetId = math.floor(tonumber(_POST["userId"]) or 0)
+    local newRank = math.floor(tonumber(_POST["rank"]) or 1)
+    if targetId <= 0 or targetId == uid or newRank < 1 or newRank >= 255 then
+        header("Location: " .. back .. "&err=" .. profile.enc("Invalid member or rank."))
+        http_response_code(302)
+        die("")
+    end
+    db:QueryTyped("UPDATE UserGroups SET Rank = ? WHERE Id = ? AND GroupId = ?;", newRank, targetId, groupId)
+    db:MarkDirty()
+    header("Location: " .. back .. "&msg=" .. profile.enc("Member role updated."))
+    http_response_code(302)
+    die("")
+elseif action == "kick" then
+    local targetId = math.floor(tonumber(_POST["userId"]) or 0)
+    if targetId <= 0 or targetId == uid then
+        header("Location: " .. back .. "&err=" .. profile.enc("Cannot remove that member."))
+        http_response_code(302)
+        die("")
+    end
+    db:QueryTyped("UPDATE UserGroups SET LeftTimestamp = unixepoch() WHERE Id = ? AND GroupId = ?;", targetId, groupId)
+    db:MarkDirty()
+    header("Location: " .. back .. "&msg=" .. profile.enc("Member removed."))
+    http_response_code(302)
+    die("")
+end
+
+header("Location: " .. back)
+http_response_code(302)
+die("")
+?>
