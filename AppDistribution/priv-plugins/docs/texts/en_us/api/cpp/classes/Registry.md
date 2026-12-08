@@ -3,7 +3,7 @@
 #include <NoobWarrior/Registry.h>
 ```
 
-noobWarrior's settings, saved to `registry.lua` in the user's data directory. Get it from `Core::GetRegistry()`. The generic methods come from `BaseRegistry`.
+noobWarrior's settings, saved to `registry.luau` in the user's data directory. Get it from `Core::GetRegistry()`. The generic methods come from `BaseRegistry`.
 
 Keys are dotted paths into nested tables, such as `"emu.auth.enabled"`. A key cannot be empty or start or end with a period. Plugins reach the same settings through the Luau [reg](/api/luau/libraries/reg/reg) library.
 
@@ -49,7 +49,7 @@ Stores `value` unless the key already holds a value of type `T`. A key holding a
 void SetKeyComment(const char *key, const char *comment);
 ```
 
-Attaches a comment, written above the key in `registry.lua`.
+Attaches a comment, written above the key in `registry.luau`.
 
 # Saving
 ## Save

@@ -256,10 +256,112 @@ end
 local favCount = ((historical and tonumber(historical.Favorites)) or 0) + localFavs
 local likes = (historical and tonumber(historical.Likes)) or 0
 local dislikes = (historical and tonumber(historical.Dislikes)) or 0
+local myVote = 0
+local meId = (_USER and _USER.Id) and tonumber(_USER.Id) or nil
+if masterDb ~= nil then
+    local vc = firstRow(masterDb:QueryTyped([[SELECT
+            COALESCE(SUM(CASE WHEN Vote > 0 THEN 1 ELSE 0 END), 0) AS L,
+            COALESCE(SUM(CASE WHEN Vote < 0 THEN 1 ELSE 0 END), 0) AS D
+        FROM GameVote WHERE TargetType = ? AND TargetId = ?;]], favTargetType, favTargetId))
+    if vc then
+        likes = likes + (tonumber(vc.L) or 0)
+        dislikes = dislikes + (tonumber(vc.D) or 0)
+    end
+    if meId then
+        local mv = firstRow(masterDb:QueryTyped("SELECT Vote FROM GameVote WHERE UserId = ? AND TargetType = ? AND TargetId = ? LIMIT 1;",
+            meId, favTargetType, favTargetId))
+        myVote = mv and tonumber(mv.Vote) or 0
+    end
+end
 local totalVotes = likes + dislikes
 local votePct = totalVotes > 0 and math.floor((likes / totalVotes) * 100 + 0.5) or 0
 local storeCount = #passes + #devProducts
 local currentGameUrl = baseGameUrl .. "?" .. dbQs .. (tab ~= "about" and ("&tab=" .. tab) or "")
+
+-- Comments live in the master database beside favorites and votes, keyed the same way.
+local COMMENTS_PER_PAGE = 10
+local canComment = meId ~= nil and has_permission("forums.post") and masterDb ~= nil and masterDb:AllowsRuntimeWrites()
+local canModerate = has_permission("forums.moderate")
+local comments, commentTotal, commentPages = {}, 0, 1
+local commentPage = math.max(1, math.floor(tonumber(_GET["cpage"]) or 1))
+local authorCache = {}
+local function commentAuthor(uid)
+    uid = tonumber(uid)
+    if authorCache[uid] then return authorCache[uid] end
+    local row = uid and firstRow(masterDb:QueryTyped("SELECT Name, DisplayName FROM User WHERE Id = ? LIMIT 1;", uid))
+    local name = row and tostring(row.Name or "") or ("User " .. tostring(uid))
+    local info = {
+        Name = (row and row.DisplayName and tostring(row.DisplayName) ~= "") and tostring(row.DisplayName) or name,
+        Handle = name,
+        Url = string.format("/users/%d/profile", uid or 0),
+        Avatar = string.format("/emu-thumbnail?assetId=%d&type=AvatarHeadShot", uid or 0),
+    }
+    authorCache[uid] = info
+    return info
+end
+if masterDb ~= nil and tab == "about" then
+    local ct = firstRow(masterDb:QueryTyped("SELECT COUNT(*) AS C FROM GameComment WHERE TargetType = ? AND TargetId = ? AND ParentId IS NULL;",
+        favTargetType, favTargetId))
+    commentTotal = ct and tonumber(ct.C) or 0
+    commentPages = math.max(1, math.ceil(commentTotal / COMMENTS_PER_PAGE))
+    commentPage = math.min(commentPage, commentPages)
+    comments = masterDb:QueryTyped([[SELECT Id, UserId, Body, Created FROM GameComment
+        WHERE TargetType = ? AND TargetId = ? AND ParentId IS NULL
+        ORDER BY Created DESC, Id DESC LIMIT ? OFFSET ?;]],
+        favTargetType, favTargetId, COMMENTS_PER_PAGE, (commentPage - 1) * COMMENTS_PER_PAGE) or {}
+    for _, c in ipairs(comments) do
+        c.Replies = masterDb:QueryTyped("SELECT Id, UserId, Body, Created FROM GameComment WHERE ParentId = ? ORDER BY Created ASC, Id ASC LIMIT 100;",
+            tonumber(c.Id)) or {}
+    end
+end
+local function commentAgo(ts)
+    local secs = os.time() - (tonumber(ts) or os.time())
+    if secs < 60 then return "just now" end
+    if secs < 3600 then return string.format("%d minute%s ago", secs // 60, secs // 60 == 1 and "" or "s") end
+    if secs < 86400 then return string.format("%d hour%s ago", secs // 3600, secs // 3600 == 1 and "" or "s") end
+    if secs < 86400 * 30 then return string.format("%d day%s ago", secs // 86400, secs // 86400 == 1 and "" or "s") end
+    return os.date("%b %d, %Y", tonumber(ts))
+end
+local commentReturn = baseGameUrl .. "?" .. dbQs .. (commentPage > 1 and ("&cpage=" .. commentPage) or "")
+
+local function hiddenTarget(returnTo)
+    return string.format('<input type="hidden" name="targetType" value="%s"><input type="hidden" name="targetId" value="%d"><input type="hidden" name="returnTo" value="%s">',
+        esc(favTargetType), favTargetId, esc(returnTo))
+end
+
+local function renderComment(c, isReply, parentId)
+    local a = commentAuthor(c.UserId)
+    local actions = {}
+    if canComment then
+        actions[#actions + 1] = string.format([[<details class="gp-reply-box"><summary>Reply</summary>
+            <form class="gp-comment-form" action="/v1/games/comment" method="post">%s<input type="hidden" name="parentId" value="%d">
+                <textarea name="body" maxlength="500" rows="2" placeholder="Reply to %s" required></textarea>
+                <div class="gp-comment-form-foot"><button type="submit">Reply</button></div>
+            </form></details>]], hiddenTarget(commentReturn), tonumber(parentId or c.Id), esc(a.Name))
+    end
+    if meId and (meId == tonumber(c.UserId) or canModerate) then
+        actions[#actions + 1] = string.format([[<form class="gp-inline-form" action="/v1/games/comment" method="post" onsubmit="return confirm('Delete this comment?');">%s<input type="hidden" name="action" value="delete"><input type="hidden" name="commentId" value="%d"><button type="submit" class="gp-link-btn">Delete</button></form>]],
+            hiddenTarget(commentReturn), tonumber(c.Id))
+    end
+    local replies = ""
+    if not isReply and type(c.Replies) == "table" and #c.Replies > 0 then
+        local parts = {}
+        for _, r in ipairs(c.Replies) do parts[#parts + 1] = renderComment(r, true, c.Id) end
+        replies = '<div class="gp-replies">' .. table.concat(parts) .. "</div>"
+    end
+    return string.format([[<article class="gp-comment%s">
+        <a class="gp-comment-av" href="%s" aria-label="%s"><span>%s</span><img src="%s" alt="" loading="lazy" onerror="this.remove()"></a>
+        <div class="gp-comment-main">
+            <div class="gp-comment-head"><a href="%s">%s</a> <span class="gp-muted">@%s &middot; <span title="%s">%s</span></span></div>
+            <div class="gp-comment-body">%s</div>
+            %s
+            %s
+        </div>
+    </article>]], isReply and " gp-comment-reply" or "", esc(a.Url), esc(a.Name), esc(a.Name:sub(1, 1):upper()), esc(a.Avatar),
+        esc(a.Url), esc(a.Name), esc(a.Handle), esc(os.date("%b %d, %Y %I:%M %p", tonumber(c.Created) or 0)), esc(commentAgo(c.Created)),
+        (esc(c.Body):gsub("\n", "<br>")),
+        #actions > 0 and ('<div class="gp-comment-actions">' .. table.concat(actions) .. "</div>") or "", replies)
+end
 ?>
 
 <div class="gp-page">
@@ -313,7 +415,7 @@ local currentGameUrl = baseGameUrl .. "?" .. dbQs .. (tab ~= "about" and ("&tab=
                         <?lua if creatorName and creatorUrl then ?>
                             By <a href="<?lua echo(esc(creatorUrl)) ?>"><?lua echo(esc(creatorName)) ?></a>
                         <?lua elseif creatorName then ?>
-                            By <b><?lua echo(esc(creatorName)) ?></b>
+                            By <?lua echo(esc(creatorName)) ?>
                         <?lua else ?>
                             By <span class="gp-muted">Unknown</span>
                         <?lua end ?>
@@ -376,16 +478,24 @@ local currentGameUrl = baseGameUrl .. "?" .. dbQs .. (tab ~= "about" and ("&tab=
                         <span><?lua echo(esc(formatNumber(favCount))) ?></span>
                     </a>
                 <?lua end ?>
-                <div class="gp-votes" title="<?lua echo(string.format('%s likes, %s dislikes', formatNumber(likes), formatNumber(dislikes))) ?>">
-                    <span class="gp-vote-up">
-                        <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 7.5V14H2.5a1 1 0 0 1-1-1V8.5a1 1 0 0 1 1-1H5zm0 0L7.5 2a1.4 1.4 0 0 1 2 1.3L9 6h4.1a1.2 1.2 0 0 1 1.2 1.4l-.8 5.2a1.4 1.4 0 0 1-1.4 1.4H5"/></svg>
-                        <?lua echo(esc(formatNumber(likes))) ?>
-                    </span>
-                    <div class="gp-vote-bar"><div class="gp-vote-fill" style="width: <?lua echo(tostring(votePct)) ?>%;"></div></div>
-                    <span class="gp-vote-down">
-                        <?lua echo(esc(formatNumber(dislikes))) ?>
-                        <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11 8.5V2h2.5a1 1 0 0 1 1 1v4.5a1 1 0 0 1-1 1H11zm0 0L8.5 14a1.4 1.4 0 0 1-2-1.3L7 10H2.9a1.2 1.2 0 0 1-1.2-1.4l.8-5.2A1.4 1.4 0 0 1 3.9 2H11"/></svg>
-                    </span>
+<?lua
+                    local UP_ICON = '<svg width="15" height="15" viewBox="0 0 16 16" fill="%s" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 7.5V14H2.5a1 1 0 0 1-1-1V8.5a1 1 0 0 1 1-1H5zm0 0L7.5 2a1.4 1.4 0 0 1 2 1.3L9 6h4.1a1.2 1.2 0 0 1 1.2 1.4l-.8 5.2a1.4 1.4 0 0 1-1.4 1.4H5"/></svg>'
+                    local DOWN_ICON = '<svg width="15" height="15" viewBox="0 0 16 16" fill="%s" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11 8.5V2h2.5a1 1 0 0 1 1 1v4.5a1 1 0 0 1-1 1H11zm0 0L8.5 14a1.4 1.4 0 0 1-2-1.3L7 10H2.9a1.2 1.2 0 0 1-1.2-1.4l.8-5.2A1.4 1.4 0 0 1 3.9 2H11"/></svg>'
+                    local function voteButton(kind, active, count)
+                        local icon = string.format(kind == "like" and UP_ICON or DOWN_ICON, active and "currentColor" or "none")
+                        local cls = "gp-vote gp-vote-" .. kind .. (active and " gp-vote-active" or "")
+                        local label = (kind == "like" and "Like" or "Dislike") .. (active and " (click again to take it back)" or "")
+                        if meId and masterDb ~= nil and masterDb:AllowsRuntimeWrites() then
+                            return string.format('<form class="gp-inline-form" action="/v1/games/vote" method="post">%s<input type="hidden" name="vote" value="%s"><button type="submit" class="%s" title="%s" aria-pressed="%s">%s<span>%s</span></button></form>',
+                                hiddenTarget(currentGameUrl), kind, cls, label, active and "true" or "false", icon, esc(formatNumber(count)))
+                        end
+                        return string.format('<a class="%s" href="/login" title="Log in to vote">%s<span>%s</span></a>', cls, icon, esc(formatNumber(count)))
+                    end
+                ?>
+                <div class="gp-votes">
+                    <?lua echo(voteButton("like", myVote > 0, likes)) ?>
+                    <div class="gp-vote-bar<?lua echo(totalVotes == 0 and " gp-vote-bar-empty" or "") ?>" title="<?lua echo(totalVotes > 0 and (votePct .. '% liked') or 'No votes yet') ?>"><div class="gp-vote-fill" style="width: <?lua echo(tostring(votePct)) ?>%;"></div></div>
+                    <?lua echo(voteButton("dislike", myVote < 0, dislikes)) ?>
                 </div>
             </div>
         </div>
@@ -444,7 +554,7 @@ local currentGameUrl = baseGameUrl .. "?" .. dbQs .. (tab ~= "about" and ("&tab=
                 <?lua if universeId and universeId > 0 then ?>
                     <span>Universe ID: <code><?lua echo(esc(universeId)) ?></code></span>
                 <?lua end ?>
-                <span>Database: <b><?lua echo(esc(dbTitle)) ?></b> <span class="gp-muted">(<?lua echo(esc(dbFile)) ?>)</span></span>
+                <span>Database: <?lua echo(esc(dbTitle)) ?> <span class="gp-muted">(<?lua echo(esc(dbFile)) ?>)</span></span>
                 <?lua if dataSize then ?>
                     <span>Size: <?lua echo(esc(formatBytes(dataSize))) ?></span>
                 <?lua end ?>
@@ -465,7 +575,7 @@ local currentGameUrl = baseGameUrl .. "?" .. dbQs .. (tab ~= "about" and ("&tab=
                                 <img loading="lazy" src="<?lua echo(bIcon) ?>" alt="" onerror="this.parentElement.classList.add('gp-stage-empty');this.remove();">
                             </div>
                             <div class="gp-badge-info">
-                                <b><?lua echo(esc(bName)) ?></b>
+                                <span class="gp-badge-name"><?lua echo(esc(bName)) ?></span>
                                 <?lua if b.Description and tostring(b.Description) ~= "" then ?>
                                     <p><?lua echo(esc(b.Description)) ?></p>
                                 <?lua end ?>
@@ -481,6 +591,45 @@ local currentGameUrl = baseGameUrl .. "?" .. dbQs .. (tab ~= "about" and ("&tab=
                 </div>
             </div>
         <?lua end ?>
+
+        <section class="gp-panel gp-subpanel" id="comments">
+            <h2 class="gp-section-label">Comments<?lua if commentTotal > 0 then echo(string.format(' <span class="gp-muted">%s</span>', formatNumber(commentTotal))) end ?></h2>
+            <?lua if _GET["cerr"] then ?>
+                <p class="gp-flash-err"><?lua echo(esc(_GET["cerr"])) ?></p>
+            <?lua end ?>
+            <?lua if canComment then ?>
+                <form class="gp-comment-form gp-comment-new" action="/v1/games/comment" method="post">
+                    <?lua echo(hiddenTarget(baseGameUrl .. "?" .. dbQs)) ?>
+                    <textarea name="body" maxlength="500" rows="2" placeholder="Say something about this game" required></textarea>
+                    <div class="gp-comment-form-foot"><button type="submit">Post</button></div>
+                </form>
+            <?lua elseif meId == nil then ?>
+                <p class="gp-muted"><a href="/login">Log in</a> to leave a comment.</p>
+            <?lua elseif masterDb == nil or not masterDb:AllowsRuntimeWrites() then ?>
+                <p class="gp-muted">Comments are closed because the master database is read-only.</p>
+            <?lua else ?>
+                <p class="gp-muted">Your rank can't post comments.</p>
+            <?lua end ?>
+
+            <?lua if #comments == 0 then ?>
+                <p class="gp-empty">No comments yet.</p>
+            <?lua else ?>
+                <div class="gp-comments">
+                    <?lua for _, c in ipairs(comments) do echo(renderComment(c, false)) end ?>
+                </div>
+                <?lua if commentPages > 1 then ?>
+                    <nav class="gl-pager">
+                        <?lua if commentPage > 1 then ?>
+                            <a class="cp-link-btn" href="<?lua echo(esc(baseGameUrl .. '?' .. dbQs .. '&cpage=' .. (commentPage - 1))) ?>#comments">Newer</a>
+                        <?lua end ?>
+                        <span class="gp-muted">Page <?lua echo(commentPage) ?> of <?lua echo(commentPages) ?></span>
+                        <?lua if commentPage < commentPages then ?>
+                            <a class="cp-link-btn" href="<?lua echo(esc(baseGameUrl .. '?' .. dbQs .. '&cpage=' .. (commentPage + 1))) ?>#comments">Older</a>
+                        <?lua end ?>
+                    </nav>
+                <?lua end ?>
+            <?lua end ?>
+        </section>
 
     <?lua elseif tab == "store" then ?>
         <div class="gp-panel">
@@ -545,7 +694,7 @@ local currentGameUrl = baseGameUrl .. "?" .. dbQs .. (tab ~= "about" and ("&tab=
                     <?lua for _, srv in ipairs(placeServers) do ?>
                         <div class="gp-server-row">
                             <div>
-                                <b><?lua echo(esc(srv.Ip or "127.0.0.1")) ?>:<?lua echo(esc(tostring(srv.Port or "?"))) ?></b>
+                                <span><?lua echo(esc(srv.Ip or "127.0.0.1")) ?>:<?lua echo(esc(tostring(srv.Port or "?"))) ?></span>
                                 <span class="gp-muted"> &middot; PID <?lua echo(esc(tostring(srv.Pid or "?"))) ?> &middot; v<?lua echo(esc(srv.Version or "?")) ?></span>
                             </div>
                             <span class="gp-server-status">Online</span>

@@ -812,8 +812,11 @@ private:
                 }
             }
             if (limb.IsHead) {
-                out.Head = ItemBounds(first);
-                out.HeadBounds.Add(out.Head);
+                // The head part's box, not its mesh: a headshot zooms to the part's extents, as Studio does.
+                for (int i = 0; i < 8; ++i)
+                    out.Head.Add(limb.CF.PointToWorldSpace({(i & 1 ? 0.5f : -0.5f) * limb.Size.X, (i & 2 ? 0.5f : -0.5f) * limb.Size.Y,
+                                                            (i & 4 ? 0.5f : -0.5f) * limb.Size.Z}));
+                out.HeadBounds.Add(ItemBounds(first));
             }
         }
     }

@@ -75,6 +75,8 @@ public:
     // remotely (the local player renders straight from its databases).
     virtual ThumbnailFetcher MakeThumbnailFetcher() = 0;
     virtual std::string Describe() = 0;
+    // True when Catalog lists only the account's own inventory rather than everything available.
+    virtual bool IsWardrobe() const { return false; }
 };
 
 struct AvatarSlotDef { std::string RegKey; int AssetType; };
@@ -103,6 +105,7 @@ public:
     AvatarCatalogPage Catalog(int assetType, const std::string& search, int page) override;
     ThumbnailFetcher MakeThumbnailFetcher() override;
     std::string Describe() override;
+    bool IsWardrobe() const override { return true; }
 private:
     std::string mBaseUrl;
     std::string mSession;

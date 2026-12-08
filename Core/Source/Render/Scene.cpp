@@ -62,19 +62,23 @@ Camera Cameras::Thumbnail(const Region3 &extents, const CFrame &pivot, float asp
     return camera;
 }
 
+Vector3 Cameras::HeadshotFocus(const Region3 &head) {
+    return head.Valid() ? head.Center() : Vector3();
+}
+
 Camera Cameras::Headshot(const Region3 &head, const CFrame &pivot, float aspect, float fieldOfView) {
-    const Vector3 size = head.Valid() ? head.Size() : Vector3(1.2f, 1.2f, 1.2f);
-    const Vector3 center = head.Valid() ? head.Center() : Vector3();
+    const Vector3 size = head.Valid() ? head.Size() : Vector3(2, 1, 1);
+    const Vector3 center = HeadshotFocus(head);
     // Face the front of the head, which looks along the pivot's LookVector.
     const Vector3 look = pivot.LookVector();
     const float yaw = std::atan2(look.X, look.Z) * 180.0f / kPi;
     float halfFov = Radians(fieldOfView) * 0.5f;
     if (aspect < 1.0f)
         halfFov = std::atan(std::tan(halfFov) * aspect);
-    // The head's width spans about 85% of the frame.
-    const float width = std::max(size.X, size.Z);
-    const float distance = (width * 0.5f / 0.85f) / std::tan(halfFov) + std::min(size.X, size.Z) * 0.5f;
-    Camera camera = Orbit(center, yaw, -8.0f, distance, fieldOfView);
+    // Studio's zoom-to-extents on the head part, as in Thumbnail: backed off from its centre by
+    // (|size| / 2) / tan(fov / 2). Being that close is what makes the face fill the frame.
+    const float distance = (size.Magnitude() * 0.5f) / std::tan(halfFov);
+    Camera camera = Orbit(center, yaw, kHeadshotPitch, distance, fieldOfView);
     camera.Near = 0.05f;
     camera.Far = distance + 50.0f;
     return camera;

@@ -183,6 +183,13 @@ LuaState::LuaState(Core* core) :
         sol::lib::vector
     );
 
+    // sol only opens utf8 for Lua 5.3+ and bit32 behind SOL_LUA_BIT32_LIB, but Luau reports 5.1, so
+    // both requests above are dropped. Open them with Luau's own loaders.
+    for (lua_CFunction open : {luaopen_utf8, luaopen_bit32}) {
+        open(lua_state());
+        lua_pop(lua_state(), 1);
+    }
+
     do_string(rawget_path_lua);
     do_string(global_env_metatable_lua);
     

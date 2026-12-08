@@ -67,7 +67,7 @@ struct AvatarScene {
     Render::Scene Scene;
     // The head and whatever is attached to it.
     Region3 HeadBounds;
-    // The head alone, which a headshot is framed on.
+    // The head part's box (its Size, not its mesh), which a headshot is framed on.
     Region3 Head;
 };
 

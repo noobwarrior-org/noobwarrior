@@ -230,7 +230,7 @@ void AccountsPage::RefreshPrimaryChoices() {
             break;
         }
     }
-    // A primary set some other way, in registry.lua say, still shows up as the current choice.
+    // A primary set some other way, in registry.luau say, still shows up as the current choice.
     if (selected == 0 && !current.isEmpty())
         selected = add(QString::fromStdString(stored), QString::fromStdString(stored), "other");
     mPrimaryChoice->setCurrentIndex(selected);

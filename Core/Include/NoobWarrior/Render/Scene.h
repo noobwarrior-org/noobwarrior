@@ -113,9 +113,12 @@ namespace Cameras {
     // https://devforum.roblox.com/t/how-does-the-thumbnailgenerator-service-set-the-cameras-positionangle-relative-to-a-models-size/2862899/3
     Camera Thumbnail(const Region3 &extents, const CFrame &pivot, float aspect, float fieldOfView = 70);
 
-    // An avatar headshot: straight at the face from just above, close enough that the head fills
-    // most of the frame and hats may run off the top. The full-body thumbnail uses Thumbnail.
+    // An avatar headshot: straight at the face, zoomed to the head part's extents the way Thumbnail
+    // zooms to the whole character. The full-body thumbnail uses Thumbnail.
     Camera Headshot(const Region3 &head, const CFrame &pivot, float aspect, float fieldOfView = 70);
+    // The point a headshot camera looks at, and how far it looks down on it, in degrees.
+    Vector3 HeadshotFocus(const Region3 &head);
+    inline constexpr float kHeadshotPitch = 0.0f;
 
     // Orbits around a point: yaw/pitch in degrees, distance in studs. For interactive previews.
     Camera Orbit(const Vector3 &focus, float yawDegrees, float pitchDegrees, float distance, float fieldOfView = 70);

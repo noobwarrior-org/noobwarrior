@@ -38,7 +38,7 @@ The keychains store credentials in the operating system's credential store, with
 
 1. The libevent event base.
 2. The Luau state, with its bindings.
-3. The registry, read from `<userdata>/registry.lua`, and the keychain objects.
+3. The registry, read from `<userdata>/registry.luau`, and the keychain objects.
 4. File systems for the disk root, install folder, user data folder and plugin data folder.
 5. Language strings, in the language set by `language`.
 6. Plugin manifests (`MountPlugins`). No plugin code runs yet.
@@ -65,9 +65,9 @@ Background threads send work back to the event loop with `Core::RunOnEventLoop()
 | `user://` | `%LOCALAPPDATA%\noobWarrior`, `~/.local/share/noobWarrior` or `~/Library/Application Support/noobWarrior`. In portable mode, the install folder. |
 | `data://` | `<userdata>/data`, where plugins keep writable files. |
 
-Inside `userdata` are `registry.lua`, `databases/`, `plugins/`, `data/`, `engines/`, `ssl/` and `logs/`.
+Inside `userdata` are `registry.luau`, `databases/`, `plugins/`, `data/`, `engines/`, `ssl/` and `logs/`.
 
-The desktop app turns portable mode on when a file named `NW_PORTABLE` sits beside it. That also makes a safe test setup: a build folder with `NW_PORTABLE` in it gets its own registry, databases and plugins, which can be deleted afterwards. A test `registry.lua` has to `return` a table, because assigning globals in it is read as an empty registry.
+The desktop app turns portable mode on when a file named `NW_PORTABLE` sits beside it. That also makes a safe test setup: a build folder with `NW_PORTABLE` in it gets its own registry, databases and plugins, which can be deleted afterwards. A test `registry.luau` has to `return` a table, because assigning globals in it is read as an empty registry.
 
 # Conventions
 - Each source file starts with the LGPL-3.0-or-later header, then a `// === noobWarrior ===` block with the file name, author, start date and description.

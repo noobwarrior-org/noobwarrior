@@ -171,7 +171,7 @@ if #featuredGames > 0 then
 end
 
 if userCount == 0 then
-    local extra = isMaster and "" or ' You can replace this page by setting <code>emu.homepage.guest_msg</code> in <code>registry.lua</code>.'
+    local extra = isMaster and "" or ' You can replace this page by setting <code>emu.homepage.guest_msg</code> in <code>registry.luau</code>.'
     echo('<div class="nw-guest-note">First time running this server? Make an admin account in the desktop app or CLI, then open the <a href="/control-panel">Control Panel</a>.' .. extra .. "</div>")
 end
 

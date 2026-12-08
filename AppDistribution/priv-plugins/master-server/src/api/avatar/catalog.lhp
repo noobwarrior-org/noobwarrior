@@ -21,11 +21,31 @@ local function add(id, name, dbName, origin)
     items[#items + 1] = { id = id, name = name, assetTypeId = assetType, db = dbName, originDomain = origin }
 end
 
-for _, it in ipairs(fed.LocalCatalog(assetType, search)) do
-    add(it.id, it.name, it.db, selfDomain)
+-- owned=1 is the desktop app's wardrobe: this master's items in the signed-in account's inventory. Peer
+-- masters' items can't be in it, so they're left out.
+local owned = nil
+if _GET["owned"] == "1" then
+    if _USER == nil or _USER.Id == nil then
+        http_response_code(401)
+        die(json.stringify({ error = "You must be signed in to see your wardrobe" }))
+    end
+    owned = {}
+    local master = core.GetMasterDatabase()
+    local rows = master and master:QueryTyped("SELECT AssetId FROM UserInventory WHERE Id = ? AND AssetId IS NOT NULL;", tonumber(_USER.Id))
+    for _, r in ipairs(type(rows) == "table" and rows or {}) do
+        owned[tonumber(r.AssetId)] = true
+    end
 end
-for _, it in ipairs(fed.PeerCatalog(assetType, search)) do
-    add(it.id, it.name, it.db, it.originDomain)
+
+for _, it in ipairs(fed.LocalCatalog(assetType, search)) do
+    if owned == nil or owned[tonumber(it.id)] then
+        add(it.id, it.name, it.db, selfDomain)
+    end
+end
+if owned == nil then
+    for _, it in ipairs(fed.PeerCatalog(assetType, search)) do
+        add(it.id, it.name, it.db, it.originDomain)
+    end
 end
 
 table.sort(items, function(a, b) return tostring(a.name) < tostring(b.name) end)

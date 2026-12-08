@@ -112,6 +112,7 @@ struct AvatarTab {
     QTimer* searchTimer { nullptr }; // debounces search typing so it fetches once you pause, not per keystroke
     QStackedWidget* stack { nullptr }; // 0 = list+pagination, 1 = scale controls (if present)
     ItemListWidget* list { nullptr };
+    QLabel* wardrobeNote { nullptr }; // shown when the target's catalog is its own inventory
     ItemListWidget* wornList { nullptr }; // the currently-worn items for the active subgroup
     QLabel* pageLabel { nullptr };
     QPushButton* prevBtn { nullptr };

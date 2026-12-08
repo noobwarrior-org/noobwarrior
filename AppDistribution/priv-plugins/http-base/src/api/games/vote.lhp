@@ -1,0 +1,33 @@
+<?lua
+-- ////////////////////////////////////////////////////////////////////////////////
+-- noobWarrior
+-- Plugin: HTTP Server Base
+-- File: api/games/vote.lhp
+-- Description: Likes or dislikes a game. Voting the same way twice takes the vote back.
+-- Started by: Hattozo
+-- Started on: 12/7/2026
+-- ////////////////////////////////////////////////////////////////////////////////
+include("plugin://http-base@noobwarrior.org/src/api/games/common.lhp")
+local master, uid, targetType, targetId, back = gameapi.begin()
+
+local vote = ({ like = 1, dislike = -1 })[_POST["vote"]]
+if vote == nil then
+    http_response_code(400)
+    die("Vote must be like or dislike.")
+end
+
+local rows = master:QueryTyped("SELECT Vote FROM GameVote WHERE UserId = ? AND TargetType = ? AND TargetId = ? LIMIT 1;",
+    uid, targetType, targetId)
+local existing = type(rows) == "table" and rows[1] and tonumber(rows[1].Vote) or nil
+
+if existing == vote then
+    master:QueryTyped("DELETE FROM GameVote WHERE UserId = ? AND TargetType = ? AND TargetId = ?;", uid, targetType, targetId)
+else
+    master:QueryTyped([[INSERT INTO GameVote (UserId, TargetType, TargetId, Vote) VALUES (?, ?, ?, ?)
+        ON CONFLICT (UserId, TargetType, TargetId) DO UPDATE SET Vote = excluded.Vote, Created = unixepoch();]],
+        uid, targetType, targetId, vote)
+end
+master:MarkDirty()
+
+gameapi.redirect(back)
+?>

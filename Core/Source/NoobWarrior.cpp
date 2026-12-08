@@ -153,7 +153,7 @@ Core::Core(Init init) :
     mLuaState = new LuaState(this);
     mLuaState->Open();
 
-    mRegistry = new Registry(GetUserDataDir() / "registry.lua", mLuaState);
+    mRegistry = new Registry(GetUserDataDir() / "registry.luau", mLuaState);
     mRbxKeychain = new RbxKeychain(mRegistry);
     mMasterKeychain = new MasterKeychain(mRegistry);
     mEmuKeychain = new EmuKeychain(mRegistry);
@@ -698,14 +698,20 @@ std::optional<std::string> Core::RedeemLaunchTicket(const std::string &ip, uint1
 
 std::optional<std::string> Core::LoginToRemoteHost(const std::string &ip, uint16_t port,
                                                    const std::string &username, const std::string &password) {
-    // The host's /v1/login sets a .ROBLOSECURITY cookie on success. Don't follow any redirect; we only want
-    // the Set-Cookie token to forward on join.
-    cpr::Response response = cpr::Post(
-        cpr::Url{"https://" + ip + ":" + std::to_string(port) + "/v1/login"},
-        cpr::Payload{{"username", username}, {"password", password}},
-        cpr::Redirect{false},
-        cpr::Timeout{std::chrono::seconds(10)},
-        cpr::VerifySsl{false}); // hosts typically present self-signed certs
+    // Sign in the way the website does. The engine's /v1/login answers with a placeholder session whenever
+    // the host has emu.auth.enabled off, even though its accounts still exist; older hosts lack /emu/v1/login.
+    // Don't follow any redirect; we only want the Set-Cookie token to forward on join.
+    auto post = [&](const char *path) {
+        return cpr::Post(
+            cpr::Url{"https://" + ip + ":" + std::to_string(port) + path},
+            cpr::Payload{{"username", username}, {"password", password}, {"remember", "1"}},
+            cpr::Redirect{false},
+            cpr::Timeout{std::chrono::seconds(10)},
+            cpr::VerifySsl{false}); // hosts typically present self-signed certs
+    };
+    cpr::Response response = post("/emu/v1/login");
+    if (response.error.code == cpr::ErrorCode::OK && response.status_code == 404)
+        response = post("/v1/login");
 
     if (response.error.code != cpr::ErrorCode::OK) {
         Out("LoginToRemoteHost", "Login to {}:{} failed: {}", ip, port, response.error.message);

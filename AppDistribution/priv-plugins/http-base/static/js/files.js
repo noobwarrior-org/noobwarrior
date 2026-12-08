@@ -1189,7 +1189,7 @@
         eolSelect.disabled = readOnly;
         saveButton.hidden = readOnly;
 
-        if (root === "data" && entry.Path === "registry.lua") {
+        if (root === "data" && entry.Path === "registry.luau") {
             notice.hidden = false;
             notice.textContent = "noobWarrior writes this file again when it closes, so changes made here while it's running are lost. Close noobWarrior and edit it by hand, or change settings in the app instead.";
         } else if (readOnly) {

@@ -1,5 +1,5 @@
 # serpent
-[Serpent](https://github.com/pkulchenko/serpent) turns Luau tables into Luau source code and back. noobWarrior uses it to write `registry.lua`. Use it to save data in a form a person can read and edit.
+[Serpent](https://github.com/pkulchenko/serpent) turns Luau tables into Luau source code and back. noobWarrior uses it to write `registry.luau`. Use it to save data in a form a person can read and edit.
 
 # Functions
 | Function | Description |

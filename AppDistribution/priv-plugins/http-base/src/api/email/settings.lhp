@@ -72,7 +72,7 @@ elseif password ~= "" then
         reg.Save()
         back("err", "Saved everything but the password: " .. tostring(reason))
     elseif where == "registry" then
-        note = " There's no system keychain to keep the password in, so it's in registry.lua."
+        note = " There's no system keychain to keep the password in, so it's in registry.luau."
     end
 end
 reg.Save()

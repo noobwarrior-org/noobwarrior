@@ -1,0 +1,65 @@
+<?lua
+-- ////////////////////////////////////////////////////////////////////////////////
+-- noobWarrior
+-- Plugin: HTTP Server Base
+-- File: api/games/common.lhp
+-- Description: Shared checks for the game vote and comment endpoints.
+-- Started by: Hattozo
+-- Started on: 12/7/2026
+-- ////////////////////////////////////////////////////////////////////////////////
+gameapi = {}
+
+function gameapi.redirect(target, key, message)
+    if key and message then
+        target = target .. (target:find("?", 1, true) and "&" or "?") .. key .. "=" .. (tostring(message):gsub("[^%w%-_%.~]", function(c)
+            return string.format("%%%02X", string.byte(c))
+        end))
+    end
+    header("Location: " .. target)
+    http_response_code(302)
+    die("")
+end
+
+-- Checks the request and returns the master database, the signed-in user's id, the voted-on target and
+-- where to send the browser back to. A game is a universe when its place has one, else the place itself.
+function gameapi.begin()
+    if _SERVER.REQUEST_METHOD ~= "POST" then
+        http_response_code(405)
+        die("Request method must be POST")
+    end
+    if _USER == nil or _USER.Id == nil then
+        gameapi.redirect("/login")
+    end
+
+    local master = core.GetMasterDatabase()
+    if master == nil then
+        http_response_code(500)
+        die("No master database available")
+    end
+    if not master:AllowsRuntimeWrites() then
+        http_response_code(503)
+        die("The master database is read-only.")
+    end
+
+    local back = _POST["returnTo"]
+    if type(back) ~= "string" or back:sub(1, 1) ~= "/" or back:sub(1, 2) == "//" or back:find("[%c]") then
+        back = "/games"
+    end
+
+    local targetType = tostring(_POST["targetType"] or "")
+    local targetId = tonumber(_POST["targetId"])
+    local itemType = ({ Universe = ItemType.Universe, Asset = ItemType.Asset })[targetType]
+    if itemType == nil or targetId == nil or targetId <= 0 then
+        http_response_code(400)
+        die("Invalid game.")
+    end
+    targetId = math.floor(targetId)
+    local dbm = core.GetEmuDbManager()
+    if dbm == nil or dbm:GetFirstDbWhereItemExists(itemType, targetId) == nil then
+        http_response_code(404)
+        die("That game does not exist.")
+    end
+
+    return master, tonumber(_USER.Id), targetType, targetId, back
+end
+?>

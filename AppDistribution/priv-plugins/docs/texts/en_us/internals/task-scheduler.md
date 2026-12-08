@@ -4,7 +4,7 @@
 The control panel's Task Scheduler section manages it through `/v1/tasks/*` and the `core` task functions, such as [GetTasks](/api/luau/libraries/core/GetTasks). It needs `emu.permissions.control_panel.execute`.
 
 # tasks.luau
-Tasks and their last 10 runs are kept in `<userdata>/tasks.luau`, a Luau file that returns a table, like `registry.lua`. Its keys are snake_case, and the `core` task functions use the same tables:
+Tasks and their last 10 runs are kept in `<userdata>/tasks.luau`, a Luau file that returns a table, like `registry.luau`. Its keys are snake_case, and the `core` task functions use the same tables:
 
 ```luau
 return {

@@ -14,6 +14,6 @@ The entry or `nil` and a reason that can be shown to the user.
 
 # Example
 ```luau
-local entry = core.StatFile("data", "registry.lua")
+local entry = core.StatFile("data", "registry.luau")
 print(entry and entry.Modified)
 ```

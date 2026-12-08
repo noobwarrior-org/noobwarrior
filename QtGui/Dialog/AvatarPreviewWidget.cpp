@@ -59,11 +59,11 @@ struct OrbitParams {
 Camera PreviewCamera(const AvatarScene &avatar, const Region3 &bounds, const OrbitParams &p, float aspect) {
     if (p.View == AvatarView::Headshot && avatar.Head.Valid()) {
         const Camera base = Cameras::Headshot(avatar.Head, avatar.Scene.Pivot, aspect);
-        const Vector3 focus = avatar.Head.Center();
+        const Vector3 focus = Cameras::HeadshotFocus(avatar.Head);
         const float distance = (base.CFrame.Position - focus).Magnitude();
         const Vector3 look = avatar.Scene.Pivot.LookVector();
         const float baseYaw = std::atan2(look.X, look.Z) * 180.0f / kPi;
-        return Cameras::Orbit(focus, baseYaw + p.Yaw, std::clamp(-8.0f + p.Pitch, -85.0f, 85.0f), distance * p.Zoom);
+        return Cameras::Orbit(focus, baseYaw + p.Yaw, std::clamp(Cameras::kHeadshotPitch + p.Pitch, -85.0f, 85.0f), distance * p.Zoom);
     }
     const Camera base = Cameras::Thumbnail(bounds, avatar.Scene.Pivot, aspect);
     const Vector3 focus = bounds.Valid() ? bounds.Center() : Vector3();

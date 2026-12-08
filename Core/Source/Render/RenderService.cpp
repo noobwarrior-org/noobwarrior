@@ -536,7 +536,7 @@ RenderOptions RenderService::DefaultOptions(int width, int height) const {
     opts.Width = width;
     opts.Height = height;
     if (Registry *reg = mCore->GetRegistry()) {
-        // A value edited into registry.lua can come back as any numeric width.
+        // A value edited into registry.luau can come back as any numeric width.
         if (auto v = reg->GetKeyValue<int64_t>("render.supersample"))
             opts.Supersample = static_cast<int>(*v);
         else if (auto i = reg->GetKeyValue<int>("render.supersample"))

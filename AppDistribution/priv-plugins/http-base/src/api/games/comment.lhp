@@ -1,0 +1,83 @@
+<?lua
+-- ////////////////////////////////////////////////////////////////////////////////
+-- noobWarrior
+-- Plugin: HTTP Server Base
+-- File: api/games/comment.lhp
+-- Description: Posts, replies to or deletes a comment on a game's page.
+-- Started by: Hattozo
+-- Started on: 12/7/2026
+-- ////////////////////////////////////////////////////////////////////////////////
+include("plugin://http-base@noobwarrior.org/src/api/games/common.lhp")
+local master, uid, targetType, targetId, back = gameapi.begin()
+local anchored = back .. "#comments"
+
+local MAX_LENGTH = 500
+local PER_MINUTE = 5
+
+local function firstRow(rows)
+    return type(rows) == "table" and rows[1] or nil
+end
+
+if _POST["action"] == "delete" then
+    local commentId = tonumber(_POST["commentId"])
+    local row = commentId and firstRow(master:QueryTyped(
+        "SELECT Id, UserId FROM GameComment WHERE Id = ? AND TargetType = ? AND TargetId = ? LIMIT 1;",
+        math.floor(commentId), targetType, targetId))
+    if row == nil then
+        gameapi.redirect(anchored)
+    end
+    if tonumber(row.UserId) ~= uid and not has_permission("forums.moderate") then
+        http_response_code(403)
+        die("You can't delete that comment.")
+    end
+    -- ParentId is an enforced foreign key, so the replies go first.
+    master:QueryTyped("DELETE FROM GameComment WHERE ParentId = ?;", tonumber(row.Id))
+    master:QueryTyped("DELETE FROM GameComment WHERE Id = ?;", tonumber(row.Id))
+    master:MarkDirty()
+    gameapi.redirect(anchored)
+end
+
+if not has_permission("forums.post") then
+    gameapi.redirect(back, "cerr", "Your rank can't post comments.")
+end
+
+local body = tostring(_POST["body"] or ""):gsub("\r\n", "\n"):gsub("^%s+", ""):gsub("%s+$", "")
+if body == "" then
+    gameapi.redirect(back, "cerr", "Write something first.")
+end
+local length = utf8.len(body)
+if length == nil then
+    gameapi.redirect(back, "cerr", "That comment isn't valid text.")
+elseif length > MAX_LENGTH then
+    body = body:sub(1, utf8.offset(body, MAX_LENGTH + 1) - 1)
+end
+
+local recent = firstRow(master:QueryTyped(
+    "SELECT COUNT(*) AS C FROM GameComment WHERE UserId = ? AND Created > unixepoch() - 60;", uid))
+if recent and tonumber(recent.C) >= PER_MINUTE then
+    gameapi.redirect(back, "cerr", "You're commenting too quickly. Wait a minute and try again.")
+end
+
+-- Replies are one level deep: a reply to a reply joins the thread it belongs to.
+local parentId = nil
+if _POST["parentId"] and _POST["parentId"] ~= "" then
+    local parent = firstRow(master:QueryTyped(
+        "SELECT Id, ParentId FROM GameComment WHERE Id = ? AND TargetType = ? AND TargetId = ? LIMIT 1;",
+        math.floor(tonumber(_POST["parentId"]) or 0), targetType, targetId))
+    if parent == nil then
+        gameapi.redirect(back, "cerr", "That comment was deleted.")
+    end
+    parentId = tonumber(parent.ParentId) or tonumber(parent.Id)
+end
+
+if parentId then
+    master:QueryTyped("INSERT INTO GameComment (TargetType, TargetId, UserId, ParentId, Body) VALUES (?, ?, ?, ?, ?);",
+        targetType, targetId, uid, parentId, body)
+else
+    master:QueryTyped("INSERT INTO GameComment (TargetType, TargetId, UserId, Body) VALUES (?, ?, ?, ?);",
+        targetType, targetId, uid, body)
+end
+master:MarkDirty()
+
+gameapi.redirect(anchored)
+?>

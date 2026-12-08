@@ -4,7 +4,7 @@ The control panel's File System section is a file explorer for noobWarrior's own
 # Roots
 Everything happens inside one of two roots:
 
-- `data` is the user data folder: databases, plugins, logs, `registry.lua` and so on. It can be changed.
+- `data` is the user data folder: databases, plugins, logs, `registry.luau` and so on. It can be changed.
 - `install` is the install folder. It can only be read, though files can be copied out of it into `data`.
 
 A path is a root plus a `/`-separated path inside it, like `data:/databases/master.nwdb`. That's also what the address bar shows and accepts.
@@ -50,4 +50,4 @@ Saving has to leave everything but your edit alone, so the editor reads the file
 
 Each save sends the modified time the file had when it was opened, or when it was last saved. If the file changed in between, the server refuses the save and the editor asks before replacing those changes. Times are in whole seconds, so a change made in the same second as the last save isn't caught.
 
-Enter keeps the line's indent, and Tab indents in whatever the file mostly uses, a tab or four spaces. With several lines selected, Tab and Shift+Tab indent or outdent them all. Typing goes through `document.execCommand("insertText")`, which keeps the browser's undo history. There's no syntax highlighting. `registry.lua` gets a notice, because noobWarrior writes it again when it closes and overwrites anything edited while it runs.
+Enter keeps the line's indent, and Tab indents in whatever the file mostly uses, a tab or four spaces. With several lines selected, Tab and Shift+Tab indent or outdent them all. Typing goes through `document.execCommand("insertText")`, which keeps the browser's undo history. There's no syntax highlighting. `registry.luau` gets a notice, because noobWarrior writes it again when it closes and overwrites anything edited while it runs.

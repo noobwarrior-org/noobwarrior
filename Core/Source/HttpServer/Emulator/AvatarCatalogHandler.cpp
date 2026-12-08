@@ -24,6 +24,8 @@
 // Description:
 #include <NoobWarrior/HttpServer/Emulator/AvatarCatalogHandler.h>
 #include <NoobWarrior/HttpServer/Emulator/ServerEmulator.h>
+#include <NoobWarrior/HttpServer/Emulator/AuthUtil.h>
+#include <NoobWarrior/Registry.h>
 #include <NoobWarrior/NoobWarrior.h>
 #include <NoobWarrior/EmuDb/EmuDbManager.h>
 #include <NoobWarrior/EmuDb/EmuDb.h>
@@ -85,6 +87,32 @@ void AvatarCatalogHandler::OnRequest(evhttp_request *req, void *userdata) {
     int page = std::max(0, std::atoi(GetQueryParam(uri, "page").c_str()));
     constexpr int kPageSize = 60;
 
+    // owned=1 is the desktop app's wardrobe: only what the signed-in account has in its inventory.
+    const bool ownedOnly = GetQueryParam(uri, "owned") == "1";
+    std::set<int64_t> owned;
+    if (ownedOnly) {
+        const char* cookie = evhttp_find_header(evhttp_request_get_input_headers(req), "Cookie");
+        Registry* reg = mEmu->GetCore()->GetRegistry();
+        const int64_t ttl = reg != nullptr ? reg->GetKeyValue<int64_t>("emu.auth.session_ttl_days").value_or(30) * 86400 : 0;
+        EmuDb* master = mEmu->GetCore()->GetEmuDbManager()->GetMasterDatabase();
+        std::optional<AuthUtil::SessionUser> user = master != nullptr && !master->Fail()
+            ? AuthUtil::ResolveSessionUser(master, AuthUtil::ExtractCookieValue(cookie, ".ROBLOSECURITY"), ttl)
+            : std::nullopt;
+        if (!user) {
+            const std::string body = R"({"error":"You must be signed in to see your wardrobe"})";
+            evhttp_add_header(evhttp_request_get_output_headers(req), "Content-Type", "application/json");
+            evbuffer* reply = evbuffer_new();
+            evbuffer_add(reply, body.data(), body.size());
+            evhttp_send_reply(req, 401, nullptr, reply);
+            evbuffer_free(reply);
+            return;
+        }
+        Statement inv = master->PrepareStatement("SELECT AssetId FROM UserInventory WHERE Id = ? AND AssetId IS NOT NULL;");
+        inv.Bind(1, user->id);
+        while (inv.Step() == SQLITE_ROW)
+            owned.insert(inv.GetInt64FromColumnIndex(0));
+    }
+
     struct Item { int64_t id; std::string name; };
     std::vector<Item> items;
     std::set<int64_t> seen;
@@ -102,6 +130,8 @@ void AvatarCatalogHandler::OnRequest(evhttp_request *req, void *userdata) {
             stmt.Bind(2, "%" + escaped + "%");
         while (stmt.Step() == SQLITE_ROW) {
             int64_t id = stmt.GetInt64FromColumnIndex(0);
+            if (ownedOnly && !owned.contains(id))
+                continue;
             if (seen.insert(id).second)
                 items.push_back({ id, stmt.GetStringFromColumnIndex(1) });
         }

@@ -679,6 +679,11 @@ void PlayerDialog::BuildTab(QTabWidget* tabs, AvatarTab def) {
     QVBoxLayout* lpl = new QVBoxLayout(listPage);
     lpl->setContentsMargins(0, 0, 0, 0);
 
+    tab.wardrobeNote = new QLabel(listPage);
+    tab.wardrobeNote->setWordWrap(true);
+    tab.wardrobeNote->setVisible(false);
+    lpl->addWidget(tab.wardrobeNote);
+
     // Catalog: click an item to wear it (no persistent selection, worn items show in the worn list).
     tab.list = new ItemListWidget(listPage);
     tab.list->setSelectionMode(QAbstractItemView::NoSelection);
@@ -794,6 +799,14 @@ void PlayerDialog::CollectIds(AvatarTab& tab) {
     }
 
     AvatarCatalogPage cat = BackendCatalog(static_cast<int>(sg.type), tab.search->text().trimmed().toStdString(), tab.page);
+    if (tab.wardrobeNote) {
+        const bool wardrobe = mBackend != nullptr && mBackend->IsWardrobe();
+        tab.wardrobeNote->setVisible(wardrobe);
+        if (wardrobe)
+            tab.wardrobeNote->setText(cat.Items.empty() && tab.search->text().trimmed().isEmpty()
+                ? "Your wardrobe has nothing of this kind. Get items from the catalog on the server's website."
+                : "Your wardrobe: the items this account owns on the server.");
+    }
     tab.pageCount = std::max(1, cat.PageCount);
     tab.page = std::clamp(cat.Page, 0, tab.pageCount - 1);
 

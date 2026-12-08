@@ -1,8 +1,8 @@
 # Registry
-The registry holds noobWarrior's settings in `<userdata>/registry.lua`. It is a Luau table, not the Windows registry. The generic code is `BaseRegistry` (`Core/Source/BaseRegistry.cpp`), and `Registry` (`Core/Source/Registry.cpp`) adds noobWarrior's own settings.
+The registry holds noobWarrior's settings in `<userdata>/registry.luau`. It is a Luau table, not the Windows registry. The generic code is `BaseRegistry` (`Core/Source/BaseRegistry.cpp`), and `Registry` (`Core/Source/Registry.cpp`) adds noobWarrior's own settings.
 
 # How it's stored
-The registry lives as a global table inside the program's Luau state. `Open()` runs `registry.lua` and stores the table it returns. The file has to `return` a table: a file that assigns globals instead produces an empty registry, and anything other than a table fails with `ReturningWrongType`. A missing file starts an empty registry.
+The registry lives as a global table inside the program's Luau state. `Open()` runs `registry.luau` and stores the table it returns. The file has to `return` a table: a file that assigns globals instead produces an empty registry, and anything other than a table fails with `ReturningWrongType`. A missing file starts an empty registry.
 
 Keys are dotted paths, so `emu.auth.enabled` is `registry.emu.auth.enabled`. After loading, `Open()` gives every table a metatable that creates a missing table the moment it's indexed. That is what lets `SetKeyValue("a.b.c", 1)` work when `a` doesn't exist yet. Reads go through `RawGetKeyObject()`, which uses `rawget` and so never creates anything.
 
@@ -28,6 +28,6 @@ SetKeyValueIfNotSet("emu.my_feature.enabled", false);
 SetKeyComment("emu.my_feature.enabled", "Turns my feature on.");
 ```
 
-The comment is the setting's only documentation for people who edit `registry.lua` by hand, so say what it does and what the values mean.
+The comment is the setting's only documentation for people who edit `registry.luau` by hand, so say what it does and what the values mean.
 
 Plugins declare their own settings the same way through the [reg](/api/luau/libraries/reg/reg) library, usually at the top of their `main.lua`.

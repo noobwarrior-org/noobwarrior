@@ -410,6 +410,8 @@ local sitemap = {
     ["/v1/items/data"] = { Page = "plugin://http-base@noobwarrior.org/src/api/items/data.lhp", Permission = "items.download" },
     ["/v1/items/inventory"] = "plugin://http-base@noobwarrior.org/src/api/items/inventory.lhp",
     ["/v1/items/favorite"] = "plugin://http-base@noobwarrior.org/src/api/items/favorite.lhp",
+    ["/v1/games/vote"] = "plugin://http-base@noobwarrior.org/src/api/games/vote.lhp",
+    ["/v1/games/comment"] = "plugin://http-base@noobwarrior.org/src/api/games/comment.lhp",
     ["/v1/groups/create"] = "plugin://http-base@noobwarrior.org/src/api/groups/create.lhp",
     ["/v1/groups/membership"] = "plugin://http-base@noobwarrior.org/src/api/groups/membership.lhp",
     ["/v1/groups/shout"] = "plugin://http-base@noobwarrior.org/src/api/groups/shout.lhp",

@@ -2,7 +2,8 @@
  * noobWarrior
  * Plugin: HTTP Server Base
  * File: item-preview.css
- * Description: Item preview page styling.
+ * Description: Item preview page styling: normal-weight text, square-ish corners, dividers
+ *              rather than nested boxes, as on the rest of the site.
  * Started by: Hattozo
  * Started on: 12/6/2026
  * //////////////////////////////////////////////////////////////////////////////// */
@@ -52,7 +53,7 @@
 /* ===== Flash banners ===== */
 .ip-flash {
     padding: 10px 14px;
-    border-radius: 6px;
+    border-radius: 3px;
     margin: 0 0 14px;
     font-size: 0.92em;
 }
@@ -73,11 +74,11 @@
 .ip-card {
     display: grid;
     grid-template-columns: minmax(260px, 360px) minmax(0, 1fr);
-    gap: 28px;
+    gap: 1.25em;
     background: var(--nw-surface);
     border: 1px solid var(--nw-border);
-    border-radius: 8px;
-    padding: 24px;
+    border-radius: 4px;
+    padding: 1em;
     align-items: start;
 }
 
@@ -95,7 +96,7 @@
     aspect-ratio: 1 / 1;
     background: var(--nw-surface-sunken);
     border: 1px solid var(--nw-border);
-    border-radius: 6px;
+    border-radius: 3px;
     overflow: hidden;
 }
 
@@ -132,9 +133,8 @@
     left: 10px;
     bottom: 10px;
     padding: 3px 8px;
-    border-radius: 4px;
+    border-radius: 3px;
     font-size: 0.76em;
-    font-weight: 600;
     background: rgba(15, 15, 15, 0.78);
     color: #eaeaea;
     border: 1px solid rgba(255, 255, 255, 0.14);
@@ -146,9 +146,8 @@
     right: 10px;
     bottom: 10px;
     padding: 4px 10px;
-    border-radius: 4px;
+    border-radius: 3px;
     font-size: 0.78em;
-    font-weight: 600;
     background: rgba(20, 20, 20, 0.82);
     color: #f0f0f0;
     border: 1px solid rgba(255, 255, 255, 0.25);
@@ -170,7 +169,7 @@
 .ip-media-player video {
     width: 100%;
     display: block;
-    border-radius: 6px;
+    border-radius: 3px;
 }
 
 /* ===== Social bar (favorites + likes/dislikes) ===== */
@@ -192,8 +191,7 @@
     display: inline-flex;
     align-items: center;
     gap: 5px;
-    color: var(--nw-accent);
-    font-weight: 600;
+    color: var(--nw-text-muted);
 }
 
 .ip-fav-btn {
@@ -209,13 +207,14 @@
 }
 
 .ip-fav-btn:hover {
-    background: rgba(255, 255, 255, 0.06);
+    background: var(--nw-hover);
     border-color: var(--nw-border);
     text-decoration: none;
 }
 
-.ip-fav-active {
-    color: #f5b942;
+.ip-fav-active,
+.ip-fav-active:visited {
+    color: #e0a526;
 }
 
 .ip-votes {
@@ -256,10 +255,8 @@
     display: flex;
     flex-wrap: wrap;
     gap: 14px;
-    padding: 10px 12px;
-    background: var(--nw-inset);
-    border: 1px solid var(--nw-border);
-    border-radius: 6px;
+    padding: 8px 0 0;
+    border-top: 1px solid var(--nw-divider);
 }
 
 .ip-stat {
@@ -269,8 +266,7 @@
 }
 
 .ip-stat-val {
-    font-weight: bold;
-    font-size: 0.96em;
+    font-size: 1.05em;
     color: var(--nw-text);
 }
 
@@ -301,8 +297,8 @@
 
 .ip-header h1 {
     margin: 0 0 4px;
-    font-size: 1.85em;
-    font-weight: bold;
+    font-size: 1.7em;
+    font-weight: normal;
     line-height: 1.2;
     word-break: break-word;
     color: var(--nw-text);
@@ -315,13 +311,11 @@
 }
 
 .ip-byline a {
-    color: var(--nw-info-text);
-    font-weight: 600;
-    text-decoration: none;
+    color: var(--nw-link);
 }
 
 .ip-byline a:hover {
-    text-decoration: underline;
+    color: var(--nw-link-hover);
 }
 
 .ip-header-icons {
@@ -338,9 +332,9 @@
     width: 32px;
     height: 32px;
     padding: 0;
-    border-radius: 6px;
+    border-radius: 3px;
     border: 1px solid var(--nw-border);
-    background: var(--nw-surface-raised);
+    background: var(--nw-surface);
     color: var(--nw-text-muted);
     cursor: pointer;
     text-decoration: none;
@@ -398,8 +392,7 @@
 }
 
 .ip-price-val {
-    font-size: 1.25em;
-    font-weight: bold;
+    font-size: 1.35em;
     color: var(--nw-text);
 }
 
@@ -409,7 +402,6 @@
 
 .ip-price-off {
     color: var(--nw-text-faint);
-    font-weight: 600;
     font-size: 1.02em;
 }
 
@@ -428,12 +420,11 @@
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    padding: 9px 22px;
-    border-radius: 6px;
-    border: 1px solid var(--nw-border);
-    background: var(--nw-surface-raised);
+    padding: 0.45em 1.4em;
+    border-radius: 3px;
+    border: 1px solid var(--nw-input-border);
+    background: var(--nw-surface);
     color: var(--nw-text);
-    font-weight: 600;
     font-size: 0.96em;
     text-decoration: none;
     cursor: pointer;
@@ -480,11 +471,10 @@
     align-items: center;
     gap: 5px;
     padding: 6px 12px;
-    border-radius: 6px;
+    border-radius: 3px;
     background: var(--nw-success-surface);
     border: 1px solid var(--nw-success-border);
     color: var(--nw-success-text);
-    font-weight: 600;
     font-size: 0.9em;
 }
 
@@ -505,7 +495,6 @@
 
 .ip-details dt {
     color: var(--nw-text-muted);
-    font-weight: 600;
 }
 
 .ip-details dd {
@@ -526,13 +515,15 @@
 
 /* ===== Secondary sections (Lua code / Related items) ===== */
 .ip-section {
-    margin-top: 22px;
+    margin-top: 1.25em;
+    padding-top: 1em;
+    border-top: 1px solid var(--nw-divider);
 }
 
 .ip-section h2 {
     margin: 0 0 12px;
-    font-size: 1.2em;
-    font-weight: bold;
+    font-size: 1.25em;
+    font-weight: normal;
     color: var(--nw-text);
 }
 
@@ -541,7 +532,7 @@
     padding: 14px 16px;
     background: var(--nw-surface-sunken);
     border: 1px solid var(--nw-border);
-    border-radius: 8px;
+    border-radius: 4px;
     overflow: auto;
     max-height: 420px;
     font-size: 0.86em;
@@ -565,7 +556,7 @@
     flex-direction: column;
     background: var(--nw-surface);
     border: 1px solid var(--nw-border);
-    border-radius: 8px;
+    border-radius: 4px;
     overflow: hidden;
     text-decoration: none;
     color: inherit;
@@ -574,8 +565,7 @@
 }
 
 .ip-rel-card:hover {
-    border-color: var(--nw-info);
-    transform: translateY(-2px);
+    border-color: var(--nw-text-muted);
 }
 
 .ip-rel-thumb {
@@ -604,7 +594,6 @@
     padding: 2px 6px;
     border-radius: 4px;
     font-size: 0.68em;
-    font-weight: 600;
     background: rgba(15, 15, 15, 0.78);
     color: #e8e8e8;
     border: 1px solid rgba(255, 255, 255, 0.12);
@@ -621,7 +610,6 @@
 
 .ip-rel-name {
     font-size: 0.85em;
-    font-weight: bold;
     color: var(--nw-text);
     white-space: nowrap;
     overflow: hidden;
@@ -629,7 +617,7 @@
 }
 
 .ip-rel-card:hover .ip-rel-name {
-    color: var(--nw-info-text);
+    color: var(--nw-link-hover);
 }
 
 .ip-rel-id {
@@ -646,7 +634,7 @@
     text-align: center;
     background: var(--nw-surface);
     border: 1px solid var(--nw-border);
-    border-radius: 8px;
+    border-radius: 4px;
 }
 
 .ip-error-box h2 {

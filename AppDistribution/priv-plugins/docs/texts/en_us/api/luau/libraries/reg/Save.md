@@ -3,7 +3,7 @@ reg.Save(): boolean
 ```
 
 # Description
-Writes the registry to `registry.lua`. Empty tables are left out.
+Writes the registry to `registry.luau`. Empty tables are left out.
 
 # Returns
 `true` if the file was written, `false` if it wasn't.

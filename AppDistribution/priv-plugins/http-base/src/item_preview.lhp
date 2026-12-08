@@ -580,7 +580,7 @@ end
                         <?lua if creatorName and creatorUrl then ?>
                             By <a href="<?lua echo(esc(creatorUrl)) ?>"><?lua echo(esc(creatorName)) ?></a>
                         <?lua elseif creatorName then ?>
-                            By <b><?lua echo(esc(creatorName)) ?></b>
+                            By <?lua echo(esc(creatorName)) ?>
                         <?lua else ?>
                             By <span class="ip-muted">Unknown</span>
                         <?lua end ?>

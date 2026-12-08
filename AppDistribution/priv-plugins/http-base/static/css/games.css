@@ -81,8 +81,13 @@
 
 .gl-grid {
     display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(11em, 1fr));
-    gap: 1em;
+    grid-template-columns: repeat(auto-fill, minmax(8.5em, 1fr));
+    gap: 0.75em;
+}
+
+.gl-grid .gl-body {
+    padding: 0.45em 0.55em 0.55em;
+    font-size: 0.92em;
 }
 
 .gl-card,

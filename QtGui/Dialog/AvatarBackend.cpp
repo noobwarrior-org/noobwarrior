@@ -376,7 +376,8 @@ AvatarCatalogPage RemoteAccountBackend::Catalog(int assetType, const std::string
     AvatarCatalogPage out;
     // Only send non-empty params: cpr emits an empty value as a valueless key (`search`, not `search=`),
     // which makes libevent's evhttp_parse_query fail the whole query server-side (dropping type/page too).
-    cpr::Parameters params{ { "type", std::to_string(assetType) }, { "page", std::to_string(page) } };
+    // An account wears what it owns, so its picker is a wardrobe of the server's inventory for it.
+    cpr::Parameters params{ { "type", std::to_string(assetType) }, { "page", std::to_string(page) }, { "owned", "1" } };
     if (!search.empty())
         params.Add({ "search", search });
     cpr::Response res = cpr::Get(
