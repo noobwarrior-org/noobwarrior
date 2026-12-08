@@ -28,6 +28,7 @@
 
 #include <NoobWarrior/NoobWarrior.h>
 #include <NoobWarrior/EmuDb/EmuDbManager.h>
+#include <NoobWarrior/HttpServer/Emulator/AuthUtil.h>
 
 #include <QLabel>
 #include <QMessageBox>
@@ -95,8 +96,11 @@ void ServerEmulatorPage::InitWidgets() {
     mAuthPasswordBasedInput = new QCheckBox();
     mForm->addRow("Password-based login", mAuthPasswordBasedInput);
 
-    mAuthAllowRegistrationInput = new QCheckBox();
-    mForm->addRow("Allow account registration", mAuthAllowRegistrationInput);
+    mAuthRegistrationInput = new QComboBox();
+    mAuthRegistrationInput->addItem("Open (anybody can register)", "open");
+    mAuthRegistrationInput->addItem("Invite only (requires an invite key)", "invite");
+    mAuthRegistrationInput->addItem("Closed (only staff can add accounts)", "closed");
+    mForm->addRow("Account registration", mAuthRegistrationInput);
 
     mAuthTicketTtlInput = new QLineEdit();
     mAuthTicketTtlInput->setValidator(new QIntValidator(1, 86400, this));
@@ -152,7 +156,8 @@ void ServerEmulatorPage::Deserialize(Registry* reg) {
     mAuthFederatedLoginInput->setChecked(reg->GetKeyValue<bool>("emu.auth.federated_login").value_or(true));
     mAuthAllowGuestsInput->setChecked(reg->GetKeyValue<bool>("emu.auth.allow_guests").value_or(false));
     mAuthPasswordBasedInput->setChecked(reg->GetKeyValue<bool>("emu.auth.password_based").value_or(true));
-    mAuthAllowRegistrationInput->setChecked(reg->GetKeyValue<bool>("emu.auth.allow_registration").value_or(false));
+    const int registrationIndex = mAuthRegistrationInput->findData(QString::fromStdString(AuthUtil::RegistrationMode(reg)));
+    mAuthRegistrationInput->setCurrentIndex(registrationIndex >= 0 ? registrationIndex : mAuthRegistrationInput->findData("closed"));
     mAuthTicketTtlInput->setText(QString::number(reg->GetKeyValue<int64_t>("emu.auth.ticket_ttl").value_or(120)));
     UpdateAuthSlaveFieldState();
 }
@@ -193,7 +198,7 @@ void ServerEmulatorPage::Serialize(Registry* reg) {
     reg->SetKeyValue<bool>("emu.auth.federated_login", mAuthFederatedLoginInput->isChecked());
     reg->SetKeyValue<bool>("emu.auth.allow_guests", mAuthAllowGuestsInput->isChecked());
     reg->SetKeyValue<bool>("emu.auth.password_based", mAuthPasswordBasedInput->isChecked());
-    reg->SetKeyValue<bool>("emu.auth.allow_registration", mAuthAllowRegistrationInput->isChecked());
+    reg->SetKeyValue<std::string>("emu.auth.registration", mAuthRegistrationInput->currentData().toString().toStdString());
     if (!mAuthTicketTtlInput->text().isEmpty())
         reg->SetKeyValue<int64_t>("emu.auth.ticket_ttl", mAuthTicketTtlInput->text().toLongLong());
 }

@@ -10,7 +10,7 @@ Logging in through `/v1/login` or `/emu/v1/login` creates a row in `LoginSession
 
 Sessions normally live in the master database. With `emu.auth.allow_accounts_from_all_mounted_databases` on, an account can come from any mounted database, and the session is created in the database that held it. Use the `EmuDbManager` overload of `ResolveSessionUser`, which finds the right database, anywhere that can happen. That setting lets anyone whose database you mount log in to your server, so it is off by default.
 
-`emu.auth.password_based` and `emu.auth.allow_registration` control whether password logins and new sign-ups are accepted.
+`emu.auth.password_based` controls whether password logins are accepted, and `emu.auth.registration` decides who can sign up (see [Registration](/internals/registration)).
 
 # Joining a game
 Each join is checked twice: once by the emulator when the client asks to join, and again by the game server when the client connects to it.

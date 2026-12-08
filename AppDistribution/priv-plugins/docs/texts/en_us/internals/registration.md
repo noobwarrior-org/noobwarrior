@@ -7,7 +7,7 @@ Both websites make accounts in the same master database, so one setting decides 
 | `invite` | People with an unused invite key. |
 | `closed` | Nobody. Staff can still add accounts from the shell or the database. |
 
-It replaced `emu.auth.allow_registration`, which is only read once to choose its first value. `lockdown.pause_signups`, the Emergency page's switch, still stops sign-ups whatever the mode.
+`lockdown.pause_signups`, the Emergency page's switch, still stops sign-ups whatever the mode.
 
 The emulator makes accounts natively at `/emu/v1/create-account`, and the master server in Luau at `/v1/create-account`. Both check keys with the same C++ in `AuthUtil`: `RegistrationMode()`, `CheckInviteKey()` and `UseInviteKey()`. Luau calls them as [GetRegistrationMode](/api/luau/libraries/core/GetRegistrationMode), [CheckInviteKey](/api/luau/libraries/core/CheckInviteKey) and [UseInviteKey](/api/luau/libraries/core/UseInviteKey). A failed sign-up goes back to `/register` with the reason and the key it was given.
 

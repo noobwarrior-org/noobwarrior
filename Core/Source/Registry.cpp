@@ -76,7 +76,7 @@ RegistryResponse Registry::Open() {
     SetKeyValueIfNotSet("lockdown.message", "");
     SetKeyComment("lockdown.message", "Shown to visitors during a lockdown.");
     SetKeyValueIfNotSet("lockdown.pause_signups", false);
-    SetKeyComment("lockdown.pause_signups", "If true, nobody can create an account on either website. Unlike emu.auth.allow_registration, this is a temporary switch for raids.");
+    SetKeyComment("lockdown.pause_signups", "If true, nobody can create an account on either website. Unlike emu.auth.registration, this is a temporary switch for raids.");
 
     SetKeyValueIfNotSet("emu.web_background", "");
     SetKeyComment("emu.web_background", "Image shown behind the server emulator website, as a URL the browser can load (e.g. \"/img/bg.png\"). Leave \"\" for the plain look");
@@ -216,11 +216,7 @@ RegistryResponse Registry::Open() {
     SetKeyValueIfNotSet("emu.primary_server", "");
     SetKeyComment("emu.primary_server", "The address of the server whose games show up in the app beside your own, e.g. https://example.com. It can be a master server or another server emulator. Sign in to it under Settings > Accounts and the app shows your account there instead of your offline player. Leave it blank to show only your own games.");
     
-    SetKeyValueIfNotSet("emu.auth.allow_registration", false);
-    SetKeyComment("emu.auth.allow_registration", "Replaced by emu.auth.registration. Only read once, to choose that key's first value.");
-
-    SetKeyValueIfNotSet<std::string>("emu.auth.registration",
-        GetKeyValue<bool>("emu.auth.allow_registration").value_or(false) ? "open" : "closed");
+    SetKeyValueIfNotSet<std::string>("emu.auth.registration", "closed");
     SetKeyComment("emu.auth.registration", "Who can make an account on either website: \"open\" for anybody, \"invite\" for people with an invite key, or \"closed\" so only staff can add accounts.");
 
     SetKeyValueIfNotSet<int64_t>("emu.invites.max_unused", 3);

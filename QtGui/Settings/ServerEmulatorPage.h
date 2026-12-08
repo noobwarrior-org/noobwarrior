@@ -58,7 +58,7 @@ private:
     QCheckBox* mAuthFederatedLoginInput;
     QCheckBox* mAuthAllowGuestsInput;
     QCheckBox* mAuthPasswordBasedInput;
-    QCheckBox* mAuthAllowRegistrationInput;
+    QComboBox* mAuthRegistrationInput;
     QLineEdit* mAuthTicketTtlInput;
 };
 }

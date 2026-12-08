@@ -23,6 +23,7 @@
 // Started on: 7/2/2026
 // Description:
 #include <NoobWarrior/HttpServer/Emulator/AuthInfoHandler.h>
+#include <NoobWarrior/HttpServer/Emulator/AuthUtil.h>
 #include <NoobWarrior/HttpServer/Emulator/ServerEmulator.h>
 #include <NoobWarrior/NoobWarrior.h>
 #include <NoobWarrior/Registry.h>
@@ -42,7 +43,7 @@ void AuthInfoHandler::OnRequest(evhttp_request *req, void *userdata) {
     j["authEnabled"]       = reg->GetKeyValue<bool>("emu.auth.enabled").value_or(false);
     j["passwordBased"]     = reg->GetKeyValue<bool>("emu.auth.password_based").value_or(true);
     j["allowGuests"]       = reg->GetKeyValue<bool>("emu.auth.allow_guests").value_or(false);
-    j["allowRegistration"] = reg->GetKeyValue<bool>("emu.auth.allow_registration").value_or(false);
+    j["registration"]      = AuthUtil::RegistrationMode(reg);
     j["ticketTtl"]         = reg->GetKeyValue<int64_t>("emu.auth.ticket_ttl").value_or(120);
     j["authType"]          = reg->GetKeyValue<std::string>("emu.auth.type").value_or("master");
     j["federatedLogin"]    = reg->GetKeyValue<bool>("emu.auth.federated_login").value_or(true);
