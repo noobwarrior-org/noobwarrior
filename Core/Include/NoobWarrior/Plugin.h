@@ -107,7 +107,7 @@ public:
     std::string GetFileName();
     std::string GetIdentifier();
 
-    StudioServerBootstrap BuildStudioServerBootstrap(int64_t placeId, int64_t universeId);
+    StudioServerBootstrap BuildStudioServerBootstrap(int64_t placeId, int64_t universeId, bool headless = false);
 
     /**
      * @brief Parses the manifest's `databases` array. Malformed entries are logged and skipped rather

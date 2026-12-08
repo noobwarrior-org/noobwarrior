@@ -419,6 +419,9 @@ target_sources(NoobWarrior.Core PRIVATE
     Source/HttpServer/Emulator/AuthUtil.cpp
     Source/HttpServer/Emulator/AuthInfoHandler.cpp
     Source/HttpServer/Emulator/ProcessPingHandler.cpp
+    Source/HttpServer/Emulator/ServerConsole.cpp
+    Source/HttpServer/Emulator/ServerConsoleHandler.cpp
+    Source/HttpServer/Emulator/RccPlaceHandler.cpp
     Source/HttpServer/Emulator/StaticJsonHandler.cpp
     Source/HttpServer/Emulator/EmuIconHandler.cpp
     Source/HttpServer/Emulator/EmuDbGamesHandler.cpp

@@ -105,27 +105,8 @@ static nlohmann::json GetStudioSettings(ServerEmulator* emu) {
         flags["FFlagEnableVideoPlaybackOnServer"] = "True";
         // stupid shit that needs to be enabled for modern explorer to work
         flags["FFlagInstanceExtensionsServiceCountChildren"] = "True";
-
-        // Configure Studio 0.749's built-in RbxTransport WebTransport listener with a deterministic
-        // short-lived ECDSA cert and port so browser WASM clients can connect directly over QUIC/WT.
-        flags["FFlagUseRbxTransportServer"] = "True";
-        flags["DFFlagRbxTransportListenerWtEnabled"] = "True";
-        flags["DFFlagDebugRbxTransportUseTestKey"] = "True";
-        flags["DFFlagRbxTransportAllowTokenlessConnection"] = "True";
-        if (core != nullptr) {
-            const std::string wtPem = core->GetWebTransportCertPem();
-            if (!wtPem.empty()) {
-                flags["DFFlagRbxTransportRtcIoSelfSignedCertRotation2"] = "False";
-                flags["DFFlagDebugRbxTransportUseCert"] = "True";
-                flags["DFStringDebugRbxTransportCertOverride"] = wtPem;
-            }
-        }
-        if (emu != nullptr) {
-            const uint16_t srvPort = emu->GetLaunchedStudioServerPort();
-            const uint16_t wtPort = static_cast<uint16_t>(
-                (srvPort != 0 ? srvPort : 53640) + ServerEmulator::kRbxTransportPortOffset);
-            flags["FIntRbxTransportServerPort"] = std::to_string(wtPort);
-        }
+        // The RbxTransport listener flags are not served here: only a hosting Studio needs them,
+        // each with its own port, so LaunchEngine hands them to that process (see FlagsFile).
     }
 
     if (core != nullptr &&

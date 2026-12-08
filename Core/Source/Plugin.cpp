@@ -442,7 +442,7 @@ bool Plugin::ReadFile(const std::string &path, std::vector<unsigned char> *data)
     return read;
 }
 
-StudioServerBootstrap Plugin::BuildStudioServerBootstrap(int64_t placeId, int64_t universeId) {
+StudioServerBootstrap Plugin::BuildStudioServerBootstrap(int64_t placeId, int64_t universeId, bool headless) {
     if (Fail() || mVfs == nullptr)
         return {};
 
@@ -485,6 +485,7 @@ StudioServerBootstrap Plugin::BuildStudioServerBootstrap(int64_t placeId, int64_
                 sol::table data = mCore->GetLuaState()->create_table_with(
                     "PlaceId", placeId,
                     "UniverseId", universeId,
+                    "Headless", headless,
                     "Side", "Server");
                 sol::protected_function_result result =
                     predicateObject.as<sol::protected_function>()(data);

@@ -239,14 +239,19 @@ Args:
 --emucert: path to emulator CA cert
 --side: "server", "client", or "studio"
 --scheme: "new" (2023 --play) or "old" (legacy)
---authticket: launch auth ticket (defaults to "1"))",
+--authticket: launch auth ticket (defaults to "1")
+--headless: start a game server hidden, see NOOBHOOK_HEADLESS in Hook.cpp
+--flagsfile: JSON of fast flags for this process alone, see NOOBHOOK_FLAGS_FILE in Hook.cpp)",
             "noobHook Injector", MB_ICONINFORMATION | MB_OK);
         return 0;
     }
 
     std::wstring filePathStr, ipStr, portStr, placeIdStr;
     std::wstring emuHttpStr, emuHttpsStr, sideStr, schemeStr, emuCertStr, authTicketStr;
+    std::wstring flagsFileStr;
+    bool headless = false;
     for (int i = 0; i < argc; i++) {
+        if (wcscmp(argv[i], L"--headless") == 0) headless = true;
         if (i + 1 >= argc) break;
         if (wcscmp(argv[i], L"--file") == 0)      filePathStr = argv[i + 1];
         if (wcscmp(argv[i], L"--ip") == 0)        ipStr = argv[i + 1];
@@ -258,6 +263,7 @@ Args:
         if (wcscmp(argv[i], L"--scheme") == 0)    schemeStr = argv[i + 1];
         if (wcscmp(argv[i], L"--emucert") == 0)   emuCertStr = argv[i + 1];
         if (wcscmp(argv[i], L"--authticket") == 0) authTicketStr = argv[i + 1];
+        if (wcscmp(argv[i], L"--flagsfile") == 0) flagsFileStr = argv[i + 1];
     }
 
     std::filesystem::path filePath(filePathStr);
@@ -301,6 +307,8 @@ Args:
     if (!portStr.empty())     SetEnvironmentVariableW(L"NOOBHOOK_PORT", portStr.c_str());
     if (!placeIdStr.empty())  SetEnvironmentVariableW(L"NOOBHOOK_PLACEID", placeIdStr.c_str());
     if (!emuCertStr.empty())  SetEnvironmentVariableW(L"NOOBHOOK_EMU_CERT", emuCertStr.c_str());
+    SetEnvironmentVariableW(L"NOOBHOOK_HEADLESS", headless ? L"1" : nullptr);
+    SetEnvironmentVariableW(L"NOOBHOOK_FLAGS_FILE", flagsFileStr.empty() ? nullptr : flagsFileStr.c_str());
 
     PROCESS_INFORMATION pi {};
     STARTUPINFOW si = {}; si.cb = sizeof(si);
@@ -311,6 +319,9 @@ Args:
     };
 
         DWORD creationFlags = CREATE_SUSPENDED;
+    // RCCService is a console program; this keeps its console but never shows it.
+    if (headless && fileName.compare("RCCService.exe") == 0)
+        creationFlags |= CREATE_NO_WINDOW;
     if (!createTargetProcess(creationFlags)) {
         printf("CreateProcessW failed: %lu (%s)\n", GetLastError(), LastErrorStr().c_str());
         return 7;

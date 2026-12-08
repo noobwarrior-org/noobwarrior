@@ -68,6 +68,19 @@ void ServerEmulatorPage::InitWidgets() {
     backupModeInfo->setWordWrap(true);
     mForm->addRow(backupModeInfo);
 
+    QFrame* serversLine = new QFrame();
+    serversLine->setFrameShape(QFrame::HLine);
+    serversLine->setFrameShadow(QFrame::Sunken);
+    mForm->addRow(serversLine);
+    mForm->addRow(new QLabel("<b>Game Servers</b>"));
+
+    mHeadlessServersInput = new QCheckBox();
+    mForm->addRow("Show a status window instead of the engine", mHeadlessServersInput);
+
+    auto *headlessInfo = new QLabel("Game servers run by Studio (Local RCC) or RCCService start hidden, and Studio servers without graphics where the Studio build allows it. A server status window shows each one's output and players and runs commands on it. Turn this off to see the engine's own window instead.");
+    headlessInfo->setWordWrap(true);
+    mForm->addRow(headlessInfo);
+
     // --- Authentication (hosting) ---
     QFrame* authLine = new QFrame();
     authLine->setFrameShape(QFrame::HLine);
@@ -142,6 +155,7 @@ void ServerEmulatorPage::Deserialize(Registry* reg) {
     mHttpsPortInput->setText(QString::number(reg->GetKeyValue<uint16_t>("emu.https_port").value_or(53640)));
     mHttpPortInput->setText(QString::number(reg->GetKeyValue<uint16_t>("emu.http_port").value_or(8080)));
     mAssetGrabInput->setChecked(reg->GetKeyValue<bool>("emu.asset_grab_mode").value_or(false));
+    mHeadlessServersInput->setChecked(reg->GetKeyValue<bool>("emu.servers.headless").value_or(true));
     auto dbFilePath = reg->GetKeyValue<std::string>("emu.asset_grab_db");
     if (dbFilePath.has_value()) {
         EmuDb* db = gApp->GetCore()->GetEmuDbManager()->GetDbFromFilePath(dbFilePath.value());
@@ -174,6 +188,7 @@ void ServerEmulatorPage::Serialize(Registry* reg) {
     }
 
     reg->SetKeyValue<bool>("emu.asset_grab_mode", mAssetGrabInput->isChecked());
+    reg->SetKeyValue<bool>("emu.servers.headless", mHeadlessServersInput->isChecked());
     EmuDb* db = mSaveDbDropdown->GetSelectedDatabase();
     if (db != nullptr) {
         if (mAssetGrabInput->isChecked() && !db->AllowsRuntimeWrites()) {

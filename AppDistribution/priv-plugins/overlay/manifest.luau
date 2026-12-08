@@ -11,6 +11,14 @@ return {
             predicate = function(data)
                 return true
             end
+        },
+        {
+            dir = "server-console",
+            side = "Server",
+            -- Only servers started headless, whose status window in noobWarrior talks to this script.
+            predicate = function(data)
+                return data.Headless == true
+            end
         }
     },
 }

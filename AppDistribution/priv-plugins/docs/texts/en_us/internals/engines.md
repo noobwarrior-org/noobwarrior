@@ -61,9 +61,10 @@ Because of step 3, asking for a version that isn't installed can start a differe
 | Case | Preparation |
 | --- | --- |
 | Joining someone else's server | Pushes a proxy layer onto the server emulator, so requests the local emulator can't answer go to the host. Posts the local user's avatar to the host's `/emu/v1/avatar-override` on a background thread, so the host's game server builds the player with their own look. |
-| Game server (RCCService) | Writes `gameserver.json` into the engine folder with the place id, universe id and port, plus fixed values RCCService expects. RCCService reads it at startup through `-localtest`. |
-| Studio hosting a team test | Builds `server.rbxl` from the place and every plugin's content. See [Studio server places](/internals/roblox-files#studio-server-places). |
+| Game server (RCCService) | Writes `gameserver.json` into the engine folder with the place id, universe id and port, plus fixed values RCCService expects. RCCService reads it at startup through `-localtest`. A headless one also gets a prepared copy of its place; see [Headless game servers](/internals/headless-servers). |
+| Studio hosting a team test | Builds `server.rbxl` from the place and every plugin's content. See [Studio server places](/internals/roblox-files#studio-server-places). Writes the fast flags only that process should get to a file passed as `--flagsfile`. See [Per-process fast flags](/internals/headless-servers#per-process-fast-flags). |
 | Any Studio | Records the Studio version and hash on the emulator, which answers Studio's version checks with them. |
+| Game server, with `emu.servers.headless` on | Hides the engine and opens a server status window. See [Headless game servers](/internals/headless-servers). |
 | Player, with `emu.auth.enabled` on | A client launched from the desktop app has no login cookie, so this mints a one-time join ticket for the logged-in account, or encodes a guest ticket when nobody is logged in. The ticket goes to the injector as `--authticket`. |
 
 `LaunchProcessThroughInjector()` then starts `noobhook_x86_injector.exe` or `noobhook_x86-64_injector.exe` from the install folder, picked by the engine's architecture. A 64-bit process can't inject into a 32-bit one, which is why there are two.
@@ -79,6 +80,8 @@ On Linux and macOS the injector and Roblox run under Wine. `GetWinePath()` conve
 | `--emuhttp`, `--emuhttps` | The emulator's ports, from `emu.http_port` and `emu.https_port`. |
 | `--authticket` | The join ticket. The injector uses `1` when it is missing. |
 | `--scheme` | Which command line the engine expects. See below. |
+| `--headless` | Start a game server hidden. See [Headless game servers](/internals/headless-servers). |
+| `--flagsfile` | A JSON file of fast flags for this process alone. |
 
 The scheme exists because each era launches differently. It is picked from the era of the executable that will run, which may differ from the one requested:
 
@@ -98,7 +101,7 @@ The hook has an older mechanism too: when `NOOBHOOK_EMU_CERT` is set, it redirec
 `Injector/Injector.cpp` is a small Windows program. It:
 
 1. Builds the engine's command line from the scheme.
-2. Sets environment variables the hook reads: `NOOBHOOK_HTTP_PORT`, `NOOBHOOK_HTTPS_PORT`, `NOOBHOOK_SIDE`, `NOOBHOOK_PORT`, `NOOBHOOK_PLACEID`, and `NOOBHOOK_EMU_CERT` when it was given `--emucert`.
+2. Sets environment variables the hook reads: `NOOBHOOK_HTTP_PORT`, `NOOBHOOK_HTTPS_PORT`, `NOOBHOOK_SIDE`, `NOOBHOOK_PORT`, `NOOBHOOK_PLACEID`, `NOOBHOOK_EMU_CERT` when it was given `--emucert`, `NOOBHOOK_HEADLESS` for `--headless` and `NOOBHOOK_FLAGS_FILE` for `--flagsfile`.
 3. Starts the engine suspended with `CreateProcessW`, so the environment is inherited.
 4. Loads the hook DLL into it with `CreateRemoteThread` calling `LoadLibraryW`.
 5. Resumes the engine.
@@ -109,7 +112,7 @@ The injector writes its log to `noobhook_injector.log` next to itself.
 `Hook/Hook.cpp` builds `noobhook.dll`, which runs inside the engine. It is Windows only and builds only with MSVC: under any other compiler, `Hook/CMakeLists.txt` returns without defining the target. Packaging renames the build outputs to the arch-suffixed names the injector looks for.
 
 ## Redirecting traffic
-The hook uses MinHook to replace networking functions, including `connect`, `getaddrinfo`, `InternetConnectW`, `WinHttpConnect` and `WinHttpSendRequest`. Connections to Roblox's hosts on port 80 or 443 are sent to `127.0.0.1` on the emulator's HTTP or HTTPS port.
+The hook uses MinHook to replace networking functions, including `connect`, `WSAConnect`, `getaddrinfo`, `InternetConnectW`, `WinHttpConnect` and `WinHttpSendRequest`. Connections to Roblox's hosts on port 80 or 443 are sent to `127.0.0.1` on the emulator's HTTP or HTTPS port.
 
 ## Patches
 `Hook/Patch/` holds patches that find code in the engine by byte pattern and change it. They turn off checks that would stop the engine talking to an emulator, such as TLS verification, signature checks and a trust check, and guard against a few crashes. Patterns differ between versions, so a patch that finds nothing logs it and does nothing.

@@ -29,6 +29,7 @@ set(SOURCES
     Dialog/SelectStudioVersionDialog.cpp
     ServerHost/HostServerDialog.cpp
     ServerHost/PlaceInfoCardWidget.cpp
+    ServerHost/ServerStatusWindow.cpp
     OnlineWindow/OnlineWindow.cpp
     OnlineWindow/OnlineSidebar.cpp
     OnlineWindow/ServerInformationSidebar.cpp

@@ -41,6 +41,9 @@
 #include <psapi.h>
 #include <tlhelp32.h>
 #include <strsafe.h>
+#include <mmdeviceapi.h>
+#include <audioclient.h>
+#pragma comment(lib, "ole32.lib")
 
 #include <atomic>
 #include <string>
@@ -281,6 +284,18 @@ static bool IsEmulatedHost(const char* host) {
     return false;
 }
 
+// Scripts reach the emulator at noobwarrior.org. RCCService 0.463's HttpService looked the name up
+// and then never connected when it resolved to 127.0.0.1, like every Roblox host here, so it gets
+// an address of its own. The connect hooks send ports 80 and 443 to the emulator whatever the
+// address, and 203.0.113.0/24 (TEST-NET-3) is never routed, so nothing leaves if one slips past.
+static bool IsNoobWarriorHost(const char* host) {
+    static const char kDomain[] = "noobwarrior.org";
+    const size_t hostLength = strlen(host);
+    const size_t domainLength = sizeof(kDomain) - 1;
+    return hostLength >= domainLength && _stricmp(host + (hostLength - domainLength), kDomain) == 0
+        && (hostLength == domainLength || host[hostLength - domainLength - 1] == '.');
+}
+
 static int (WSAAPI* pOrigGetAddrInfo)(PCSTR, PCSTR, const ADDRINFOA*, PADDRINFOA*);
 static INT (WSAAPI* pOrigGetAddrInfoW)(PCWSTR, PCWSTR, const ADDRINFOW*, PADDRINFOW*);
 
@@ -291,8 +306,9 @@ static int WSAAPI MyGetAddrInfo(PCSTR node, PCSTR service, const ADDRINFOA* hint
         if (hints != nullptr)
             local = *hints;
         local.ai_family = AF_INET;  // the emulator listens on IPv4 loopback only
-        Out("getaddrinfo", "%s -> 127.0.0.1 (resolved locally)", node);
-        return pOrigGetAddrInfo("127.0.0.1", service, &local, result);
+        const char* address = IsNoobWarriorHost(node) ? "203.0.113.80" : "127.0.0.1";
+        Out("getaddrinfo", "%s -> %s (resolved locally)", node, address);
+        return pOrigGetAddrInfo(address, service, &local, result);
     }
     return pOrigGetAddrInfo(node, service, hints, result);
 }
@@ -307,8 +323,9 @@ static INT WSAAPI MyGetAddrInfoW(PCWSTR node, PCWSTR service, const ADDRINFOW* h
         if (hints != nullptr)
             local = *hints;
         local.ai_family = AF_INET;
-        Out("GetAddrInfoW", "%s -> 127.0.0.1 (resolved locally)", narrow);
-        return pOrigGetAddrInfoW(L"127.0.0.1", service, &local, result);
+        const bool own = IsNoobWarriorHost(narrow);
+        Out("GetAddrInfoW", "%s -> %s (resolved locally)", narrow, own ? "203.0.113.80" : "127.0.0.1");
+        return pOrigGetAddrInfoW(own ? L"203.0.113.80" : L"127.0.0.1", service, &local, result);
     }
     return pOrigGetAddrInfoW(node, service, hints, result);
 }
@@ -467,6 +484,92 @@ static const wchar_t* ResolveCaRedirect(LPCWSTR requested) {
     return ready ? gMergedCaBundle : nullptr;
 }
 
+// NOOBHOOK_HEADLESS (set by the injector's --headless) marks a game server noobWarrior shows its
+// own status window for, so the engine's window must never appear.
+static bool gHeadless = false;
+
+// NOOBHOOK_FLAGS_FILE (the injector's --flagsfile) is a JSON object of fast flags meant for this
+// process alone, such as a hosting Studio's RbxTransport port or the no-graphics flag of a headless
+// one. They are merged into this process's copy of ClientSettings/ClientAppSettings.json, so the
+// file on disk, which every other Studio reads too, stays untouched.
+static wchar_t gFlagsFile[MAX_PATH] = {0};
+static wchar_t gMergedFlagsFile[MAX_PATH] = {0};
+static std::atomic<bool> gMergedFlagsTried { false };
+
+static bool IsStudioProcess() {
+    wchar_t exePath[MAX_PATH] = {0};
+    GetModuleFileNameW(NULL, exePath, MAX_PATH);
+    return PathEndsWith(exePath, L"\\RobloxStudioBeta.exe");
+}
+
+// The members of a JSON object, without its braces; empty if it has none.
+static std::string ObjectMembers(const std::string& json) {
+    size_t open = json.find('{');
+    size_t close = json.rfind('}');
+    if (open == std::string::npos || close == std::string::npos || close <= open)
+        return {};
+    size_t first = json.find_first_not_of(" \t\r\n", open + 1);
+    size_t last = json.find_last_not_of(" \t\r\n", close - 1);
+    if (first == std::string::npos || first >= close)
+        return {};
+    return json.substr(first, last - first + 1);
+}
+
+static bool BuildMergedFlagsFile(LPCWSTR original) {
+    std::string ours;
+    if (!ReadWholeFileOrig(gFlagsFile, ours) || ObjectMembers(ours).empty()) {
+        Out("Flags", "No fast flags in %ws", gFlagsFile);
+        return false;
+    }
+    std::string text;
+    ReadWholeFileOrig(original, text);
+
+    // Ours go last, so they win if Studio keeps the last of a duplicated key.
+    std::string merged;
+    size_t close = text.rfind('}');
+    if (text.find('{') == std::string::npos || close == std::string::npos) {
+        merged = "{" + ObjectMembers(ours) + "}\n";
+    } else {
+        merged = text.substr(0, close) + (ObjectMembers(text).empty() ? "" : ",") +
+            ObjectMembers(ours) + text.substr(close);
+    }
+
+    wchar_t tempDir[MAX_PATH] = {0};
+    GetTempPathW(MAX_PATH, tempDir);
+    swprintf(gMergedFlagsFile, MAX_PATH, L"%snoobhook_flags_%lu.json", tempDir, GetCurrentProcessId());
+    HANDLE h = pOrigCreateFileW(gMergedFlagsFile, GENERIC_WRITE, 0, nullptr,
+                                CREATE_ALWAYS, FILE_ATTRIBUTE_TEMPORARY, nullptr);
+    if (h == INVALID_HANDLE_VALUE) {
+        gMergedFlagsFile[0] = L'\0';
+        return false;
+    }
+    DWORD written = 0;
+    bool ok = WriteFile(h, merged.data(), static_cast<DWORD>(merged.size()), &written, nullptr)
+        && written == merged.size();
+    CloseHandle(h);
+    if (!ok) {
+        DeleteFileW(gMergedFlagsFile);
+        gMergedFlagsFile[0] = L'\0';
+        return false;
+    }
+    Out("Flags", "Fast flags for this process are in %ws", gMergedFlagsFile);
+    return true;
+}
+
+static const wchar_t* ResolveFlagsRedirect(LPCWSTR requested) {
+    if (!gFlagsFile[0] || !PathEndsWith(requested, L"\\ClientSettings\\ClientAppSettings.json"))
+        return nullptr;
+    EnterCriticalSection(&gCaLock);
+    if (!gMergedFlagsTried.exchange(true) && IsStudioProcess()) {
+        gCaResolverThreadId.store(GetCurrentThreadId(), std::memory_order_release);
+        if (!BuildMergedFlagsFile(requested))
+            Out("Flags", "Could not merge this process's fast flags; Studio starts with the served ones only");
+        gCaResolverThreadId.store(0, std::memory_order_release);
+    }
+    LeaveCriticalSection(&gCaLock);
+    return gMergedFlagsFile[0] ? gMergedFlagsFile : nullptr;
+}
+
 static HANDLE WINAPI MyCreateFileW(LPCWSTR lpFileName, DWORD access, DWORD share,
                                    LPSECURITY_ATTRIBUTES sec, DWORD disp, DWORD flags, HANDLE tmpl) {
     if (const wchar_t* redir = ResolveCaRedirect(lpFileName)) {
@@ -513,8 +616,12 @@ static bool CaRedirectNt(POBJECT_ATTRIBUTES in, wchar_t* ntBuf, size_t ntBufCch,
     if (!in || !in->ObjectName || !in->ObjectName->Buffer) return false;
     const UNICODE_STRING* nm = in->ObjectName;
     size_t chars = nm->Length / sizeof(wchar_t);
-    if (chars < 10 || _wcsnicmp(nm->Buffer + (chars - 10), L"cacert.pem", 10) != 0)
-        return false;                               // fast reject: not a cacert.pem open
+    static const wchar_t kFlagsName[] = L"ClientAppSettings.json";
+    const size_t flagsChars = _countof(kFlagsName) - 1;
+    const bool flagsOpen = gFlagsFile[0] && chars >= flagsChars &&
+        _wcsnicmp(nm->Buffer + (chars - flagsChars), kFlagsName, flagsChars) == 0;
+    if (!flagsOpen && (chars < 10 || _wcsnicmp(nm->Buffer + (chars - 10), L"cacert.pem", 10) != 0))
+        return false;                               // fast reject: neither file
 
     // Null-terminated copy for the merge read; drop the NT "\??\" device prefix so it's a plain
     // Win32 path CreateFileW can open.
@@ -525,7 +632,7 @@ static bool CaRedirectNt(POBJECT_ATTRIBUTES in, wchar_t* ntBuf, size_t ntBufCch,
     const wchar_t* win32 = full;
     if (wcsncmp(win32, L"\\??\\", 4) == 0) win32 += 4;
 
-    const wchar_t* merged = ResolveCaRedirect(win32);
+    const wchar_t* merged = flagsOpen ? ResolveFlagsRedirect(win32) : ResolveCaRedirect(win32);
     if (!merged) return false;
 
     swprintf(ntBuf, ntBufCch, L"\\??\\%s", merged);
@@ -561,6 +668,103 @@ static NTSTATUS NTAPI MyNtOpenFile(PHANDLE FileHandle, ACCESS_MASK Access, POBJE
     if (CaRedirectNt(ObjectAttributes, ntBuf, _countof(ntBuf), &us, &oa))
         return pOrigNtOpenFile(FileHandle, Access, &oa, IoStatusBlock, ShareAccess, OpenOptions);
     return pOrigNtOpenFile(FileHandle, Access, ObjectAttributes, IoStatusBlock, ShareAccess, OpenOptions);
+}
+
+// A headless server's top-level windows are never shown. Dialog boxes (#32770, which MessageBox
+// uses) still are, so a fatal error cannot leave a hidden process waiting on a click.
+static bool IsDialogClass(LPCWSTR cls) {
+    if (cls == nullptr)
+        return false;
+    if (IS_INTRESOURCE(cls))
+        return reinterpret_cast<ULONG_PTR>(cls) == 0x8002;
+    return _wcsicmp(cls, L"#32770") == 0;
+}
+
+static bool ShouldHideWindow(HWND hwnd) {
+    if (!gHeadless || hwnd == nullptr)
+        return false;
+    if (GetWindowLongPtrW(hwnd, GWL_STYLE) & WS_CHILD)
+        return false;
+    wchar_t cls[16] = {0};
+    GetClassNameW(hwnd, cls, _countof(cls));
+    return !IsDialogClass(cls);
+}
+
+static BOOL (WINAPI* pOrigShowWindow)(HWND, int);
+static BOOL WINAPI MyShowWindow(HWND hwnd, int cmd) {
+    return pOrigShowWindow(hwnd, cmd != SW_HIDE && ShouldHideWindow(hwnd) ? SW_HIDE : cmd);
+}
+
+static BOOL (WINAPI* pOrigShowWindowAsync)(HWND, int);
+static BOOL WINAPI MyShowWindowAsync(HWND hwnd, int cmd) {
+    return pOrigShowWindowAsync(hwnd, cmd != SW_HIDE && ShouldHideWindow(hwnd) ? SW_HIDE : cmd);
+}
+
+static BOOL (WINAPI* pOrigSetWindowPos)(HWND, HWND, int, int, int, int, UINT);
+static BOOL WINAPI MySetWindowPos(HWND hwnd, HWND after, int x, int y, int cx, int cy, UINT flags) {
+    if ((flags & SWP_SHOWWINDOW) && ShouldHideWindow(hwnd))
+        flags &= ~SWP_SHOWWINDOW;
+    return pOrigSetWindowPos(hwnd, after, x, y, cx, cy, flags);
+}
+
+static HWND (WINAPI* pOrigCreateWindowExW)(DWORD, LPCWSTR, LPCWSTR, DWORD, int, int, int, int,
+                                           HWND, HMENU, HINSTANCE, LPVOID);
+static HWND WINAPI MyCreateWindowExW(DWORD exStyle, LPCWSTR cls, LPCWSTR name, DWORD style,
+                                     int x, int y, int w, int h, HWND parent, HMENU menu,
+                                     HINSTANCE instance, LPVOID param) {
+    if (gHeadless && !(style & WS_CHILD) && !IsDialogClass(cls))
+        style &= ~WS_VISIBLE;
+    return pOrigCreateWindowExW(exStyle, cls, name, style, x, y, w, h, parent, menu, instance, param);
+}
+
+static HWND (WINAPI* pOrigCreateWindowExA)(DWORD, LPCSTR, LPCSTR, DWORD, int, int, int, int,
+                                           HWND, HMENU, HINSTANCE, LPVOID);
+static HWND WINAPI MyCreateWindowExA(DWORD exStyle, LPCSTR cls, LPCSTR name, DWORD style,
+                                     int x, int y, int w, int h, HWND parent, HMENU menu,
+                                     HINSTANCE instance, LPVOID param) {
+    bool dialog = IS_INTRESOURCE(cls) ? reinterpret_cast<ULONG_PTR>(cls) == 0x8002
+                                      : cls != nullptr && _stricmp(cls, "#32770") == 0;
+    if (gHeadless && !(style & WS_CHILD) && !dialog)
+        style &= ~WS_VISIBLE;
+    return pOrigCreateWindowExA(exStyle, cls, name, style, x, y, w, h, parent, menu, instance, param);
+}
+
+// A headless Studio still plays its sounds, with no window to mute it from. Every render buffer is
+// released as silence instead of muting the audio session, which Windows would remember for every
+// later Studio launched from the same path.
+static HRESULT (STDMETHODCALLTYPE* pOrigReleaseBuffer)(IAudioRenderClient*, UINT32, DWORD);
+static HRESULT STDMETHODCALLTYPE MyReleaseBuffer(IAudioRenderClient* self, UINT32 frames, DWORD flags) {
+    return pOrigReleaseBuffer(self, frames, flags | AUDCLNT_BUFFERFLAGS_SILENT);
+}
+
+// Every IAudioRenderClient shares audioses.dll's vtable, so a throwaway one reveals ReleaseBuffer.
+static void InstallSilentAudio() {
+    const HRESULT comInit = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+    IMMDeviceEnumerator* enumerator = nullptr;
+    IMMDevice* device = nullptr;
+    IAudioClient* client = nullptr;
+    IAudioRenderClient* render = nullptr;
+    WAVEFORMATEX* format = nullptr;
+    if (SUCCEEDED(CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL, IID_PPV_ARGS(&enumerator)))
+        && SUCCEEDED(enumerator->GetDefaultAudioEndpoint(eRender, eConsole, &device))
+        && SUCCEEDED(device->Activate(__uuidof(IAudioClient), CLSCTX_ALL, nullptr, reinterpret_cast<void**>(&client)))
+        && SUCCEEDED(client->GetMixFormat(&format))
+        && SUCCEEDED(client->Initialize(AUDCLNT_SHAREMODE_SHARED, 0, 10000000, 0, format, nullptr))
+        && SUCCEEDED(client->GetService(IID_PPV_ARGS(&render)))) {
+        void** vtable = *reinterpret_cast<void***>(render);
+        const MH_STATUS st = MH_CreateHook(vtable[4], reinterpret_cast<LPVOID>(&MyReleaseBuffer),
+                                           reinterpret_cast<LPVOID*>(&pOrigReleaseBuffer));
+        Out("Headless", "Silencing audio output: %s", st == MH_OK ? "ok" : "FAILED");
+    } else {
+        Out("Headless", "No audio output device, nothing to silence");
+    }
+    if (render) render->Release();
+    if (client) client->Release();
+    if (device) device->Release();
+    if (enumerator) enumerator->Release();
+    if (format) CoTaskMemFree(format);
+    if (SUCCEEDED(comInit))
+        CoUninitialize();
 }
 
 static std::atomic<bool> gGoodbyeSent { false };
@@ -648,6 +852,16 @@ DWORD WINAPI Thread(LPVOID param) {
     LoadLibraryW(L"crypt32.dll");
     hook(L"crypt32", "CertVerifyCertificateChainPolicy", MyCertVerifyCertificateChainPolicy, (LPVOID*)&pOrigCertVerifyChainPolicy);
     hook(L"crypt32", "CertGetCertificateChain", MyCertGetCertificateChain, (LPVOID*)&pOrigCertGetCertificateChain);
+    if (gHeadless) {
+        Out("Main", "Headless server: hiding top-level windows");
+        LoadLibraryW(L"user32.dll");
+        hook(L"user32", "ShowWindow", MyShowWindow, (LPVOID*)&pOrigShowWindow);
+        hook(L"user32", "ShowWindowAsync", MyShowWindowAsync, (LPVOID*)&pOrigShowWindowAsync);
+        hook(L"user32", "SetWindowPos", MySetWindowPos, (LPVOID*)&pOrigSetWindowPos);
+        hook(L"user32", "CreateWindowExW", MyCreateWindowExW, (LPVOID*)&pOrigCreateWindowExW);
+        hook(L"user32", "CreateWindowExA", MyCreateWindowExA, (LPVOID*)&pOrigCreateWindowExA);
+        InstallSilentAudio();
+    }
 #if defined(_M_IX86)
     Patches::InstallCsgHeapGuard(); // b2: swallow the corrupt CSG temp-buffer free (0.574) so load survives
 #endif
@@ -736,6 +950,14 @@ BOOL APIENTRY DllMain(HINSTANCE hModule, DWORD reason, LPVOID lpReserved) {
         }
         if (gFile == nullptr) {
             MessageBoxA(NULL, "Failed to open log file for writing.", "noobHook", MB_ICONWARNING | MB_OK);
+        }
+        {
+            wchar_t headless[4] = {};
+            gHeadless = GetEnvironmentVariableW(L"NOOBHOOK_HEADLESS", headless, _countof(headless)) == 1
+                && headless[0] == L'1';
+            const DWORD length = GetEnvironmentVariableW(L"NOOBHOOK_FLAGS_FILE", gFlagsFile, _countof(gFlagsFile));
+            if (length == 0 || length >= _countof(gFlagsFile))
+                gFlagsFile[0] = 0;
         }
 
 #if defined(_M_IX86)

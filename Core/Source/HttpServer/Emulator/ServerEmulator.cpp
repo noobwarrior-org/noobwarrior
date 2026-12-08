@@ -112,6 +112,7 @@ bool IsVerifiedLocalInstance(const RunningInstance &instance) {
 
 ServerEmulator::ServerEmulator(Core *core) : HttpServer(core, "ServerEmulator"),
     mProcessPingHandler(this),
+    mServerConsoleHandler(this),
     mCreateAccountHandler(this),
     mEmuLoginHandler(this),
     mEmuLogoutHandler(this),
@@ -215,6 +216,8 @@ void ServerEmulator::SetupHandlers() {
     // all exclusive to the server eumlator, not a roblox thing
     SetRequestHandler("/emu/v1/running-game-servers", &mRunningGameServersHandler);
     SetRequestHandler("/emu/v1/process-ping", &mProcessPingHandler);
+    SetRequestHandler("/emu/v1/server-console", &mServerConsoleHandler);
+    SetRequestHandler("/emu/v1/rcc-place", &mRccPlaceHandler);
     SetRequestHandler("/emu/v1/create-account", &mCreateAccountHandler);
     SetRequestHandler("/emu/v1/login", &mEmuLoginHandler);
     SetRequestHandler("/emu/v1/logout", &mEmuLogoutHandler);
@@ -1055,16 +1058,6 @@ std::pair<std::string, std::string> ServerEmulator::GetLaunchedStudioVersion() c
     return { mLaunchedStudioVersion, mLaunchedStudioHash };
 }
 
-void ServerEmulator::SetLaunchedStudioServerPort(uint16_t port) {
-    std::lock_guard lock(mLaunchedStudioMutex);
-    mLaunchedStudioServerPort = port;
-}
-
-uint16_t ServerEmulator::GetLaunchedStudioServerPort() const {
-    std::lock_guard lock(mLaunchedStudioMutex);
-    return mLaunchedStudioServerPort;
-}
-
 namespace {
 std::mutex gPublicIpMtx;
 std::string gPublicIp; // last successfully detected WAN IP
@@ -1527,25 +1520,45 @@ void ServerEmulator::ReportGameServerPlayers(int64_t placeId, const std::vector<
     }
 
     for (const RunningInstance &inst : idle) {
-#if defined(_WIN32)
-        // Only a process we can prove is the one that registered, never a reused PID.
-        if (!IsVerifiedLocalInstance(inst) || !inst.ProcessStartToken.has_value()
-            || GetLiveLocalProcessStartToken(inst.Pid) != inst.ProcessStartToken)
-            continue;
-        HANDLE process = OpenProcess(PROCESS_TERMINATE, FALSE, static_cast<DWORD>(inst.Pid));
-        if (process == nullptr)
-            continue;
-        const bool stopped = TerminateProcess(process, 0) != 0;
-        CloseHandle(process);
-        if (!stopped)
+        if (!StopGameServer(inst.Pid))
             continue;
         mCore->Out(mLogName, "Stopped the server for place {} (pid {}) after {} seconds with nobody in it",
             placeId, inst.Pid, static_cast<long long>(now - inst.LastOccupied));
-        UnregisterInstance(inst.Pid);
         std::lock_guard lock(mPendingLaunchesMutex);
         mOnDemandPorts.erase(*inst.Port);
-#endif
     }
+}
+
+bool ServerEmulator::StopGameServer(int pid) {
+    std::optional<RunningInstance> inst;
+    {
+        std::lock_guard lock(mInstancesMutex);
+        for (const RunningInstance &candidate : mInstances)
+            if (candidate.Pid == pid)
+                inst = candidate;
+    }
+#if defined(_WIN32)
+    // Only a process we can prove is the one that registered, never a reused PID.
+    if (!inst.has_value() || !IsVerifiedLocalInstance(*inst) || !inst->ProcessStartToken.has_value()
+        || GetLiveLocalProcessStartToken(inst->Pid) != inst->ProcessStartToken)
+        return false;
+    HANDLE process = OpenProcess(PROCESS_TERMINATE, FALSE, static_cast<DWORD>(inst->Pid));
+    if (process == nullptr)
+        return false;
+    const bool stopped = TerminateProcess(process, 0) != 0;
+    CloseHandle(process);
+    if (stopped)
+        UnregisterInstance(inst->Pid);
+    return stopped;
+#else
+    // Under Wine the pid is Wine's own, not the host's, so only Wine can end the process.
+    if (!inst.has_value() || inst->Ip.empty() || !IsLoopbackOrEmpty(inst->Ip))
+        return false;
+    if (!mCore->EndWineProcess(pid))
+        return false;
+    UnregisterInstance(pid);
+    return true;
+#endif
 }
 
 int64_t ServerEmulator::CountStartingGameServers() {

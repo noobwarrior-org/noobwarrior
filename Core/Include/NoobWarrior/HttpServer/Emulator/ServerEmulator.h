@@ -29,6 +29,9 @@
 #include <NoobWarrior/EmuDb/AssetEnricher.h>
 
 #include "ProcessPingHandler.h"
+#include "ServerConsole.h"
+#include "ServerConsoleHandler.h"
+#include "RccPlaceHandler.h"
 #include "CreateAccountHandler.h"
 #include "EmuLoginHandler.h"
 #include "EmuLogoutHandler.h"
@@ -216,6 +219,12 @@ public:
      * has been empty for emu.servers.idle_shutdown_secs is stopped here. Event-loop thread. */
     void ReportGameServerPlayers(int64_t placeId, const std::vector<int64_t> &playerIds);
 
+    /* Ends a local engine process of any side, but only the one that registered under this pid. */
+    bool StopGameServer(int pid);
+
+    /* Output, players and commands of game servers launched headless (engine.headless_servers). */
+    ServerConsole *GetServerConsole() { return &mServerConsole; }
+
     /* A one-time ticket the website hands to the desktop app in a noobwarrior:// link, which the app
      * trades at /emu/v1/launch/redeem for a login session as this account. "" if the account has too
      * many unused ones. See LaunchTicketHandler. */
@@ -283,8 +292,6 @@ public:
     // This function is called so ClientVersionStudioHandler always has reliable results on what Studio version is running.
     void SetLaunchedStudioVersion(const std::string &version, const std::string &hash);
     std::pair<std::string, std::string> GetLaunchedStudioVersion() const;
-    void SetLaunchedStudioServerPort(uint16_t port);
-    uint16_t GetLaunchedStudioServerPort() const;
     
     std::string ResolveAdvertisedAddress(const std::string &localAddr,
                                          bool waitForDetection = false);
@@ -386,6 +393,8 @@ private:
 
     //////////////// Handlers ////////////////
     ProcessPingHandler mProcessPingHandler;
+    ServerConsoleHandler mServerConsoleHandler;
+    RccPlaceHandler mRccPlaceHandler;
     CreateAccountHandler mCreateAccountHandler;
     EmuLoginHandler mEmuLoginHandler;
     EmuLogoutHandler mEmuLogoutHandler;
@@ -483,13 +492,14 @@ private:
 
     static constexpr int kStaleInstanceThresholdSecs = 30;
 
+    ServerConsole mServerConsole;
+
     mutable std::mutex mInstancesMutex;
     std::vector<RunningInstance> mInstances;
 
     mutable std::mutex mLaunchedStudioMutex;
     std::string mLaunchedStudioVersion {};
     std::string mLaunchedStudioHash {};
-    uint16_t mLaunchedStudioServerPort {0};
 
     // Avatar appearances federated from joining clients, keyed by their user id (see the public
     // Set/Get/ClearAvatarOverride methods). Each value is a /v1.1/avatar-fetch response body.

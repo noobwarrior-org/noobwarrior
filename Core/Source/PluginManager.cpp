@@ -333,10 +333,10 @@ std::vector<Plugin::DeclaredDatabase> PluginManager::GetOfferedDatabases() {
     return offered;
 }
 
-StudioServerBootstrap PluginManager::BuildStudioServerBootstrap(int64_t placeId, int64_t universeId) {
+StudioServerBootstrap PluginManager::BuildStudioServerBootstrap(int64_t placeId, int64_t universeId, bool headless) {
     StudioServerBootstrap bootstrap;
     for (Plugin *plugin : mMountedPlugins) {
-        StudioServerBootstrap built = plugin->BuildStudioServerBootstrap(placeId, universeId);
+        StudioServerBootstrap built = plugin->BuildStudioServerBootstrap(placeId, universeId, headless);
         bootstrap.Plans.insert(bootstrap.Plans.end(),
             built.Plans.begin(), built.Plans.end());
         bootstrap.Scripts.insert(bootstrap.Scripts.end(),

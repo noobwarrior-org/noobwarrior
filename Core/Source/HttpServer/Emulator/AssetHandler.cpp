@@ -38,6 +38,7 @@
 
 #include <curl/curl.h>
 
+#include <algorithm>
 #include <cctype>
 #include <chrono>
 #include <cstdlib>
@@ -187,10 +188,36 @@ void AssetHandler::PauseProxy() {
         fetch->ClientConnected = false;
     }
     mActiveFetches.clear();
+    mFetchesByKey.clear();
 }
 
 void AssetHandler::ResumeProxy() {
     mProxyActive = true;
+}
+
+void AssetHandler::RememberBody(const std::string &key, const std::vector<unsigned char> &data) {
+    if (data.size() > kRecentBodiesMaxBytes / 8)
+        return;
+    const auto now = std::chrono::steady_clock::now();
+    if (auto existing = mRecentBodies.find(key); existing != mRecentBodies.end()) {
+        mRecentBytes -= existing->second.Data.size();
+        mRecentBodies.erase(existing);
+    }
+    // Expired bodies go first, then the ones closest to expiring, until the new one fits.
+    std::erase_if(mRecentBodies, [&](const auto &entry) {
+        const bool expired = entry.second.Expires <= now;
+        if (expired)
+            mRecentBytes -= entry.second.Data.size();
+        return expired;
+    });
+    while (!mRecentBodies.empty() && mRecentBytes + data.size() > kRecentBodiesMaxBytes) {
+        auto oldest = std::min_element(mRecentBodies.begin(), mRecentBodies.end(),
+            [](const auto &a, const auto &b) { return a.second.Expires < b.second.Expires; });
+        mRecentBytes -= oldest->second.Data.size();
+        mRecentBodies.erase(oldest);
+    }
+    mRecentBodies[key] = {data, now + kRecentBodyLifetime};
+    mRecentBytes += data.size();
 }
 
 void AssetHandler::OnClientDisconnect(evhttp_connection *conn, void *arg) {
@@ -283,10 +310,26 @@ void AssetHandler::RunProxyWorker() {
 
 void AssetHandler::OnFetchComplete(std::shared_ptr<ProxyFetch> fetch, bool ok, long httpStatus, std::vector<unsigned char> data) {
     mActiveFetches.erase(fetch); // this request is finished, one way or another
+    if (auto leader = mFetchesByKey.find(fetch->Key); leader != mFetchesByKey.end() && leader->second == fetch)
+        mFetchesByKey.erase(leader);
+    std::vector<std::shared_ptr<ProxyFetch>> followers = std::move(fetch->Followers);
+    for (const auto &follower : followers)
+        mActiveFetches.erase(follower);
 
     if (!mProxyActive)            return; // server stopped; don't touch evhttp
 
     const bool fetchedOk = ok && httpStatus == 200 && !data.empty();
+    if (fetchedOk && !fetch->FromFederated)
+        RememberBody(fetch->Key, data);
+    if (!fetchedOk)
+        data.clear();
+    for (const auto &follower : followers) {
+        if (!follower->ClientConnected)
+            continue;
+        if (follower->Connection)
+            evhttp_connection_set_closecb(follower->Connection, nullptr, nullptr);
+        ReplyWithAsset(follower->Request, fetchedOk ? SqlDb::Response::Success : follower->MissResult, data, "");
+    }
 
     // Capture the bytes even when the client already hung up; its inevitable retry then hits the
     // fresh local copy instead of paying the Roblox round-trip again. Federated bodies are never
@@ -726,11 +769,30 @@ void AssetHandler::BeginProxyFetch(evhttp_request *req, int64_t id, int version,
         fetch->Accept.find("dxt") != std::string::npos;
     fetch->SaveToGrabDb = grabMode && !fetch->GrabDbPath.empty() && !representationFetch && version <= 0;
 
+    // Everything that changes what assetdelivery returns is part of the key.
+    fetch->Key = fetch->Url + "\n" + fetch->Accept + "\n" + fetch->Cookie +
+        (tryFederated ? "\nfederated" : "") + (tryRoblox ? "\nroblox" : "");
+
+    if (auto recent = mRecentBodies.find(fetch->Key); recent != mRecentBodies.end()) {
+        if (std::chrono::steady_clock::now() < recent->second.Expires) {
+            ReplyWithAsset(req, SqlDb::Response::Success, recent->second.Data, "");
+            return;
+        }
+        mRecentBytes -= recent->second.Data.size();
+        mRecentBodies.erase(recent);
+    }
+
     // Get told if the client disconnects before the fetch finishes.
     if (fetch->Connection)
         evhttp_connection_set_closecb(fetch->Connection, &AssetHandler::OnClientDisconnect, fetch.get());
 
     mActiveFetches.insert(fetch);
+
+    if (auto leader = mFetchesByKey.find(fetch->Key); leader != mFetchesByKey.end()) {
+        leader->second->Followers.push_back(fetch);
+        return;
+    }
+    mFetchesByKey[fetch->Key] = fetch;
 
     {
         std::lock_guard<std::mutex> lock(mProxyMutex);

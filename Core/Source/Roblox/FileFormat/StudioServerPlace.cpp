@@ -94,6 +94,29 @@ static bool ForceEnableHttpService(Roblox::RobloxFile &file, std::string *error)
     return true;
 }
 
+static bool EnableLoadString(Roblox::RobloxFile &file, std::string *error) {
+    Roblox::Instance *service = nullptr;
+    for (Roblox::Instance *instance : file.GetChildren()) {
+        if (instance->ClassName == "ServerScriptService") {
+            service = instance;
+            break;
+        }
+    }
+
+    if (service == nullptr) {
+        service = file.CreateInstance("ServerScriptService", "ServerScriptService", &file);
+        if (service == nullptr) {
+            if (error != nullptr)
+                *error = "could not create ServerScriptService in the server place";
+            return false;
+        }
+        service->IsService = true;
+    }
+
+    service->SetPropertyValue<bool>("LoadStringEnabled", Roblox::PropertyType::Bool, "bool", true);
+    return true;
+}
+
 static bool SavePlace(Roblox::RobloxFile &file, std::vector<unsigned char> &place,
                std::string *error) {
     if (file.Save(place) == Roblox::FileResponse::Success)
@@ -120,6 +143,8 @@ bool InjectStudioServerBootstrap(std::vector<unsigned char> &place,
     // Roblox stores this on the HttpService instance in the place file. No develop/avatar API
     // response toggles it in the engine, so every launch-only server copy explicitly enables it.
     if (!ForceEnableHttpService(*file, error))
+        return false;
+    if (bootstrap.EnableLoadString && !EnableLoadString(*file, error))
         return false;
 
     // Plugin content is written straight into the place, so the whole DataModel exists before the

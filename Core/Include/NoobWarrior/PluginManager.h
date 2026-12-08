@@ -91,7 +91,7 @@ public:
      */
     std::filesystem::path ResolveDeclaredDatabasePath(const Plugin::DeclaredDatabase &declared);
 
-    StudioServerBootstrap BuildStudioServerBootstrap(int64_t placeId, int64_t universeId);
+    StudioServerBootstrap BuildStudioServerBootstrap(int64_t placeId, int64_t universeId, bool headless = false);
 
     /**
      * @brief Returns true if a plugin with the given identifier is currently mounted.

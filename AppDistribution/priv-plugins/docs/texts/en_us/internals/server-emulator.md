@@ -35,6 +35,11 @@ Paths under `/emu/` are noobWarrior's own and not part of Roblox's API, such as 
 ## What belongs in C++
 Anything an engine calls has to be a native handler: login, asset delivery, game join, avatar fetch and so on. Those must keep working with no plugins loaded. Pages meant for people, such as the website, forums and control panel, belong in the `emu-frontend` Luau plugin, which receives them through `OnRequest`.
 
+## Assets from Roblox
+`AssetHandler` serves assets from the mounted databases. One it doesn't have is fetched from assetdelivery.roblox.com by a pool of 8 worker threads, and the request stays open until the fetch finishes.
+
+An engine that waits too long asks again. If each retry queued a fetch of its own, the queue would fill with copies of the same few assets, every wait would grow, and the engine would retry even more. A request for something already being fetched (same URL, `Accept` header and cookie) waits for that fetch, and a successful result is kept in memory for 5 minutes, up to 64 MB, to answer the retries that follow. Both live on the event-loop thread. Assets fetched with Asset Grab Mode on are also saved to the chosen database, which makes later requests local.
+
 # Joining other servers
 When a player joins a server hosted by someone else, their engine still talks to their own emulator, because the hook sends everything there. The local emulator forwards what it can't answer to the host.
 

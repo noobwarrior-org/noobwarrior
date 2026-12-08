@@ -62,9 +62,11 @@ struct StudioServerBootstrap {
     std::vector<std::string> Plans;
     std::vector<StudioServerScript> Scripts;
     std::vector<StudioServerModel> Models;
+    // Lets scripts call loadstring, for the headless server console's command bar.
+    bool EnableLoadString {false};
 
     bool Empty() const {
-        return Plans.empty() && Scripts.empty() && Models.empty();
+        return Plans.empty() && Scripts.empty() && Models.empty() && !EnableLoadString;
     }
 };
 

@@ -29,6 +29,7 @@
 #include "LoadingDialog.h"
 #include "OnlineWindow/ServerLoginDialog.h"
 #include "OnlineWindow/MasterLoginDialog.h"
+#include "ServerHost/ServerStatusWindow.h"
 #include "Style/DarculaStyle.h"
 #include "Style/FluentStyle.h"
 
@@ -37,11 +38,13 @@
 #include <NoobWarrior/Log.h>
 #include <NoobWarrior/Engine.h>
 #include <NoobWarrior/PluginStyle.h>
+#include <NoobWarrior/HttpServer/Emulator/ServerEmulator.h>
 
 #include <QApplication>
 #include <QDir>
 #include <QFontDatabase>
 #include <QEventLoop>
+#include <QEvent>
 #include <QLabel>
 #include <QLocale>
 #include <QMessageBox>
@@ -140,6 +143,14 @@ int Application::Run() {
     });
     evTimer->start(0);
 
+    QTimer *serverConsoleTimer = new QTimer(this);
+    connect(serverConsoleTimer, &QTimer::timeout, this, &Application::WatchServerConsoles);
+    connect(serverConsoleTimer, &QTimer::timeout, this, &Application::QuitIfIdleInTray);
+    serverConsoleTimer->start(500);
+
+    setQuitOnLastWindowClosed(false);
+    connect(this, &QGuiApplication::lastWindowClosed, this, &Application::OnLastWindowClosed);
+
     mCore->Out("QtApplication", "Finished initializing core, starting Qt application");
 
     CURLcode curlRet = curl_global_init(CURL_GLOBAL_ALL);
@@ -179,7 +190,7 @@ int Application::Run() {
         });
     mTrayMenu->addSeparator();
         mTrayMenu->addAction(QIcon(":/images/silk/cross.png"), "Quit", [this]() {
-            this->exit();
+            RequestQuit();
         });
     mTrayIcon = new QSystemTrayIcon(this);
     mTrayIcon->setToolTip("noobWarrior");
@@ -242,6 +253,17 @@ cleanup:
         mLauncher->deleteLater();
     mTrayMenu->deleteLater();
 
+    // A headless server has no window of its own to close, so it would outlive the app unseen.
+    for (const QPointer<ServerStatusWindow> &window : mServerWindows) {
+        if (window) {
+            window->StopServer();
+            delete window;
+        }
+    }
+    if (mEndChildrenOnQuit)
+        for (const ChildProcess &child : mCore->GetRunningChildProcesses())
+            mCore->EndChildProcess(child.Pid);
+
     curl_global_cleanup();
     mCore->StopServerEmulator();
 
@@ -251,6 +273,111 @@ cleanup:
 
 Core *Application::GetCore() {
     return mCore;
+}
+
+void Application::WatchServerConsoles() {
+    ServerEmulator *emu = mCore->GetServerEmulator();
+    if (emu == nullptr)
+        return;
+    std::erase_if(mServerWindows, [](const QPointer<ServerStatusWindow> &window) { return window.isNull(); });
+    for (const ServerConsoleSession &session : emu->GetServerConsole()->GetSessions()) {
+        if (session.Ended || !mSeenServerConsoles.insert(session.Id).second)
+            continue;
+        auto *window = new ServerStatusWindow(mCore, session.Id);
+        window->show();
+        mServerWindows.push_back(window);
+    }
+}
+
+void Application::RequestQuit(const QString &keepRunningLabel) {
+    std::vector<ChildProcess> children = mCore->GetRunningChildProcesses();
+    if (children.empty()) {
+        mQuitConfirmed = true;
+        exit();
+        return;
+    }
+
+    QString list;
+    for (const ChildProcess &child : children)
+        list += QString("\n- %1 (PID %2)").arg(QString::fromStdString(child.Name)).arg(child.Pid);
+
+    QMessageBox box;
+    box.setAttribute(Qt::WA_QuitOnClose, false);
+    box.setIcon(QMessageBox::Warning);
+    box.setWindowTitle("Quit noobWarrior");
+    box.setText("These programs started by noobWarrior are still running:" + list);
+    box.setInformativeText("They need noobWarrior's server emulator. "
+        "If you fully quit noobWarrior, those programs will stop working properly. "
+        "End them all and quit, or quit without closing them?");
+    QPushButton *endThem = box.addButton("End Them and Quit", QMessageBox::DestructiveRole);
+    QPushButton *quitAnyway = box.addButton("Quit Anyway", QMessageBox::AcceptRole);
+    QPushButton *keep = keepRunningLabel.isEmpty()
+        ? box.addButton(QMessageBox::Cancel)
+        : box.addButton(keepRunningLabel, QMessageBox::RejectRole);
+    box.setDefaultButton(keep);
+    box.exec();
+    if (box.clickedButton() == endThem) {
+        mEndChildrenOnQuit = true;
+        mQuitConfirmed = true;
+        exit();
+    } else if (box.clickedButton() == quitAnyway) {
+        mQuitConfirmed = true;
+        exit();
+    } else if (!keepRunningLabel.isEmpty()) {
+        if (mLauncher == nullptr) {
+            mLauncher = new Launcher();
+            mLauncher->setAttribute(Qt::WA_DeleteOnClose);
+            connect(mLauncher, &QDialog::destroyed, [this]() {
+                mLauncher = nullptr;
+            });
+        }
+        mLauncher->showMinimized();
+    }
+}
+
+bool Application::event(QEvent *e) {
+    if (e->type() == QEvent::Quit && !mQuitConfirmed) {
+        e->ignore();
+        QTimer::singleShot(0, this, [this]() { RequestQuit(); });
+        return true;
+    }
+    return QApplication::event(e);
+}
+
+void Application::OnLastWindowClosed() {
+    const size_t running = mCore->GetRunningChildProcesses().size();
+    if (running == 0) {
+        mQuitConfirmed = true;
+        exit();
+        return;
+    }
+    if (!QSystemTrayIcon::isSystemTrayAvailable()) {
+        // Some Linux desktops have no notification area, so hiding would leave nothing to click.
+        QTimer::singleShot(0, this, [this]() { RequestQuit("Keep Running"); });
+        return;
+    }
+    if (mStayingForChildren)
+        return;
+    mStayingForChildren = true;
+    ShowSystemNotification("noobWarrior is still running",
+        QString("%1 program%2 started by noobWarrior %3 still open, so it's still running. "
+                "You can fully close noobWarrior by right-clicking its icon in the tray and clicking Quit.")
+            .arg(running).arg(running == 1 ? "" : "s").arg(running == 1 ? "is" : "are"));
+}
+
+void Application::QuitIfIdleInTray() {
+    if (!mStayingForChildren)
+        return;
+    for (QWidget *widget : topLevelWidgets()) {
+        if (widget->isVisible()) {
+            mStayingForChildren = false;
+            return;
+        }
+    }
+    if (mCore->GetRunningChildProcesses().empty()) {
+        mQuitConfirmed = true;
+        exit();
+    }
 }
 
 bool Application::CheckConfigResponse(RegistryResponse res, const QString &errStr) {

@@ -323,7 +323,8 @@ std::string ComputeStudioServerPlaceCacheKey(
         !DigestString(context.get(), studioFingerprint) ||
         !DigestUint64(context.get(), bootstrap.Plans.size()) ||
         !DigestUint64(context.get(), bootstrap.Scripts.size()) ||
-        !DigestUint64(context.get(), bootstrap.Models.size())) {
+        !DigestUint64(context.get(), bootstrap.Models.size()) ||
+        !DigestUint64(context.get(), bootstrap.EnableLoadString ? 1 : 0)) {
         return {};
     }
 

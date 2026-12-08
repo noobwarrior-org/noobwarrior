@@ -52,6 +52,7 @@
 #include <cerrno>
 #include <cstdint>
 #include <filesystem>
+#include <format>
 #include <fstream>
 #include <iterator>
 #include <regex>
@@ -1478,6 +1479,17 @@ EngineLaunchResponse Core::LaunchProcessThroughInjector(EngineArchitecture arch,
     args.push_back("--scheme");
     args.push_back(era == 463 ? "old" : "new");
 
+    if (params.Headless.value_or(false))
+        args.push_back("--headless");
+    if (params.FlagsFile.has_value()) {
+        args.push_back("--flagsfile");
+#if defined(_WIN32)
+        args.push_back("\"" + params.FlagsFile->string() + "\"");
+#else
+        args.push_back(GetWinePath(*params.FlagsFile));
+#endif
+    }
+
     std::string argsStr;
     for (int i = 0; i < args.size(); i++) {
         argsStr += args[i];
@@ -1562,7 +1574,8 @@ EngineLaunchResponse Core::LaunchProcessThroughInjector(EngineArchitecture arch,
 #endif
 }
 
-bool Core::WriteGameServerConfig(const std::filesystem::path &engineDir, const EngineStartParameters &params) {
+bool Core::WriteGameServerConfig(const std::filesystem::path &engineDir, const EngineStartParameters &params,
+                                 const std::string &placeFetchUrl) {
     int64_t placeId = params.PlaceId.value_or(0);
     int64_t universeId = mEmuDbManager.GetUniverseIdForPlace(placeId).value_or(placeId);
     uint16_t port = params.Port.value_or(53640);
@@ -1582,7 +1595,8 @@ bool Core::WriteGameServerConfig(const std::filesystem::path &engineDir, const E
         {"DataCenterId", "0"},
         {"PlaceVisitAccessKey", ""},
         {"UniverseId", universeId},
-        {"PlaceFetchUrl", "http://www.roblox.com/asset/?id=" + std::to_string(placeId)},
+        {"PlaceFetchUrl", placeFetchUrl.empty()
+            ? "http://www.roblox.com/asset/?id=" + std::to_string(placeId) : placeFetchUrl},
         {"MatchmakingContextId", 1},
         {"PlaceVersion", 1},
         {"BaseUrl", "http://www.roblox.com"},
@@ -1610,7 +1624,12 @@ bool Core::WriteGameServerConfig(const std::filesystem::path &engineDir, const E
 bool Core::WriteServerRbxl(int64_t placeId, int version,
                            const StudioServerBootstrap& serverBootstrap,
                            const EngineLaunchProgressCallback& progressCallback,
-                           std::string_view studioFingerprint) {
+                           std::string_view studioFingerprint,
+                           std::optional<std::filesystem::path> outputPath) {
+    std::filesystem::path serverRbxlPath;
+    if (outputPath.has_value()) {
+        serverRbxlPath = *outputPath;
+    } else {
 #if defined(_WIN32)
     WCHAR *path = nullptr;
     if (FAILED(SHGetKnownFolderPath(FOLDERID_LocalAppData, KF_FLAG_DEFAULT, NULL, &path)) || path == nullptr) {
@@ -1631,7 +1650,8 @@ bool Core::WriteServerRbxl(int64_t placeId, int version,
     std::filesystem::path baseDir(std::filesystem::current_path());
     return false;
 #endif
-    std::filesystem::path serverRbxlPath = baseDir / "Roblox" / "server.rbxl";
+    serverRbxlPath = baseDir / "Roblox" / "server.rbxl";
+    }
     ReportEngineLaunchProgress(progressCallback,
                                EngineLaunchStage::LoadingStudioServerPlace, 0.15);
     EmuDb* db = mEmuDbManager.GetFirstDbWhereItemExists(ItemType::Asset, placeId);
@@ -1792,8 +1812,11 @@ EngineLaunchResponse Core::LaunchAndroidEngine(const std::filesystem::path &engi
         Out("LaunchEngine", "Failed to start the Android runtime: {} ({})", err, LastErrorStr(err));
         return EngineLaunchResponse::FailedToCreateProcess;
     }
-    CloseHandle(pi.hProcess);
     CloseHandle(pi.hThread);
+    {
+        std::lock_guard lock(mAndroidProcessesMutex);
+        mAndroidProcesses.push_back({static_cast<int>(pi.dwProcessId), "Android " + params.Engine.Version, pi.hProcess, nullptr});
+    }
     return EngineLaunchResponse::Success;
 #elif defined(__APPLE__) && defined(__aarch64__)
     const std::filesystem::path runtime = GetInstallDataDir() / "noobwarrior-android";
@@ -1858,9 +1881,15 @@ EngineLaunchResponse Core::LaunchAndroidEngine(const std::filesystem::path &engi
         Out("LaunchEngine", "Failed to start the Android runtime: {}", strerror(status));
         return EngineLaunchResponse::FailedToCreateProcess;
     }
-    std::thread([pid] {
+    auto exited = std::make_shared<std::atomic<bool>>(false);
+    {
+        std::lock_guard lock(mAndroidProcessesMutex);
+        mAndroidProcesses.push_back({static_cast<int>(pid), "Android " + params.Engine.Version, nullptr, exited});
+    }
+    std::thread([pid, exited] {
         int code = 0;
         waitpid(pid, &code, 0);
+        exited->store(true);
     }).detach();
     return EngineLaunchResponse::Success;
 #else
@@ -1922,8 +1951,46 @@ EngineLaunchResponse Core::LaunchEngine(
     if (exe.filename() == "libroblox.so")
         return LaunchAndroidEngine(engineDir, exe, params);
 
+    const bool hostsServer = params.LaunchSide.value_or(params.Engine.Side) == EngineSide::Server &&
+        (exe.filename() == "RCCService.exe" || exe.filename() == "RobloxStudioBeta.exe");
+    if (!hostsServer || !params.PlaceId.has_value() || mServerEmulator == nullptr)
+        params.Headless = false;
+    else if (!params.Headless.has_value())
+        params.Headless = mRegistry == nullptr ||
+            mRegistry->GetKeyValue<bool>("emu.servers.headless").value_or(true);
+
     if (params.Engine.Side == EngineSide::Server) {
-        if (!WriteGameServerConfig(engineDir, params))
+        // RCCService ignores gameserver.json's script, so a headless one gets the overlay plugin's
+        // console bridge inside its place instead, served from /emu/v1/rcc-place.
+        std::string placeFetchUrl;
+        if (*params.Headless) {
+            Plugin *overlay = mPluginManager.GetPluginFromIdentifier("overlay@noobwarrior.org");
+            std::vector<unsigned char> bridge;
+            if (overlay != nullptr &&
+                overlay->ReadFile("server-console/ServerScriptService/NoobWarriorServerConsole.server.lua", &bridge)) {
+                StudioServerBootstrap bootstrap;
+                bootstrap.Scripts.push_back({
+                    "__noobWarriorServerConsole",
+                    "Script",
+                    std::string(bridge.begin(), bridge.end()),
+                    "ServerScriptService",
+                    false,
+                });
+                bootstrap.EnableLoadString = true;
+                std::string productVersion = Pe::ReadProductVersion(exe);
+                if (productVersion.empty())
+                    productVersion = params.Engine.Version;
+                if (WriteServerRbxl(*params.PlaceId, 0, bootstrap, progressCallback,
+                                    engineDir.filename().string() + "|" + productVersion,
+                                    GetRccServerPlacePath(*params.PlaceId)))
+                    placeFetchUrl = "http://www.roblox.com/emu/v1/rcc-place?placeId=" + std::to_string(*params.PlaceId);
+                else
+                    Out("LaunchEngine", "Could not prepare the place for RCCService's server console; it will stay empty");
+            } else {
+                Out("LaunchEngine", "The overlay plugin's server console script is missing, so this server's status window will stay empty");
+            }
+        }
+        if (!WriteGameServerConfig(engineDir, params, placeFetchUrl))
             return EngineLaunchResponse::Failed;
     }
 
@@ -1933,7 +2000,11 @@ EngineLaunchResponse Core::LaunchEngine(
         ReportEngineLaunchProgress(progressCallback,
                                    EngineLaunchStage::PreparingStudioServerPlace, 0.05);
         StudioServerBootstrap bootstrap =
-            mPluginManager.BuildStudioServerBootstrap(placeId, universeId);
+            mPluginManager.BuildStudioServerBootstrap(placeId, universeId, *params.Headless);
+        if (*params.Headless) {
+            // The overlay plugin's console bridge runs the status window's commands with loadstring.
+            bootstrap.EnableLoadString = true;
+        }
         // Studio's StartServer task reads this launch-only place copy. Embedding the
         // bootstrap here keeps scripts out of the separate edit-mode DataModel.
         std::string productVersion = Pe::ReadProductVersion(exe);
@@ -1943,14 +2014,55 @@ EngineLaunchResponse Core::LaunchEngine(
             productVersion;
         if (!WriteServerRbxl(placeId, 0, bootstrap, progressCallback, studioFingerprint))
             return EngineLaunchResponse::FailedToLoadPlace;
+
+        // Flags only a hosting Studio needs go to that process alone. Served by the emulator they
+        // would reach the editor too, and every server would share one RbxTransport port.
+        const uint16_t port = params.Port.value_or(53640);
+        nlohmann::json flags = nlohmann::json::object();
+        if (ParseEraVersion(productVersion) >= 700) {
+            // Studio 0.749's built-in WebTransport listener, for browser WASM clients. GameJoinHandler
+            // sends them to the server's port + kRbxTransportPortOffset.
+            flags["FFlagUseRbxTransportServer"] = "True";
+            flags["DFFlagRbxTransportListenerWtEnabled"] = "True";
+            flags["DFFlagDebugRbxTransportUseTestKey"] = "True";
+            flags["DFFlagRbxTransportAllowTokenlessConnection"] = "True";
+            const std::string wtPem = GetWebTransportCertPem();
+            if (!wtPem.empty()) {
+                flags["DFFlagRbxTransportRtcIoSelfSignedCertRotation2"] = "False";
+                flags["DFFlagDebugRbxTransportUseCert"] = "True";
+                flags["DFStringDebugRbxTransportCertOverride"] = wtPem;
+            }
+            flags["FIntRbxTransportServerPort"] = std::to_string(port + ServerEmulator::kRbxTransportPortOffset);
+        }
+        if (*params.Headless)
+            flags["FFlagDebugGraphicsPreferNoGraphics"] = "True";
+
+        if (!flags.empty()) {
+            const std::filesystem::path flagsFile = GetUserDataDir() / NW_PATH_CACHE / "engine-flags" /
+                ("studio-server-" + std::to_string(port) + ".json");
+            std::error_code ec;
+            std::filesystem::create_directories(flagsFile.parent_path(), ec);
+            std::ofstream out(flagsFile, std::ios::binary | std::ios::trunc);
+            out << flags.dump();
+            out.close();
+            if (out) {
+                params.FlagsFile = flagsFile;
+                // The hook merges the flags in when Studio opens this file, so it has to exist.
+                const std::filesystem::path appSettings = engineDir / "ClientSettings" / "ClientAppSettings.json";
+                if (!std::filesystem::exists(appSettings, ec)) {
+                    std::filesystem::create_directories(appSettings.parent_path(), ec);
+                    std::ofstream(appSettings) << "{}\n";
+                }
+            } else {
+                Out("LaunchEngine", "Could not write this server's fast flags to {}", flagsFile.string());
+            }
+        }
     }
 
     if (params.Engine.Side == EngineSide::Studio && mServerEmulator != nullptr) {
         std::string ver  = params.Engine.Version.empty() ? Pe::ReadProductVersion(exe) : params.Engine.Version;
         std::string hash = params.Engine.Hash.empty() ? engineDir.filename().string() : params.Engine.Hash;
         mServerEmulator->SetLaunchedStudioVersion(ver, hash);
-        mServerEmulator->SetLaunchedStudioServerPort(
-            params.LaunchSide == EngineSide::Server ? params.Port.value_or(53640) : 0);
         Out("LaunchEngine", "Studio client-version pinned to \"{}\" (upload {})", ver, hash);
     }
 
@@ -1990,5 +2102,91 @@ EngineLaunchResponse Core::LaunchEngine(
         }
     }
 
-    return LaunchProcessThroughInjector(params.Engine.Architecture, exe, params);
+    const EngineLaunchResponse response = LaunchProcessThroughInjector(params.Engine.Architecture, exe, params);
+    if (response == EngineLaunchResponse::Success && *params.Headless) {
+        ServerConsole *console = mServerEmulator->GetServerConsole();
+        const uint64_t session = console->Open(*params.PlaceId, params.Port.value_or(53640), params.Engine);
+        console->AddLine(session, "Info", std::format("Starting {} {} for place {} on port {}",
+            EngineSideAsString(params.Engine.Side), params.Engine.Version, *params.PlaceId,
+            params.Port.value_or(53640)));
+    }
+    return response;
+}
+
+std::vector<ChildProcess> Core::GetRunningChildProcesses() {
+    std::vector<ChildProcess> children;
+    {
+        std::lock_guard lock(mAndroidProcessesMutex);
+        std::erase_if(mAndroidProcesses, [](const AndroidProcess &process) {
+#if defined(_WIN32)
+            if (WaitForSingleObject(process.Handle, 0) != WAIT_OBJECT_0)
+                return false;
+            CloseHandle(process.Handle);
+            return true;
+#else
+            return process.Exited == nullptr || process.Exited->load();
+#endif
+        });
+        for (const AndroidProcess &process : mAndroidProcesses)
+            children.push_back({process.Pid, process.Name});
+    }
+
+    if (mServerEmulator == nullptr)
+        return children;
+    // Hooked engines ping the emulator; ones on this machine are the ones this app started.
+    for (const RunningInstance &instance : mServerEmulator->GetRunningInstances()) {
+        if (instance.Ip.empty() || !IsLoopbackOrEmpty(instance.Ip))
+            continue;
+        std::string name = instance.Side == EngineSide::Client ? "Player"
+            : instance.Side == EngineSide::Studio ? "Studio"
+            : instance.StudioHosted ? "Studio game server" : "RCCService game server";
+        if (!instance.Version.empty())
+            name += " " + instance.Version;
+        if (instance.Side == EngineSide::Server && instance.PlaceId.has_value())
+            name += " (place " + std::to_string(*instance.PlaceId) + ")";
+        children.push_back({instance.Pid, std::move(name)});
+    }
+    return children;
+}
+
+bool Core::EndChildProcess(int pid) {
+    {
+        std::lock_guard lock(mAndroidProcessesMutex);
+        for (const AndroidProcess &process : mAndroidProcesses) {
+            if (process.Pid != pid)
+                continue;
+#if defined(_WIN32)
+            return TerminateProcess(process.Handle, 0) != 0;
+#elif !defined(__ANDROID__)
+            return kill(process.Pid, SIGTERM) == 0;
+#else
+            return false;
+#endif
+        }
+    }
+    return mServerEmulator != nullptr && mServerEmulator->StopGameServer(pid);
+}
+
+bool Core::EndWineProcess(int pid) {
+#if (defined(__unix__) || defined(__APPLE__)) && !defined(__ANDROID__)
+    std::string wineExe = "wine";
+    const std::filesystem::path bundled = GetUserDataDir() / NW_PATH_WINE_ROOT / "bin" / "wine";
+    if (std::optional<std::string> custom = CustomWineExe(mRegistry))
+        wineExe = *custom;
+    else if (std::filesystem::exists(bundled))
+        wineExe = bundled.string();
+    const std::string prefix = ResolveWinePrefix(GetUserDataDir(), mRegistry).generic_string();
+    // Wine can take a moment to start, so this stays off the event loop.
+    std::thread([wineExe, prefix, pid] {
+        RunProcessAndWait(wineExe, {"taskkill", "/F", "/PID", std::to_string(pid)}, {{"WINEPREFIX", prefix}});
+    }).detach();
+    return true;
+#else
+    (void)pid;
+    return false;
+#endif
+}
+
+std::filesystem::path Core::GetRccServerPlacePath(int64_t placeId) {
+    return GetUserDataDir() / NW_PATH_CACHE / "rcc-server-places" / (std::to_string(placeId) + ".rbxl");
 }

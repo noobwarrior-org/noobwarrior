@@ -116,6 +116,12 @@ struct EngineStartParameters {
     // Reserved for launch-scoped Studio server data. The current implementation embeds the
     // bootstrap in server.rbxl so the edit-mode DataModel never receives it.
     std::optional<std::filesystem::path> StudioServerBootstrap { std::nullopt };
+    // Start a Studio or RCCService game server hidden, with its console in a server status window.
+    // Unset follows emu.servers.headless.
+    std::optional<bool> Headless { std::nullopt };
+    // Fast flags for this process alone, merged by the hook into what Studio reads from
+    // ClientSettings/ClientAppSettings.json. Set by LaunchEngine.
+    std::optional<std::filesystem::path> FlagsFile { std::nullopt };
 };
 
 enum class EngineInstallState {

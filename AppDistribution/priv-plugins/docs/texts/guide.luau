@@ -28,6 +28,11 @@ return {
                 Title = "docs.user_guides.email",
                 Fallback = "Setting up email",
                 File = "002-user-guides/002-email.md"
+            },
+            {
+                Title = "docs.user_guides.game_servers",
+                Fallback = "Running game servers",
+                File = "002-user-guides/003-game-servers.md"
             }
         }
     }

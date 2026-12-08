@@ -49,6 +49,7 @@ private:
     QLineEdit* mHttpsPortInput;
     QLineEdit* mHttpPortInput;
     QCheckBox* mAssetGrabInput;
+    QCheckBox* mHeadlessServersInput;
     EmuDbComboBox* mSaveDbDropdown;
 
     // Server authentication (hosting).

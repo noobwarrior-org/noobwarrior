@@ -241,6 +241,10 @@ Core::Core(Init init) :
 Core::~Core() {
     CancelWineUpdate();
     UnregisterCoreInstance(this);
+#if defined(_WIN32)
+    for (const AndroidProcess &process : mAndroidProcesses)
+        CloseHandle(process.Handle);
+#endif
 
     // Emails still being sent can hold Luau callbacks.
     NOOBWARRIOR_FREE_PTR(mEmailSender)

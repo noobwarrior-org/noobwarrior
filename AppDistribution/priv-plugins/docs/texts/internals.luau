@@ -10,6 +10,7 @@ return {
         Fallback = "Subsystems",
         Children = {
             page("engines", "Engines", "engines.md"),
+            page("headless_servers", "Headless game servers", "headless-servers.md"),
             page("android_runtime", "Android runtime", "android-runtime.md"),
             page("server_emulator", "Server emulator", "server-emulator.md"),
             page("script_compilation", "Script replication", "script-compilation.md"),

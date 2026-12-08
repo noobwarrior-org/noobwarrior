@@ -39,7 +39,7 @@ A Studio team test runs a `server.rbxl` holding the user's place plus every enab
 
 1. `PluginDataModel` walks each plugin's `datamodel` folders, laid out like a Rojo project, and writes a plan as tagged JSON.
 2. `PluginTreeMaterializer` applies the plans to the loaded place.
-3. `StudioServerPlace::InjectStudioServerBootstrap` adds the plans, splices in `.rbxm` models, appends each plugin's `engine_autorun` scripts and saves.
+3. `StudioServerPlace::InjectStudioServerBootstrap` adds the plans, splices in `.rbxm` models, appends each plugin's `engine_autorun` scripts and saves. It also turns on `HttpService.HttpEnabled`, and `ServerScriptService.LoadStringEnabled` when the bootstrap asks for it, which headless servers do.
 4. `StudioServerPlaceCache` keeps the result, so an unchanged place isn't prepared again.
 
 A place is saved in the format it was loaded in: `.rbxlx` as XML and `.rbxl` as binary.

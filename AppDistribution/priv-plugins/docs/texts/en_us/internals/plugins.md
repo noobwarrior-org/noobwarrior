@@ -66,6 +66,6 @@ Switching styles while the app runs unpolishes and repolishes every widget while
 `PluginManager::Mount()` registers each plugin with the `Language` system, which then looks for strings in the plugin's `lang/` folder. Sources registered later win when two define the same key, so a plugin can override noobWarrior's own strings.
 
 # Content for game servers
-`datamodel` and `engine_autorun` put a plugin's content into the place a Studio team test runs. Each `datamodel` entry names a `dir` laid out like a Rojo project, a `side`, and an optional `predicate` function that decides per place whether to include it. Only `server` and `shared` entries are used; client entries are skipped.
+`datamodel` and `engine_autorun` put a plugin's content into the place a Studio team test runs. Each `datamodel` entry names a `dir` laid out like a Rojo project, a `side`, and an optional `predicate` function that decides per place whether to include it. The predicate gets a table with `PlaceId`, `UniverseId`, `Side` and `Headless`, which is true when the server runs hidden with a status window (see [Headless game servers](/internals/headless-servers)). Only `server` and `shared` entries are used; client entries are skipped.
 
 `engine_autorun` lists Luau scripts by side (`shared`, `server`, `client`). Each one is wrapped so it runs in its own sandbox inside the engine, without access to `script`, `getfenv` or `setfenv`. See [Studio server places](/internals/roblox-files#studio-server-places) for how both are added to the place.

@@ -64,6 +64,7 @@
 #include <vector>
 #include <map>
 #include <memory>
+#include <mutex>
 
 namespace NoobWarrior {
 class SshServer;
@@ -131,6 +132,12 @@ enum class ServerEmulatorConnectFailReason {
     JsonFailed
 };
 
+// An engine process noobWarrior started that is still running.
+struct ChildProcess {
+    int Pid {0};
+    std::string Name;
+};
+
 std::string WideCharToUTF8(wchar_t* wc);
 bool IsLoopbackOrEmpty(const std::string &ip);
 int ParseEraVersion(const std::string &version);
@@ -185,6 +192,14 @@ public:
     PluginManager *GetPluginManager();
 
     ServerEmulator *GetServerEmulator();
+    // Players, Studios, RCCServices and Android runtimes started from this machine that still run.
+    std::vector<ChildProcess> GetRunningChildProcesses();
+    // Ends one of them; false if pid is not one of them or would not end.
+    bool EndChildProcess(int pid);
+    // Ends a process running under Wine by its Wine pid, without waiting. False where there is no Wine.
+    bool EndWineProcess(int pid);
+    // Where a headless RCCService's prepared place is kept; /emu/v1/rcc-place serves it.
+    std::filesystem::path GetRccServerPlacePath(int64_t placeId);
     // nullptr in builds without SSH, like Android's.
     SshServer *GetSshServer();
     WebShell *GetWebShell();
@@ -331,11 +346,14 @@ public:
     LuaSignal* GetConsoleAddedSignal();
 protected:
     std::string GetWinePath(const std::filesystem::path &path);
-    bool WriteGameServerConfig(const std::filesystem::path &engineDir, const EngineStartParameters &params);
+    // placeFetchUrl replaces the place's own /asset URL, such as for a place prepared for a headless server.
+    bool WriteGameServerConfig(const std::filesystem::path &engineDir, const EngineStartParameters &params,
+                               const std::string &placeFetchUrl = {});
     bool WriteServerRbxl(int64_t placeId, int version = 0,
                          const StudioServerBootstrap& serverBootstrap = {},
                          const EngineLaunchProgressCallback& progressCallback = {},
-                         std::string_view studioFingerprint = {});
+                         std::string_view studioFingerprint = {},
+                         std::optional<std::filesystem::path> outputPath = std::nullopt);
     std::filesystem::path FindEngineExecutable(const std::filesystem::path &engineDir);
     EngineLaunchResponse LaunchProcessThroughInjector(EngineArchitecture arch, const std::filesystem::path &filePath, EngineStartParameters params);
     EngineLaunchResponse LaunchAndroidEngine(const std::filesystem::path &engineDir, const std::filesystem::path &library,
@@ -376,6 +394,16 @@ private:
     EmuKeychain*                    mEmuKeychain;
     RbxKeychain*                    mRbxKeychain;
     std::vector<RccServiceManager*> mRccServiceManagers;
+
+    // Android runtimes load no hook, so they never ping the emulator; their handles are kept here.
+    struct AndroidProcess {
+        int Pid {0};
+        std::string Name;
+        void *Handle {nullptr};                         // Windows process HANDLE
+        std::shared_ptr<std::atomic<bool>> Exited;      // elsewhere, set by its waitpid thread
+    };
+    std::mutex                      mAndroidProcessesMutex;
+    std::vector<AndroidProcess>     mAndroidProcesses;
 
     LuaSignal                       mConsoleAddedSignal;
     std::filesystem::path           mLogPath;

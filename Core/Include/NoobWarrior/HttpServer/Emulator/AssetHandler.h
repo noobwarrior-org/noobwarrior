@@ -34,6 +34,8 @@
 #include <mutex>
 #include <string>
 #include <thread>
+#include <chrono>
+#include <unordered_map>
 #include <unordered_set>
 #include <vector>
 
@@ -85,6 +87,10 @@ private:
         // wrong identity to it. Written by the worker before the completion hop; the event-loop
         // hand-off orders the read.
         bool            FromFederated {false};
+        // Requests for the same thing that arrived while this one was in flight. They get its result
+        // instead of a fetch of their own. Event-loop thread only.
+        std::string     Key;
+        std::vector<std::shared_ptr<ProxyFetch>> Followers;
     };
 
     void StartProxyPool();
@@ -129,6 +135,21 @@ private:
     // Fetches currently in flight. Kept so PauseProxy can reach them before the server shuts down.
     // Only ever touched on the event-loop thread.
     std::unordered_set<std::shared_ptr<ProxyFetch>> mActiveFetches;
+
+    // An engine that waits too long asks again, and every retry used to queue another fetch of the same
+    // asset, which made the wait longer still. A request now joins a fetch already in flight, and a
+    // finished one is kept a few minutes for the retries that follow. Event-loop thread only.
+    struct RecentBody {
+        std::vector<unsigned char> Data;
+        std::chrono::steady_clock::time_point Expires;
+    };
+    std::unordered_map<std::string, std::shared_ptr<ProxyFetch>> mFetchesByKey;
+    std::unordered_map<std::string, RecentBody> mRecentBodies;
+    size_t mRecentBytes {0};
+    void RememberBody(const std::string &key, const std::vector<unsigned char> &data);
+
+    static constexpr auto   kRecentBodyLifetime = std::chrono::minutes(5);
+    static constexpr size_t kRecentBodiesMaxBytes = 64 * 1024 * 1024;
 
     static constexpr size_t kProxyThreadCount = 8;
     static constexpr int    kProxyMaxAttempts = 3; // 1 try + 2 retries on transient failures

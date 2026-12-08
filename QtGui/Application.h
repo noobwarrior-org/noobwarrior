@@ -34,9 +34,12 @@
 
 #include <functional>
 #include <optional>
+#include <set>
 #include <vector>
 
 class QLocalServer;
+
+namespace NoobWarrior { class ServerStatusWindow; }
 
 namespace NoobWarrior {
 class Application : public QApplication {
@@ -61,6 +64,9 @@ public:
     void HandleLaunchUrl(const QString &url);
     void ShowSystemNotification(const QString &title, const QString &message);
     void ApplyStyle();
+protected:
+    // macOS quits through the Dock and Cmd+Q, which do not use the tray menu.
+    bool event(QEvent *e) override;
 private:
     std::string GetRegistryString(const std::string &key, const std::string &fallback);
     Qt::ColorScheme ResolveColorScheme(const DeclaredStyle *style);
@@ -87,6 +93,15 @@ private:
     bool ClaimInstance(const QString &launchUrl);
     // Makes noobwarrior:// links open this copy of the app, for the current user only.
     void RegisterUrlScheme();
+    // Opens a status window for each game server started headless, wherever it was started from.
+    void WatchServerConsoles();
+    // Quitting while engines it started still run asks first; they lose the emulator they depend on.
+    // keepRunningLabel replaces Cancel when the last window just closed on a desktop without a
+    // notification area, where staying hidden would leave nothing to click.
+    void RequestQuit(const QString &keepRunningLabel = QString());
+    // With engines still running, closing the last window keeps the app in the notification area.
+    void OnLastWindowClosed();
+    void QuitIfIdleInTray();
 
     Init mInit {};
     Core *mCore;
@@ -100,6 +115,11 @@ private:
     std::optional<int64_t> mJoinPlaceId;
     QPointer<LoadingDialog> mWineDialog;
     std::vector<std::function<void(bool)>> mWineWaiters;
+    std::set<uint64_t> mSeenServerConsoles;
+    std::vector<QPointer<ServerStatusWindow>> mServerWindows;
+    bool mEndChildrenOnQuit { false };
+    bool mStayingForChildren { false };
+    bool mQuitConfirmed { false };
 };
 extern Application *gApp;
 }

@@ -440,6 +440,9 @@ RegistryResponse Registry::Open() {
     SetKeyValueIfNotSet<int64_t>("emu.servers.idle_shutdown_secs", 30);
     SetKeyComment("emu.servers.idle_shutdown_secs", "How many seconds a game server started on demand may sit empty before it is stopped. 0 keeps them running. Servers you start yourself are never stopped.");
 
+    SetKeyValueIfNotSet("emu.servers.headless", true);
+    SetKeyComment("emu.servers.headless", "If enabled, game servers run by Studio (Local RCC) or RCCService are started hidden, and Studio servers also without graphics where the Studio build allows it. Each one gets a server status window in noobWarrior instead, with its output, players and a command bar that runs Luau on the server. Turn this off to show the engine's own window as before.");
+
     SetKeyValueIfNotSet("emu.permissions.connect_to_server", 0);
     SetKeyComment("emu.permissions.connect_to_server", "What rank is able to connect to your server? By default, this is set to \"guest\" for convenience reasons.");
 
