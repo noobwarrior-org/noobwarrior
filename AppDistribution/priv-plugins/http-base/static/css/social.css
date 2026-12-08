@@ -63,7 +63,7 @@
 .soc-btn-primary {
     background: var(--nw-accent, #3b82f6);
     border-color: var(--nw-accent, #3b82f6);
-    color: var(--nw-accent-fg, #111);
+    color: var(--nw-on-accent, #111);
     font-weight: 500;
 }
 
@@ -91,7 +91,7 @@
 }
 
 .soc-count {
-    color: var(--nw-muted, #999);
+    color: var(--nw-text-muted, #999);
     font-size: 0.88em;
     margin: 0 0 12px;
 }
@@ -127,12 +127,12 @@
     flex: 0 0 48px;
     border-radius: 4px;
     border: 1px solid var(--nw-border, #333);
-    background: var(--nw-bg, #121212);
+    background: var(--nw-surface-sunken, #121212);
     display: flex;
     align-items: center;
     justify-content: center;
     font-size: 1.2em;
-    color: var(--nw-muted, #888);
+    color: var(--nw-text-muted, #888);
     overflow: hidden;
 }
 
@@ -158,7 +158,7 @@
 
 .soc-user-handle {
     font-size: 0.8em;
-    color: var(--nw-muted, #999);
+    color: var(--nw-text-muted, #999);
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -166,7 +166,7 @@
 
 .soc-user-bio {
     font-size: 0.8em;
-    color: var(--nw-muted, #aaa);
+    color: var(--nw-text-muted, #aaa);
     margin-top: 3px;
     white-space: nowrap;
     overflow: hidden;
@@ -179,7 +179,7 @@
     justify-content: space-between;
     margin-top: 14px;
     font-size: 0.88em;
-    color: var(--nw-muted, #999);
+    color: var(--nw-text-muted, #999);
 }
 
 .soc-pager-links {
@@ -200,7 +200,7 @@
     border: 1px solid transparent;
     border-bottom: none;
     border-radius: 4px 4px 0 0;
-    color: var(--nw-muted, #aaa);
+    color: var(--nw-text-muted, #aaa);
     text-decoration: none;
     font-size: 0.9em;
 }
@@ -240,7 +240,7 @@
     padding: 7px 10px;
     border: 1px solid var(--nw-border, #333);
     border-radius: 4px;
-    background: var(--nw-bg, #121212);
+    background: var(--nw-surface-sunken, #121212);
     color: var(--nw-text, #eee);
     font: inherit;
     font-size: 0.9em;
@@ -296,12 +296,12 @@
 }
 
 .soc-msg-meta {
-    color: var(--nw-muted, #888);
+    color: var(--nw-text-muted, #888);
     font-size: 0.82em;
 }
 
 .soc-empty {
-    color: var(--nw-muted, #999);
+    color: var(--nw-text-muted, #999);
     font-style: italic;
     padding: 12px 0;
 }

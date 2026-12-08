@@ -35,9 +35,10 @@
     };
 
     var defaults = JSON.parse(JSON.stringify(cfg.defaults || state));
+    if (!Array.isArray(defaults.worn)) defaults.worn = [];
     var limits = cfg.limits || {};
     var itemsById = {};
-    (cfg.items || []).forEach(function (it) {
+    (Array.isArray(cfg.items) ? cfg.items : []).forEach(function (it) {
         itemsById[String(it.id)] = it;
     });
 

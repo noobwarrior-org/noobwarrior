@@ -52,7 +52,7 @@
 .av-btn-primary {
     background: var(--nw-accent, #3b82f6);
     border-color: var(--nw-accent, #3b82f6);
-    color: var(--nw-accent-fg, #111);
+    color: var(--nw-on-accent, #111);
     font-weight: 500;
 }
 
@@ -62,7 +62,7 @@
 
 .av-status {
     font-size: 0.86em;
-    color: var(--nw-muted, #aaa);
+    color: var(--nw-text-muted, #aaa);
 }
 
 .av-status-ok {
@@ -92,7 +92,7 @@
     position: relative;
     aspect-ratio: 1 / 1;
     overflow: hidden;
-    background: var(--nw-bg, #121212);
+    background: var(--nw-surface-sunken, #121212);
     border: 1px solid var(--nw-border, #2a2a2a);
     border-radius: 4px;
     margin-bottom: 12px;
@@ -124,13 +124,13 @@
     display: flex;
     align-items: center;
     justify-content: center;
-    color: var(--nw-muted, #666);
+    color: var(--nw-text-muted, #666);
     font-size: 0.9em;
 }
 
 .av-subhead {
     font-size: 0.84em;
-    color: var(--nw-muted, #999);
+    color: var(--nw-text-muted, #999);
     margin: 0 0 8px;
 }
 
@@ -149,7 +149,7 @@
     padding: 5px 7px;
     border: 1px solid var(--nw-border, #2a2a2a);
     border-radius: 4px;
-    background: var(--nw-bg, #121212);
+    background: var(--nw-surface-sunken, #121212);
     font-size: 0.84em;
 }
 
@@ -173,7 +173,7 @@
     background: transparent;
     border: 1px solid var(--nw-border, #333);
     border-radius: 3px;
-    color: var(--nw-muted, #aaa);
+    color: var(--nw-text-muted, #aaa);
     padding: 2px 6px;
     font: inherit;
     font-size: 0.85em;
@@ -198,7 +198,7 @@
     border: 1px solid transparent;
     border-bottom: none;
     border-radius: 4px 4px 0 0;
-    color: var(--nw-muted, #aaa);
+    color: var(--nw-text-muted, #aaa);
     font: inherit;
     font-size: 0.9em;
     cursor: pointer;
@@ -209,7 +209,7 @@
 }
 
 .av-tab.active {
-    background: var(--nw-bg, #121212);
+    background: var(--nw-surface-sunken, #121212);
     border-color: var(--nw-border, #2e2e2e);
     color: var(--nw-text, #fff);
     margin-bottom: -1px;
@@ -236,7 +236,7 @@
     padding: 6px 9px;
     border: 1px solid var(--nw-border, #333);
     border-radius: 4px;
-    background: var(--nw-bg, #121212);
+    background: var(--nw-surface-sunken, #121212);
     color: var(--nw-text, #eee);
     font: inherit;
     font-size: 0.86em;
@@ -257,7 +257,7 @@
     flex-direction: column;
     border: 1px solid var(--nw-border, #2e2e2e);
     border-radius: 5px;
-    background: var(--nw-bg, #121212);
+    background: var(--nw-surface-sunken, #121212);
     padding: 6px;
     text-align: left;
     color: inherit;
@@ -318,7 +318,7 @@
 
 .av-item-type {
     font-size: 0.72em;
-    color: var(--nw-muted, #888);
+    color: var(--nw-text-muted, #888);
 }
 
 /* Body Colors */
@@ -336,7 +336,7 @@
     padding: 5px 10px;
     border: 1px solid var(--nw-border, #333);
     border-radius: 4px;
-    background: var(--nw-bg, #121212);
+    background: var(--nw-surface-sunken, #121212);
     color: var(--nw-text, #ddd);
     font: inherit;
     font-size: 0.84em;
@@ -392,7 +392,7 @@
     padding: 7px 18px;
     border: 1px solid var(--nw-border, #333);
     border-radius: 4px;
-    background: var(--nw-bg, #121212);
+    background: var(--nw-surface-sunken, #121212);
     color: var(--nw-text, #ddd);
     font: inherit;
     font-size: 0.9em;
@@ -427,12 +427,12 @@
 
 .av-scale-val {
     text-align: right;
-    color: var(--nw-muted, #aaa);
+    color: var(--nw-text-muted, #aaa);
     font-variant-numeric: tabular-nums;
 }
 
 .av-empty {
-    color: var(--nw-muted, #999);
+    color: var(--nw-text-muted, #999);
     font-style: italic;
     padding: 10px 0;
     font-size: 0.9em;

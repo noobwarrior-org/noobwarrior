@@ -65,7 +65,7 @@
     align-items: center;
     justify-content: center;
     pointer-events: none;
-    color: var(--nw-text-muted, var(--nw-muted, #888));
+    color: var(--nw-text-muted, var(--nw-text-muted, #888));
     font-size: 12px;
 }
 

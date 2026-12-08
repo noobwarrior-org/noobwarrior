@@ -46,7 +46,7 @@
     font-size: 0.78em;
     text-transform: uppercase;
     letter-spacing: 0.05em;
-    color: var(--nw-muted, #888);
+    color: var(--nw-text-muted, #888);
     padding: 4px 8px 6px;
 }
 
@@ -132,13 +132,13 @@
 .cat-btn-primary {
     background: var(--nw-accent, #3b82f6);
     border-color: var(--nw-accent, #3b82f6);
-    color: var(--nw-accent-fg, #111);
+    color: var(--nw-on-accent, #111);
     font-weight: 500;
 }
 
 .cat-count {
     font-size: 0.85em;
-    color: var(--nw-muted, #999);
+    color: var(--nw-text-muted, #999);
 }
 
 .cat-grid {
@@ -167,7 +167,7 @@
 .cat-thumb {
     position: relative;
     aspect-ratio: 1 / 1;
-    background: var(--nw-bg, #121212);
+    background: var(--nw-surface-sunken, #121212);
     display: flex;
     align-items: center;
     justify-content: center;
@@ -184,7 +184,7 @@
 
 .cat-thumb-fallback {
     font-size: 1.5em;
-    color: var(--nw-muted, #666);
+    color: var(--nw-text-muted, #666);
 }
 
 .cat-pill {
@@ -226,7 +226,7 @@
 
 .cat-creator {
     font-size: 0.78em;
-    color: var(--nw-muted, #888);
+    color: var(--nw-text-muted, #888);
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -243,7 +243,7 @@
 }
 
 .cat-price-off {
-    color: var(--nw-muted, #777);
+    color: var(--nw-text-muted, #777);
 }
 
 .cat-pager {
@@ -252,7 +252,7 @@
     justify-content: space-between;
     margin-top: 14px;
     font-size: 0.88em;
-    color: var(--nw-muted, #999);
+    color: var(--nw-text-muted, #999);
 }
 
 .cat-pager-links {
@@ -261,7 +261,7 @@
 }
 
 .cat-empty {
-    color: var(--nw-muted, #999);
+    color: var(--nw-text-muted, #999);
     font-style: italic;
     padding: 16px 0;
 }
