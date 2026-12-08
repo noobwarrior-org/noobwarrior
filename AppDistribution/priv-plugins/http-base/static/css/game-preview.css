@@ -226,6 +226,14 @@
     color: #fff;
 }
 
+.gp-play-btn:disabled,
+.gp-play-btn:disabled:hover {
+    border-color: var(--nw-border);
+    background-color: var(--nw-surface);
+    color: var(--nw-text-faint);
+    cursor: not-allowed;
+}
+
 .gp-server-note,
 .gp-closed-note {
     margin: 0;

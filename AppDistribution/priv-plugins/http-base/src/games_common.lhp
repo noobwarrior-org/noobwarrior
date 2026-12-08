@@ -198,6 +198,32 @@ function games.play_form(placeId, label, class)
         placeId, class or "gl-join", games.esc(label))
 end
 
+function games.running_servers(placeId)
+    local found = {}
+    if emu == nil or emu.GetRunningGameServers == nil then
+        return found
+    end
+    local ok, all = pcall(function() return emu:GetRunningGameServers() end)
+    if ok and type(all) == "table" then
+        for _, srv in ipairs(all) do
+            if tonumber(srv.PlaceId) == placeId then
+                found[#found + 1] = srv
+            end
+        end
+    end
+    return found
+end
+
+function games.can_start_server()
+    return reg.GetKeyValue("emu.servers.on_demand") == true and core.HasPermission(_USER, "remote_start_server")
+end
+
+function games.can_play(placeId)
+    return #games.running_servers(placeId) > 0 or games.can_start_server()
+end
+
+games.CANT_PLAY_MESSAGE = "You do not have permission to start a game server."
+
 -- Whether a signed-out visitor has to sign in before playing.
 function games.needs_login()
     return (_USER == nil or not _USER.Id) and reg.GetKeyValue("emu.auth.enabled") == true

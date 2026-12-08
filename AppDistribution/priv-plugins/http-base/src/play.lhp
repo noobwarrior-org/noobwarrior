@@ -31,6 +31,16 @@ local db = dbm and dbm:GetFirstDbWhereItemExists(ItemType.Asset, placeId)
 local rows = db and db:QueryTyped("SELECT Name FROM Asset WHERE Id = ?;", placeId)
 local name = type(rows) == "table" and rows[1] and rows[1].Name or ("Place " .. placeId)
 
+if not games.can_play(placeId) then
+    http_response_code(403)
+    echo(string.format([[<div class="gl-launch">
+    <h1>Can't Play %s</h1>
+    <p>%s</p>
+    <p><a class="cp-link-btn" href="/servers">Back to Servers</a></p>
+</div>]], esc(name), esc(games.CANT_PLAY_MESSAGE)))
+    return
+end
+
 if _SERVER.REQUEST_METHOD ~= "POST" then
     -- A bookmarked or shared /play link: ask before opening anything.
     local wasmBtn = core.HasWasmClient()

@@ -41,6 +41,16 @@ local db = dbm and dbm:GetFirstDbWhereItemExists(ItemType.Asset, placeId)
 local rows = db and db:QueryTyped("SELECT Name FROM Asset WHERE Id = ?;", placeId)
 local name = type(rows) == "table" and rows[1] and rows[1].Name or ("Place " .. placeId)
 
+if not games.can_play(placeId) then
+    http_response_code(403)
+    pageTitle = "Can't Play " .. name
+    include("header.lhp")
+    echo(string.format('<h1>Can\'t Play %s</h1><p>%s</p><p><a href="/servers">Back to Servers</a></p>',
+        games.esc(name), games.esc(games.CANT_PLAY_MESSAGE)))
+    include("footer.lhp")
+    die("")
+end
+
 if _USER and _USER.Id and _USER.Id > 0 then
     home.record_recent_game(_USER.Id, placeId, name, "", 0)
 end

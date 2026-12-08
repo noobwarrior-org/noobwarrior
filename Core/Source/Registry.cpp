@@ -433,7 +433,7 @@ RegistryResponse Registry::Open() {
     SetKeyComment("emu.permissions.remote_start_server", "What rank is able to remotely start game servers? Remotely starting game servers means being able to click \"Play\" on a game and having a server automatically launch for you if none exists.");
 
     SetKeyValueIfNotSet("emu.servers.on_demand", false);
-    SetKeyComment("emu.servers.on_demand", "If enabled, joining a game that has no running server starts one, as long as the player's rank meets emu.permissions.remote_start_server. With auth off, everyone counts as a guest. Only games in your mounted databases can be started.");
+    SetKeyComment("emu.servers.on_demand", "If enabled, joining a game that has no running server starts one, as long as the player's rank meets emu.permissions.remote_start_server. Players who aren't signed in count as guests. Only games in your mounted databases can be started.");
 
     SetKeyValueIfNotSet<int64_t>("emu.servers.max_running", 4);
     SetKeyComment("emu.servers.max_running", "The most game servers that may run at once before players stop being able to start new ones.");

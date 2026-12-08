@@ -209,13 +209,10 @@ bool GameJoinHandler::StartServerForJoiner(evhttp_request *req, int64_t placeId,
         return fallback;
     };
 
-    // Without auth nobody has an account, so everyone counts as a guest.
-    std::optional<AuthUtil::SessionUser> user;
-    if (reg->GetKeyValue<bool>("emu.auth.enabled").value_or(false))
-        user = mEmu->ResolveJoiningUser(req);
+    const std::optional<AuthUtil::SessionUser> user = mEmu->ResolveJoiningUser(req);
     const int64_t rank = user.has_value() ? user->rank : kUserRankGuest;
     if (!AuthUtil::HasPermission(reg, user.has_value() ? user->id : 0, rank, "remote_start_server")) {
-        refusal = "No server is running for this game, and your rank can't start one.";
+        refusal = "You do not have permission to start a game server.";
         return false;
     }
 

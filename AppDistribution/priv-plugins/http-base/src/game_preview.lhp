@@ -195,18 +195,8 @@ if universeId and universeId > 0 then
     devProducts = targetDb:QueryTyped('SELECT Id, Name, CurrencyType, Price FROM "DevProduct" WHERE UniverseId = ? ORDER BY Id DESC LIMIT 24;', universeId) or {}
 end
 
--- Running servers for this place (only available when emulator global `emu` exists)
-local placeServers = {}
-if emu ~= nil and emu.GetRunningGameServers ~= nil then
-    local okSrv, allServers = pcall(function() return emu:GetRunningGameServers() end)
-    if okSrv and type(allServers) == "table" then
-        for _, srv in ipairs(allServers) do
-            if tonumber(srv.PlaceId) == placeId then
-                placeServers[#placeServers + 1] = srv
-            end
-        end
-    end
-end
+include("plugin://http-base@noobwarrior.org/src/games_common.lhp")
+local placeServers = games.running_servers(placeId)
 
 local tab = _GET["tab"]
 if tab ~= "store" and tab ~= "servers" then tab = "about" end
@@ -231,8 +221,7 @@ local genre = (universeMisc and tonumber(universeMisc.Genre) and GENRES[tonumber
 local allowedGear = (attrs and tonumber(attrs.GearGenrePermission) and GEAR_PERMISSIONS[tonumber(attrs.GearGenrePermission)]) or "None"
 
 local onDemand = (reg.GetKeyValue("emu.servers.on_demand") == true)
-local canStartOnDemand = onDemand and has_permission("remote_start_server")
-local canPlay = (#placeServers > 0) or canStartOnDemand
+local canPlay = (#placeServers > 0) or games.can_start_server()
 
 
 local favTargetType = (universeId and universeId > 0) and "Universe" or "Asset"
@@ -455,6 +444,12 @@ end
                         <svg width="18" height="18" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M4 2.8v10.4L13 8z"/></svg>
                         Log in to Play
                     </a>
+                <?lua elseif onDemand then ?>
+                    <button type="button" class="gp-play-btn" disabled>
+                        <svg width="18" height="18" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><rect x="3.5" y="7" width="9" height="6.5" rx="1"/><path d="M5.5 7V5a2.5 2.5 0 0 1 5 0v2"/></svg>
+                        Play
+                    </button>
+                    <p class="gp-closed-note"><?lua echo(games.CANT_PLAY_MESSAGE) ?></p>
                 <?lua else ?>
                     <p class="gp-closed-note">No game server is currently running for this place.</p>
                 <?lua end ?>
