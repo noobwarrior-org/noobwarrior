@@ -96,6 +96,7 @@ static void ReportEngineLaunchProgress(const EngineLaunchProgressCallback &callb
 
 const SupportedEngine NoobWarrior::kSupportedEngines[] = {
     { EngineSide::Studio, "0.749.0.7491426", "version-7f4fdf0456f844a4" },
+    { EngineSide::Client, "2.748.1527",      "android-2.748.1527" },
     { EngineSide::Client, "0.574.0.5740446", "version-08c4cfa3d43c47ef" },
     { EngineSide::Studio, "0.574.0.5740446", "version-c2e4d104afaf449c" },
     { EngineSide::Client, "0.463.0.417004",  "version-5a54208fe8e24e87" },
