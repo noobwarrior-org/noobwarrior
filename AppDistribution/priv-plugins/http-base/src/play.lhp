@@ -33,10 +33,12 @@ local name = type(rows) == "table" and rows[1] and rows[1].Name or ("Place " .. 
 
 if _SERVER.REQUEST_METHOD ~= "POST" then
     -- A bookmarked or shared /play link: ask before opening anything.
+    local wasmBtn = core.HasWasmClient()
+        and string.format(' <a class="gl-join gl-join-big" href="/play/wasm?placeId=%d">Play in Browser</a>', placeId) or ""
     echo(string.format([[<div class="gl-launch">
     <h1>Play %s</h1>
-    %s
-</div>]], esc(name), games.play_form(placeId, "Play", "gl-join gl-join-big")))
+    %s%s
+</div>]], esc(name), games.play_form(placeId, "Play", "gl-join gl-join-big"), wasmBtn))
     return
 end
 
@@ -63,10 +65,12 @@ if _USER and _USER.Id and _USER.Id > 0 then
 end
 
 local link = games.join_link(placeId, ticket)
+local wasmBtn = core.HasWasmClient()
+    and string.format(' <a class="gl-join gl-join-big" href="/play/wasm?placeId=%d">Play in Browser</a>', placeId) or ""
 echo(string.format([[<div class="gl-launch">
     <h1>Opening noobWarrior</h1>
     <p>Joining <strong>%s</strong>. Your browser may ask whether to open noobWarrior.</p>
-    <p><a class="gl-join gl-join-big" id="gl-open" href="%s">Open noobWarrior</a></p>
+    <p><a class="gl-join gl-join-big" id="gl-open" href="%s">Open noobWarrior</a>%s</p>
     <div class="gl-launch-help">
         <p>Nothing happened? noobWarrior needs to be installed. Get it at <a href="https://noobwarrior.org">https://noobwarrior.org</a></p>
         <p>If it's already open and nothing happened for a while, %s</p>
@@ -77,6 +81,6 @@ echo(string.format([[<div class="gl-launch">
     var link = document.getElementById('gl-open').href;
     setTimeout(function () { window.location.href = link; }, 150);
 })();
-</script>]], esc(name), esc(link),
+</script>]], esc(name), esc(link), wasmBtn,
     ticket and ("the link may have expired after two minutes. " .. games.play_form(placeId, "Try again", "cp-link-btn")) or "press Open noobWarrior again."))
 ?>

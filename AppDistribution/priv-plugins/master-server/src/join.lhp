@@ -50,7 +50,13 @@ end
    (online id <?lua echo(string.format("%d", onlineUserId)) ?>).</p>
 <p>Server emulator: <code><?lua echo(_G.MASTERSERVER_HTML_ESCAPE(emu .. ":" .. tostring(port))) ?></code></p>
 
-<p><a class="join-button" href="<?lua echo(_G.MASTERSERVER_HTML_ESCAPE(launchUrl)) ?>">Launch noobWarrior</a></p>
+<p><a class="join-button" href="<?lua echo(_G.MASTERSERVER_HTML_ESCAPE(launchUrl)) ?>">Launch noobWarrior</a><?lua
+if core.HasWasmClient() and placeId and placeId > 0 then
+    local wasmUrl = string.format("/play/wasm?emu=%s&port=%d&placeId=%d",
+        _G.MASTERSERVER_URL_ENCODE(emu), port, placeId)
+    echo(' <a class="join-button" href="' .. _G.MASTERSERVER_HTML_ESCAPE(wasmUrl) .. '">Play in Browser</a>')
+end
+?></p>
 
 <p class="server-list-empty">If nothing happens, open noobWarrior once so your browser knows to send
    games to it, then press the button again.</p>

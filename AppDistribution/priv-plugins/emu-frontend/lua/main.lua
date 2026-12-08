@@ -48,6 +48,7 @@ local sitemap = {
     ["/groups"] = "/src/groups.lhp",
     ["/groups/:id"] = "/src/group_detail.lhp",
     ["/play"] = "/src/play.lhp",
+    ["/play/wasm"] = "/src/wasm_play.lhp",
     ["/games/:id"] = "/src/game_preview.lhp",
     ["/games/:id/"] = "/src/game_preview.lhp",
     ["/games/:id/:name"] = "/src/game_preview.lhp",

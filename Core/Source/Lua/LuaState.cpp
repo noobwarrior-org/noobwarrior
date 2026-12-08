@@ -954,6 +954,10 @@ int LuaState::Open() {
     srvType["OnRequest"] = sol::property([](HttpServer &srv) {
         return srv.GetOnRequestSignal();
     });
+    srvType["RegisterWasmProxySession"] = [](HttpServer &srv, const std::string &host, uint16_t port,
+                                             sol::optional<std::string> cookie) {
+        return srv.RegisterWasmProxySession(host, port, cookie.value_or(std::string()));
+    };
 
     auto srvEmuType = new_usertype<ServerEmulator>("ServerEmulator", sol::no_constructor, sol::base_classes, sol::bases<HttpServer>());
     srvEmuType["GetRunningInstances"] = [this](ServerEmulator &emu) {
@@ -1488,6 +1492,13 @@ int LuaState::Open() {
     });
     coreLib.set_function("GetMasterDatabase", [this]() -> EmuDb* {
         return mCore->GetEmuDbManager()->GetMasterDatabase();
+    });
+    coreLib.set_function("HasWasmClient", [this]() -> bool {
+        return mCore->GetWasmClientDir().has_value();
+    });
+    coreLib.set_function("GetWasmClientDir", [this]() -> std::string {
+        auto dir = mCore->GetWasmClientDir();
+        return dir.has_value() ? dir->string() : std::string();
     });
     coreLib.set_function("ResolveSession", [this](sol::this_state state, const std::string &token) -> sol::object {
         EmuDbManager *mgr = mCore->GetEmuDbManager();

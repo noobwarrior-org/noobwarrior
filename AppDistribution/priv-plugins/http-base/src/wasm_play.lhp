@@ -1,0 +1,425 @@
+<?lua
+-- ////////////////////////////////////////////////////////////////////////////////
+-- noobWarrior
+-- Plugin: HTTP Server Base
+-- File: wasm_play.lhp
+-- Description: Full-screen browser WASM Roblox player page. Requires COOP/COEP headers for
+--              SharedArrayBuffer (pthreads) and rewrites Roblox web API traffic to either the
+--              local server emulator (same-origin) or the master server's /wasm-proxy/<token>.
+-- Started by: Hattozo
+-- Started on: 12/8/2026
+-- ////////////////////////////////////////////////////////////////////////////////
+header("Cross-Origin-Opener-Policy: same-origin")
+header("Cross-Origin-Embedder-Policy: require-corp")
+header("Cache-Control: no-store")
+header("Referrer-Policy: no-referrer")
+
+local function esc(v)
+    return (tostring(v or ""):gsub("[&<>\"']", {
+        ["&"] = "&amp;", ["<"] = "&lt;", [">"] = "&gt;", ["\""] = "&quot;", ["'"] = "&#39;"
+    }))
+end
+
+local function jsStr(v)
+    local s = tostring(v or "")
+    s = s:gsub("\\", "\\\\"):gsub("\"", "\\\""):gsub("\n", "\\n"):gsub("\r", "\\r"):gsub("</", "<\\/")
+    return '"' .. s .. '"'
+end
+
+local placeId   = tonumber(wasmPlaceId) or 0
+local gameName  = tostring(wasmGameName or ("Place " .. tostring(placeId)))
+local apiPrefix = tostring(wasmApiPrefix or "")
+local backUrl   = tostring(wasmBackUrl or "/servers")
+local serverLbl = tostring(wasmServerLabel or (_SERVER.HTTP_HOST or "localhost"))
+local site      = wasmSite == "master" and "master" or "emu"
+
+local brandTitle = tostring(reg.GetKeyValue(site .. ".branding.title") or "")
+if brandTitle == "" or brandTitle == "noobWarrior Server Emulator" or brandTitle == "noobWarrior Master Server" then
+    brandTitle = "noobWarrior"
+end
+local iconLetter = gameName:match("^[%z\1-\127\194-\244][\128-\191]*") or "?"
+?><!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<title><?lua echo(esc(gameName)) ?> - <?lua echo(esc(brandTitle)) ?></title>
+<link rel="stylesheet" href="/css/main.css">
+<link rel="stylesheet" href="/css/theme.css">
+<?lua if _COOKIE["nw_style"] ~= "none" then echo(string.format('<link rel="stylesheet" href="/css/custom.css?site=%s&amp;v=%s">', site, esc(reg.GetKeyValue(site .. ".web_custom_css_version") or 0))) end ?>
+<style>
+  html, body { width: 100%; height: 100%; overflow: hidden; }
+  #canvas {
+    position: fixed; inset: 0; width: 100vw; height: 100vh;
+    display: block; outline: none; background: #000;
+  }
+  #canvas.mobilecanvas { touch-action: none; }
+  #canvas.tab-lock-contended { display: none; }
+
+  #loading-overlay {
+    position: fixed; inset: 0; z-index: 20;
+    display: flex; flex-direction: column;
+    background-color: var(--nw-content);
+    transition: opacity 0.3s ease;
+  }
+  #loading-overlay.loading-exiting { opacity: 0; pointer-events: none; }
+  #loading-background-wrap { display: none; }
+  .wp-body {
+    flex: 1 1 auto;
+    display: flex; align-items: center; justify-content: center;
+    padding: 1em;
+  }
+  .wp-card {
+    box-sizing: border-box;
+    width: min(30em, 100%);
+    padding: 1.5em;
+    border: 1px solid var(--nw-border);
+    border-radius: 3px;
+    background-color: var(--nw-surface);
+    display: flex; flex-direction: column; align-items: center; gap: 0.6em;
+    text-align: center;
+    line-height: 1.4;
+  }
+  #loading-icon-shell {
+    width: 128px; height: 128px;
+    border: 1px solid var(--nw-border);
+    border-radius: 3px;
+    background-color: var(--nw-inset);
+    overflow: hidden;
+    display: flex; align-items: center; justify-content: center;
+  }
+  #loading-experience-icon { width: 100%; height: 100%; object-fit: cover; display: none; }
+  #loading-icon-shell.loading-image-ready #loading-experience-icon { display: block; }
+  .loading-icon-letter { font-size: 3em; color: var(--nw-text-faint); }
+  #loading-icon-shell.loading-image-ready .loading-icon-letter { display: none; }
+  #loading-experience-title {
+    margin: 0.2em 0 0;
+    font-size: 1.6em; font-weight: normal;
+    overflow-wrap: anywhere;
+  }
+  .loading-creator-row { color: var(--nw-text-muted); display: flex; gap: 0.3em; }
+  .loading-creator-row:has(> :not([hidden])) { margin-top: -0.4em; }
+  .wp-progress {
+    position: relative;
+    width: 100%; height: 6px; margin-top: 0.4em;
+    border: 1px solid var(--nw-border);
+    border-radius: 3px;
+    background-color: var(--nw-surface-sunken);
+    overflow: hidden;
+  }
+  .wp-progress::after {
+    content: "";
+    position: absolute; top: 0; bottom: 0; left: 0; width: 35%;
+    background-color: var(--nw-accent);
+    animation: wp-slide 1.2s ease-in-out infinite;
+  }
+  @keyframes wp-slide {
+    from { transform: translateX(-100%); }
+    to { transform: translateX(290%); }
+  }
+  #loading-overlay.loading-failed .wp-progress,
+  #loading-overlay.tab-lock-contended .wp-progress { display: none; }
+  #status {
+    min-height: 1.4em;
+    color: var(--nw-text-soft);
+    white-space: pre-wrap; overflow-wrap: anywhere;
+  }
+  .loading-meta { font-size: 0.9em; color: var(--nw-text-faint); }
+  .wp-hidden { display: none; }
+  .loading-error-panel {
+    box-sizing: border-box;
+    width: 100%; padding: 0.8em 1em;
+    border: 1px solid var(--nw-danger-surface-border);
+    border-radius: 3px;
+    background-color: var(--nw-danger-surface);
+    color: var(--nw-danger-text);
+    display: flex; flex-direction: column; gap: 0.4em; align-items: center;
+  }
+  .loading-error-panel[hidden] { display: none; }
+  #loading-error-title { font-weight: bold; }
+  #loading-error-message { white-space: pre-wrap; }
+  #loading-error-code { font-size: 0.9em; font-family: ui-monospace, Menlo, Consolas, monospace; }
+  #loading-overlay.loading-failed .loading-actions { display: none; }
+
+  #input-container {
+    position: fixed; left: -9999px; top: -9999px; opacity: 0; pointer-events: none;
+  }
+</style>
+</head>
+<body>
+  <canvas id="canvas" tabindex="-1"></canvas>
+
+  <div id="loading-overlay" aria-label="Loading Roblox" aria-busy="true">
+    <div id="loading-background-wrap">
+      <img id="loading-background-image" alt="">
+    </div>
+    <div class="shell-band">
+      <div class="site-header">
+        <span class="site-logo">
+          <img src="/<?lua echo(site) ?>/icon" alt="" width="64" height="64" onerror="this.hidden = true" onload="if (this.naturalWidth <= 1) this.hidden = true">
+          <span class="site-logo-text">
+            <span class="site-logo-title"><?lua echo(esc(brandTitle)) ?></span>
+            <span class="site-logo-subtitle">Web Player</span>
+          </span>
+        </span>
+        <button type="button" class="wp-leave">Leave</button>
+      </div>
+    </div>
+    <div class="wp-body">
+      <div class="wp-card">
+        <div id="loading-icon-shell">
+          <span class="loading-icon-letter"><?lua echo(esc(iconLetter:upper())) ?></span>
+          <img id="loading-experience-icon" alt="">
+        </div>
+        <h1 id="loading-experience-title"><?lua echo(esc(gameName)) ?></h1>
+        <div class="loading-creator-row">
+          <span id="loading-experience-creator" hidden></span>
+          <span id="loading-verified-badge" hidden>&#10003;</span>
+        </div>
+        <div class="wp-progress"></div>
+        <div id="status">Initializing WebAssembly client&hellip;</div>
+        <div class="loading-meta">Server: <?lua echo(esc(serverLbl)) ?></div>
+        <div class="wp-hidden"><span id="server"></span><span id="proxyenabled"></span></div>
+        <div class="loading-error-panel" hidden>
+          <div id="loading-error-title">Join Error</div>
+          <div id="loading-error-message"></div>
+          <div id="loading-error-code"></div>
+          <button type="button" id="loading-error-leave">Back to Servers</button>
+        </div>
+        <div class="loading-actions">
+          <button type="button" id="loading-cancel">Cancel</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div id="input-container">
+    <textarea id="input-textarea"></textarea>
+    <input id="input-input" type="text">
+  </div>
+
+  <script>
+  (function () {
+    const PLACE_ID = <?lua echo(tostring(placeId)) ?>;
+    const API_PREFIX = <?lua echo(jsStr(apiPrefix)) ?>;
+    const BACK_URL = <?lua echo(jsStr(backUrl)) ?>;
+    const API_BASE = (window.location.origin + API_PREFIX).replace(/\/+$/, "");
+
+    try {
+      const cur = new URL(window.location.href);
+      if (PLACE_ID > 0 && cur.searchParams.get("placeId") !== String(PLACE_ID)) {
+        cur.searchParams.set("placeId", String(PLACE_ID));
+        window.history.replaceState(null, "", cur.toString());
+      }
+    } catch (_) {}
+
+    function goBack(e) {
+      if (e) e.stopImmediatePropagation();
+      window.location.href = BACK_URL;
+    }
+    for (const el of document.querySelectorAll(".wp-leave, #loading-cancel, #loading-error-leave"))
+      el.addEventListener("click", goBack, true);
+
+    const statusEl = document.getElementById("status");
+    if (!window.crossOriginIsolated) {
+      statusEl.textContent = "This page is not cross-origin isolated (SharedArrayBuffer unavailable). Open the site via https:// or http://localhost.";
+      return;
+    }
+    if (typeof WebTransport !== "function") {
+      statusEl.textContent = "Your browser does not support WebTransport (required by the Roblox WASM client). Use Chrome, Edge, or Firefox over HTTPS or localhost.";
+      return;
+    }
+
+    function isRobloxHost(host) {
+      if (!host) return false;
+      host = host.toLowerCase();
+      return host === "roblox.com"
+        || host.endsWith(".roblox.com")
+        || host === "rbxcdn.com"
+        || host.endsWith(".rbxcdn.com")
+        || host.endsWith(".robloxlabs.com");
+    }
+
+    function rewriteUrl(raw) {
+      if (typeof raw !== "string") return raw;
+      try {
+        const u = new URL(raw, window.location.href);
+        if (!isRobloxHost(u.hostname)) return raw;
+        if (u.protocol === "ws:" || u.protocol === "wss:") {
+          const wsProto = window.location.protocol === "https:" ? "wss:" : "ws:";
+          const base = new URL(API_BASE, window.location.href);
+          const basePath = base.pathname.replace(/\/+$/, "");
+          return wsProto + "//" + base.host + basePath + u.pathname + u.search;
+        }
+        return API_BASE + u.pathname + u.search;
+      } catch (_) {
+        return raw;
+      }
+    }
+
+    let nwWtCertHash = "";
+
+    function b64ToBytes(b64) {
+      const bin = atob(b64);
+      const out = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; ++i) out[i] = bin.charCodeAt(i);
+      return out;
+    }
+
+    if (typeof window.WebTransport === "function") {
+      const OrigWT = window.WebTransport;
+      window.WebTransport = function (url, opts) {
+        let nextOpts = opts ? Object.assign({}, opts) : {};
+        const hasValidHashes = Array.isArray(nextOpts.serverCertificateHashes)
+          && nextOpts.serverCertificateHashes.length > 0
+          && nextOpts.serverCertificateHashes.every(h => h && h.value && h.value.byteLength === 32);
+        if (!hasValidHashes && nwWtCertHash) {
+          nextOpts.serverCertificateHashes = nwWtCertHash.split(",").filter(Boolean).map(h => ({
+            algorithm: "sha-256",
+            value: b64ToBytes(h),
+          }));
+        }
+        return Object.keys(nextOpts).length > 0 ? new OrigWT(url, nextOpts) : new OrigWT(url);
+      };
+      window.WebTransport.prototype = OrigWT.prototype;
+    }
+
+    try {
+      const imgSrcDesc = Object.getOwnPropertyDescriptor(HTMLImageElement.prototype, "src");
+      if (imgSrcDesc && imgSrcDesc.set) {
+        Object.defineProperty(HTMLImageElement.prototype, "src", {
+          configurable: true,
+          get: imgSrcDesc.get,
+          set: function (val) { return imgSrcDesc.set.call(this, rewriteUrl(String(val))); },
+        });
+      }
+    } catch (_) {}
+
+    const origFetch = window.fetch.bind(window);
+    window.fetch = function (input, init) {
+      if (typeof input === "string" || input instanceof URL) {
+        const origStr = String(input);
+        const rewritten = rewriteUrl(origStr);
+        if (rewritten !== origStr) {
+          const nextInit = Object.assign({}, init || {});
+          const hdrs = new Headers(nextInit.headers || {});
+          hdrs.set("X-NoobWarrior-Wasm", "1");
+          nextInit.headers = hdrs;
+          nextInit.credentials = "include";
+          const p = origFetch(rewritten, nextInit);
+          if (rewritten.includes("/v2/settings/application/")) {
+            p.then(resp => resp.clone().json()).then(j => {
+              const h = j && j.applicationSettings && j.applicationSettings.DFStringDebugRbxTransportWtCertHash;
+              if (typeof h === "string" && h.length > 0) nwWtCertHash = h;
+            }).catch(() => {});
+          }
+          return p;
+        }
+      } else if (input instanceof Request) {
+        const rewritten = rewriteUrl(input.url);
+        if (rewritten !== input.url) {
+          const hdrs = new Headers(input.headers);
+          hdrs.set("X-NoobWarrior-Wasm", "1");
+          const cloned = new Request(rewritten, {
+            method: input.method,
+            headers: hdrs,
+            body: input.method !== "GET" && input.method !== "HEAD" ? input.body : undefined,
+            credentials: "include",
+          });
+          return origFetch(cloned, init);
+        }
+      }
+      return origFetch(input, init);
+    };
+
+    const origOpen = XMLHttpRequest.prototype.open;
+    const origSend = XMLHttpRequest.prototype.send;
+    XMLHttpRequest.prototype.open = function (method, url, async, user, password) {
+      const origStr = String(url);
+      const rewritten = rewriteUrl(origStr);
+      this.__nwRewritten = (rewritten !== origStr);
+      return origOpen.call(this, method, rewritten, async !== undefined ? async : true, user, password);
+    };
+    XMLHttpRequest.prototype.send = function (body) {
+      if (this.__nwRewritten) {
+        try { this.setRequestHeader("X-NoobWarrior-Wasm", "1"); } catch (_) {}
+        try { this.withCredentials = true; } catch (_) {}
+      }
+      return origSend.call(this, body);
+    };
+
+    if (typeof window.WebSocket === "function") {
+      const OrigWS = window.WebSocket;
+      window.WebSocket = function (url, protocols) {
+        const rewritten = rewriteUrl(String(url));
+        return protocols !== undefined ? new OrigWS(rewritten, protocols) : new OrigWS(rewritten);
+      };
+      window.WebSocket.prototype = OrigWS.prototype;
+      window.WebSocket.CONNECTING = OrigWS.CONNECTING;
+      window.WebSocket.OPEN = OrigWS.OPEN;
+      window.WebSocket.CLOSING = OrigWS.CLOSING;
+      window.WebSocket.CLOSED = OrigWS.CLOSED;
+    }
+
+    if (typeof window.Worker === "function") {
+      const OrigWorker = window.Worker;
+      const stubBase = window.location.origin + "/wasm-client-stub.js";
+      window.Worker = function (scriptURL, options) {
+        try {
+          const resolved = new URL(String(scriptURL), window.location.href);
+          if (resolved.pathname === "/wasm-client-stub.js") {
+            if (!resolved.searchParams.has("apiBase"))
+              resolved.searchParams.set("apiBase", API_BASE);
+            if (nwWtCertHash && !resolved.searchParams.has("wtCertHash"))
+              resolved.searchParams.set("wtCertHash", nwWtCertHash);
+            return new OrigWorker(resolved.href, options);
+          }
+          if (resolved.pathname.startsWith("/wasm-client/")) {
+            const wrapped = new URL(stubBase);
+            wrapped.searchParams.set("src", resolved.href);
+            wrapped.searchParams.set("apiBase", API_BASE);
+            if (nwWtCertHash) wrapped.searchParams.set("wtCertHash", nwWtCertHash);
+            return new OrigWorker(wrapped.href, options);
+          }
+        } catch (_) {}
+        return new OrigWorker(scriptURL, options);
+      };
+      window.Worker.prototype = OrigWorker.prototype;
+    }
+
+    const stubUrl = new URL(window.location.origin + "/wasm-client-stub.js");
+    stubUrl.searchParams.set("apiBase", API_BASE);
+
+    window.__wasmLoaderContext = {
+      engineBase: window.location.origin + "/wasm-client",
+      server: "prod",
+      channel: null,
+      workerStubUrl: stubUrl.href,
+      canStoreTelemetry: false,
+    };
+
+    window.__wasmDevSettings = {
+      baseUrl: "www.roblox.com",
+      authCookie: "noobwarrior-webclient",
+      isCookieFromPool: function () { return false; },
+      allocateCookieFromPool: async function () { return null; },
+      setAuthCookie: function () {},
+      getFlagOverrides: function () {
+        return {
+          FFlagUseRbxTransportClient3: "True",
+          DFFlagDebugRbxTransportClientUseWt: "True",
+          DFFlagDebugRbxTransportUseTestKey: "True",
+          DFFlagRbxTransportAllowTokenlessConnection: "True",
+          DFFlagRbxTransportUseGameFqdn: "True",
+          DFFlagRbxTransportCertHashesInNetStackConfig2: "True",
+          FFlagRbxTransportConnectionFailureFallbackToRakNet: "False",
+          FFlagWebClientDeepLinkLaunchParams: "True",
+          FFlagWebClientRenderQueryParams: "True",
+        };
+      },
+    };
+  })();
+  </script>
+  <script src="/wasm-client/WasmPlayer.js"></script>
+</body>
+</html>

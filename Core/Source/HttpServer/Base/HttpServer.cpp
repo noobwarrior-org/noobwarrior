@@ -73,7 +73,8 @@ HttpServer::HttpServer(Core *core, std::string logName) :
     mRunningSecure(false),
     
     mRootHandler(this),
-    mTestHandler()
+    mTestHandler(),
+    mWasmClientHandler(this)
 {}
 
 HttpServer::~HttpServer() {
@@ -97,6 +98,9 @@ static void CFuncToObjectFuncHandler(struct evhttp_request *req, void *userdata)
 void HttpServer::SetupHandlers() {
     SetRequestHandler(nullptr, &mRootHandler);
     SetRequestHandler("/test", &mTestHandler);
+    SetRequestHandler("/wasm-client-stub.js", &mWasmClientHandler);
+    SetRequestHandler("/wasm-client/*", &mWasmClientHandler);
+    SetRequestHandler("/wasm-proxy/*", &mWasmClientHandler);
 }
 
 void HttpServer::ApplyHandlersToServer(evhttp *server) {
@@ -329,4 +333,8 @@ Core *HttpServer::GetCore() {
 
 OverlayFileSystem* HttpServer::GetVfs() {
     return mVfs;
+}
+
+std::string HttpServer::RegisterWasmProxySession(const std::string &host, uint16_t port, const std::string &cookie) {
+    return mWasmClientHandler.RegisterProxySession(host, port, cookie);
 }

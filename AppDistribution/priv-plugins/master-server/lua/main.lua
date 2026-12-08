@@ -355,6 +355,7 @@ local sitemap = {
     ["/home"] = "/src/index.lhp",
     ["/servers"] = "/src/servers.lhp",
     ["/join"] = "/src/join.lhp",
+    ["/play/wasm"] = "/src/wasm_play.lhp",
     ["/login"] = "/src/login.lhp",
     ["/register"] = "/src/register.lhp",
     ["/workshop"] = "/src/workshop.lhp",
@@ -533,6 +534,7 @@ master = http_base.CreateServer({
     Sitemap = sitemap,
     OfflinePage = "/src/offline.lhp"
 })
+_G.MASTERSERVER_HTTP = master
 master:MountVolume("/", "/static") -- also mount our own static directory alongside the shared http server's
 if reg.GetKeyValue("master.autostart") then
     local http_port = reg.GetKeyValue("master.http_port") or 80

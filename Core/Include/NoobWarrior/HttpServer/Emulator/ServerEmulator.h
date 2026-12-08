@@ -158,6 +158,7 @@ class ServerEmulator : public HttpServer {
 public:
     static constexpr const char *kIdentityHeader = "X-NoobWarrior-Emulator-Id";
     static constexpr const char *kProxyChainHeader = "X-NoobWarrior-Proxy-Chain";
+    static constexpr uint16_t kRbxTransportPortOffset = 1000;
 
     enum class Mode {
         Local,
@@ -282,6 +283,8 @@ public:
     // This function is called so ClientVersionStudioHandler always has reliable results on what Studio version is running.
     void SetLaunchedStudioVersion(const std::string &version, const std::string &hash);
     std::pair<std::string, std::string> GetLaunchedStudioVersion() const;
+    void SetLaunchedStudioServerPort(uint16_t port);
+    uint16_t GetLaunchedStudioServerPort() const;
     
     std::string ResolveAdvertisedAddress(const std::string &localAddr,
                                          bool waitForDetection = false);
@@ -486,6 +489,7 @@ private:
     mutable std::mutex mLaunchedStudioMutex;
     std::string mLaunchedStudioVersion {};
     std::string mLaunchedStudioHash {};
+    uint16_t mLaunchedStudioServerPort {0};
 
     // Avatar appearances federated from joining clients, keyed by their user id (see the public
     // Set/Get/ClearAvatarOverride methods). Each value is a /v1.1/avatar-fetch response body.

@@ -1,0 +1,55 @@
+<?lua
+-- ////////////////////////////////////////////////////////////////////////////////
+-- noobWarrior
+-- Plugin: Server Emulator Frontend
+-- File: wasm_play.lhp
+-- Description: Launches the browser WASM WebClient directly against this server emulator.
+-- Started by: Hattozo
+-- Started on: 12/8/2026
+-- ////////////////////////////////////////////////////////////////////////////////
+include("plugin://http-base@noobwarrior.org/src/games_common.lhp")
+include("plugin://http-base@noobwarrior.org/src/home_common.lhp")
+
+if not core.HasWasmClient() then
+    http_response_code(404)
+    pageTitle = "Web Player Unavailable"
+    include("header.lhp")
+    echo('<h1>Web Player Unavailable</h1><p>No Roblox WASM WebClient build is installed in the engines directory.</p><p><a href="/servers">Back to Servers</a></p>')
+    include("footer.lhp")
+    die("")
+end
+
+if games.needs_login() then
+    header("Location: /login")
+    http_response_code(302)
+    die("")
+end
+
+local placeId = tonumber(_GET["placeId"] or _GET["place"] or _POST["place"] or "")
+placeId = placeId and math.floor(placeId) or nil
+if placeId == nil or placeId <= 0 then
+    http_response_code(400)
+    pageTitle = "Play in Browser"
+    include("header.lhp")
+    echo('<h1>Play in Browser</h1><p>Missing or invalid place ID. Pick a running game server from <a href="/servers">Servers</a>.</p>')
+    include("footer.lhp")
+    die("")
+end
+
+local dbm = core.GetEmuDbManager()
+local db = dbm and dbm:GetFirstDbWhereItemExists(ItemType.Asset, placeId)
+local rows = db and db:QueryTyped("SELECT Name FROM Asset WHERE Id = ?;", placeId)
+local name = type(rows) == "table" and rows[1] and rows[1].Name or ("Place " .. placeId)
+
+if _USER and _USER.Id and _USER.Id > 0 then
+    home.record_recent_game(_USER.Id, placeId, name, "", 0)
+end
+
+wasmPlaceId = placeId
+wasmGameName = name
+wasmApiPrefix = ""
+wasmBackUrl = "/servers"
+wasmServerLabel = _SERVER.HTTP_HOST or "localhost"
+
+include("plugin://http-base@noobwarrior.org/src/wasm_play.lhp")
+?>

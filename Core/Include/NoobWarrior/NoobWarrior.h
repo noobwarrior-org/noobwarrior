@@ -229,6 +229,15 @@ public:
     std::vector<Engine> GetInstalledEngines();
     std::vector<Engine> GetAllEngines();
     std::filesystem::path GetEngineDirectory(const Engine &client);
+    // Returns the directory containing an installed Roblox WASM WebClient build (WebClient.wasm + WasmPlayer.js),
+    // checking registry "wasm.client_dir" first and then scanning <UserDataDir>/engines/.
+    std::optional<std::filesystem::path> GetWasmClientDir();
+
+    // Ensures a short-lived (<= 14 day) self-signed ECDSA P-256 certificate exists for Studio's
+    // RbxTransport WebTransport listener, and returns its combined cert+key PEM or base64 SHA-256 hash.
+    bool EnsureWebTransportCert();
+    std::string GetWebTransportCertPem();
+    std::string GetWebTransportCertHashBase64();
     // Resolve an engine specification (side + version, hash optional) to the best-matching installed engine,
     // using the same matcher as GetEngineDirectory. Lets callers adopt the real installed version
     // instead of a requested one that may not exist as an installed build. std::nullopt if none match.

@@ -115,6 +115,11 @@ static std::vector<std::string> SplitPath(const std::string &s) {
 static bool MatchRoute(const std::string &pattern, const std::string &path,
                        std::map<std::string, std::string> &params) {
     if (pattern == path) return true;
+    if (pattern.size() >= 2 && pattern.compare(pattern.size() - 2, 2, "/*") == 0) {
+        std::string_view prefix(pattern.data(), pattern.size() - 1); // includes trailing '/'
+        if (path.size() >= prefix.size() && path.compare(0, prefix.size(), prefix) == 0)
+            return true;
+    }
     if (pattern.find(':') == std::string::npos) return false;
 
     std::vector<std::string> pp = SplitPath(pattern);

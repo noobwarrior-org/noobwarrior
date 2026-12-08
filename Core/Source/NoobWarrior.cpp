@@ -1040,6 +1040,186 @@ void Core::AutocreateCert() {
     Out("AutocreateCert", "Generated key.pem and cert.pem");
 }
 
+std::optional<std::filesystem::path> Core::GetWasmClientDir() {
+    auto isValidWasmDir = [](const std::filesystem::path &dir) -> bool {
+        std::error_code ec;
+        return !dir.empty()
+            && std::filesystem::is_directory(dir, ec) && !ec
+            && std::filesystem::is_regular_file(dir / "WebClient.wasm", ec) && !ec
+            && std::filesystem::is_regular_file(dir / "WasmPlayer.js", ec) && !ec
+            && std::filesystem::is_regular_file(dir / "WebClient.js", ec) && !ec;
+    };
+
+    if (mRegistry != nullptr) {
+        if (auto configured = mRegistry->GetKeyValue<std::string>("wasm.client_dir");
+            configured.has_value() && !configured->empty()) {
+            std::filesystem::path p(*configured);
+            if (isValidWasmDir(p))
+                return p;
+        }
+    }
+
+    std::error_code ec;
+    std::filesystem::path enginesDir = GetUserDataDir() / NW_PATH_ENGINES;
+    if (!std::filesystem::is_directory(enginesDir, ec) || ec)
+        return std::nullopt;
+
+    std::optional<std::filesystem::path> newest;
+    std::filesystem::file_time_type newestTime {};
+    for (const auto &entry : std::filesystem::directory_iterator(enginesDir, ec)) {
+        if (ec) break;
+        if (!entry.is_directory(ec) || ec) continue;
+        if (!isValidWasmDir(entry.path())) continue;
+        auto mtime = entry.last_write_time(ec);
+        if (!newest.has_value() || (!ec && mtime > newestTime)) {
+            newest = entry.path();
+            newestTime = mtime;
+        }
+    }
+    return newest;
+}
+
+bool Core::EnsureWebTransportCert() {
+    std::filesystem::path sslDir = GetUserDataDir() / NW_PATH_SSL;
+    std::error_code ec;
+    std::filesystem::create_directories(sslDir, ec);
+    std::filesystem::path certPath = sslDir / "wt_cert.pem";
+    std::filesystem::path keyPath = sslDir / "wt_key.pem";
+
+    bool needsRegen = true;
+    if (std::filesystem::exists(certPath) && std::filesystem::exists(keyPath)) {
+#if defined(_WIN32)
+        FILE *existing = _wfopen(certPath.c_str(), L"rb");
+#else
+        FILE *existing = fopen(certPath.c_str(), "rb");
+#endif
+        if (existing) {
+            if (X509 *cert = PEM_read_X509(existing, nullptr, nullptr, nullptr)) {
+                EVP_PKEY *pub = X509_get0_pubkey(cert);
+                const bool isEc = pub != nullptr && EVP_PKEY_base_id(pub) == EVP_PKEY_EC;
+                // Must be currently valid and have at least 2 days remaining, and <= 14 days total validity
+                // (W3C WebTransport serverCertificateHashes rejects certs with validity > 14 days).
+                time_t now = std::time(nullptr);
+                time_t twoDaysFromNow = now + 2 * 24 * 3600;
+                const bool notExpired = X509_cmp_time(X509_get0_notBefore(cert), &now) <= 0
+                                     && X509_cmp_time(X509_get0_notAfter(cert), &twoDaysFromNow) > 0;
+                int days = 0, secs = 0;
+                const bool within14Days = ASN1_TIME_diff(&days, &secs, X509_get0_notBefore(cert), X509_get0_notAfter(cert)) != 0
+                                       && (static_cast<int64_t>(days) * 86400 + secs) <= 14 * 86400;
+                if (isEc && notExpired && within14Days)
+                    needsRegen = false;
+                X509_free(cert);
+            }
+            fclose(existing);
+        }
+    }
+    if (!needsRegen)
+        return true;
+
+    EVP_PKEY *pkey = EVP_EC_gen("P-256");
+    if (!pkey) {
+        Out("WebTransportCert", "Failed to generate ECDSA P-256 key");
+        return false;
+    }
+
+    X509 *x509 = X509_new();
+    X509_set_version(x509, 2);
+    ASN1_INTEGER_set(X509_get_serialNumber(x509), static_cast<long>(std::time(nullptr) & 0x7FFFFFFF));
+    X509_gmtime_adj(X509_getm_notBefore(x509), -300L);
+    X509_gmtime_adj(X509_getm_notAfter(x509), 10 * 24 * 3600L); // 10 days (browser WebTransport max is 14 days)
+    X509_set_pubkey(x509, pkey);
+
+    X509_NAME *name = X509_NAME_new();
+    X509_NAME_add_entry_by_txt(name, "CN", MBSTRING_ASC, (unsigned char*)"localhost", -1, -1, 0);
+    X509_set_subject_name(x509, name);
+    X509_set_issuer_name(x509, name);
+    X509_NAME_free(name);
+
+    {
+        X509V3_CTX ctx;
+        X509V3_set_ctx_nodb(&ctx);
+        X509V3_set_ctx(&ctx, x509, x509, nullptr, nullptr, 0);
+        const char *san = "DNS:localhost,IP:127.0.0.1";
+        if (X509_EXTENSION *ext = X509V3_EXT_conf_nid(nullptr, &ctx, NID_subject_alt_name, san)) {
+            X509_add_ext(x509, ext, -1);
+            X509_EXTENSION_free(ext);
+        }
+    }
+
+    if (!X509_sign(x509, pkey, EVP_sha256())) {
+        X509_free(x509);
+        EVP_PKEY_free(pkey);
+        Out("WebTransportCert", "Failed to sign ECDSA WebTransport certificate");
+        return false;
+    }
+
+#if defined(_WIN32)
+    FILE *fcrt = _wfopen(certPath.c_str(), L"wb");
+    FILE *fkey = _wfopen(keyPath.c_str(), L"wb");
+#else
+    FILE *fcrt = fopen(certPath.c_str(), "wb");
+    FILE *fkey = fopen(keyPath.c_str(), "wb");
+#endif
+    bool ok = false;
+    if (fcrt && fkey) {
+        ok = PEM_write_X509(fcrt, x509) == 1
+          && PEM_write_PrivateKey(fkey, pkey, nullptr, nullptr, 0, nullptr, nullptr) == 1;
+    }
+    if (fcrt) fclose(fcrt);
+    if (fkey) fclose(fkey);
+
+    X509_free(x509);
+    EVP_PKEY_free(pkey);
+    if (ok)
+        Out("WebTransportCert", "Generated short-lived ECDSA P-256 WebTransport cert (wt_cert.pem / wt_key.pem)");
+    return ok;
+}
+
+std::string Core::GetWebTransportCertPem() {
+    if (!EnsureWebTransportCert())
+        return {};
+    std::filesystem::path certPath = GetUserDataDir() / NW_PATH_SSL / "wt_cert.pem";
+    std::filesystem::path keyPath = GetUserDataDir() / NW_PATH_SSL / "wt_key.pem";
+    std::ifstream fc(certPath, std::ios::binary);
+    std::ifstream fk(keyPath, std::ios::binary);
+    if (!fc.is_open() || !fk.is_open())
+        return {};
+    std::string certStr((std::istreambuf_iterator<char>(fc)), std::istreambuf_iterator<char>());
+    std::string keyStr((std::istreambuf_iterator<char>(fk)), std::istreambuf_iterator<char>());
+    if (!certStr.empty() && certStr.back() != '\n')
+        certStr.push_back('\n');
+    return certStr + keyStr;
+}
+
+std::string Core::GetWebTransportCertHashBase64() {
+    if (!EnsureWebTransportCert())
+        return {};
+    std::filesystem::path certPath = GetUserDataDir() / NW_PATH_SSL / "wt_cert.pem";
+#if defined(_WIN32)
+    FILE *f = _wfopen(certPath.c_str(), L"rb");
+#else
+    FILE *f = fopen(certPath.c_str(), "rb");
+#endif
+    if (!f)
+        return {};
+    X509 *cert = PEM_read_X509(f, nullptr, nullptr, nullptr);
+    fclose(f);
+    if (!cert)
+        return {};
+
+    unsigned char digest[EVP_MAX_MD_SIZE];
+    unsigned int digestLen = 0;
+    const int ok = X509_digest(cert, EVP_sha256(), digest, &digestLen);
+    X509_free(cert);
+    if (ok != 1 || digestLen != 32)
+        return {};
+
+    // Base64 encode 32 bytes -> 44 chars + NUL
+    unsigned char b64[64] = {};
+    int outLen = EVP_EncodeBlock(b64, digest, static_cast<int>(digestLen));
+    return std::string(reinterpret_cast<char*>(b64), static_cast<size_t>(outLen));
+}
+
 Backup::Process* Core::CreateBackupProcess(const Backup::ProcessOptions options) {
     return new Backup::Process(this, options);
 }

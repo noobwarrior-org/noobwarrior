@@ -33,6 +33,7 @@
 #include <NoobWarrior/Registry.h>
 
 #include <nlohmann/json.hpp>
+#include <openssl/evp.h>
 #if !defined(_WIN32)
 #include <netinet/in.h>
 #else
@@ -236,11 +237,14 @@ bool GameJoinHandler::StartServerForJoiner(evhttp_request *req, int64_t placeId,
         return false;
     }
 
-    // The server runs the era the game asks for (see ServerEmulator::ChooseEraForPlace). Android only
-    // has 749 clients, so they always get a 749 server.
-    const char *userAgent = evhttp_find_header(evhttp_request_get_input_headers(req), "User-Agent");
-    const int serverEra = userAgent != nullptr && std::string_view(userAgent).find("Android") != std::string_view::npos
-        ? 749 : mEmu->ChooseEraForPlace(placeId).value_or(574);
+    // The server runs the era the game asks for (see ServerEmulator::ChooseEraForPlace). Android
+    // and the WASM WebClient only have 749 clients, so they always get a 749 server.
+    evkeyvalq *inHeaders = evhttp_request_get_input_headers(req);
+    const char *userAgent = evhttp_find_header(inHeaders, "User-Agent");
+    const bool isWasmClient = evhttp_find_header(inHeaders, "X-NoobWarrior-Wasm") != nullptr;
+    const bool needs749 = isWasmClient
+        || (userAgent != nullptr && std::string_view(userAgent).find("Android") != std::string_view::npos);
+    const int serverEra = needs749 ? 749 : mEmu->ChooseEraForPlace(placeId).value_or(574);
     if (!mEmu->EnsureGameServer(placeId, &refusal, serverEra, true))
         return false;
     mLastServerStart[joiner] = now;
@@ -498,6 +502,39 @@ void GameJoinHandler::HandleLocally(evhttp_request *req) {
         {"PrivateServerOwnerID", 0},
         {"PrivateServerID", ""},
     };
+
+    // Browser WASM clients connect to Studio 0.749's RbxTransport WebTransport listener instead of RakNet UDP.
+    evkeyvalq *reqHeaders = evhttp_request_get_input_headers(req);
+    const char *wasmHdr = evhttp_find_header(reqHeaders, "X-NoobWarrior-Wasm");
+    const char *uaHdr = evhttp_find_header(reqHeaders, "User-Agent");
+    const bool isWasmJoin = wasmHdr != nullptr
+        || (uaHdr != nullptr && std::string_view(uaHdr).find("Mozilla/") != std::string_view::npos
+            && std::string_view(uaHdr).find("Roblox/") == std::string_view::npos);
+    if (isWasmJoin) {
+        const uint16_t wtPort = static_cast<uint16_t>(port + ServerEmulator::kRbxTransportPortOffset);
+        const std::string certHash = mCore->GetWebTransportCertHashBase64();
+        nlohmann::json netStackCfg = {
+            {"port", wtPort},
+        };
+        if (!certHash.empty())
+            netStackCfg["certHashes"] = nlohmann::json::array({ certHash });
+        const std::string cfgJson = netStackCfg.dump();
+        std::string cfgB64(((cfgJson.size() + 2) / 3) * 4 + 1, '\0');
+        int b64Len = EVP_EncodeBlock(
+            reinterpret_cast<unsigned char*>(cfgB64.data()),
+            reinterpret_cast<const unsigned char*>(cfgJson.data()),
+            static_cast<int>(cfgJson.size()));
+        cfgB64.resize(b64Len > 0 ? static_cast<size_t>(b64Len) : 0);
+
+        joinScript["NetStackPort"] = wtPort;
+        joinScript["NetStackTokenValue"] = "";
+        joinScript["NetStackConfig"] = cfgB64;
+        joinScript["GameFqdn"] = address;
+        joinScript["gameFqdn"] = address;
+        joinScript["IsLocalDebugRcc"] = true;
+        mCore->Out("GameJoinHandler", "Attached WASM WebTransport config -> {}:{} (certHash={})",
+                   address, wtPort, certHash);
+    }
 
     std::string ticket = "1"; // 1 is just a placeholder ticket if the auth system is off
 

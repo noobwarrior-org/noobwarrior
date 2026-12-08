@@ -41,19 +41,26 @@ else
         local emuName = (r.node.Name ~= nil and r.node.Name ~= "") and r.node.Name
             or (r.node.Ip .. ":" .. tostring(r.node.Port))
         local players = string.format("%d", r.srv.Players or 0)
+        local wasmBtn = ""
+        if core.HasWasmClient() and tonumber(placeId) and tonumber(placeId) > 0 then
+            wasmBtn = string.format(' <a class="join-button" href="/play/wasm?emu=%s&amp;port=%d&amp;placeId=%s">Play in Browser</a>',
+                _G.MASTERSERVER_URL_ENCODE(r.node.Ip), tonumber(r.node.Port) or 0,
+                _G.MASTERSERVER_URL_ENCODE(tostring(placeId or "")))
+        end
         echo(string.format([[<tr>
             <td>%s</td>
             <td>%s</td>
             <td>%s</td>
             <td>%s</td>
-            <td><a class="join-button" href="/join?emu=%s&amp;port=%d&amp;placeId=%s&amp;serverId=%d">Join</a></td>
+            <td><a class="join-button" href="/join?emu=%s&amp;port=%d&amp;placeId=%s&amp;serverId=%d">Join</a>%s</td>
         </tr>]],
             _G.MASTERSERVER_HTML_ESCAPE(gameName),
             _G.MASTERSERVER_HTML_ESCAPE(emuName),
             _G.MASTERSERVER_HTML_ESCAPE(r.srv.Version or ""),
             players,
             _G.MASTERSERVER_URL_ENCODE(r.node.Ip), tonumber(r.node.Port) or 0,
-            _G.MASTERSERVER_URL_ENCODE(tostring(placeId or "")), tonumber(r.srv.Pid) or 0))
+            _G.MASTERSERVER_URL_ENCODE(tostring(placeId or "")), tonumber(r.srv.Pid) or 0,
+            wasmBtn))
     end
     echo("</tbody></table>")
 end

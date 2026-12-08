@@ -1920,6 +1920,8 @@ EngineLaunchResponse Core::LaunchEngine(
         std::string ver  = params.Engine.Version.empty() ? Pe::ReadProductVersion(exe) : params.Engine.Version;
         std::string hash = params.Engine.Hash.empty() ? engineDir.filename().string() : params.Engine.Hash;
         mServerEmulator->SetLaunchedStudioVersion(ver, hash);
+        mServerEmulator->SetLaunchedStudioServerPort(
+            params.LaunchSide == EngineSide::Server ? params.Port.value_or(53640) : 0);
         Out("LaunchEngine", "Studio client-version pinned to \"{}\" (upload {})", ver, hash);
     }
 

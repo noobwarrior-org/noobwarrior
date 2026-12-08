@@ -26,6 +26,7 @@
 #include "Handler.h"
 #include "RootHandler.h"
 #include "TestHandler.h"
+#include "WasmClientHandler.h"
 
 #include <NoobWarrior/Lua/LuaSignal.h>
 #include <NoobWarrior/Url.h>
@@ -84,6 +85,8 @@ public:
     Core *GetCore();
     OverlayFileSystem* GetVfs();
 
+    std::string RegisterWasmProxySession(const std::string &host, uint16_t port, const std::string &cookie);
+
 protected:
     virtual void SetupHandlers();
     bool mRunning;
@@ -102,6 +105,7 @@ protected:
     //////////////// Handlers ////////////////
     RootHandler mRootHandler;
     TestHandler mTestHandler;
+    WasmClientHandler mWasmClientHandler;
 
     std::vector<std::unique_ptr<std::tuple<Handler*, void*>>> HandlerUserdata;
 

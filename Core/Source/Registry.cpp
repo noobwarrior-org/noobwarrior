@@ -106,6 +106,9 @@ RegistryResponse Registry::Open() {
     SetKeyValueIfNotSet("gui.handle_join_links", true);
     SetKeyComment("gui.handle_join_links", "If true, the desktop app registers itself for noobwarrior:// links when it starts, so Play buttons on websites open it. Portable copies never register.");
 
+    SetKeyValueIfNotSet<std::string>("wasm.client_dir", "");
+    SetKeyComment("wasm.client_dir", "Path to an extracted Roblox WASM WebClient build (containing WebClient.wasm and WasmPlayer.js). Leave empty to auto-discover one inside the engines folder.");
+
     SetKeyValueIfNotSet("internet.roblox.asset_delivery", "https://assetdelivery.roblox.com/v1/asset/?id={}");
     SetKeyValueIfNotSet("internet.roblox.asset_details", "https://economy.roblox.com/v2/assets/{}/details");
     SetKeyValueIfNotSet("internet.roblox.asset_batch_details", "https://develop.roblox.com/v1/assets?assetIds={}");

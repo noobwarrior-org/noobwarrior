@@ -12,11 +12,13 @@ The only official website for noobWarrior is at [https://noobwarrior.org](https:
 Do note that if you want to access game and editor functionality, you will have to provide a copy of Roblox Studio 0.749.0.7491426, or a copy of Roblox versions 0.574.0.5740446 or 0.463.0.417004. We cannot provide them ourselves. Sorry.
 
 ## Compatible Roblox versions
-- Roblox Studio 0.749.0.7491426 (version-7f4fdf0456f844a4) (2026M)
-- Roblox Player 0.574.0.5740446 (version-08c4cfa3d43c47ef) (2023M)
-- Roblox Studio 0.574.0.5740446 (version-c2e4d104afaf449c) (2023M)
-- Roblox Player 0.463.0.417004 (version-5a54208fe8e24e87) (2021E)
-- Roblox Studio 0.463.0.417004 (version-ef266da340bc4058) (2021E)
+- WebClient 0.749.0.7491426 (version-aef21dbbee1e453e) (2026L) (Works cross-platform, ofc)
+- Android 2.748.1527 (2026L) (Works cross-platform because of Android Runtime)
+- WindowsStudio 0.749.0.7491426 (version-7f4fdf0456f844a4) (2026M)
+- WindowsPlayer 0.574.0.5740446 (version-08c4cfa3d43c47ef) (2023M)
+- WindowsStudio 0.574.0.5740446 (version-c2e4d104afaf449c) (2023M)
+- WindowsPlayer 0.463.0.417004 (version-5a54208fe8e24e87) (2021E)
+- WindowsStudio 0.463.0.417004 (version-ef266da340bc4058) (2021E)
 - RCCService 0.463.0.417004 (version-07b64feec0bd47c1) (2021E)
 
 Anything not on this list will probably crash when you try to load it into noobWarrior.

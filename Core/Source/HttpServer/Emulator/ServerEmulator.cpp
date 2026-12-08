@@ -234,6 +234,13 @@ void ServerEmulator::SetupHandlers() {
     SetRequestHandler("/v1/assets/batch/", &mAssetBatchHandler);
     SetRequestHandler("/v2/assets/batch", &mAssetBatchHandler);
     SetRequestHandler("/v2/assets/batch/", &mAssetBatchHandler);
+    SetRequestHandler("/v3/assets/batch", &mAssetBatchHandler);
+    SetRequestHandler("/v3/assets/batch/", &mAssetBatchHandler);
+    SetRequestHandler("/v3/assets/prewarm", &mTelemetryHandler);
+    SetRequestHandler("/v1/traces", &mTelemetryHandler);
+    SetRequestHandler("/pe", &mTelemetryHandler);
+    SetRequestHandler("/user-heartbeats-api/pulse", &mTelemetryHandler);
+    SetRequestHandler("/player-hydration-service/v1/players/signed", &mAppStubHandler, (void *)R"({})");
 
     SetRequestHandler("/video/v1/:assetId/:hash/:file", &mVideoHandler);
 
@@ -253,6 +260,16 @@ void ServerEmulator::SetupHandlers() {
     SetRequestHandler("/v2/settings/application/PCStudioApp/bucket/:bucket", &mClientSettingsV2StudioHandler);
     SetRequestHandler("/v2/settings/application/PCStudioAppCJV", &mClientSettingsV2StudioHandler);
     SetRequestHandler("/v2/settings/application/PCStudioAppCJV/bucket/:bucket", &mClientSettingsV2StudioHandler);
+    SetRequestHandler("/v2/settings/application/WebClientApp", &mWasmClientHandler, (void *)"settings");
+    SetRequestHandler("/v2/settings/application/WebClientApp/bucket/:bucket", &mWasmClientHandler, (void *)"settings");
+    SetRequestHandler("/v2/settings/application/MacWebClientApp", &mWasmClientHandler, (void *)"settings");
+    SetRequestHandler("/v2/settings/application/MacWebClientApp/bucket/:bucket", &mWasmClientHandler, (void *)"settings");
+    SetRequestHandler("/v2/settings/application/WindowsWebClientApp", &mWasmClientHandler, (void *)"settings");
+    SetRequestHandler("/v2/settings/application/WindowsWebClientApp/bucket/:bucket", &mWasmClientHandler, (void *)"settings");
+    SetRequestHandler("/v2/settings/application/AndroidWebClientApp", &mWasmClientHandler, (void *)"settings");
+    SetRequestHandler("/v2/settings/application/AndroidWebClientApp/bucket/:bucket", &mWasmClientHandler, (void *)"settings");
+    SetRequestHandler("/v2/settings/application/iOSWebClientApp", &mWasmClientHandler, (void *)"settings");
+    SetRequestHandler("/v2/settings/application/iOSWebClientApp/bucket/:bucket", &mWasmClientHandler, (void *)"settings");
 
     SetRequestHandler("/v2/client-version/WindowsStudio64", &mClientVersionStudioHandler);
     SetRequestHandler("/v2/client-version/WindowsPlayer", &mClientVersionStudioHandler);
@@ -379,6 +396,13 @@ void ServerEmulator::SetupHandlers() {
 
     SetRequestHandler("/gamejoin/v1/join-game", &mGameJoinHandler);
     SetRequestHandler("/v1/join-game", &mGameJoinHandler);
+    SetRequestHandler("/gamejoin/v2/join-game", &mGameJoinHandler);
+    SetRequestHandler("/v2/join-game", &mGameJoinHandler);
+    SetRequestHandler("/gamejoin/v1/join-game-instance", &mGameJoinHandler);
+    SetRequestHandler("/v1/join-game-instance", &mGameJoinHandler);
+    SetRequestHandler("/gamejoin/v2/join-game-instance", &mGameJoinHandler);
+    SetRequestHandler("/v2/join-game-instance", &mGameJoinHandler);
+    SetRequestHandler("/v1/games/multiget/thumbnails", &mAppStubHandler, (void *)R"({"data":[]})");
     SetRequestHandler("/universal-app-configuration/v1/behaviors/app-policy/content", &mAppBehaviorsHandler);
     SetRequestHandler("/universal-app-configuration/v1/behaviors/app-patch/content", &mAppBehaviorsHandler);
     SetRequestHandler("/v1/authentication-ticket/redeem", &mAuthTicketRedeemHandler);
@@ -1029,6 +1053,16 @@ void ServerEmulator::SetLaunchedStudioVersion(const std::string &version, const 
 std::pair<std::string, std::string> ServerEmulator::GetLaunchedStudioVersion() const {
     std::lock_guard lock(mLaunchedStudioMutex);
     return { mLaunchedStudioVersion, mLaunchedStudioHash };
+}
+
+void ServerEmulator::SetLaunchedStudioServerPort(uint16_t port) {
+    std::lock_guard lock(mLaunchedStudioMutex);
+    mLaunchedStudioServerPort = port;
+}
+
+uint16_t ServerEmulator::GetLaunchedStudioServerPort() const {
+    std::lock_guard lock(mLaunchedStudioMutex);
+    return mLaunchedStudioServerPort;
 }
 
 namespace {

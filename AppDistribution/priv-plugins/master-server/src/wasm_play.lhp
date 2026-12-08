@@ -1,0 +1,122 @@
+<?lua
+-- ////////////////////////////////////////////////////////////////////////////////
+-- noobWarrior
+-- Plugin: Master Server
+-- File: wasm_play.lhp
+-- Description: Launches the browser WASM WebClient against a running game server hosted on an
+--              announced Server Emulator, proxying Roblox web API calls through /wasm-proxy/.
+-- Started by: Hattozo
+-- Started on: 12/8/2026
+-- ////////////////////////////////////////////////////////////////////////////////
+if not core.HasWasmClient() then
+    http_response_code(404)
+    pageTitle = "Web Player Unavailable"
+    include("header.lhp")
+    echo('<h1>Web Player Unavailable</h1><p>No Roblox WASM WebClient build is installed in the engines directory.</p><p><a href="/servers">Back to Servers</a></p>')
+    include("footer.lhp")
+    die("")
+end
+
+local emuHost = _GET["emu"]
+local emuPort = tonumber(_GET["port"])
+local placeId = tonumber(_GET["placeId"] or _GET["place"])
+placeId = placeId and math.floor(placeId) or nil
+
+if not emuHost or emuHost:match("^%s*$") or not emuPort or emuPort <= 0 or emuPort > 65535 or not placeId or placeId <= 0 then
+    http_response_code(400)
+    pageTitle = "Play in Browser"
+    include("header.lhp")
+    echo('<h1>Play in Browser</h1><p>Invalid join request: missing server emulator or place ID.</p><p><a href="/servers">Back to Servers</a></p>')
+    include("footer.lhp")
+    die("")
+end
+
+-- Only allow proxying to an emulator currently announced on this master server (prevents open SSRF).
+_G.MASTERSERVER_SWEEP_EMU_SERVERS()
+local matchedNode = nil
+for _, node in pairs(_G.EMU_SERVERS) do
+    if tostring(node.Ip) == tostring(emuHost) and tonumber(node.Port) == emuPort then
+        matchedNode = node
+        break
+    end
+end
+if matchedNode == nil then
+    http_response_code(404)
+    pageTitle = "Server Offline"
+    include("header.lhp")
+    echo('<h1>Server Offline</h1><p>That game server is no longer online in the server list.</p><p><a href="/servers">Back to Servers</a></p>')
+    include("footer.lhp")
+    die("")
+end
+
+local user = _SESSION.User or _G.MASTERSERVER_RESOLVE_SESSION_USER(_COOKIE[".ROBLOSECURITY"])
+if user == nil and reg.GetKeyValue("master.auth.require_for_joining") == true then
+    header("Location: /login")
+    http_response_code(302)
+    die("")
+end
+
+local function b64urlEncode(str)
+    local b = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
+    local out = {}
+    local n = #str
+    local i = 1
+    while i <= n do
+        local a = string.byte(str, i) or 0
+        local c = string.byte(str, i + 1)
+        local d = string.byte(str, i + 2)
+        local triple = a * 65536 + (c or 0) * 256 + (d or 0)
+        out[#out + 1] = b:sub(math.floor(triple / 262144) % 64 + 1, math.floor(triple / 262144) % 64 + 1)
+        out[#out + 1] = b:sub(math.floor(triple / 4096) % 64 + 1, math.floor(triple / 4096) % 64 + 1)
+        if c ~= nil then
+            out[#out + 1] = b:sub(math.floor(triple / 64) % 64 + 1, math.floor(triple / 64) % 64 + 1)
+        end
+        if d ~= nil then
+            out[#out + 1] = b:sub(triple % 64 + 1, triple % 64 + 1)
+        end
+        i = i + 3
+    end
+    return table.concat(out)
+end
+
+-- Build the credential forwarded to the target emulator:
+-- If this emulator runs in the same process in master auth mode, forward the local session cookie;
+-- otherwise mint a signed federated join voucher for slave-mode emulators.
+local proxyCookie = ""
+if user ~= nil then
+    local isLocalSameMaster = (emuHost == "127.0.0.1" or emuHost == "localhost" or emuHost == "::1")
+        and reg.GetKeyValue("emu.auth.type") ~= "slave"
+    if isLocalSameMaster and _COOKIE[".ROBLOSECURITY"] and _COOKIE[".ROBLOSECURITY"] ~= "" then
+        proxyCookie = _COOKIE[".ROBLOSECURITY"]
+    else
+        local myUrl = reg.GetKeyValue("master.public_url")
+        if _G.MASTERSERVER_BLANK(myUrl) then
+            myUrl = "https://" .. _G.MASTERSERVER_DOMAIN()
+        end
+        local voucher = _G.MASTERSERVER_FEDERATION.MintJoinVoucher(user, myUrl)
+        if voucher ~= nil then
+            proxyCookie = "fedvoucher." .. b64urlEncode(voucher.identity) .. "." .. voucher.actionId
+                .. "." .. b64urlEncode(voucher.body) .. "." .. voucher.signature
+        end
+    end
+end
+
+local token = _G.MASTERSERVER_HTTP:RegisterWasmProxySession(emuHost, math.floor(emuPort), proxyCookie)
+local gameName = _G.MASTERSERVER_RESOLVE_PLACE_NAME(placeId)
+if user ~= nil and user.Id and placeId > 0 then
+    include("plugin://http-base@noobwarrior.org/src/home_common.lhp")
+    home.record_recent_game(user.Id, placeId, gameName, emuHost, math.floor(emuPort))
+end
+
+local emuLabel = (matchedNode.Name ~= nil and matchedNode.Name ~= "")
+    and matchedNode.Name or (emuHost .. ":" .. tostring(math.floor(emuPort)))
+
+wasmPlaceId = placeId
+wasmGameName = gameName
+wasmApiPrefix = "/wasm-proxy/" .. token
+wasmBackUrl = "/servers"
+wasmServerLabel = emuLabel
+wasmSite = "master"
+
+include("plugin://http-base@noobwarrior.org/src/wasm_play.lhp")
+?>

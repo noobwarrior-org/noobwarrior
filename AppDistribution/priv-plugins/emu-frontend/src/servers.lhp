@@ -88,6 +88,9 @@ for _, srv in ipairs(servers) do
         join = '<a class="gl-join" href="/login">Log in to join</a>'
     else
         join = games.play_form(game.PlaceId, "Join")
+        if core.HasWasmClient() then
+            join = join .. string.format(' <a class="gl-join" href="/play/wasm?placeId=%d">Play in Browser</a>', game.PlaceId)
+        end
     end
 
     cards[#cards + 1] = string.format([[<article class="gl-server">
