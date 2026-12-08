@@ -159,7 +159,6 @@ local function loadFavorites()
     return out
 end
 
--- Check if a separate visible About panel is present (if not, show bio right under avatar like classic Roblox)
 local hasSeparateAbout = false
 for _, p in ipairs(panels) do
     if p.Kind == "about" and p.Visible ~= 0 then

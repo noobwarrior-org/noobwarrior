@@ -27,14 +27,8 @@ Help make some small contributions, later express your desire to help maintain t
 I will eventually have to make a more permanent solution, since closing off your development discussion to the public is not a good look.
 
 ## Policy on LLMs
-I would be a hypocrite to ban LLMs from this project entirely, as I've used them before in some aspects for this project. That being said, please make sure any LLM contributions provide some value to the project, instead of serving as a way to fill up your GitHub commit history. Please actually know what you're doing and have some technical background in this instead of vibe-coding entire contributions. Look at the codebase, get yourself experienced with it, and write some code by hand before submitting any LLM-related PRs. That's all I ask for.
+You can use it. Just know what you're doing.
 
-### Why did you use AI for some parts of the program??
-When this program was first being made, I kept a promise to myself that I'd release a proof of concept on September 1st of 2026. Using LLMs bought me time to fulfill that promise at the cost of less maintainability. I also think the value that this project provides to the Roblox community is enough to warrant using LLMs to speed up development.
+As of December 2026, I have switched to having LLM's write most of the code.
 
-That being said, there are real concerns with using AI like not being able to understand the code it writes, licensing issues that seem to be in a gray area, and the monopoly that frontier companies possess. If you're profusely anti-AI, you're "good enough" with C++, and have a decent understanding of how Roblox works in some capacity, then feel free to send PRs that replace LLM slop with human code. Search up the word "claude" in the repository to have a good understanding on what components are AI-assisted.
-
-As the project progresses and more people are willing to contribute, I expect that we will slowly refactor the code to be more maintainable and less dependent on the works of those that aren't even living beings.
-
-#### What parts were AI-assisted?
-The Android runtime, Local RCC/offline Studio implementation, voice chat implementation, in-game video implementation, Roblox-File-Format C++ rewrite, some of the API endpoints for the server emulator (like the toolbox and authentication), some code blocks in noobHook (the TLS cert redirection system and pinging system for instance), some unit tests, the file manager in the SDK (extends to the VFS implementation for databases), the avatar editor, and some other torturous boilerplate code that I could not be bothered to write by hand. Anything not listed here I either forgot to list or is hand-written by me.
+If this project receives a large amount of contributors and it's in a complete state, I will probably just switch the project to maintenance mode and switch back to handwritten code.

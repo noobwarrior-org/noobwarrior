@@ -4,7 +4,7 @@
 -- noobWarrior
 -- Plugin: HTTP Server Base
 -- File: src/game_preview.lhp
--- Description: Classic Roblox-style game/place preview page (/games/:id/:name).
+-- Description: Game/place preview page (/games/:id/:name).
 -- Started by: Hattozo
 -- Started on: 12/6/2026
 -- ////////////////////////////////////////////////////////////////////////////////

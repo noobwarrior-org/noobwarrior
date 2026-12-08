@@ -188,8 +188,6 @@ button:hover {
     font-size: 0.94em;
 }
 
-/* Identity panel (classic Roblox left-column top) */
-
 .nw-panel-identity .nw-panel-head {
     display: none;
 }
@@ -720,8 +718,6 @@ a.nw-feed-time:hover {
 .nw-game-live {
     color: var(--nw-success-text);
 }
-
-/* Friends (compact portrait row like classic Roblox) */
 
 .nw-friend-list {
     display: grid;
