@@ -774,7 +774,7 @@
             el._nwAv3dMounted = true;
             var userId = el.getAttribute("data-nw-avatar-user");
             var handle = el.getAttribute("data-nw-avatar-handle");
-            var defMode = el.getAttribute("data-nw-avatar-default") || "3d";
+            var defMode = el.getAttribute("data-nw-avatar-default") || "2d";
             var urls = [];
             if (userId) {
                 urls.push("/emu/v1/render/avatar-scene?userId=" + encodeURIComponent(userId));

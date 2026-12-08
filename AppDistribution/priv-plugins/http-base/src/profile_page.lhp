@@ -212,7 +212,7 @@ local function renderPanelBody(panel)
         local avatarClass = "nw-profile-avatar"
         if ctx.EnableAvatar3D and userId then
             avatarClass = "nw-profile-avatar nw-profile-avatar-full"
-            avatarAttrs = string.format(' data-nw-avatar-3d="1" data-nw-avatar-user="%d" data-nw-avatar-default="3d"', userId)
+            avatarAttrs = string.format(' data-nw-avatar-3d="1" data-nw-avatar-user="%d" data-nw-avatar-default="2d"', userId)
         end
 
         return string.format([[<div class="nw-identity-top">

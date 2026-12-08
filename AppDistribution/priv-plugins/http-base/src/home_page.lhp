@@ -99,7 +99,7 @@ local function renderPanelBody(panel)
         local avBox
         if ctx.EnableAvatar3D and userId then
             avBox = string.format(
-                '<div class="nw-home-avatar nw-home-avatar-full" data-nw-avatar-3d="1" data-nw-avatar-user="%d" data-nw-avatar-default="3d"><span class="nw-home-avatar-fallback">%s</span>%s</div>',
+                '<div class="nw-home-avatar nw-home-avatar-full" data-nw-avatar-3d="1" data-nw-avatar-user="%d" data-nw-avatar-default="2d"><span class="nw-home-avatar-fallback">%s</span>%s</div>',
                 userId, esc(initial), avImg)
         else
             avBox = string.format(

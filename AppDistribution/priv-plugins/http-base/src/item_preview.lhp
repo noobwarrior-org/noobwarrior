@@ -493,7 +493,7 @@ end
                 local enableUser3D = (itemTypeName == "User" and reg.GetKeyValue("emu.auth.enable_custom_pfp") ~= true)
                 local previewUrl = enableUser3D and string.format("/emu-thumbnail?assetId=%d&type=Avatar&size=420", id) or iconUrl
             ?>
-            <div class="ip-preview-box"<?lua if enableUser3D then echo(string.format(' data-nw-avatar-3d="1" data-nw-avatar-user="%d" data-nw-avatar-default="3d"', id)) end ?>>
+            <div class="ip-preview-box"<?lua if enableUser3D then echo(string.format(' data-nw-avatar-3d="1" data-nw-avatar-user="%d" data-nw-avatar-default="2d"', id)) end ?>>
                 <img src="<?lua echo(previewUrl) ?>" alt="<?lua echo(esc(itemName)) ?>" onerror="this.parentElement.classList.add('ip-preview-empty');this.remove();">
                 <span class="ip-corner-badge"><?lua echo(esc(displayType)) ?></span>
                 <?lua if not enableUser3D then ?>
