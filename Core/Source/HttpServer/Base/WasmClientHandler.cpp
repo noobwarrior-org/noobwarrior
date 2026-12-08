@@ -171,7 +171,7 @@ std::filesystem::path GetOrBuildPatchedWasm(Core *core, const std::filesystem::p
     const std::string stamp = origPath.generic_string() + "|" + std::to_string(origSize) + "|"
         + std::to_string(static_cast<long long>(mtimeNs)) + "|v1";
 
-    const std::filesystem::path cacheDir = core->GetUserDataDir() / "cache";
+    const std::filesystem::path cacheDir = core->GetUserDataDir() / NW_PATH_CACHE;
     const std::filesystem::path cachedWasm = cacheDir / "WebClient.nws1.wasm";
     const std::filesystem::path cachedMeta = cacheDir / "WebClient.nws1.meta";
 

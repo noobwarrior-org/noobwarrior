@@ -41,7 +41,7 @@ These can be turned off or rescheduled, but not deleted:
 | Task | Default | What it does |
 | --- | --- | --- |
 | Clear expired logins | Hourly, on | Deletes `LoginSession` rows unused for longer than `emu.auth.session_ttl_days`, in every database that allows runtime writes. This used to happen on every login. |
-| Clear temporary files | Hourly, on | Deletes the file browser's download zips in `temp/zips` once they're an hour old. This used to happen every time a zip was made. |
+| Clear temporary files | Hourly, on | Deletes the file browser's download zips in `cache/zips` once they're an hour old. This used to happen every time a zip was made. |
 | Delete old log files | Daily at 4:00, off | Deletes `.log` files older than its option, 30 days by default. The current session's log is never deleted. |
 | Back up databases | Daily at 3:00, off | Copies the master database and every database the user mounted into `backups/<date and time>/`, keeping as many backups as its option, 7 by default. |
 

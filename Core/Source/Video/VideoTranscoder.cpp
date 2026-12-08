@@ -475,7 +475,7 @@ VideoTranscoder::Options VideoTranscoder::OptionsFromRegistry() {
 std::filesystem::path VideoTranscoder::MakeTempDir() {
     const uint64_t serial = gTempCounter.fetch_add(1);
     const std::filesystem::path dir =
-        mCore->GetUserDataDir() / NW_PATH_TEMP / std::format("video-work-{}", serial);
+        mCore->GetUserDataDir() / NW_PATH_CACHE / std::format("video-work-{}", serial);
 
     std::error_code ec;
     std::filesystem::remove_all(dir, ec);
@@ -489,7 +489,7 @@ std::filesystem::path VideoTranscoder::GetSegmentCacheDir(const std::string &blo
                                                           const Options &options) {
     // The segment length is part of the key rather than the schema constant: changing it in the
     // registry has to regenerate, but it should not invalidate every other setting's cache too.
-    return mCore->GetUserDataDir() / NW_PATH_TEMP / "video-segments"
+    return mCore->GetUserDataDir() / NW_PATH_CACHE / "video-segments"
          / std::format("v{}-s{}", kVideoSegmentCacheSchema, options.SegmentSeconds)
          / (blobHash.empty() ? std::string("unknown") : blobHash);
 }

@@ -1008,7 +1008,7 @@ void Core::UpdateWine(std::function<bool(WineUpdateState, double)> callback) {
     const std::filesystem::path userDataDir = GetUserDataDir();
     const std::filesystem::path wineRoot = userDataDir / NW_PATH_WINE_ROOT;
     const std::filesystem::path winePrefix = ResolveWinePrefix(userDataDir, mRegistry);
-    const std::filesystem::path downloadsDir = userDataDir / NW_PATH_TEMP_DOWNLOADS;
+    const std::filesystem::path downloadsDir = userDataDir / NW_PATH_CACHE_DOWNLOADS;
     const uint16_t emuHttpsPort = mRegistry != nullptr
         ? static_cast<uint16_t>(mRegistry->GetKeyValue<int>("emu.https_port").value_or(53640))
         : 53640;
@@ -1675,7 +1675,7 @@ bool Core::WriteServerRbxl(int64_t placeId, int version,
     }
 
     const std::filesystem::path cacheDirectory =
-        GetUserDataDir() / NW_PATH_TEMP / "studio-server-places" /
+        GetUserDataDir() / NW_PATH_CACHE / "studio-server-places" /
         ("v" + std::to_string(kStudioServerPlaceCacheSchema));
     uint64_t placeBytes = 0;
     std::string error;

@@ -552,8 +552,8 @@ Error FileBrowser::Zip(Core *core, Root root, const std::vector<std::string> &pa
         sources.push_back(*real);
     }
 
-    const std::string relativeFolder = "temp/zips";
-    const fs::path folder = core->GetUserDataDir() / "temp" / "zips";
+    const std::string relativeFolder = "cache/zips";
+    const fs::path folder = core->GetUserDataDir() / NW_PATH_CACHE / "zips";
     std::error_code ec;
     fs::create_directories(folder, ec);
     const std::string fileName = AuthUtil::RandomHex(8) + ".zip";
@@ -581,7 +581,7 @@ Error FileBrowser::Zip(Core *core, Root root, const std::vector<std::string> &pa
 }
 
 int FileBrowser::ClearOldZips(Core *core, std::chrono::seconds maxAge) {
-    const fs::path folder = core->GetUserDataDir() / "temp" / "zips";
+    const fs::path folder = core->GetUserDataDir() / NW_PATH_CACHE / "zips";
     const auto cutoff = fs::file_time_type::clock::now() - maxAge;
     int removed = 0;
     std::error_code ec;

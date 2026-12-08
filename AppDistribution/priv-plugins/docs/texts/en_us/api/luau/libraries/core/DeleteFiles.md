@@ -14,5 +14,5 @@ Deletes files and folders for good, folders with everything in them. A link insi
 
 # Example
 ```luau
-core.DeleteFiles("data", { "temp/old.zip" })
+core.DeleteFiles("data", { "cache/old.zip" })
 ```

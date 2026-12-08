@@ -103,10 +103,10 @@ Error Move(Core *core, Root root, const std::vector<std::string> &paths, std::st
 Error Write(Core *core, Root root, std::string_view folder, std::string_view name, std::string_view data,
             bool overwrite);
 
-// Zips files and folders into a temporary file under <userdata>/temp/zips and returns its path
+// Zips files and folders into a temporary file under <userdata>/cache/zips and returns its path
 // inside the data root. The task scheduler's "Clear temporary files" task deletes old ones.
 Error Zip(Core *core, Root root, const std::vector<std::string> &paths, std::string &zipPath);
-// Deletes zips that have been in <userdata>/temp/zips longer than maxAge, and says how many.
+// Deletes zips that have been in <userdata>/cache/zips longer than maxAge, and says how many.
 int ClearOldZips(Core *core, std::chrono::seconds maxAge);
 
 }

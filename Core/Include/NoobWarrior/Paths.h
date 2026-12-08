@@ -30,9 +30,9 @@
 
 #define NW_PATH_ENGINES "engines"
 
-#define NW_PATH_TEMP "temp"
-#define NW_PATH_TEMP_DOWNLOADS NW_PATH_TEMP / "downloads"
-#define NW_PATH_TEMP_DOWNLOADS_ENGINES NW_PATH_TEMP_DOWNLOADS / "engines"
+#define NW_PATH_CACHE "cache"
+#define NW_PATH_CACHE_DOWNLOADS NW_PATH_CACHE / "downloads"
+#define NW_PATH_CACHE_DOWNLOADS_ENGINES NW_PATH_CACHE_DOWNLOADS / "engines"
 
 #define NW_PATH_LOGS "logs"
 
