@@ -96,7 +96,8 @@ static void ReportEngineLaunchProgress(const EngineLaunchProgressCallback &callb
 
 const SupportedEngine NoobWarrior::kSupportedEngines[] = {
     { EngineSide::Studio, "0.749.0.7491426", "version-7f4fdf0456f844a4" },
-    { EngineSide::Client, "2.748.1527",      "android-2.748.1527" },
+    { EngineSide::Client, "0.749.0.7491426", "version-aef21dbbee1e453e", EngineOs::Web },
+    { EngineSide::Client, "2.748.1527",      "android-2.748.1527", EngineOs::Android },
     { EngineSide::Client, "0.574.0.5740446", "version-08c4cfa3d43c47ef" },
     { EngineSide::Studio, "0.574.0.5740446", "version-c2e4d104afaf449c" },
     { EngineSide::Client, "0.463.0.417004",  "version-5a54208fe8e24e87" },
@@ -107,7 +108,7 @@ const size_t NoobWarrior::kSupportedEngineCount = std::size(kSupportedEngines);
 
 const SupportedEngine *NoobWarrior::FindSupportedEngine(const Engine &engine) {
     for (const auto &supported : kSupportedEngines) {
-        if (supported.Side == engine.Side && engine.Version == supported.Version)
+        if (supported.Side == engine.Side && supported.Os == engine.Os && engine.Version == supported.Version)
             return &supported;
     }
     return nullptr;
@@ -136,6 +137,7 @@ const char *ArchitectureAsString(EngineArchitecture arch) {
     case EngineArchitecture::x86: return "x86";
     case EngineArchitecture::x86_64: return "x86_64";
     case EngineArchitecture::arm64: return "arm64";
+    case EngineArchitecture::wasm32: return "wasm32";
     }
     return "?";
 }
@@ -521,6 +523,29 @@ std::optional<Engine> NoobWarrior::InspectEngineDirectory(const std::filesystem:
         }
     }
 
+    {
+        std::error_code wasmEc;
+        const std::filesystem::path wasm = dir / "WebClient.wasm";
+        if (std::filesystem::is_regular_file(wasm, wasmEc)
+                && std::filesystem::is_regular_file(dir / "WasmPlayer.js", wasmEc)
+                && std::filesystem::is_regular_file(dir / "WebClient.js", wasmEc)) {
+            Engine engine {};
+            engine.Source       = EngineSource::Local;
+            engine.Os           = EngineOs::Web;
+            engine.Type         = EngineType::Roblox;
+            engine.Side         = EngineSide::Client;
+            engine.Hash         = dir.filename().string();
+            engine.FilePath     = wasm;
+            engine.Architecture = EngineArchitecture::wasm32;
+            // client-settings/client-version.json is whatever was live when it was archived, not this build.
+            std::ifstream report(dir / "download-report.json");
+            nlohmann::json json = nlohmann::json::parse(report, nullptr, false);
+            if (json.is_object() && json.contains("engineVersion") && json["engineVersion"].is_string())
+                engine.Version = json["engineVersion"].get<std::string>();
+            return engine;
+        }
+    }
+
     static const std::unordered_map<std::string, EngineSide> exeToSide = {
         {"RobloxPlayerBeta.exe", EngineSide::Client},
         {"RCCService.exe",       EngineSide::Server},
@@ -612,6 +637,9 @@ static std::optional<Engine> PickBestMatch(const std::vector<Engine> &installed,
         if (!want.Hash.empty() && candidate.Hash != want.Hash)
             continue;
         if (candidate.Side != want.Side)
+            continue;
+        // A WebClient runs in a browser, so a native launch must never resolve to one.
+        if ((candidate.Os == EngineOs::Web) != (want.Os == EngineOs::Web))
             continue;
 
         if (!want.Version.empty() && !candidate.Version.empty()
@@ -820,7 +848,7 @@ std::optional<Engine> Core::ImportEngine(const std::filesystem::path &input, std
 
     auto detected = InspectEngineDirectory(source);
     if (!detected) {
-        error = "No RobloxPlayerBeta.exe, RobloxStudioBeta.exe or RCCService.exe was found in \"" + source.string() + "\".";
+        error = "No RobloxPlayerBeta.exe, RobloxStudioBeta.exe, RCCService.exe or WebClient.wasm was found in \"" + source.string() + "\".";
         return std::nullopt;
     }
 

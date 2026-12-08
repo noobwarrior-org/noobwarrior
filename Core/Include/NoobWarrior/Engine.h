@@ -43,13 +43,15 @@ enum class EngineOs {
     Mac,
     Linux,
     Android,
-    Ios
+    Ios,
+    Web
 };
 
 enum class EngineArchitecture {
     x86,
     x86_64,
-    arm64
+    arm64,
+    wasm32
 };
 
 constexpr int EngineTypeCount = 1;
@@ -181,6 +183,7 @@ struct SupportedEngine {
     EngineSide  Side;
     const char *Version;
     const char *Hash;
+    EngineOs    Os = EngineOs::Windows;
 };
 
 extern const SupportedEngine kSupportedEngines[];

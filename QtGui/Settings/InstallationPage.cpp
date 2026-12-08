@@ -54,8 +54,13 @@ static std::map<EngineSide, QString> sIcons = {
     { EngineSide::Studio, QString(":/images/studio.png") }
 };
 
+static QString DescribeSide(const Engine &engine) {
+    QString side = QString::fromStdString(EngineSideAsString(engine.Side));
+    return engine.Os == EngineOs::Web ? "Web " + side : side;
+}
+
 static QString DescribeEngine(const Engine &engine) {
-    return QString("%1 %2").arg(QString::fromStdString(EngineSideAsString(engine.Side)),
+    return QString("%1 %2").arg(DescribeSide(engine),
                                 engine.Version.empty() ? QString("(unknown version)") : QString::fromStdString(engine.Version));
 }
 
@@ -152,9 +157,10 @@ void InstallationPage::Refresh() {
     for (const auto &engine : mEngines) {
         auto item = new QTreeWidgetItem(mTree);
         item->setIcon(0, QIcon(sIcons[engine.Side]));
-        item->setText(0, QString::fromStdString(EngineSideAsString(engine.Side)));
+        item->setText(0, DescribeSide(engine));
         item->setText(1, engine.Version.empty() ? QString("Unknown") : QString::fromStdString(engine.Version));
-        item->setText(2, engine.Architecture == EngineArchitecture::arm64    ? "ARM64"
+        item->setText(2, engine.Architecture == EngineArchitecture::wasm32   ? "WebAssembly"
+                         : engine.Architecture == EngineArchitecture::arm64  ? "ARM64"
                          : engine.Architecture == EngineArchitecture::x86_64 ? "64-bit"
                                                                              : "32-bit");
         item->setText(3, QString::fromStdString(engine.Hash));
@@ -188,9 +194,9 @@ void InstallationPage::UpdateHint() {
     if (mDragging)
         mHintLabel->setText("Release to add this build.");
     else if (mEngines.empty())
-        mHintLabel->setText("No Roblox builds are installed yet. Drag a Roblox folder, the executable inside it, or a Roblox Android APK onto this page to add one.");
+        mHintLabel->setText("No Roblox builds are installed yet. Drag a Roblox folder, the executable inside it, a Roblox WebClient folder, or a Roblox Android APK onto this page to add one.");
     else
-        mHintLabel->setText("Drag a Roblox folder (or the executable inside it), or a Roblox Android APK, onto this page to add another build.");
+        mHintLabel->setText("Drag a Roblox folder (or the executable inside it), a Roblox WebClient folder, or a Roblox Android APK onto this page to add another build.");
 
     QFont font = mHintLabel->font();
     font.setBold(mDragging);
@@ -252,7 +258,7 @@ void InstallationPage::QueueImport(const QString &path) {
     auto detected = InspectEngineDirectory(dir);
     if (!detected) {
         QMessageBox::warning(this, "Not a Roblox folder",
-            QString("No RobloxPlayerBeta.exe, RobloxStudioBeta.exe or RCCService.exe was found in \"%1\".").arg(QString::fromStdWString(dir.wstring())));
+            QString("No RobloxPlayerBeta.exe, RobloxStudioBeta.exe, RCCService.exe or WebClient.wasm was found in \"%1\".").arg(QString::fromStdWString(dir.wstring())));
         return;
     }
 
