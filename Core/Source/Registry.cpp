@@ -423,7 +423,7 @@ RegistryResponse Registry::Open() {
 
     SetKeyValueIfNotSet("emu.permissions.access.library", 1);
 
-    SetKeyValueIfNotSet("emu.permissions.access.control_panel", 200);
+    SetKeyValueIfNotSet("emu.permissions.access.control_panel", 100);
 
     SetKeyValueIfNotSet("emu.permissions.remote_start_server", 1);
     SetKeyComment("emu.permissions.remote_start_server", "What rank is able to remotely start game servers? Remotely starting game servers means being able to click \"Play\" on a game and having a server automatically launch for you if none exists.");

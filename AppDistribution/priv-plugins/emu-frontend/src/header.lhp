@@ -42,14 +42,20 @@ siteNavLeft = {
 }
 if _SESSION.User then
     siteNavRight = {
-        { "/control-panel", "Control Panel" },
         { "/messages", "Messages" },
         { "/settings", "Settings" },
         { string.format("/users/%d/profile", _SESSION.User.Id), _SESSION.User.DisplayName or _SESSION.User.Name },
-        { "/emu/v1/logout", "Logout" },
+        { "/emu/v1/logout", "Logout" }
     }
+    if has_permission("access.control_panel") then
+        table.insert(siteNavRight, 1, { "/control-panel", "Control Panel" })
+    end
 else
-    siteNavRight = { { "/settings", "Settings" }, { "/login", "Login" } }
+    siteNavRight = {
+        { "/settings", "Settings" },
+        { "/login", "Login" },
+        { "/register", "Register" }
+    }
 end
 
 include("plugin://http-base@noobwarrior.org/src/site_header.lhp")

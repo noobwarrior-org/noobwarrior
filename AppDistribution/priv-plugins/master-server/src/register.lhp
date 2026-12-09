@@ -21,10 +21,10 @@ if _GET["err"] then
     echo('<p class="cp-flash cp-error">' .. regesc(_GET["err"]) .. "</p>")
 end
 if registrationMode == "closed" then
-    echo("<p>Registration is closed on this server. Ask its staff if you'd like an account.</p>")
+    echo("<p>Registration is closed on this server.</p>")
 else
     if registrationMode == "invite" then
-        echo("<p>You need an invite key from a player to join this server.</p>")
+        echo("<p>You need an invite key from someone to join this server.</p>")
     end
 ?>
 

@@ -18,14 +18,8 @@ if not has_permission("access.control_panel") then
     return
 end
 
-if _GET["category"] == nil then
-    header("Location: /control-panel?category=general")
-    http_response_code(302)
-    return
-end
-
 local category_permissions = {
-    general       = "access.control_panel",
+    general       = "control_panel.execute",
     registration  = "items.write",
     items         = "items.write",
     databases     = "items.write",
@@ -52,6 +46,18 @@ local function may_open(category)
     local permission = category_permissions[category]
     if permission == nil then return true end
     return has_permission(permission)
+end
+
+if _GET["category"] == nil then
+    local category = "general"
+    if not may_open(category) then
+        -- The general category has pretty high permissions, so most staff won't be able to open it.
+        -- Redirect here because this is the first category with the lowest permission
+        category = "users"
+    end
+    header("Location: /control-panel?category="..category)
+    http_response_code(302)
+    return
 end
 
 local button_names = {
@@ -87,11 +93,18 @@ if cpExtraSections then
 end
 
 local function SetupSidebar(categories)
-    for _, category in ipairs(categories) do
-        if category.Name then
+    for _, category in categories do
+        local areThereAnyButtons = false
+        for _, buttonName in category.Buttons do
+            if may_open(buttonName) then
+                areThereAnyButtons = true
+                break
+            end
+        end
+        if category.Name and areThereAnyButtons then
             echo("<h3>"..category.Name.."</h3>")
         end
-        for i, buttonName in ipairs(category.Buttons) do
+        for i, buttonName in category.Buttons do
             if not may_open(buttonName) then
                 -- skip: hiding the link is only cosmetic, the body check below is the real gate
             elseif buttonName ~= "emergency" then
@@ -100,7 +113,9 @@ local function SetupSidebar(categories)
                 echo(string.format("<a href=\"control-panel?category=%s\" class=\"%s\" style=\"color: var(--nw-error);\">%s</a>", buttonName, _GET["category"] == buttonName and "active" or "", button_names[buttonName]))
             end
         end
-        echo("<hr>")
+        if areThereAnyButtons then
+            echo("<hr>")
+        end
     end
 end
 ?>
