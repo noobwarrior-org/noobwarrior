@@ -33,6 +33,11 @@ return {
                 Title = "docs.user_guides.game_servers",
                 Fallback = "Running game servers",
                 File = "002-user-guides/003-game-servers.md"
+            },
+            {
+                Title = "docs.user_guides.overlay",
+                Fallback = "Using the in-game overlay",
+                File = "002-user-guides/004-overlay.md"
             }
         }
     }

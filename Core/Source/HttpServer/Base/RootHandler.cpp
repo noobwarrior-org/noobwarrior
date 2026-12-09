@@ -429,6 +429,27 @@ void RootHandler::OnRequest(evhttp_request* req, void *userdata) {
 
         delete[] data;
     }
+    for (const auto &entry : mServer->mLuaRouteHandlers) {
+        std::map<std::string, std::string> params;
+        if (MatchRoute(entry.route, path, params)) {
+            sol::table paramsTbl = mServer->GetCore()->GetLuaState()->create_table();
+            for (const auto &[k, v] : params)
+                paramsTbl[k] = v;
+            reqTbl["Params"] = paramsTbl;
+            sol::protected_function_result res = entry.callback(reqTbl);
+            if (!res.valid()) {
+                sol::error err = res;
+                mCore->Out("HttpServer", "Lua route handler '{}' failed: {}", entry.route, err.what());
+                if (!sentReply) {
+                    evhttp_send_error(req, HTTP_INTERNAL, "Internal Server Error");
+                    sentReply = true;
+                }
+            }
+            if (!sentReply)
+                evhttp_send_reply(req, HTTP_OK, nullptr, nullptr);
+            return;
+        }
+    }
     mServer->GetOnRequestSignal()->Fire(reqTbl);
     if (!sentReply)
         evhttp_send_reply(req, HTTP_OK, nullptr, nullptr);

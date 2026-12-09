@@ -2,49 +2,39 @@
 -- noobWarrior
 -- Plugin: Overlay
 -- File: init.client.lua
--- Description: Main file for HTTP Server Base
+-- Description: Checks the session and starts the in-game console.
 -- Started by: Hattozo
 -- Started on: 8/16/2026
 -- ////////////////////////////////////////////////////////////////////////////////
-local UserInputService = game:GetService("UserInputService")
-local ContextActionService = game:GetService("ContextActionService")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local Players = game:GetService("Players")
+
 local Player = Players.LocalPlayer
 local PlayerGui = Player:WaitForChild("PlayerGui")
 
-local Window = require(script.Window)
-local RemoteShellWindow = nil
-
-local Gui = Instance.new("ScreenGui")
-Gui.Name = "NoobWarriorOverlay"
-Gui.ResetOnSpawn = false
-Gui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
-Gui.DisplayOrder = math.huge
-Gui.Parent = PlayerGui
-
--- local RemoteShell = Instance.new("Frame")
--- RemoteShell.Name = "Console"
--- RemoteShell.Size = UDim2.new(0, 400, 0, 300)
--- RemoteShell.Visible = false
--- RemoteShell.Parent = Gui
--- RemoteShell:Destroy()
--- local RemoteShell = script.RemoteShell:Clone()
-
-local function HandleAction(actionName, inputState, _inputObject)
-    if actionName == "NoobWarriorRemoteShellToggle" and inputState == Enum.UserInputState.Begin then
-        -- RemoteShellWindow.Visible = not Console.Visible
-        print("hello")
-        if RemoteShellWindow then
-            print("Destroyed")
-            RemoteShellWindow:Destroy()
-            RemoteShellWindow = nil
-        else
-            print("Created")
-            RemoteShellWindow = Window.new(Gui, script.RemoteShell)
-            RemoteShellWindow.Title = "Remote Shell"
-            RemoteShellWindow.Maximizable = false
-        end
-    end
+local remoteFolder = ReplicatedStorage:WaitForChild("NoobWarriorOverlay", 15)
+if not remoteFolder then
+    return
 end
 
-ContextActionService:BindAction("NoobWarriorRemoteShellToggle", HandleAction, false, Enum.KeyCode.F1)
+local remotes = {
+    GetSessionInfo = remoteFolder:WaitForChild("GetSessionInfo"),
+    RunAdminCommand = remoteFolder:WaitForChild("RunAdminCommand"),
+    RunHostCommand = remoteFolder:WaitForChild("RunHostCommand"),
+    GetLogHistory = remoteFolder:WaitForChild("GetLogHistory"),
+    LogStream = remoteFolder:WaitForChild("LogStream"),
+}
+
+local okSession, session = pcall(remotes.GetSessionInfo.InvokeServer, remotes.GetSessionInfo)
+if not okSession or type(session) ~= "table" or not session.Authorized then
+    return
+end
+
+local caps = session.Capabilities or {}
+local prefs = session.Prefs or {}
+
+local Console = require(script.Console)
+Console.Start(PlayerGui, remotes, {
+    HasShell = caps.HostShell == true,
+    ToggleKey = prefs.ToggleKey,
+})

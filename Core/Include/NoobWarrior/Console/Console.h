@@ -78,6 +78,7 @@ public:
     // Who the console runs commands as. A console starts out as the host: someone at the machine
     // itself, who may run anything. Giving it a user makes every command check that user's rank.
     void SetUser(const AuthUtil::SessionUser &user);
+    void ClearUser();
     const std::optional<AuthUtil::SessionUser>& GetUser() const;
     bool IsHost() const;
     bool HasPermission(const std::string &permission) const;

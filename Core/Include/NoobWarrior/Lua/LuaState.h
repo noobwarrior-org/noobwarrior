@@ -38,6 +38,7 @@
 
 namespace NoobWarrior {
 class Core;
+class ShellSession;
 enum class LuaContext {
     NoPlugin,
     InstallPlugin,
@@ -76,5 +77,6 @@ private:
     std::shared_ptr<AsyncGate> mAsyncGate;
     uint64_t mNextCallbackId { 1 };
     std::unordered_map<uint64_t, sol::protected_function> mPendingCallbacks;
+    std::vector<std::weak_ptr<ShellSession>> mShellSessions;
 };
 }

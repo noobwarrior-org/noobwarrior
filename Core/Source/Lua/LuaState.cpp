@@ -46,6 +46,8 @@
 #include <NoobWarrior/FileSystem/ZipFileSystem.h>
 #include <NoobWarrior/NoobWarrior.h>
 #include <NoobWarrior/Console/Command/Command.h>
+#include <NoobWarrior/Console/Console.h>
+#include <NoobWarrior/Console/ShellSession.h>
 #include <NoobWarrior/Console/Command/FuncCommand.h>
 #include <NoobWarrior/ScreenRecord.h>
 
@@ -201,6 +203,11 @@ LuaState::~LuaState() {
 }
 
 void LuaState::CancelAsync() {
+    for (auto &weak : mShellSessions) {
+        if (auto session = weak.lock())
+            session->Close();
+    }
+    mShellSessions.clear();
     mPendingCallbacks.clear();
     if (!mAsyncGate)
         return;
@@ -954,6 +961,9 @@ int LuaState::Open() {
     srvType["OnRequest"] = sol::property([](HttpServer &srv) {
         return srv.GetOnRequestSignal();
     });
+    srvType["AddHandler"] = [](HttpServer &srv, std::string route, sol::protected_function callback) {
+        srv.AddLuaRouteHandler(std::move(route), std::move(callback));
+    };
     srvType["RegisterWasmProxySession"] = [](HttpServer &srv, const std::string &host, uint16_t port,
                                              sol::optional<std::string> cookie) {
         return srv.RegisterWasmProxySession(host, port, cookie.value_or(std::string()));
@@ -1035,6 +1045,12 @@ int LuaState::Open() {
         auto cmd = std::make_unique<FuncCommand>(func);
         console.RegisterCommand(name, std::move(cmd), desc, permission.value_or(""));
     };
+
+    auto shellSessionType = new_usertype<ShellSession>("ShellSession", sol::no_constructor);
+    shellSessionType["Run"] = &ShellSession::Run;
+    shellSessionType["InMode"] = &ShellSession::InMode;
+    shellSessionType["IsRunning"] = &ShellSession::IsRunning;
+    shellSessionType["Close"] = &ShellSession::Close;
 
     auto netClientType = new_usertype<LuaNetClient>("NetClient");
     netClientType["SetTimeout"] = [](LuaNetClient& cli, long secs) { cli.timeout = secs > 0 ? secs : 1; };
@@ -1532,6 +1548,63 @@ int LuaState::Open() {
             rank = tbl.get_or("Rank", kUserRankGuest);
         }
         return AuthUtil::HasPermission(mCore->GetRegistry(), userId, rank, permission);
+    });
+    coreLib.set_function("IsLoopback", [](const std::string &ip) -> bool {
+        return !ip.empty() && IsLoopbackOrEmpty(ip);
+    });
+    coreLib.set_function("GetAccount", [this](sol::this_state state, int64_t userId) -> sol::object {
+        EmuDb *db = mCore->GetEmuDbManager()->GetMasterDatabase();
+        if (db == nullptr || db->Fail())
+            return sol::lua_nil;
+        std::optional<AuthUtil::SessionUser> user = AuthUtil::GetAccount(db, userId);
+        if (!user.has_value())
+            return sol::lua_nil;
+        sol::table result = sol::state_view(state).create_table();
+        result["Id"] = user->id;
+        result["Name"] = user->name;
+        result["DisplayName"] = user->displayName;
+        result["Rank"] = user->rank;
+        result["IsGuest"] = user->isGuest;
+        result["IsFederated"] = user->isFederated;
+        result["IsBanned"] = AuthUtil::GetActiveBan(db, user->id).has_value();
+        return result;
+    });
+    coreLib.set_function("RunConsoleCommand", [this](const std::string &command, sol::optional<int64_t> userId) -> std::tuple<bool, std::string> {
+        std::ostringstream out;
+        Console console(mCore, &out, nullptr);
+        console.SetInteractive(false);
+        Registry *reg = mCore->GetRegistry();
+        const bool authEnabled = reg != nullptr && reg->GetKeyValue<bool>("emu.auth.enabled").value_or(false);
+        if (authEnabled && userId.has_value()) {
+            EmuDb *db = mCore->GetEmuDbManager()->GetMasterDatabase();
+            std::optional<AuthUtil::SessionUser> acct = db != nullptr && !db->Fail() ? AuthUtil::GetAccount(db, *userId) : std::nullopt;
+            if (!acct.has_value())
+                return { false, "Account not found." };
+            if (AuthUtil::GetActiveBan(db, acct->id).has_value())
+                return { false, "Account is banned." };
+            console.SetUser(*acct);
+        }
+        std::istringstream lines(command);
+        for (std::string line; std::getline(lines, line);) {
+            if (!line.empty() && line.back() == '\r')
+                line.pop_back();
+            const size_t first = line.find_first_not_of(" \t");
+            if (first == std::string::npos)
+                continue;
+            console.SubmitLine(line.substr(first));
+            if (!console.IsRunning())
+                break;
+        }
+        return { console.GetFailedCount() == 0, out.str() };
+    });
+    coreLib.set_function("OpenShellSession", [this](sol::this_state state, sol::optional<int64_t> userId) -> std::tuple<sol::object, sol::object> {
+        std::optional<int64_t> accountId = userId.has_value() ? std::optional<int64_t>(*userId) : std::nullopt;
+        auto session = std::make_shared<ShellSession>(mCore, accountId);
+        if (!session->GetError().empty())
+            return { sol::lua_nil, sol::make_object(state, session->GetError()) };
+        std::erase_if(mShellSessions, [](const std::weak_ptr<ShellSession> &w) { return w.expired(); });
+        mShellSessions.push_back(session);
+        return { sol::make_object(state, session), sol::lua_nil };
     });
     // Checks the password again before the control panel opens a shell, and hands back a one-time
     // ticket for the socket. Returns nil and a reason when the answer is no.

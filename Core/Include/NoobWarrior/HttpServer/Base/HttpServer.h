@@ -69,6 +69,7 @@ public:
 
     bool        IsRunning();
     void        SetRequestHandler(const char *uri, Handler *handler, void *userdata = nullptr);
+    void        AddLuaRouteHandler(std::string route, sol::protected_function callback);
     
     const std::map<std::string, std::string>& GetRouteParams() const;
     std::string GetRouteParam(const std::string &name) const;
@@ -120,6 +121,12 @@ protected:
 
     // Set by RootHandler when a :param route matches, read back via GetRouteParam(s).
     std::map<std::string, std::string> mRouteParams;
+
+    struct LuaRouteHandler {
+        std::string route;
+        sol::protected_function callback;
+    };
+    std::vector<LuaRouteHandler> mLuaRouteHandlers;
 
     ////////////// Signals ////////////////
     LuaSignal mPreStartSignal;

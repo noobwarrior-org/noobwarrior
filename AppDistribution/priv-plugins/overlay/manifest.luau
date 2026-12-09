@@ -4,6 +4,7 @@ return {
     version = "v1.0",
     description = "Provides an in-game overlay and console for noobWarrior.",
     authors = { "hattozo@noobwarrior.org" },
+    autorun = { "lua/main.lua" },
     datamodel = {
         {
             dir = "datamodel",

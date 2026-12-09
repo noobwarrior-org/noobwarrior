@@ -33,12 +33,12 @@ return {
                 Children = {
                     library("core", {
                         "AvatarAssetTypeKey", "BuildAvatarFetchJson", "CheckInviteKey", "ConsoleAdded", "CopyFiles",
-                        "CreateFolder", "DeleteFiles", "DeleteLogFile", "DeleteTask", "GetAvatarRulesJson",
+                        "CreateFolder", "DeleteFiles", "DeleteLogFile", "DeleteTask", "GetAccount", "GetAvatarRulesJson",
                         "GetEmailStatus", "GetEmuDbManager", "GetInstallDataDir", "GetLogFiles", "GetMasterDatabase",
                         "GetPermissionRank", "GetPluginDataDir", "GetPluginIcon", "GetPlugins", "GetRegistrationMode",
-                        "GetTask", "GetTasks", "GetUserDataDir", "GetVersion", "HasPermission", "IsValidEmail",
-                        "ListFiles", "MeasureFiles", "MintShellTicket", "MoveFiles", "NormalizeInviteKey", "ReadLogFile",
-                        "RenameFile", "ResolveSession", "RunTask", "SaveFile", "SaveTask", "SearchFiles", "SendEmail",
+                        "GetTask", "GetTasks", "GetUserDataDir", "GetVersion", "HasPermission", "IsLoopback", "IsValidEmail",
+                        "ListFiles", "MeasureFiles", "MintShellTicket", "MoveFiles", "NormalizeInviteKey", "OpenShellSession", "ReadLogFile",
+                        "RenameFile", "ResolveSession", "RunConsoleCommand", "RunTask", "SaveFile", "SaveTask", "SearchFiles", "SendEmail",
                         "SetEmailPassword", "SetPluginSelected", "StatFile", "UseInviteKey", "ZipFiles"
                     }),
                     library("crypto", { "GenerateEd25519", "Sign", "Verify" }),
@@ -61,7 +61,7 @@ return {
                 Fallback = "Classes",
                 Children = pages("luau/classes", {
                     "CommandContext", "Console", "EmuDb", "EmuDbManager", "HttpRequest", "HttpServer",
-                    "NetClient", "Plugin", "Script", "ServerEmulator", "Signal", "SignalListener", "SqlDb",
+                    "NetClient", "Plugin", "Script", "ServerEmulator", "ShellSession", "Signal", "SignalListener", "SqlDb",
                     "VirtualFileSystem"
                 })
             },

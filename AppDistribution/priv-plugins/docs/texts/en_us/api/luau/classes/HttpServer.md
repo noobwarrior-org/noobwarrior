@@ -56,6 +56,15 @@ HttpServer:GetVfs(): VirtualFileSystem
 
 Returns the layered [VirtualFileSystem](/api/luau/classes/VirtualFileSystem) of everything mounted on the server.
 
+## AddHandler
+```luau
+HttpServer:AddHandler(route: string, callback: (req: HttpRequest) -> ())
+```
+
+Registers a Lua handler for `route`, such as `"/emu/v1/overlay/auth"` or `"/items/:id"`. Route handlers run after built-in C++ handlers and before [OnRequest](#events) listeners, so a plugin can add routes to a shared server like [emu](/api/luau/globals/emu) without being shadowed by another plugin's catch-all listener.
+
+Named `:param` segments in `route` are passed to `callback` in `req.Params`. If `callback` returns without sending a reply, the server answers with an empty `200 OK`.
+
 # Events
 Each of these is a [Signal](/api/luau/classes/Signal).
 

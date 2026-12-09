@@ -185,6 +185,10 @@ void Console::SetUser(const AuthUtil::SessionUser &user) {
     mUser = user;
 }
 
+void Console::ClearUser() {
+    mUser.reset();
+}
+
 const std::optional<AuthUtil::SessionUser>& Console::GetUser() const {
     return mUser;
 }

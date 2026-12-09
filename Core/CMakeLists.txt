@@ -363,6 +363,7 @@ target_sources(NoobWarrior.Core PRIVATE
     Source/NoobWarrior.cpp
     Source/noobwarrior_c.cpp
     Source/Console/Console.cpp
+    Source/Console/ShellSession.cpp
     Source/Console/Command/Command.cpp
     Source/Console/Command/HelpCommand.cpp
     Source/Console/Command/ExitCommand.cpp

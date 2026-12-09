@@ -17,9 +17,13 @@ Functions for reaching noobWarrior's own systems: its folders, its databases and
 | [ReadLogFile](/api/luau/libraries/core/ReadLogFile) | Reads part of a log file. |
 | [DeleteLogFile](/api/luau/libraries/core/DeleteLogFile) | Deletes an old log file. |
 | [ResolveSession](/api/luau/libraries/core/ResolveSession) | Looks up the account behind a login session token. |
+| [GetAccount](/api/luau/libraries/core/GetAccount) | Looks up an account in the master database by user id. |
 | [HasPermission](/api/luau/libraries/core/HasPermission) | Checks whether an account's rank allows something. |
 | [GetPermissionRank](/api/luau/libraries/core/GetPermissionRank) | Returns the lowest rank that has a permission. |
+| [IsLoopback](/api/luau/libraries/core/IsLoopback) | Checks whether an IP address belongs to this machine. |
 | [MintShellTicket](/api/luau/libraries/core/MintShellTicket) | Checks a password and returns a one-time ticket for opening the shell. |
+| [RunConsoleCommand](/api/luau/libraries/core/RunConsoleCommand) | Runs one or more console commands and returns their output. |
+| [OpenShellSession](/api/luau/libraries/core/OpenShellSession) | Opens a console that stays open between lines, so the Luau prompt keeps taking input. |
 | [ListFiles](/api/luau/libraries/core/ListFiles) | Lists what's in a folder of the data or install folder. |
 | [StatFile](/api/luau/libraries/core/StatFile) | Looks up one file or folder. |
 | [SearchFiles](/api/luau/libraries/core/SearchFiles) | Finds files and folders by name. |

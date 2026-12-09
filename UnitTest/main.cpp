@@ -1165,6 +1165,43 @@ TEST(Console, LuauPromptKeepsGlobalsAndReadsBlocks) {
     EXPECT_EQ(console.GetFailedCount(), 0);
 }
 
+TEST(Lua, ShellSessionKeepsPromptAndRunConsoleCommandDoesNot) {
+    ASSERT_NE(sCore, nullptr);
+    RUN_LUA(
+        "local _, oneShot = core.RunConsoleCommand(\"print\") "
+        "local session, err = core.OpenShellSession() "
+        "assert(session, err) "
+        "local _, entered = session:Run(\"lua\") "
+        "local _, printed = session:Run(\"print('still here')\") "
+        "local inMode = session:InMode() "
+        "local _, left = session:Run(\"exit\") "
+        "local afterExit = session:InMode() "
+        "local _, help = session:Run(\"help\") "
+        "local running = session:IsRunning() "
+        "session:Close() "
+        "local closedOk, closedOutput = session:Run(\"help\") "
+        "local runningAfterClose = session:IsRunning() "
+        "return { OneShot = oneShot, Entered = entered, Printed = printed, InMode = inMode, "
+        "Left = left, AfterExit = afterExit, Help = help, Running = running, "
+        "ClosedOk = closedOk, ClosedOutput = closedOutput, RunningAfterClose = runningAfterClose }")
+    sol::table result = lua.GetLastResult().as<sol::table>();
+    std::string oneShot = result["OneShot"].get<std::string>();
+    std::string entered = result["Entered"].get<std::string>();
+    std::string printed = result["Printed"].get<std::string>();
+    std::string help = result["Help"].get<std::string>();
+    EXPECT_NE(oneShot.find("Command print not found"), std::string::npos);
+    EXPECT_NE(entered.find("interactive shell mode"), std::string::npos);
+    EXPECT_NE(printed.find("still here"), std::string::npos);
+    EXPECT_EQ(printed.find("Command print"), std::string::npos);
+    EXPECT_TRUE(result["InMode"].get<bool>());
+    EXPECT_FALSE(result["AfterExit"].get<bool>());
+    EXPECT_NE(help.find("lua - "), std::string::npos);
+    EXPECT_TRUE(result["Running"].get<bool>());
+    EXPECT_FALSE(result["ClosedOk"].get<bool>());
+    EXPECT_NE(result["ClosedOutput"].get<std::string>().find("closed"), std::string::npos);
+    EXPECT_FALSE(result["RunningAfterClose"].get<bool>());
+}
+
 TEST(Console, LuauErrorsAreReportedAndCounted) {
     ASSERT_NE(sCore, nullptr);
     std::ostringstream out;

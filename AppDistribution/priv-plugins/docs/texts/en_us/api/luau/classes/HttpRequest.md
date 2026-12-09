@@ -1,5 +1,5 @@
 # HttpRequest
-One incoming web request, passed to [HttpServer.OnRequest](/api/luau/classes/HttpServer). It is a plain table with the request's details and functions for answering it.
+One incoming web request, passed to [HttpServer.OnRequest](/api/luau/classes/HttpServer) and [HttpServer:AddHandler](/api/luau/classes/HttpServer#addhandler). It is a plain table with the request's details and functions for answering it.
 
 Only the first reply counts. Later calls to `SendReply`, `SendReplyString` or `SendError` are ignored. If no listener replies, the server answers with an empty `200 OK`.
 
@@ -12,6 +12,7 @@ Only the first reply counts. Later calls to `SendReply`, `SendReplyString` or `S
 | `PostBody` | `string?` | The request body. Only set for `POST` requests. |
 | `PeerIp` | `string` | The IP address of whoever sent the request. |
 | `PeerPort` | `number` | The port they sent it from. |
+| `Params` | `{ [string]: string }?` | Named `:param` values captured from the route pattern. Only set for handlers added with `AddHandler`. |
 
 # Methods
 ## AddHeader

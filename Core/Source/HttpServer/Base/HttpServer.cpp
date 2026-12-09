@@ -338,3 +338,7 @@ OverlayFileSystem* HttpServer::GetVfs() {
 std::string HttpServer::RegisterWasmProxySession(const std::string &host, uint16_t port, const std::string &cookie) {
     return mWasmClientHandler.RegisterProxySession(host, port, cookie);
 }
+
+void HttpServer::AddLuaRouteHandler(std::string route, sol::protected_function callback) {
+    mLuaRouteHandlers.push_back({std::move(route), std::move(callback)});
+}
