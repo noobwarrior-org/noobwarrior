@@ -140,18 +140,25 @@ void HostServerDialog::InitWidgets() {
     mServerSettingsInfoLabel = new QLabel();
     mServerSettingsInfoLabel->setWordWrap(true);
     mServerSettingsInfoLabel->setStyleSheet("QLabel { color: yellow; }");
+    mServerSettingsBrowserInfoLabel = new QLabel();
+    mServerSettingsBrowserInfoLabel->setWordWrap(true);
+    mServerSettingsBrowserInfoLabel->setStyleSheet("QLabel { color: yellow; }");
     auto updateText = [this]() {
         auto* registry = gApp->GetCore()->GetRegistry();
         const auto emu_https_port = registry->GetKeyValue<uint16_t>(
             "emu.https_port").value_or(53640);
-        // Browser players reach a Studio 0.749 server over WebTransport, which listens on its own UDP
+        // Browser players reach a server over WebTransport, which listens on its own UDP
         // port (ServerEmulator::kRbxTransportPortOffset above the game port).
         const unsigned browserPort = mPortInput->text().toUInt() + ServerEmulator::kRbxTransportPortOffset;
         mServerSettingsInfoLabel->setText(
             QString(
-            "Open TCP port %1 and UDP port %2 on your router in order for the server to be accessible online. Make sure your friends join through port %3.\n\n"
+            "Open TCP port %1 and UDP port %2 on your router in order for the server to be accessible online. Make sure your friends join through port %3."
+            ).arg(emu_https_port).arg(mPortInput->text()).arg(emu_https_port)
+        );
+        mServerSettingsBrowserInfoLabel->setText(
+            QString(
             "Friends playing in a web browser also need UDP port %4 open."
-            ).arg(emu_https_port).arg(mPortInput->text()).arg(emu_https_port).arg(browserPort)
+            ).arg(browserPort)
         );
     };
     updateText();
@@ -159,6 +166,7 @@ void HostServerDialog::InitWidgets() {
         updateText();
     });
     mServerSettingsLayout->addWidget(mServerSettingsInfoLabel);
+    mServerSettingsLayout->addWidget(mServerSettingsBrowserInfoLabel);
 
     auto* registry = gApp->GetCore()->GetRegistry();
     const int turnPort = registry->GetKeyValue<int>(
