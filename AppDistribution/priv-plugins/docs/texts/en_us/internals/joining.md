@@ -12,11 +12,12 @@ noobwarrior://join?v=2&host=play.example.com&port=53640&place=1818&ticket=6d81..
 | `port` | The emulator's HTTPS port, `emu.https_port`, since the app talks to it over HTTPS whatever port the page came from. |
 | `place` | The place to join. |
 | `ticket` | Optional. A one-time launch ticket that signs the app in as the player. |
+| `server` | Optional. The game port of one running server for the place, from a server card's Join button on the game page's Servers tab. The app joins that server, or any server for the place if it has gone. |
 
 Who joins is decided by the ticket or by signing in, so a link holds no name or user id. Older links with a JSON `descriptor` still open, but the app takes only the emulator and the place from them and ignores the player id and name they carry, since anybody could edit those.
 
 # Launch tickets
-Buttons post to `/play` (`http-base/src/play.lhp`). For a signed-in player on an emulator with `emu.auth.enabled`, it asks for a ticket with `emu:MintLaunchTicket(userId, placeId)`, then sends the browser to the link. Only a POST makes a ticket, and the login cookie is `SameSite=Lax`, so a button on another site can't make one for a visitor. A GET to `/play` shows the button instead.
+Buttons post to `/play` (`http-base/src/play.lhp`). A server card's Join button also posts `server`, which goes into the link. For a signed-in player on an emulator with `emu.auth.enabled`, it asks for a ticket with `emu:MintLaunchTicket(userId, placeId)`, then sends the browser to the link. Only a POST makes a ticket, and the login cookie is `SameSite=Lax`, so a button on another site can't make one for a visitor. A GET to `/play` shows the button instead.
 
 The app trades the ticket at `POST /emu/v1/launch/redeem` (`LaunchTicketHandler`) for a new login session as that player, made with `AuthUtil::CreateLoginSession`, and joins with it, so the player isn't asked for their password again. Tickets are random, 256 bits, kept in memory, work once and expire after two minutes. An account can have at most five unused ones. Redeeming one checks for a ban first.
 

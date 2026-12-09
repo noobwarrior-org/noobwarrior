@@ -20,6 +20,9 @@ echo('<link rel="stylesheet" href="/css/games.css">')
 
 local placeId = tonumber(_POST["place"] or _GET["place"] or "")
 placeId = placeId and math.floor(placeId) or nil
+-- Optional: one running server to join, by its game port, from a server card's Join button.
+local serverPort = tonumber(_POST["server"] or _GET["server"] or "")
+serverPort = (serverPort and serverPort > 0 and serverPort <= 65535) and math.floor(serverPort) or nil
 if placeId == nil or placeId <= 0 then
     http_response_code(400)
     echo("<h1>Play</h1><p>Pick a game to play from the <a href=\"/games\">Games</a> page.</p>")
@@ -48,7 +51,7 @@ if _SERVER.REQUEST_METHOD ~= "POST" then
     echo(string.format([[<div class="gl-launch">
     <h1>Play %s</h1>
     %s%s
-</div>]], esc(name), games.play_form(placeId, "Play", "gl-join gl-join-big"), wasmBtn))
+</div>]], esc(name), games.play_form(placeId, serverPort and "Join" or "Play", "gl-join gl-join-big", serverPort), wasmBtn))
     return
 end
 
@@ -74,7 +77,7 @@ if _USER and _USER.Id and _USER.Id > 0 then
     home.record_recent_game(_USER.Id, placeId, name, "", 0)
 end
 
-local link = games.join_link(placeId, ticket)
+local link = games.join_link(placeId, ticket, serverPort)
 local wasmBtn = core.HasWasmClient()
     and string.format(' <a class="gl-join gl-join-big" href="/play/wasm?placeId=%d">Play in Browser</a>', placeId) or ""
 echo(string.format([[<div class="gl-launch">
@@ -92,5 +95,5 @@ echo(string.format([[<div class="gl-launch">
     setTimeout(function () { window.location.href = link; }, 150);
 })();
 </script>]], esc(name), esc(link), wasmBtn,
-    ticket and ("the link may have expired after two minutes. " .. games.play_form(placeId, "Try again", "cp-link-btn")) or "press Open noobWarrior again."))
+    ticket and ("the link may have expired after two minutes. " .. games.play_form(placeId, "Try again", "cp-link-btn", serverPort)) or "press Open noobWarrior again."))
 ?>

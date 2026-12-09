@@ -86,7 +86,9 @@ private:
     void DoConnect(const std::string &ip, uint16_t port, const std::string &sessionToken);
     void LaunchPreparedEngine(EngineStartParameters params, bool placePrepared = false);
     // Joins one place: its running server, or a Player whose join starts one on demand.
-    void JoinPlace(const std::string &ip, uint16_t port, const std::string &sessionToken, int64_t placeId);
+    // serverPort picks one of its servers, from a website's per-server Join button.
+    void JoinPlace(const std::string &ip, uint16_t port, const std::string &sessionToken, int64_t placeId,
+                   std::optional<uint16_t> serverPort = std::nullopt);
 
     // One app per data folder. Returns false when another one is already running, after handing it
     // this launch's join link (if any) to open.
@@ -113,6 +115,7 @@ private:
     QLocalServer *mInstanceServer { nullptr };
     // Set while a join link goes through the usual connect flow, so DoConnect joins this place.
     std::optional<int64_t> mJoinPlaceId;
+    std::optional<uint16_t> mJoinServerPort;
     QPointer<LoadingDialog> mWineDialog;
     std::vector<std::function<void(bool)>> mWineWaiters;
     std::set<uint64_t> mSeenServerConsoles;

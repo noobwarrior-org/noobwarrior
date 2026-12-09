@@ -181,7 +181,8 @@ end
 -- The noobwarrior://join link that tells the desktop app to join a place on this emulator. The app talks
 -- to the emulator over HTTPS, so the port is always emu.https_port, whatever port the page came from.
 -- A ticket (from emu:MintLaunchTicket) signs the app in as the player; without one it signs in itself.
-function games.join_link(placeId, ticket)
+-- serverPort, the game port of one running server, makes the app join that server rather than any of the place's.
+function games.join_link(placeId, ticket, serverPort)
     local host = (_SERVER.HTTP_HOST or ""):gsub("^%[(.-)%].*$", "%1"):gsub(":%d+$", "")
     if host == "" then host = "localhost" end
     local port = tonumber(reg.GetKeyValue("emu.https_port")) or 53640
@@ -189,13 +190,20 @@ function games.join_link(placeId, ticket)
     if ticket then
         link = link .. "&ticket=" .. games.enc(ticket)
     end
+    serverPort = tonumber(serverPort)
+    if serverPort and serverPort > 0 and serverPort <= 65535 then
+        link = link .. string.format("&server=%d", math.floor(serverPort))
+    end
     return link
 end
 
--- A Play or Join button. It posts to /play, which makes the launch ticket and opens the app.
-function games.play_form(placeId, label, class)
-    return string.format([[<form class="gl-play-form" action="/play" method="post"><input type="hidden" name="place" value="%d"><button type="submit" class="%s">%s</button></form>]],
-        placeId, class or "gl-join", games.esc(label))
+-- A Play or Join button. It posts to /play, which makes the launch ticket and opens the app. With serverPort it
+-- joins that one running server.
+function games.play_form(placeId, label, class, serverPort)
+    serverPort = tonumber(serverPort)
+    local serverField = serverPort and string.format('<input type="hidden" name="server" value="%d">', math.floor(serverPort)) or ""
+    return string.format([[<form class="gl-play-form" action="/play" method="post"><input type="hidden" name="place" value="%d">%s<button type="submit" class="%s">%s</button></form>]],
+        placeId, serverField, class or "gl-join", games.esc(label))
 end
 
 function games.running_servers(placeId)

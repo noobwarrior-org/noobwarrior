@@ -312,9 +312,12 @@ public:
     void ConnectToServerEmulator(const std::string &ip, uint16_t port, std::function<void(ServerEmulatorConnectFailReason, std::vector<EngineStartParameters>)> callback, const std::string &sessionToken = "");
     /* Gets ready to join one place on an emulator: its running server for the place if there is one,
      * otherwise a Player launch for the place, whose join makes the emulator start a server on demand.
-     * callback gets an error message, or the parameters for LaunchEngine. Runs off the calling thread. */
+     * callback gets an error message, or the parameters for LaunchEngine. Runs off the calling thread.
+     * serverPort picks one of the place's servers by its game port, as a website's per-server Join does;
+     * if that server is gone, any server for the place is used. */
     void PrepareJoin(const std::string &ip, uint16_t port, int64_t placeId, const std::string &sessionToken,
-                     std::function<void(std::string, std::optional<EngineStartParameters>)> callback);
+                     std::function<void(std::string, std::optional<EngineStartParameters>)> callback,
+                     std::optional<uint16_t> serverPort = std::nullopt);
     /* Trades a website's one-time launch ticket for a login session on that emulator (see
      * LaunchTicketHandler). Blocking, so call it off the event loop. */
     std::optional<std::string> RedeemLaunchTicket(const std::string &ip, uint16_t port, const std::string &ticket,

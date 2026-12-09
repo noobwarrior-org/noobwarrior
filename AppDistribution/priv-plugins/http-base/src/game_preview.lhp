@@ -313,6 +313,43 @@ local function commentAgo(ts)
 end
 local commentReturn = baseGameUrl .. "?" .. dbQs .. (commentPage > 1 and ("&cpage=" .. commentPage) or "")
 
+-- A player in a running server, for the Servers tab. Accounts live in the master database; ids it doesn't
+-- know (guests, or players from another emulator) get no profile link.
+local playerCache = {}
+local function playerInfo(uid)
+    uid = tonumber(uid) or 0
+    if playerCache[uid] then return playerCache[uid] end
+    local row = nil
+    if uid > 0 then
+        row = masterDb and firstRow(masterDb:QueryTyped("SELECT Name, DisplayName FROM User WHERE Id = ? LIMIT 1;", uid))
+        if not row and dbm then
+            local uDb = dbm:GetFirstDbWhereItemExists(ItemType.User, uid)
+            row = uDb and firstRow(uDb:QueryTyped("SELECT Name, DisplayName FROM User WHERE Id = ? LIMIT 1;", uid))
+        end
+    end
+    local name
+    if row then
+        local handle = tostring(row.Name or "")
+        local display = tostring(row.DisplayName or "")
+        name = (display ~= "" and display ~= handle) and (display .. " (@" .. handle .. ")") or handle
+    else
+        name = uid > 0 and ("Player " .. uid) or "Guest"
+    end
+    local info = {
+        Name = name,
+        Initial = name:sub(1, 1):upper(),
+        Url = uid > 0 and string.format("/users/%d/profile", uid) or nil,
+        Avatar = string.format("/emu-thumbnail?assetId=%d&type=AvatarHeadShot", uid),
+    }
+    playerCache[uid] = info
+    return info
+end
+
+local function uptime(ts)
+    local s = games.ago(ts)
+    return s == "just now" and "under a minute" or s
+end
+
 local function hiddenTarget(returnTo)
     return string.format('<input type="hidden" name="targetType" value="%s"><input type="hidden" name="targetId" value="%d"><input type="hidden" name="returnTo" value="%s">',
         esc(favTargetType), favTargetId, esc(returnTo))
@@ -686,14 +723,63 @@ end
                 <p class="gp-empty">No game servers are currently running for this place.</p>
             <?lua else ?>
                 <div class="gp-servers-list">
-                    <?lua for _, srv in ipairs(placeServers) do ?>
-                        <div class="gp-server-row">
-                            <div>
-                                <span><?lua echo(esc(srv.Ip or "127.0.0.1")) ?>:<?lua echo(esc(tostring(srv.Port or "?"))) ?></span>
-                                <span class="gp-muted"> &middot; PID <?lua echo(esc(tostring(srv.Pid or "?"))) ?> &middot; v<?lua echo(esc(srv.Version or "?")) ?></span>
+                    <?lua
+                    local maxN = tonumber(maxPlayers) or 50
+                    local needsLogin = games.needs_login()
+                    for i, srv in ipairs(placeServers) do
+                        local ids = type(srv.PlayerIds) == "table" and srv.PlayerIds or nil
+                        local count = ids and #ids or nil
+                        local pct = count and math.min(100, math.floor(count / math.max(1, maxN) * 100 + 0.5)) or 0
+                        local port = tonumber(srv.Port)
+                    ?>
+                        <article class="gp-server-card">
+                            <div class="gp-server-side">
+                                <div class="gp-server-title">
+                                    <span class="gp-server-name">Server <?lua echo(tostring(i)) ?></span>
+                                </div>
+                                <div class="gp-server-count">
+                                    <?lua if count then ?>
+                                        <strong><?lua echo(tostring(count)) ?></strong> of <?lua echo(esc(maxN)) ?> players
+                                    <?lua else ?>
+                                        <span class="gp-muted">Player count not reported yet</span>
+                                    <?lua end ?>
+                                </div>
+                                <div class="gp-server-fill<?lua echo(count and count >= maxN and ' gp-server-full' or '') ?>"><span style="width: <?lua echo(tostring(pct)) ?>%;"></span></div>
+                                <?lua if needsLogin then ?>
+                                    <a class="gp-server-join" href="/login">Log in to Join</a>
+                                <?lua elseif count and count >= maxN then ?>
+                                    <button type="button" class="gp-server-join" disabled>Full</button>
+                                <?lua else ?>
+                                    <?lua echo(games.play_form(placeId, "Join", "gp-server-join", port)) ?>
+                                <?lua end ?>
                             </div>
-                            <span class="gp-server-status">Online</span>
-                        </div>
+
+                            <div class="gp-server-main">
+                                <div class="gp-server-players">
+                                    <?lua if ids == nil then ?>
+                                        <span class="gp-muted">Waiting for the server's first player report.</span>
+                                    <?lua elseif #ids == 0 then ?>
+                                        <span class="gp-muted">Nobody is in this server. Why not join?</span>
+                                    <?lua else
+                                        for _, uid in ipairs(ids) do
+                                            local p = playerInfo(uid)
+                                            if p.Url then ?>
+                                                <a class="gp-server-player" href="<?lua echo(esc(p.Url)) ?>" title="<?lua echo(esc(p.Name)) ?>" aria-label="<?lua echo(esc(p.Name)) ?>"><span><?lua echo(esc(p.Initial)) ?></span><img src="<?lua echo(esc(p.Avatar)) ?>" alt="" loading="lazy" onerror="this.remove()"></a>
+                                            <?lua else ?>
+                                                <span class="gp-server-player" title="<?lua echo(esc(p.Name)) ?>"><span><?lua echo(esc(p.Initial)) ?></span></span>
+                                            <?lua end
+                                        end
+                                    end ?>
+                                </div>
+                                <div class="gp-server-tech">
+                                    <span title="Address"><code><?lua echo(esc(srv.Ip ~= nil and srv.Ip ~= "" and srv.Ip or "127.0.0.1")) ?>:<?lua echo(esc(tostring(srv.Port or "?"))) ?></code></span>
+                                    <span title="Engine version">v<?lua echo(esc(srv.Version ~= nil and srv.Version ~= "" and srv.Version or "?")) ?></span>
+                                    <?lua if tonumber(srv.FirstSeen) and tonumber(srv.FirstSeen) > 0 then ?>
+                                        <span title="Started <?lua echo(esc(os.date('%b %d, %Y %I:%M %p', tonumber(srv.FirstSeen)))) ?>">Up <?lua echo(esc(uptime(srv.FirstSeen))) ?></span>
+                                    <?lua end ?>
+                                </div>
+                            </div>
+                        </article>
                     <?lua end ?>
                 </div>
             <?lua end ?>

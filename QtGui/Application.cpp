@@ -961,6 +961,7 @@ void Application::HandleLaunchUrl(const QString &url) {
     int port = 0;
     int64_t placeId = 0;
     std::string ticket;
+    std::optional<uint16_t> serverPort;
 
     if (query.hasQueryItem("descriptor")) {
         // The first link format: a JSON descriptor. Any identity in it is ignored; nothing in a link
@@ -977,6 +978,10 @@ void Application::HandleLaunchUrl(const QString &url) {
         port = query.queryItemValue("port").toInt();
         placeId = query.queryItemValue("place").toLongLong();
         ticket = query.queryItemValue("ticket").toStdString();
+        // Optional: the game port of one running server, from a website's per-server Join button.
+        const int server = query.queryItemValue("server").toInt();
+        if (server > 0 && server <= 65535)
+            serverPort = static_cast<uint16_t>(server);
     }
 
     const bool hostOk = !ip.empty() && ip.size() <= 253 && std::all_of(ip.begin(), ip.end(), [](unsigned char c) {
@@ -994,6 +999,7 @@ void Application::HandleLaunchUrl(const QString &url) {
         // No ticket, as from a server whose website doesn't sign players in: connect the usual way,
         // with a saved login or a login prompt, and join the place at the end of it.
         mJoinPlaceId = placeId;
+        mJoinServerPort = serverPort;
         ConnectToServer(ip, static_cast<uint16_t>(port));
         return;
     }
@@ -1007,10 +1013,10 @@ void Application::HandleLaunchUrl(const QString &url) {
     QPointer<Application> self(this);
     Core *core = mCore;
     const uint16_t emuPort = static_cast<uint16_t>(port);
-    std::thread([self, dialogPtr, core, ip, emuPort, ticket, placeId]() {
+    std::thread([self, dialogPtr, core, ip, emuPort, ticket, placeId, serverPort]() {
         std::string error;
         std::optional<std::string> token = core->RedeemLaunchTicket(ip, emuPort, ticket, &error);
-        QTimer::singleShot(0, qApp, [self, dialogPtr, ip, emuPort, token, error, placeId]() {
+        QTimer::singleShot(0, qApp, [self, dialogPtr, ip, emuPort, token, error, placeId, serverPort]() {
             if (dialogPtr)
                 dialogPtr->close();
             if (!self)
@@ -1019,12 +1025,13 @@ void Application::HandleLaunchUrl(const QString &url) {
                 QMessageBox::critical(nullptr, "Can't Join", QString::fromStdString(error));
                 return;
             }
-            self->JoinPlace(ip, emuPort, *token, placeId);
+            self->JoinPlace(ip, emuPort, *token, placeId, serverPort);
         });
     }).detach();
 }
 
-void Application::JoinPlace(const std::string &ip, uint16_t port, const std::string &sessionToken, int64_t placeId) {
+void Application::JoinPlace(const std::string &ip, uint16_t port, const std::string &sessionToken, int64_t placeId,
+                            std::optional<uint16_t> serverPort) {
     auto *dialog = new LoadingDialog(nullptr);
     dialog->setAttribute(Qt::WA_DeleteOnClose);
     dialog->setModal(false);
@@ -1047,14 +1054,16 @@ void Application::JoinPlace(const std::string &ip, uint16_t port, const std::str
             }
             self->LaunchEngine(*params);
         });
-    });
+    }, serverPort);
 }
 
 void Application::DoConnect(const std::string &ip, uint16_t port, const std::string &sessionToken) {
     if (mJoinPlaceId) {
         const int64_t placeId = *mJoinPlaceId;
+        const std::optional<uint16_t> serverPort = mJoinServerPort;
         mJoinPlaceId.reset();
-        JoinPlace(ip, port, sessionToken, placeId);
+        mJoinServerPort.reset();
+        JoinPlace(ip, port, sessionToken, placeId, serverPort);
         return;
     }
     auto *dialog = new LoadingDialog(nullptr);

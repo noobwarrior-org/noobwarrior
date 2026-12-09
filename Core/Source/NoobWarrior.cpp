@@ -623,7 +623,8 @@ void Core::ConnectToServerEmulator(const std::string &ip, uint16_t port, std::fu
 }
 
 void Core::PrepareJoin(const std::string &ip, uint16_t port, int64_t placeId, const std::string &sessionToken,
-                       std::function<void(std::string, std::optional<EngineStartParameters>)> callback) {
+                       std::function<void(std::string, std::optional<EngineStartParameters>)> callback,
+                       std::optional<uint16_t> serverPort) {
     std::thread([=, this]() {
         std::vector<EngineStartParameters> servers;
         bool connectedToSelf = false;
@@ -638,6 +639,10 @@ void Core::PrepareJoin(const std::string &ip, uint16_t port, int64_t placeId, co
             return callback(std::format("{}:{} sent a game server list that couldn't be read.", ip, port), std::nullopt);
         }
 
+        if (serverPort.has_value())
+            for (EngineStartParameters &server : servers)
+                if (server.PlaceId == placeId && server.Port == serverPort)
+                    return callback("", server);
         for (EngineStartParameters &server : servers)
             if (server.PlaceId == placeId)
                 return callback("", server);
