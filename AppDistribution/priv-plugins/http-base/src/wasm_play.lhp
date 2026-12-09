@@ -420,6 +420,108 @@ local iconLetter = gameName:match("^[%z\1-\127\194-\244][\128-\191]*") or "?"
     };
   })();
   </script>
+  <script>
+  // Keeps the client's files (WebClient.wasm alone is about 100 MB) in IndexedDB between joins.
+  // Browsers keep no HTTP cache for a site whose certificate had to be accepted by hand, so each
+  // file is revalidated with its ETag and taken from here when the server answers 304.
+  (function () {
+    if (!window.indexedDB) return;
+    const DB_NAME = "noobwarrior-wasm-client";
+    const STORE = "files";
+    let dbPromise = null;
+    function openDb() {
+      if (!dbPromise) {
+        dbPromise = new Promise(function (resolve, reject) {
+          const request = indexedDB.open(DB_NAME, 1);
+          request.onupgradeneeded = function () { request.result.createObjectStore(STORE); };
+          request.onsuccess = function () { resolve(request.result); };
+          request.onerror = function () { reject(request.error); };
+        }).catch(function () { return null; });
+      }
+      return dbPromise;
+    }
+    function run(db, mode, action) {
+      return new Promise(function (resolve, reject) {
+        const tx = db.transaction(STORE, mode);
+        const request = action(tx.objectStore(STORE));
+        tx.oncomplete = function () { resolve(request.result); };
+        tx.onerror = function () { reject(tx.error); };
+        tx.onabort = function () { reject(tx.error); };
+      });
+    }
+    function fromEntry(entry) {
+      return new Response(entry.body, {
+        status: 200,
+        headers: { "Content-Type": entry.type, "Content-Length": String(entry.body.byteLength) },
+      });
+    }
+
+    const innerFetch = window.fetch;
+    window.fetch = async function (input, init) {
+      let url = null;
+      try {
+        if (typeof input === "string" || input instanceof URL) url = new URL(String(input), window.location.href);
+      } catch (_) {}
+      const method = ((init && init.method) || "GET").toUpperCase();
+      if (!url || url.origin !== window.location.origin || method !== "GET" ||
+          !url.pathname.startsWith("/wasm-client/")) {
+        return innerFetch(input, init);
+      }
+
+      const key = url.pathname + url.search;
+      const db = await openDb();
+      let cached = null;
+      if (db) {
+        try { cached = await run(db, "readonly", function (store) { return store.get(key); }); } catch (_) {}
+      }
+
+      const headers = new Headers((init && init.headers) || {});
+      if (cached && cached.etag) headers.set("If-None-Match", cached.etag);
+      let response;
+      try {
+        response = await innerFetch(url.href, Object.assign({}, init, { headers: headers, cache: "no-store" }));
+      } catch (err) {
+        if (cached) return fromEntry(cached);
+        throw err;
+      }
+      if (response.status === 304 && cached) return fromEntry(cached);
+
+      const etag = response.headers.get("ETag");
+      if (!response.ok || !etag || !db) return response;
+      const entry = { etag: etag, type: response.headers.get("Content-Type") || "", body: await response.arrayBuffer() };
+      run(db, "readwrite", function (store) { return store.put(entry, key); }).catch(function () {});
+      return fromEntry(entry);
+    };
+  })();
+  </script>
+  <script>
+  // While join-game answers "waiting" (status 0), say why above the game, such as a server still
+  // preparing a large place, which can take a minute or two with nothing else on screen.
+  (function () {
+    const banner = document.createElement("div");
+    banner.style.cssText = "position:fixed;top:16px;left:50%;transform:translateX(-50%);z-index:2147483647;" +
+      "max-width:80%;padding:10px 16px;border-radius:6px;background:rgba(0,0,0,0.8);color:#fff;" +
+      "font:14px sans-serif;text-align:center;pointer-events:none;display:none;";
+    document.body.appendChild(banner);
+
+    const innerFetch = window.fetch;
+    window.fetch = function (input, init) {
+      const promise = innerFetch(input, init);
+      const url = typeof input === "string" ? input : (input && input.url) || String(input);
+      if (url.indexOf("/join-game") !== -1) {
+        promise.then(function (response) { return response.clone().json(); }).then(function (reply) {
+          if (reply && reply.status === 0 && typeof reply.message === "string" && reply.message) {
+            banner.textContent = reply.message;
+            banner.style.display = "block";
+          } else {
+            banner.style.display = "none";
+          }
+        }).catch(function () {});
+      }
+      return promise;
+    };
+  })();
+  </script>
   <script src="/wasm-client/WasmPlayer.js"></script>
 </body>
 </html>

@@ -39,6 +39,7 @@
 #include <NoobWarrior/Engine.h>
 #include <NoobWarrior/PluginStyle.h>
 #include <NoobWarrior/HttpServer/Emulator/ServerEmulator.h>
+#include <NoobWarrior/EmuDb/EmuDbManager.h>
 
 #include <QApplication>
 #include <QDir>
@@ -280,6 +281,16 @@ void Application::WatchServerConsoles() {
     if (emu == nullptr)
         return;
     std::erase_if(mServerWindows, [](const QPointer<ServerStatusWindow> &window) { return window.isNull(); });
+    // A player's join can start a server; preparing a large place takes a while with nothing else to show.
+    for (const PreparingServerPlace &place : mCore->GetPreparingServerPlaces()) {
+        if (!place.Remote || !mNotifiedPreparing.insert({place.PlaceId, place.StartedAt}).second)
+            continue;
+        const std::string name = mCore->GetEmuDbManager()->GetItemName(ItemType::Asset, place.PlaceId)
+            .value_or("Place " + std::to_string(place.PlaceId));
+        ShowSystemNotification("Starting a game server",
+            QString("A player is joining %1, so its place is being prepared for a new server. "
+                    "A large place can take a minute or two.").arg(QString::fromStdString(name)));
+    }
     for (const ServerConsoleSession &session : emu->GetServerConsole()->GetSessions()) {
         if (session.Ended || !mSeenServerConsoles.insert(session.Id).second)
             continue;
@@ -611,7 +622,25 @@ void Application::LaunchEngine(EngineStartParameters params) {
     LaunchPreparedEngine(params);
 }
 
-void Application::LaunchPreparedEngine(EngineStartParameters params) {
+void Application::LaunchPreparedEngine(EngineStartParameters params, bool placePrepared) {
+    // A large place takes a while to prepare, and this thread also runs the server emulator.
+    if (params.LaunchSide == EngineSide::Server && !placePrepared) {
+        auto *preparing = new LoadingDialog(nullptr);
+        preparing->setAttribute(Qt::WA_DeleteOnClose);
+        preparing->setModal(false);
+        preparing->SetText("Preparing server place...");
+        preparing->SetProgress(-1);
+        preparing->DisableCancel(true);
+        preparing->show();
+        QPointer<LoadingDialog> preparingPtr(preparing);
+        mCore->PrepareServerPlaceAsync(params, [this, params, preparingPtr]() {
+            if (preparingPtr)
+                preparingPtr->close();
+            LaunchPreparedEngine(params, true);
+        });
+        return;
+    }
+
     auto *dialog = new LoadingDialog(nullptr);
     dialog->setAttribute(Qt::WA_DeleteOnClose);
     dialog->setModal(false);

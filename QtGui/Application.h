@@ -84,7 +84,7 @@ private:
     void PromptMasterLogin(const std::string &ip, uint16_t port, bool passwordBased, bool allowGuests,
                            const QString &title, const QString &tagline);
     void DoConnect(const std::string &ip, uint16_t port, const std::string &sessionToken);
-    void LaunchPreparedEngine(EngineStartParameters params);
+    void LaunchPreparedEngine(EngineStartParameters params, bool placePrepared = false);
     // Joins one place: its running server, or a Player whose join starts one on demand.
     void JoinPlace(const std::string &ip, uint16_t port, const std::string &sessionToken, int64_t placeId);
 
@@ -116,6 +116,7 @@ private:
     QPointer<LoadingDialog> mWineDialog;
     std::vector<std::function<void(bool)>> mWineWaiters;
     std::set<uint64_t> mSeenServerConsoles;
+    std::set<std::pair<int64_t, time_t>> mNotifiedPreparing;
     std::vector<QPointer<ServerStatusWindow>> mServerWindows;
     bool mEndChildrenOnQuit { false };
     bool mStayingForChildren { false };

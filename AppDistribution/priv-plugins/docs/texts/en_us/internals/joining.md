@@ -28,3 +28,12 @@ Without a ticket, because the player isn't signed in or the emulator doesn't use
 The app registers itself for `noobwarrior://` links for the current user each time it starts: under `HKEY_CURRENT_USER\Software\Classes\noobwarrior` on Windows, and with a `.desktop` file and `xdg-mime` on Linux. Portable copies don't, and `gui.handle_join_links` turns it off. macOS needs the scheme in the app bundle's `Info.plist`, which isn't set up yet.
 
 Only one app runs per data folder. The first one listens on a local socket named after a hash of the data folder; a later launch, such as the browser opening a link while the app is already running, sends its link there and quits. `allow_multiple_instances` turns this off.
+
+# Playing in a browser
+`/play/wasm?placeId=<id>` (`http-base/src/wasm_play.lhp`) runs the WebClient engine, Roblox's 0.749 client built for WebAssembly, in the page. `WasmClientHandler` serves its files from the installed WebClient engine under `/wasm-client/`, patching `WebClient.wasm` on the way.
+
+The client joins through `join-game` like any other, and only a Studio 0.749 server can take it. It connects over WebTransport, QUIC on UDP, to the server's port plus `ServerEmulator::kRbxTransportPortOffset` (1000), and checks the server by a certificate hash it gets with its settings. The Studio server opens that listener because of the flags `LaunchEngine` hands it (see [Per-process fast flags](/internals/headless-servers#per-process-fast-flags)). A host must forward that UDP port as well as the game port, or browser players from outside the network see "Failed to connect to the Game" (error 279) while the server never sees them.
+
+The page keeps the client's files in IndexedDB. Browsers keep no HTTP cache for a site whose certificate was accepted by hand, so `WasmClientHandler` sends an `ETag` built from each file's size and modification time and answers `If-None-Match` with 304, and the page uses its stored copy when it gets one.
+
+While `join-game` answers status 0, the page shows its `message` in a banner above the game, such as a server still preparing a large place.

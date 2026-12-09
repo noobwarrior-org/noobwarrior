@@ -242,7 +242,9 @@ void ServerStatusWindow::Refresh() {
         return;
 
     const time_t now = std::time(nullptr);
-    if (!mStopped) {
+    if (!mStopped && session->Preparing && !session->Ended) {
+        // Nothing has launched yet, and a large place can take longer than kStartTimeoutSecs.
+    } else if (!mStopped) {
         mPid = FindProcessId();
         if (mPid.has_value()) {
             mSawProcess = true;
@@ -283,6 +285,7 @@ void ServerStatusWindow::Refresh() {
     const QString engine = QString::fromStdString(EngineSideAsString(session->Engine.Side) + " " + session->Engine.Version);
     const QString status = mStopped ? "Stopped"
         : mStopping ? "Stopping"
+        : session->Preparing ? "Preparing place"
         : !mSawProcess ? "Starting"
         : session->LastContact == 0 ? "Loading"
         : "Running";

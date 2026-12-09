@@ -63,6 +63,7 @@
 #include <thread>
 #include <vector>
 #include <map>
+#include <ctime>
 #include <memory>
 #include <mutex>
 
@@ -130,6 +131,14 @@ enum class ServerEmulatorConnectFailReason {
     TimedOut,
     EndpointNotFound,
     JsonFailed
+};
+
+// A game server whose place is being prepared on a worker thread (Core::PrepareServerPlaceAsync).
+struct PreparingServerPlace {
+    int64_t PlaceId {0};
+    time_t StartedAt {0};
+    // Started by a player joining or teleporting, rather than from this app.
+    bool Remote {false};
 };
 
 // An engine process noobWarrior started that is still running.
@@ -282,6 +291,13 @@ public:
     EngineLaunchResponse LaunchEngine(
         EngineStartParameters params,
         const EngineLaunchProgressCallback& progressCallback = {});
+    // Builds a game server's prepared place into the cache on a worker thread, so a following
+    // LaunchEngine with the same parameters finds it ready. Preparing a large place takes long, and
+    // the event loop serves every server in the process meanwhile. done runs on the event loop,
+    // also when there was nothing to prepare or preparing failed (LaunchEngine then reports it).
+    void PrepareServerPlaceAsync(EngineStartParameters params, std::function<void()> done, bool remote = false);
+    std::vector<PreparingServerPlace> GetPreparingServerPlaces();
+    bool IsPreparingServerPlace(int64_t placeId);
 
     /* This is a two-part flow.
      * Whenever callback is fired, the first parameter indicates if the request succeeded or not, and the second parameter is the response if successful.
@@ -355,6 +371,20 @@ protected:
                          std::string_view studioFingerprint = {},
                          std::optional<std::filesystem::path> outputPath = std::nullopt);
     std::filesystem::path FindEngineExecutable(const std::filesystem::path &engineDir);
+    EngineLaunchResponse LaunchEngineInner(EngineStartParameters params,
+                                           const EngineLaunchProgressCallback& progressCallback);
+    // The place a game server launch prepares: plugin content for Studio, the console bridge for a
+    // headless RCCService. nullopt when the launch prepares none.
+    struct ServerPlacePlan {
+        int64_t PlaceId {0};
+        StudioServerBootstrap Bootstrap;
+        std::string Fingerprint;
+        std::optional<std::filesystem::path> OutputPath; // unset: Studio's server.rbxl
+    };
+    void ResolveHeadless(EngineStartParameters &params, const std::filesystem::path &exe);
+    std::optional<ServerPlacePlan> PlanServerPlace(const EngineStartParameters &params,
+                                                   const std::filesystem::path &engineDir,
+                                                   const std::filesystem::path &exe);
     EngineLaunchResponse LaunchProcessThroughInjector(EngineArchitecture arch, const std::filesystem::path &filePath, EngineStartParameters params);
     EngineLaunchResponse LaunchAndroidEngine(const std::filesystem::path &engineDir, const std::filesystem::path &library,
                                              const EngineStartParameters &params);
@@ -404,6 +434,7 @@ private:
     };
     std::mutex                      mAndroidProcessesMutex;
     std::vector<AndroidProcess>     mAndroidProcesses;
+    std::vector<PreparingServerPlace> mPreparingPlaces; // event-loop thread only
 
     LuaSignal                       mConsoleAddedSignal;
     std::filesystem::path           mLogPath;

@@ -1467,22 +1467,29 @@ bool ServerEmulator::EnsureGameServer(int64_t placeId, std::string *error, std::
     mCore->Out(mLogName,
         "No server is running for place {}; starting {} {} on port {}",
         placeId, EngineSideAsString(engine->Side), engine->Version, port);
-    const EngineLaunchResponse launch = core->LaunchEngine({
+    const EngineStartParameters launchParams {
         .Engine = *engine,
         .Port = port,
         .PlaceId = placeId,
         .LaunchSide = EngineSide::Server,
-    });
-    if (launch != EngineLaunchResponse::Success) {
+    };
+    // This runs inside a request handler, so the place is prepared off the event loop first. Done
+    // inline, a large place stalled every server in the process until it was ready.
+    core->PrepareServerPlaceAsync(launchParams, [this, core, launchParams, placeId, port]() {
+        const EngineLaunchResponse launch = core->LaunchEngine(launchParams);
+        if (launch == EngineLaunchResponse::Success) {
+            // Preparing took some of the pending window; the engine gets all of it to start.
+            std::lock_guard lock(mPendingLaunchesMutex);
+            if (auto pending = mPendingLaunches.find(placeId); pending != mPendingLaunches.end())
+                pending->second.StartedAt = std::chrono::steady_clock::now();
+            return;
+        }
+        mCore->Out(mLogName, "Could not start the game server for place {} (error {})", placeId,
+                   static_cast<int>(launch));
         std::lock_guard lock(mPendingLaunchesMutex);
         mPendingLaunches.erase(placeId);
         mOnDemandPorts.erase(port);
-        if (error != nullptr) {
-            *error = "Could not start the destination game server (error " +
-                std::to_string(static_cast<int>(launch)) + ")";
-        }
-        return false;
-    }
+    }, true);
 
     return true;
 }

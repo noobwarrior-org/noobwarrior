@@ -56,6 +56,8 @@ struct ServerConsoleSession {
     time_t StartedAt {0};
     time_t LastContact {0};
     bool Ended {false};
+    // The place is still being prepared, so there is no process yet.
+    bool Preparing {false};
     std::vector<ServerConsolePlayer> Players;
     int MaxPlayers {0};
     uint64_t LastSeq {0};
@@ -66,8 +68,13 @@ public:
     static constexpr size_t kMaxLines = 5000;
     static constexpr size_t kMaxPendingCommands = 100;
 
-    // A server about to be launched headless. An earlier session for the same place is ended.
+    // A server about to be launched headless. An earlier session for the same place is ended, unless
+    // it is the one OpenPreparing made for this launch, which is reused.
     uint64_t Open(int64_t placeId, uint16_t port, const Engine &engine);
+    // A headless server whose place is being prepared, so its window can say so before it launches.
+    uint64_t OpenPreparing(int64_t placeId, uint16_t port, const Engine &engine);
+    // Ends a session OpenPreparing made whose launch then failed.
+    void EndPreparing(int64_t placeId);
     void End(uint64_t id);
 
     // From the server's bridge script. Returns the commands queued since its last report.

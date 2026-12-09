@@ -1930,6 +1930,16 @@ void Core::EnterRemoteHost(const std::string &host, uint16_t port, const std::st
 EngineLaunchResponse Core::LaunchEngine(
     EngineStartParameters params,
     const EngineLaunchProgressCallback& progressCallback) {
+    const EngineLaunchResponse response = LaunchEngineInner(params, progressCallback);
+    // A window opened while the place was prepared would otherwise wait on a launch that never came.
+    if (response != EngineLaunchResponse::Success && params.PlaceId.has_value() && mServerEmulator != nullptr)
+        mServerEmulator->GetServerConsole()->EndPreparing(*params.PlaceId);
+    return response;
+}
+
+EngineLaunchResponse Core::LaunchEngineInner(
+    EngineStartParameters params,
+    const EngineLaunchProgressCallback& progressCallback) {
     if (mServerEmulator != nullptr) {
         if (params.RemoteEmulatorHost.has_value() && params.RemoteEmulatorPort.has_value())
             EnterRemoteHost(*params.RemoteEmulatorHost, *params.RemoteEmulatorPort,
@@ -1951,69 +1961,33 @@ EngineLaunchResponse Core::LaunchEngine(
     if (exe.filename() == "libroblox.so")
         return LaunchAndroidEngine(engineDir, exe, params);
 
-    const bool hostsServer = params.LaunchSide.value_or(params.Engine.Side) == EngineSide::Server &&
-        (exe.filename() == "RCCService.exe" || exe.filename() == "RobloxStudioBeta.exe");
-    if (!hostsServer || !params.PlaceId.has_value() || mServerEmulator == nullptr)
-        params.Headless = false;
-    else if (!params.Headless.has_value())
-        params.Headless = mRegistry == nullptr ||
-            mRegistry->GetKeyValue<bool>("emu.servers.headless").value_or(true);
+    ResolveHeadless(params, exe);
 
     if (params.Engine.Side == EngineSide::Server) {
         // RCCService ignores gameserver.json's script, so a headless one gets the overlay plugin's
         // console bridge inside its place instead, served from /emu/v1/rcc-place.
         std::string placeFetchUrl;
-        if (*params.Headless) {
-            Plugin *overlay = mPluginManager.GetPluginFromIdentifier("overlay@noobwarrior.org");
-            std::vector<unsigned char> bridge;
-            if (overlay != nullptr &&
-                overlay->ReadFile("server-console/ServerScriptService/NoobWarriorServerConsole.server.lua", &bridge)) {
-                StudioServerBootstrap bootstrap;
-                bootstrap.Scripts.push_back({
-                    "__noobWarriorServerConsole",
-                    "Script",
-                    std::string(bridge.begin(), bridge.end()),
-                    "ServerScriptService",
-                    false,
-                });
-                bootstrap.EnableLoadString = true;
-                std::string productVersion = Pe::ReadProductVersion(exe);
-                if (productVersion.empty())
-                    productVersion = params.Engine.Version;
-                if (WriteServerRbxl(*params.PlaceId, 0, bootstrap, progressCallback,
-                                    engineDir.filename().string() + "|" + productVersion,
-                                    GetRccServerPlacePath(*params.PlaceId)))
-                    placeFetchUrl = "http://www.roblox.com/emu/v1/rcc-place?placeId=" + std::to_string(*params.PlaceId);
-                else
-                    Out("LaunchEngine", "Could not prepare the place for RCCService's server console; it will stay empty");
-            } else {
-                Out("LaunchEngine", "The overlay plugin's server console script is missing, so this server's status window will stay empty");
-            }
+        if (std::optional<ServerPlacePlan> plan = PlanServerPlace(params, engineDir, exe)) {
+            if (WriteServerRbxl(plan->PlaceId, 0, plan->Bootstrap, progressCallback, plan->Fingerprint,
+                                plan->OutputPath))
+                placeFetchUrl = "http://www.roblox.com/emu/v1/rcc-place?placeId=" + std::to_string(plan->PlaceId);
+            else
+                Out("LaunchEngine", "Could not prepare the place for RCCService's server console; it will stay empty");
         }
         if (!WriteGameServerConfig(engineDir, params, placeFetchUrl))
             return EngineLaunchResponse::Failed;
     }
 
     if (params.Engine.Side == EngineSide::Studio && params.LaunchSide == EngineSide::Server && params.PlaceId.has_value()) {
-        int64_t placeId = *params.PlaceId;
-        int64_t universeId = mEmuDbManager.GetUniverseIdForPlace(placeId).value_or(placeId);
         ReportEngineLaunchProgress(progressCallback,
                                    EngineLaunchStage::PreparingStudioServerPlace, 0.05);
-        StudioServerBootstrap bootstrap =
-            mPluginManager.BuildStudioServerBootstrap(placeId, universeId, *params.Headless);
-        if (*params.Headless) {
-            // The overlay plugin's console bridge runs the status window's commands with loadstring.
-            bootstrap.EnableLoadString = true;
-        }
-        // Studio's StartServer task reads this launch-only place copy. Embedding the
-        // bootstrap here keeps scripts out of the separate edit-mode DataModel.
+        std::optional<ServerPlacePlan> plan = PlanServerPlace(params, engineDir, exe);
+        if (!plan.has_value() ||
+            !WriteServerRbxl(plan->PlaceId, 0, plan->Bootstrap, progressCallback, plan->Fingerprint))
+            return EngineLaunchResponse::FailedToLoadPlace;
         std::string productVersion = Pe::ReadProductVersion(exe);
         if (productVersion.empty())
             productVersion = params.Engine.Version;
-        const std::string studioFingerprint = engineDir.filename().string() + "|" +
-            productVersion;
-        if (!WriteServerRbxl(placeId, 0, bootstrap, progressCallback, studioFingerprint))
-            return EngineLaunchResponse::FailedToLoadPlace;
 
         // Flags only a hosting Studio needs go to that process alone. Served by the emulator they
         // would reach the editor too, and every server would share one RbxTransport port.
@@ -2189,4 +2163,132 @@ bool Core::EndWineProcess(int pid) {
 
 std::filesystem::path Core::GetRccServerPlacePath(int64_t placeId) {
     return GetUserDataDir() / NW_PATH_CACHE / "rcc-server-places" / (std::to_string(placeId) + ".rbxl");
+}
+
+void Core::ResolveHeadless(EngineStartParameters &params, const std::filesystem::path &exe) {
+    const bool hostsServer = params.LaunchSide.value_or(params.Engine.Side) == EngineSide::Server &&
+        (exe.filename() == "RCCService.exe" || exe.filename() == "RobloxStudioBeta.exe");
+    if (!hostsServer || !params.PlaceId.has_value() || mServerEmulator == nullptr)
+        params.Headless = false;
+    else if (!params.Headless.has_value())
+        params.Headless = mRegistry == nullptr ||
+            mRegistry->GetKeyValue<bool>("emu.servers.headless").value_or(true);
+}
+
+std::optional<Core::ServerPlacePlan> Core::PlanServerPlace(const EngineStartParameters &params,
+                                                           const std::filesystem::path &engineDir,
+                                                           const std::filesystem::path &exe) {
+    if (!params.PlaceId.has_value() || params.LaunchSide.value_or(params.Engine.Side) != EngineSide::Server)
+        return std::nullopt;
+
+    std::string productVersion = Pe::ReadProductVersion(exe);
+    if (productVersion.empty())
+        productVersion = params.Engine.Version;
+
+    ServerPlacePlan plan;
+    plan.PlaceId = *params.PlaceId;
+    plan.Fingerprint = engineDir.filename().string() + "|" + productVersion;
+
+    if (params.Engine.Side == EngineSide::Studio) {
+        // Studio's StartServer task reads this launch-only place copy. Embedding the
+        // bootstrap here keeps scripts out of the separate edit-mode DataModel.
+        const int64_t universeId = mEmuDbManager.GetUniverseIdForPlace(plan.PlaceId).value_or(plan.PlaceId);
+        plan.Bootstrap = mPluginManager.BuildStudioServerBootstrap(plan.PlaceId, universeId,
+                                                                   params.Headless.value_or(false));
+        // The overlay plugin's console bridge runs the status window's commands with loadstring.
+        plan.Bootstrap.EnableLoadString = params.Headless.value_or(false);
+        return plan;
+    }
+
+    if (params.Engine.Side != EngineSide::Server || !params.Headless.value_or(false))
+        return std::nullopt;
+    Plugin *overlay = mPluginManager.GetPluginFromIdentifier("overlay@noobwarrior.org");
+    std::vector<unsigned char> bridge;
+    if (overlay == nullptr ||
+        !overlay->ReadFile("server-console/ServerScriptService/NoobWarriorServerConsole.server.lua", &bridge)) {
+        Out("LaunchEngine", "The overlay plugin's server console script is missing, so this server's status window will stay empty");
+        return std::nullopt;
+    }
+    plan.Bootstrap.Scripts.push_back({
+        "__noobWarriorServerConsole",
+        "Script",
+        std::string(bridge.begin(), bridge.end()),
+        "ServerScriptService",
+        false,
+    });
+    plan.Bootstrap.EnableLoadString = true;
+    plan.OutputPath = GetRccServerPlacePath(plan.PlaceId);
+    return plan;
+}
+
+void Core::PrepareServerPlaceAsync(EngineStartParameters params, std::function<void()> done, bool remote) {
+    // Anything that goes wrong here is left for LaunchEngine, which reports it the usual way.
+    if (!IsEngineInManifest(params.Engine) ||
+        (mRegistry != nullptr && mRegistry->GetKeyValue<bool>("disable_rbxl_mutation") == true)) {
+        done();
+        return;
+    }
+    const std::filesystem::path engineDir = GetEngineDirectory(params.Engine);
+    const std::filesystem::path exe = FindEngineExecutable(engineDir);
+    if (exe.empty()) {
+        done();
+        return;
+    }
+    ResolveHeadless(params, exe);
+    std::optional<ServerPlacePlan> plan = PlanServerPlace(params, engineDir, exe);
+    EmuDb *db = plan.has_value() ? mEmuDbManager.GetFirstDbWhereItemExists(ItemType::Asset, plan->PlaceId) : nullptr;
+    std::string sourceHash;
+    if (db == nullptr || db->RetrieveAssetDataHash(plan->PlaceId, 0, &sourceHash) != SqlDb::Response::Success ||
+        sourceHash.empty()) {
+        done();
+        return;
+    }
+
+    const std::filesystem::path cacheDirectory = GetUserDataDir() / NW_PATH_CACHE / "studio-server-places" /
+        ("v" + std::to_string(kStudioServerPlaceCacheSchema));
+    const std::string cacheKey = ComputeStudioServerPlaceCacheKey(sourceHash, plan->Bootstrap, plan->Fingerprint);
+    std::error_code ec;
+    std::vector<unsigned char> data;
+    if (cacheKey.empty() || std::filesystem::exists(StudioServerPlaceCacheEntry(cacheDirectory, cacheKey), ec) ||
+        db->RetrieveAssetData(plan->PlaceId, 0, &data) != SqlDb::Response::Success || data.empty()) {
+        done();
+        return;
+    }
+
+    // The database and the plugins belong to this thread, so only the bytes go to the worker.
+    Out("LaunchEngine", "Preparing place {} for its game server in the background ({} bytes)", plan->PlaceId, data.size());
+    mPreparingPlaces.push_back({plan->PlaceId, std::time(nullptr), remote});
+    if (params.Headless.value_or(false) && mServerEmulator != nullptr) {
+        ServerConsole *console = mServerEmulator->GetServerConsole();
+        const uint64_t session = console->OpenPreparing(plan->PlaceId, params.Port.value_or(53640), params.Engine);
+        console->AddLine(session, "Info", "Preparing the place for this server. A large place can take a minute or two.");
+    }
+    std::thread([this, sourceHash, cacheDirectory, cacheKey, plan = std::move(*plan), data = std::move(data),
+                 done = std::move(done)]() mutable {
+        const std::filesystem::path scratch = cacheDirectory / ("prepare-" + cacheKey + ".rbxl");
+        std::string error;
+        const StudioServerPlacePreparationResponse response = PrepareStudioServerPlace(
+            sourceHash, plan.Bootstrap, plan.Fingerprint, cacheDirectory, scratch,
+            [&data](std::vector<unsigned char> &place, std::string *) {
+                place = std::move(data);
+                return true;
+            }, nullptr, &error);
+        std::error_code removeError;
+        std::filesystem::remove(scratch, removeError);
+        RunOnEventLoop([this, response, error, placeId = plan.PlaceId, done = std::move(done)]() {
+            std::erase_if(mPreparingPlaces, [placeId](const PreparingServerPlace &entry) { return entry.PlaceId == placeId; });
+            if (response == StudioServerPlacePreparationResponse::Failed)
+                Out("LaunchEngine", "Could not prepare place {} in the background: {}", placeId, error);
+            done();
+        });
+    }).detach();
+}
+
+std::vector<PreparingServerPlace> Core::GetPreparingServerPlaces() {
+    return mPreparingPlaces;
+}
+
+bool Core::IsPreparingServerPlace(int64_t placeId) {
+    return std::any_of(mPreparingPlaces.begin(), mPreparingPlaces.end(),
+        [placeId](const PreparingServerPlace &entry) { return entry.PlaceId == placeId; });
 }

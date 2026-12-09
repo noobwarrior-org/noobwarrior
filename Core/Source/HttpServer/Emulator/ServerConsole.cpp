@@ -30,6 +30,15 @@ using namespace NoobWarrior;
 
 uint64_t ServerConsole::Open(int64_t placeId, uint16_t port, const Engine &engine) {
     std::lock_guard lock(mMutex);
+    for (Entry &entry : mEntries) {
+        if (entry.Session.PlaceId == placeId && entry.Session.Preparing && !entry.Session.Ended) {
+            entry.Session.Preparing = false;
+            entry.Session.Port = port;
+            entry.Session.Engine = engine;
+            entry.Session.StartedAt = std::time(nullptr);
+            return entry.Session.Id;
+        }
+    }
     for (Entry &entry : mEntries)
         if (entry.Session.PlaceId == placeId)
             entry.Session.Ended = true;
@@ -52,6 +61,21 @@ uint64_t ServerConsole::Open(int64_t placeId, uint16_t port, const Engine &engin
     entry.Session.StartedAt = std::time(nullptr);
     mEntries.push_back(std::move(entry));
     return mEntries.back().Session.Id;
+}
+
+uint64_t ServerConsole::OpenPreparing(int64_t placeId, uint16_t port, const Engine &engine) {
+    const uint64_t id = Open(placeId, port, engine);
+    std::lock_guard lock(mMutex);
+    if (Entry *entry = Find(id))
+        entry->Session.Preparing = true;
+    return id;
+}
+
+void ServerConsole::EndPreparing(int64_t placeId) {
+    std::lock_guard lock(mMutex);
+    for (Entry &entry : mEntries)
+        if (entry.Session.PlaceId == placeId && entry.Session.Preparing)
+            entry.Session.Ended = true;
 }
 
 void ServerConsole::End(uint64_t id) {

@@ -397,6 +397,19 @@ void SendFile(evhttp_request *req, const std::filesystem::path &path, const char
         return;
     }
 
+    // The play page keeps these files in IndexedDB and revalidates them with this tag. Browsers keep
+    // no HTTP cache for a site whose certificate they had to be told to accept, which is the usual
+    // case for an emulator, so without it every join downloaded the whole client again.
+    const auto modified = std::filesystem::last_write_time(path, ec).time_since_epoch().count();
+    const std::string etag = "\"" + std::to_string(size) + "-" + std::to_string(static_cast<long long>(modified)) + "\"";
+    if (const char *ifNoneMatch = evhttp_find_header(evhttp_request_get_input_headers(req), "If-None-Match");
+        ifNoneMatch != nullptr && std::string_view(ifNoneMatch).find(etag) != std::string_view::npos) {
+        AddIsolationHeaders(req);
+        evhttp_add_header(evhttp_request_get_output_headers(req), "ETag", etag.c_str());
+        evhttp_send_reply(req, 304, "Not Modified", nullptr);
+        return;
+    }
+
 #ifdef _WIN32
     int fd = _wopen(path.c_str(), _O_RDONLY | _O_BINARY);
 #else
@@ -418,6 +431,7 @@ void SendFile(evhttp_request *req, const std::filesystem::path &path, const char
     evkeyvalq *headers = evhttp_request_get_output_headers(req);
     evhttp_add_header(headers, "Content-Type", mimeType);
     evhttp_add_header(headers, "Cache-Control", "public, max-age=3600");
+    evhttp_add_header(headers, "ETag", etag.c_str());
     evhttp_send_reply(req, HTTP_OK, "OK", body);
     evbuffer_free(body);
 }

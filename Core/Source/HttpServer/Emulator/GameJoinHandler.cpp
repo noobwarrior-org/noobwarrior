@@ -398,7 +398,10 @@ void GameJoinHandler::HandleLocally(evhttp_request *req) {
             {"joinScriptUrl", nullptr},
             {"authenticationUrl", "http://www.roblox.com/Login/Negotiate.ashx"},
             {"authenticationTicket", nullptr},
-            {"message", "Waiting for an available server..."},
+            // Browsers show this while they wait (wasm_play.lhp); Roblox clients may not.
+            {"message", mCore->IsPreparingServerPlace(placeId)
+                ? "The server is preparing this place. A large place can take a minute or two..."
+                : "Waiting for an available server..."},
             {"joinScript", nullptr},
         };
         evhttp_add_header(evhttp_request_get_output_headers(req), "Content-Type", "application/json");
