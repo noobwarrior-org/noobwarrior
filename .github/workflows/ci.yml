@@ -35,9 +35,15 @@ jobs:
             pkg-config \
             libglib2.0-dev \
             libsecret-1-dev \
-            qt6-base-dev \
-            qt6-multimedia-dev \
+            libxkbcommon-dev \
             libgl-dev
+
+      - name: Install Qt 6.8.3
+        uses: jurplel/install-qt-action@v4
+        with:
+          version: "6.8.3"
+          modules: qtmultimedia
+          cache: true
 
       - name: Cache OpenSSL 3.5.0
         id: cache-openssl
@@ -68,6 +74,7 @@ jobs:
         run: |
           cmake -S . -B build -G Ninja \
             -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_PREFIX_PATH="${Qt6_DIR}" \
             -DOPENSSL_ROOT_DIR="${GITHUB_WORKSPACE}/.cache/openssl-3.5.0" \
             -DOPENSSL_USE_STATIC_LIBS=ON \
             -DNOOBWARRIOR_TARGET_CORE=ON \
@@ -309,27 +316,8 @@ jobs:
           path: dist/windows/
 
   windows-hook:
-    name: Windows MSVC Hook & Injector (${{ matrix.label }})
+    name: Windows MSVC Hook & Injector (x64 0.749, x64 0.574, x86)
     runs-on: windows-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - label: x64 (LocalRcc 0.749)
-            artifact_suffix: x64-0749
-            arch: x64
-            luau_version: "0.749"
-            build_dir: build-hook-x64-0749
-          - label: x64 (LocalRcc 0.574)
-            artifact_suffix: x64-0574
-            arch: x64
-            luau_version: "0.574"
-            build_dir: build-hook-x64-0574
-          - label: x86 (Win32)
-            artifact_suffix: x86
-            arch: Win32
-            luau_version: "0.749"
-            build_dir: build-hook-x86
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -338,15 +326,15 @@ jobs:
         uses: actions/cache@v4
         with:
           path: .cache/cpm
-          key: cpm-win-hook-${{ matrix.arch }}-${{ matrix.luau_version }}-${{ hashFiles('Hook/CMakeLists.txt', 'Hook/LocalRcc/CMakeLists.txt', 'Hook/LuauCompile/CMakeLists.txt') }}
+          key: cpm-win-hook-all-${{ hashFiles('Hook/CMakeLists.txt', 'Hook/LocalRcc/CMakeLists.txt', 'Hook/LuauCompile/CMakeLists.txt') }}
           restore-keys: |
-            cpm-win-hook-${{ matrix.arch }}-${{ matrix.luau_version }}-
+            cpm-win-hook-all-
 
-      - name: Configure
+      - name: Configure and build x64 (LocalRcc 0.749)
         shell: pwsh
         run: |
-          cmake -S . -B ${{ matrix.build_dir }} `
-            -A ${{ matrix.arch }} `
+          cmake -S . -B build-hook-x64-0749 `
+            -A x64 `
             -DNOOBWARRIOR_TARGET_CORE=OFF `
             -DNOOBWARRIOR_TARGET_NOGUI=OFF `
             -DNOOBWARRIOR_TARGET_QTGUI=OFF `
@@ -355,27 +343,60 @@ jobs:
             -DNOOBWARRIOR_TARGET_ROBLOX_GENERATOR=OFF `
             -DNOOBWARRIOR_TARGET_HOOK=ON `
             -DNOOBWARRIOR_TARGET_INJECTOR=ON `
-            "-DNOOBWARRIOR_LOCALRCC_LUAU_VERSION=${{ matrix.luau_version }}"
+            -DNOOBWARRIOR_LOCALRCC_LUAU_VERSION=0.749
+          cmake --build build-hook-x64-0749 --config Release --parallel
 
-      - name: Build
+      - name: Configure and build x64 (LocalRcc 0.574)
         shell: pwsh
         run: |
-          cmake --build ${{ matrix.build_dir }} --config Release --parallel
+          cmake -S . -B build-hook-x64-0574 `
+            -A x64 `
+            -DNOOBWARRIOR_TARGET_CORE=OFF `
+            -DNOOBWARRIOR_TARGET_NOGUI=OFF `
+            -DNOOBWARRIOR_TARGET_QTGUI=OFF `
+            -DNOOBWARRIOR_TARGET_UNITTEST=OFF `
+            -DNOOBWARRIOR_TARGET_ANDROIDRUNTIME=OFF `
+            -DNOOBWARRIOR_TARGET_ROBLOX_GENERATOR=OFF `
+            -DNOOBWARRIOR_TARGET_HOOK=ON `
+            -DNOOBWARRIOR_TARGET_INJECTOR=OFF `
+            -DNOOBWARRIOR_LOCALRCC_LUAU_VERSION=0.574
+          cmake --build build-hook-x64-0574 --config Release --parallel
+
+      - name: Configure and build x86 (Win32)
+        shell: pwsh
+        run: |
+          cmake -S . -B build-hook-x86 `
+            -A Win32 `
+            -DNOOBWARRIOR_TARGET_CORE=OFF `
+            -DNOOBWARRIOR_TARGET_NOGUI=OFF `
+            -DNOOBWARRIOR_TARGET_QTGUI=OFF `
+            -DNOOBWARRIOR_TARGET_UNITTEST=OFF `
+            -DNOOBWARRIOR_TARGET_ANDROIDRUNTIME=OFF `
+            -DNOOBWARRIOR_TARGET_ROBLOX_GENERATOR=OFF `
+            -DNOOBWARRIOR_TARGET_HOOK=ON `
+            -DNOOBWARRIOR_TARGET_INJECTOR=ON `
+            -DNOOBWARRIOR_LOCALRCC_LUAU_VERSION=0.749
+          cmake --build build-hook-x86 --config Release --parallel
 
       - name: Stage hook artifact
         shell: pwsh
         run: |
-          New-Item -ItemType Directory -Force -Path dist/hook | Out-Null
-          Get-ChildItem -Path ${{ matrix.build_dir }}/Hook, ${{ matrix.build_dir }}/Injector -Recurse -File |
+          New-Item -ItemType Directory -Force -Path dist/hooks | Out-Null
+          Get-ChildItem -Path build-hook-x64-0749/Hook, build-hook-x64-0749/Injector -Recurse -File |
             Where-Object { $_.Name -like 'noobhook*' -and ($_.Extension -eq '.dll' -or $_.Extension -eq '.exe') } |
-            ForEach-Object { Copy-Item $_.FullName -Destination dist/hook/ -Force }
-          Get-ChildItem dist/hook
+            ForEach-Object { Copy-Item $_.FullName -Destination dist/hooks/ -Force }
+          Get-ChildItem -Path build-hook-x64-0574/Hook -Recurse -File -Filter 'noobhook_x86-64_localrcc_0574.dll' |
+            ForEach-Object { Copy-Item $_.FullName -Destination dist/hooks/ -Force }
+          Get-ChildItem -Path build-hook-x86/Hook, build-hook-x86/Injector -Recurse -File |
+            Where-Object { $_.Name -like 'noobhook*' -and ($_.Extension -eq '.dll' -or $_.Extension -eq '.exe') } |
+            ForEach-Object { Copy-Item $_.FullName -Destination dist/hooks/ -Force }
+          Get-ChildItem dist/hooks
 
       - name: Upload hook artifact
         uses: actions/upload-artifact@v4
         with:
-          name: noobwarrior-hook-${{ matrix.artifact_suffix }}
-          path: dist/hook/
+          name: noobwarrior-hooks
+          path: dist/hooks/
 
   package:
     name: Package Complete Bundles
@@ -389,15 +410,10 @@ jobs:
 
       - name: Merge hook binaries into platform bundles
         run: |
-          mkdir -p hooks
-          cp -f artifacts/noobwarrior-hook-x64-0749/* hooks/
-          cp -f artifacts/noobwarrior-hook-x64-0574/noobhook_x86-64_localrcc_0574.dll hooks/
-          cp -f artifacts/noobwarrior-hook-x86/* hooks/
-
           for platform in linux-x86_64 macos-arm64 windows-x86_64; do
             mkdir -p "release/noobwarrior-${platform}"
             cp -a "artifacts/noobwarrior-${platform}-app/." "release/noobwarrior-${platform}/"
-            cp -f hooks/* "release/noobwarrior-${platform}/"
+            cp -f artifacts/noobwarrior-hooks/* "release/noobwarrior-${platform}/"
           done
 
           chmod +x release/noobwarrior-linux-x86_64/noobwarrior release/noobwarrior-linux-x86_64/noobwarrior-cli
