@@ -911,9 +911,9 @@ int LuaState::Open() {
     };
 
     auto srvType = new_usertype<HttpServer>("HttpServer", sol::no_constructor);
-    srvType["new"] = [this](std::string logName) {
-        if (!logName.empty())
-            return std::make_unique<HttpServer>(mCore, logName);
+    srvType["new"] = [this](sol::optional<std::string> logName) {
+        if (logName && !logName->empty())
+            return std::make_unique<HttpServer>(mCore, *logName);
         else return std::make_unique<HttpServer>(mCore);
     };
     srvType["Start"] = &HttpServer::Start;

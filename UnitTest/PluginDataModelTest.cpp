@@ -200,15 +200,19 @@ TEST(PluginDataModel, RbxmxIsEmbeddedInMaterializationPlan) {
     EXPECT_NE(std::string::npos, plan.find("Part0"));
     EXPECT_NE(std::string::npos, plan.find("PrimaryPart"));
     EXPECT_NE(std::string::npos, plan.find("/datamodel/model.rbxmx#RBX2"));
-    EXPECT_NE(std::string::npos, plan.find("\"Size\":"));
-    EXPECT_NE(std::string::npos, plan.find("\"Shape\":"));
-    EXPECT_NE(std::string::npos, plan.find("\"MaterialVariant\":"));
-    EXPECT_NE(std::string::npos, plan.find("\"Health\":"));
+    // Serialized XML property names are preserved rather than rewritten to scripting aliases.
+    EXPECT_NE(std::string::npos, plan.find("\"size\":"));
+    EXPECT_NE(std::string::npos, plan.find("\"shape\":"));
+    EXPECT_NE(std::string::npos, plan.find("\"MaterialVariantSerialized\":"));
+    EXPECT_NE(std::string::npos, plan.find("\"Health_XML\":"));
     EXPECT_NE(std::string::npos, plan.find("\"CornerRadius\":"));
     EXPECT_NE(std::string::npos, plan.find("\"FontFace\":{\"Font\":"));
     EXPECT_NE(std::string::npos,
               plan.find("rbxasset://fonts/families/SourceSansPro.json"));
-    EXPECT_EQ(std::string::npos, plan.find("\"size\":"));
+    EXPECT_EQ(std::string::npos, plan.find("\"Size\":"));
+    EXPECT_EQ(std::string::npos, plan.find("\"Shape\":"));
+    EXPECT_EQ(std::string::npos, plan.find("\"MaterialVariant\":"));
+    EXPECT_EQ(std::string::npos, plan.find("\"Health\":"));
     EXPECT_EQ(std::string::npos, plan.find("NeedsPivotMigration"));
     EXPECT_EQ(std::string::npos, plan.find("LevelOfDetail"));
     EXPECT_EQ(std::string::npos, plan.find("formFactorRaw"));

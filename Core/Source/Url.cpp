@@ -188,8 +188,9 @@ std::string Url::Resolve() const {
         fullUrl += "://";
         fullUrl += mCtx.DefaultHostName;
         
-        // current working directory
-        if (!mStr.starts_with("/")) {
+        // current working directory (only applies when a default host is present or for hostless file:// URLs)
+        const bool prependCwd = !mCtx.DefaultHostName.empty() || mCtx.DefaultProtocolType == ProtocolType::File;
+        if (prependCwd && !mStr.starts_with("/")) {
             fullUrl += mCtx.Cwd;
             if (!mCtx.Cwd.empty() && mCtx.Cwd.back() != '/')
                 fullUrl += "/";

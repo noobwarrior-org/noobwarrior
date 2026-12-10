@@ -71,7 +71,8 @@ void ExpectServerScriptRouting() {
     const auto &properties = script->GetProperties();
     ASSERT_TRUE(properties.contains("Source"));
     ASSERT_TRUE(properties.contains("Disabled"));
-    EXPECT_EQ(PropertyType::ProtectedString, properties.at("Source").Type);
+    EXPECT_EQ(PropertyType::String, properties.at("Source").Type);
+    EXPECT_EQ("ProtectedString", properties.at("Source").XmlToken);
     const auto *disabled = properties.at("Disabled").template CastValue<bool>();
     ASSERT_NE(nullptr, disabled);
     EXPECT_TRUE(*disabled);
@@ -157,7 +158,7 @@ TEST(BinaryAppendSemantics, AppendedScriptsSurviveSaveAndReload) {
     Instance *script = FindChild(*service, "Server");
     ASSERT_NE(nullptr, script);
     const auto *source = script->GetProperties().at("Source")
-        .CastValue<NoobWarrior::Roblox::DataTypes::ProtectedString>();
+        .CastValue<std::string>();
     ASSERT_NE(nullptr, source);
-    EXPECT_EQ("print('s')", source->ToString());
+    EXPECT_EQ("print('s')", *source);
 }

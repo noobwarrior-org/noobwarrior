@@ -198,12 +198,14 @@ TEST(PROP, SequenceAndOptionalColumnsRoundTrip) {
     ExpectValues<std::optional<PhysicalProperties>>(
         decoded, {std::optional<PhysicalProperties>(custom), std::optional<PhysicalProperties>()});
 
-    // The AcousticAbsorption bit is what upstream's writer drops.
+    // AcousticAbsorption is only preserved when carried in RawFlags from a source file,
+    // so synthetic columns without RawFlags stay compatible with 0.463/0.574 engines.
     PhysicalProperties acoustic(0.7f, 0.3f, 0.5f, 1.0f, 2.0f);
     acoustic.Flags = 0x03;
     acoustic.AcousticAbsorption = 0.42f;
     auto acousticColumn = MakeColumn(PropertyType::PhysicalProperties,
                                      {std::optional<PhysicalProperties>(acoustic)});
+    acousticColumn.RawFlags = {0x03};
     ASSERT_TRUE(RoundTrip(acousticColumn, decoded));
     ExpectValues<std::optional<PhysicalProperties>>(
         decoded, {std::optional<PhysicalProperties>(acoustic)});
