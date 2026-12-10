@@ -43,6 +43,7 @@
 #include <zlib.h>
 #include <zip.h>
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <stdlib.h>

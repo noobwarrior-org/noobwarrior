@@ -29,6 +29,8 @@
 #include <NoobWarrior/NoobWarrior.h>
 #include <NoobWarrior/Paths.h>
 
+#include <algorithm>
+
 #include <QApplication>
 #include <QColor>
 #include <QDesktopServices>

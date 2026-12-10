@@ -30,6 +30,8 @@
 #include <NoobWarrior/EmuDb/EmuDb.h>
 #include <NoobWarrior/Render/RenderService.h>
 
+#include <algorithm>
+
 #include <QFileDialog>
 #include <QHBoxLayout>
 #include <QMessageBox>

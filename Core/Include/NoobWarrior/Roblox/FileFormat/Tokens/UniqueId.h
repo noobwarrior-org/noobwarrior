@@ -28,6 +28,9 @@
 #include <NoobWarrior/Roblox/FileFormat/Utility/Formatting.h>
 #include <NoobWarrior/Roblox/FileFormat/DataTypes/DataTypes.h>
 
+#include <array>
+#include <cstring>
+
 namespace NoobWarrior::Roblox::Tokens {
 using namespace NoobWarrior::Roblox::DataTypes;
 

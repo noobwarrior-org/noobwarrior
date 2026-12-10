@@ -26,6 +26,8 @@
 
 #include "Sdk/Item/AssetDataFileType.h"
 
+#include <algorithm>
+
 #include <QStyledItemDelegate>
 #include <QPainter>
 #include <QComboBox>

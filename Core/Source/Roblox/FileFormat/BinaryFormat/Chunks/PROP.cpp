@@ -25,6 +25,7 @@
 #include <NoobWarrior/Roblox/FileFormat/BinaryFormat/Chunks/PROP.h>
 #include <NoobWarrior/Roblox/FileFormat/Utility/MaterialInfo.h>
 
+#include <cstring>
 #include <optional>
 
 using namespace NoobWarrior::Roblox;
