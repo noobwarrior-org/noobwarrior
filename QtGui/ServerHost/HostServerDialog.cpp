@@ -208,7 +208,7 @@ void HostServerDialog::InitWidgets() {
     for (const Engine &engine : gApp->GetCore()->GetInstalledEngines()) {
         engines++;
         if (engine.Side == EngineSide::Server || (engine.Side == EngineSide::Studio && ParseEraVersion(engine.Version) >= 574)) {
-            mEngineCombo->addItem(QString("%1 - %2").arg(engine.Side == EngineSide::Server ? "RCCService" : "Studio").arg(engine.Version),
+            mEngineCombo->addItem(QString("%1 - %2").arg(engine.Side == EngineSide::Server ? "RCCService" : "Studio").arg(QString::fromStdString(engine.Version)),
             QVariant::fromValue(engine));
         }
     }
