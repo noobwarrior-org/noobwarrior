@@ -86,7 +86,7 @@ QString EmuDbProject::GetOpenFailMsg() {
     default: return GetFailMsg();
     case SqlDb::FailReason::MigrationFailed:
         return QString("The database file failed to migrate to the latest version.\n%1")
-            .arg(GetDb()->GetMigrationFailMsg());
+            .arg(QString::fromStdString(GetDb()->GetMigrationFailMsg()));
     case SqlDb::FailReason::FeatureUnavailable:
         return QString("The database could not open because a feature is not enabled in this program's build of SQLite. Check the output for more details.");
     }

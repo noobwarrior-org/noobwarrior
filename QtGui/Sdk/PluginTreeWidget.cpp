@@ -76,7 +76,7 @@ void PluginTreeWidget::Refresh(int flags) {
             "", // Empty so that you can rearrange all headers
             "", // Checkmark box for enabling it
             "", // Plugin icon
-            QString("%1\n%2\n%3").arg(props.Title, props.Version, authors),
+            QString("%1\n%2\n%3").arg(QString::fromStdString(props.Title), QString::fromStdString(props.Version), QString::fromStdString(authors)),
             QString::fromStdString(props.Description)
         });
 
