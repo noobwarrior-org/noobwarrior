@@ -24,6 +24,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          lfs: true
 
       - name: Install dependencies
         run: |
@@ -31,12 +33,28 @@ jobs:
           sudo apt-get install -y --no-install-recommends \
             ninja-build \
             pkg-config \
-            libssl-dev \
             libglib2.0-dev \
             libsecret-1-dev \
             qt6-base-dev \
             qt6-multimedia-dev \
             libgl-dev
+
+      - name: Cache OpenSSL 3.5.0
+        id: cache-openssl
+        uses: actions/cache@v4
+        with:
+          path: .cache/openssl-3.5.0
+          key: openssl-linux-3.5.0-static
+
+      - name: Build OpenSSL 3.5.0
+        if: steps.cache-openssl.outputs.cache-hit != 'true'
+        run: |
+          curl -fsSL https://github.com/openssl/openssl/releases/download/openssl-3.5.0/openssl-3.5.0.tar.gz -o "${RUNNER_TEMP}/openssl-3.5.0.tar.gz"
+          tar -xzf "${RUNNER_TEMP}/openssl-3.5.0.tar.gz" -C "${RUNNER_TEMP}"
+          cd "${RUNNER_TEMP}/openssl-3.5.0"
+          ./Configure no-shared no-tests -fPIC --prefix="${GITHUB_WORKSPACE}/.cache/openssl-3.5.0" --libdir=lib
+          make -j"$(nproc)"
+          make install_sw
 
       - name: Cache CPM sources
         uses: actions/cache@v4
@@ -50,6 +68,8 @@ jobs:
         run: |
           cmake -S . -B build -G Ninja \
             -DCMAKE_BUILD_TYPE=Release \
+            -DOPENSSL_ROOT_DIR="${GITHUB_WORKSPACE}/.cache/openssl-3.5.0" \
+            -DOPENSSL_USE_STATIC_LIBS=ON \
             -DNOOBWARRIOR_TARGET_CORE=ON \
             -DNOOBWARRIOR_TARGET_NOGUI=ON \
             -DNOOBWARRIOR_TARGET_QTGUI=ON \
@@ -100,17 +120,40 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          lfs: true
 
       - name: Install dependencies
         run: |
           brew update
           brew install ninja openssl@3 qt@6
 
+      - name: Cache LunarG Vulkan SDK
+        id: cache-vulkansdk
+        uses: actions/cache@v4
+        with:
+          path: .cache/vulkansdk-1.4.363.1
+          key: vulkansdk-macos-1.4.363.1
+
+      - name: Install LunarG Vulkan SDK
+        if: steps.cache-vulkansdk.outputs.cache-hit != 'true'
+        run: |
+          curl -fsSL https://sdk.lunarg.com/sdk/download/1.4.363.1/mac/vulkansdk-macos-1.4.363.1.zip -o "${RUNNER_TEMP}/vulkansdk.zip"
+          unzip -q "${RUNNER_TEMP}/vulkansdk.zip" -d "${RUNNER_TEMP}/vulkansdk-unpack"
+          INSTALLER="$(find "${RUNNER_TEMP}/vulkansdk-unpack" -maxdepth 4 -path "*.app/Contents/MacOS/*" -type f | head -n 1)"
+          "${INSTALLER}" \
+            --root "${GITHUB_WORKSPACE}/.cache/vulkansdk-1.4.363.1" \
+            --accept-licenses \
+            --default-answer \
+            --confirm-command install
+          test -f "${GITHUB_WORKSPACE}/.cache/vulkansdk-1.4.363.1/macOS/lib/libvulkan.1.dylib"
+          test -f "${GITHUB_WORKSPACE}/.cache/vulkansdk-1.4.363.1/macOS/lib/libvulkan_kosmickrisp.dylib"
+
       - name: Cache CPM sources
         uses: actions/cache@v4
         with:
           path: .cache/cpm
-          key: cpm-macos-${{ hashFiles('CMakeLists.txt', 'Core/CMakeLists.txt', 'UnitTest/CMakeLists.txt') }}
+          key: cpm-macos-${{ hashFiles('CMakeLists.txt', 'Core/CMakeLists.txt', 'UnitTest/CMakeLists.txt', 'AndroidRuntime/CMakeLists.txt') }}
           restore-keys: |
             cpm-macos-
 
@@ -122,13 +165,14 @@ jobs:
             -DCMAKE_BUILD_TYPE=Release \
             -DOPENSSL_ROOT_DIR="${OPENSSL_PREFIX}" \
             -DCMAKE_PREFIX_PATH="${QT_PREFIX}" \
+            -DNOOBWARRIOR_VULKAN_SDK="${GITHUB_WORKSPACE}/.cache/vulkansdk-1.4.363.1/macOS" \
             -DNOOBWARRIOR_TARGET_CORE=ON \
             -DNOOBWARRIOR_TARGET_NOGUI=ON \
             -DNOOBWARRIOR_TARGET_QTGUI=ON \
             -DNOOBWARRIOR_TARGET_UNITTEST=ON \
             -DNOOBWARRIOR_TARGET_HOOK=OFF \
             -DNOOBWARRIOR_TARGET_INJECTOR=OFF \
-            -DNOOBWARRIOR_TARGET_ANDROIDRUNTIME=OFF
+            -DNOOBWARRIOR_TARGET_ANDROIDRUNTIME=ON
 
       - name: Build
         run: |
@@ -136,6 +180,7 @@ jobs:
             NoobWarrior.Core \
             NoobWarrior.NoGui \
             NoobWarrior.QtGui \
+            NoobWarrior.AndroidRuntime \
             NoobWarrior.UnitTest
 
       - name: Run unit tests
@@ -157,6 +202,10 @@ jobs:
         run: |
           mkdir -p dist/macos
           cp build/QtGui/noobwarrior dist/macos/
+          cp build/QtGui/noobwarrior-android dist/macos/
+          cp build/QtGui/libvulkan.1.dylib dist/macos/
+          cp build/QtGui/libvulkan_kosmickrisp.dylib dist/macos/
+          cp build/QtGui/kosmickrisp_icd.json dist/macos/
           cp build/NoGui/noobwarrior-cli dist/macos/
           cp -r AppDistribution/. dist/macos/
 
@@ -175,6 +224,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          lfs: true
 
       - name: Setup MSYS2 CLANG64
         uses: msys2/setup-msys2@v2
@@ -193,7 +244,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: .cache/cpm
-          key: cpm-win-clang64-${{ hashFiles('CMakeLists.txt', 'Core/CMakeLists.txt', 'UnitTest/CMakeLists.txt') }}
+          key: cpm-win-clang64-${{ hashFiles('CMakeLists.txt', 'Core/CMakeLists.txt', 'UnitTest/CMakeLists.txt', 'AndroidRuntime/CMakeLists.txt') }}
           restore-keys: |
             cpm-win-clang64-
 
@@ -207,7 +258,7 @@ jobs:
             -DNOOBWARRIOR_TARGET_UNITTEST=ON \
             -DNOOBWARRIOR_TARGET_HOOK=OFF \
             -DNOOBWARRIOR_TARGET_INJECTOR=OFF \
-            -DNOOBWARRIOR_TARGET_ANDROIDRUNTIME=OFF
+            -DNOOBWARRIOR_TARGET_ANDROIDRUNTIME=ON
 
       - name: Build
         run: |
@@ -215,6 +266,7 @@ jobs:
             NoobWarrior.Core \
             NoobWarrior.NoGui \
             NoobWarrior.QtGui \
+            NoobWarrior.AndroidRuntime \
             NoobWarrior.UnitTest
 
       - name: Run unit tests
@@ -234,6 +286,7 @@ jobs:
         run: |
           mkdir -p dist/windows
           cp build/QtGui/noobwarrior.exe dist/windows/
+          cp build/QtGui/noobwarrior-android.exe dist/windows/
           cp build/NoGui/noobwarrior-cli.exe dist/windows/
           cp -r AppDistribution/. dist/windows/
 
@@ -243,7 +296,7 @@ jobs:
           fi
 
           # Bundle remaining MSYS2 CLANG64 runtime DLLs (OpenSSL, libc++, etc.)
-          for exe in dist/windows/noobwarrior.exe dist/windows/noobwarrior-cli.exe; do
+          for exe in dist/windows/noobwarrior.exe dist/windows/noobwarrior-android.exe dist/windows/noobwarrior-cli.exe; do
             ldd "${exe}" | awk '/\/clang64\/bin\// {print $3}' | while read -r dll; do
               cp -u "${dll}" dist/windows/
             done
@@ -348,7 +401,7 @@ jobs:
           done
 
           chmod +x release/noobwarrior-linux-x86_64/noobwarrior release/noobwarrior-linux-x86_64/noobwarrior-cli
-          chmod +x release/noobwarrior-macos-arm64/noobwarrior release/noobwarrior-macos-arm64/noobwarrior-cli
+          chmod +x release/noobwarrior-macos-arm64/noobwarrior release/noobwarrior-macos-arm64/noobwarrior-android release/noobwarrior-macos-arm64/noobwarrior-cli
 
       - name: Upload Linux bundle
         uses: actions/upload-artifact@v4
