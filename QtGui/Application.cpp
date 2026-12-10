@@ -1106,7 +1106,7 @@ void RecordWorkshopSubscription(Core *core, const std::string &domain, int64_t i
         if (engineEra.has_value())
             entry["engine_era"] = *engineEra;
         else
-            entry["engine_era"] = sol::nil;
+            entry["engine_era"] = sol::lua_nil;
         bool autoUpdate = true;
         if (found) {
             sol::optional<bool> storedAutoUpdate = entry["auto_update"];
