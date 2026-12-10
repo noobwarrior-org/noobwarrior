@@ -333,6 +333,7 @@ jobs:
       - name: Configure and build x64 (LocalRcc 0.749)
         shell: pwsh
         run: |
+          $PSNativeCommandUseErrorActionPreference = $true
           cmake -S . -B build-hook-x64-0749 `
             -A x64 `
             -DNOOBWARRIOR_TARGET_CORE=OFF `
@@ -343,12 +344,13 @@ jobs:
             -DNOOBWARRIOR_TARGET_ROBLOX_GENERATOR=OFF `
             -DNOOBWARRIOR_TARGET_HOOK=ON `
             -DNOOBWARRIOR_TARGET_INJECTOR=ON `
-            -DNOOBWARRIOR_LOCALRCC_LUAU_VERSION=0.749
+            "-DNOOBWARRIOR_LOCALRCC_LUAU_VERSION=0.749"
           cmake --build build-hook-x64-0749 --config Release --parallel
 
       - name: Configure and build x64 (LocalRcc 0.574)
         shell: pwsh
         run: |
+          $PSNativeCommandUseErrorActionPreference = $true
           cmake -S . -B build-hook-x64-0574 `
             -A x64 `
             -DNOOBWARRIOR_TARGET_CORE=OFF `
@@ -359,12 +361,13 @@ jobs:
             -DNOOBWARRIOR_TARGET_ROBLOX_GENERATOR=OFF `
             -DNOOBWARRIOR_TARGET_HOOK=ON `
             -DNOOBWARRIOR_TARGET_INJECTOR=OFF `
-            -DNOOBWARRIOR_LOCALRCC_LUAU_VERSION=0.574
+            "-DNOOBWARRIOR_LOCALRCC_LUAU_VERSION=0.574"
           cmake --build build-hook-x64-0574 --config Release --parallel
 
       - name: Configure and build x86 (Win32)
         shell: pwsh
         run: |
+          $PSNativeCommandUseErrorActionPreference = $true
           cmake -S . -B build-hook-x86 `
             -A Win32 `
             -DNOOBWARRIOR_TARGET_CORE=OFF `
@@ -375,7 +378,7 @@ jobs:
             -DNOOBWARRIOR_TARGET_ROBLOX_GENERATOR=OFF `
             -DNOOBWARRIOR_TARGET_HOOK=ON `
             -DNOOBWARRIOR_TARGET_INJECTOR=ON `
-            -DNOOBWARRIOR_LOCALRCC_LUAU_VERSION=0.749
+            "-DNOOBWARRIOR_LOCALRCC_LUAU_VERSION=0.749"
           cmake --build build-hook-x86 --config Release --parallel
 
       - name: Stage hook artifact
