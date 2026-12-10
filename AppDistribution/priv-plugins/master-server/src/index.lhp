@@ -102,7 +102,7 @@ homeContext = {
             return out
         end
 
-        local all = _G.MASTERSERVER_FEDERATION.AggregateFeed(100) or {}
+        local all = _G.MASTERSERVER_FEDERATION.AggregateFeed(100, me and me.Id) or {}
         local combined = {}
         for _, s in ipairs(all) do
             local sid = tonumber(s.StatusId)

@@ -12,9 +12,6 @@ end
 
 local event = body.Event or ""
 
--- Who is announcing? The emulator sends the session of the account it is signed in to here.
--- With master.auth.require_for_hosting on (the default), an anonymous announce is refused, so the
--- server list only ever contains servers someone on this master stands behind.
 local host = _G.MASTERSERVER_RESOLVE_SESSION_USER(_COOKIE[".ROBLOSECURITY"])
 if host == nil and reg.GetKeyValue("master.auth.require_for_hosting") ~= false then
     http_response_code(401)
@@ -23,7 +20,31 @@ end
 
 local hostIdentity = host and _G.MASTERSERVER_FULL_IDENTITY(host.Name) or ""
 
-local ip = _SERVER.REMOTE_ADDR or ""
+local remoteAddr = tostring(_SERVER.REMOTE_ADDR or "")
+local clientIp = remoteAddr
+local trustedProxies = reg.GetKeyValue("master.trusted_proxies")
+local trustedSet = {}
+if type(trustedProxies) == "table" then
+    for _, proxy in ipairs(trustedProxies) do
+        trustedSet[tostring(proxy):lower()] = true
+    end
+end
+if trustedSet[remoteAddr:lower()] then
+    local forwarded = tostring(_SERVER.HTTP_X_FORWARDED_FOR or "")
+    local hops = {}
+    for hop in forwarded:gmatch("[^,]+") do
+        hop = hop:gsub("^%s*(.-)%s*$", "%1")
+        if hop:match("^[%x%.:%[%]]+$") then
+            hops[#hops + 1] = hop
+        end
+    end
+    for i = #hops, 1, -1 do
+        if not trustedSet[hops[i]:lower()] then
+            clientIp = hops[i]
+            break
+        end
+    end
+end
 
 local port = tonumber(body.Port)
 if not port or port <= 0 or port > 65535 then
@@ -31,12 +52,39 @@ if not port or port <= 0 or port > 65535 then
     die("Missing or invalid Port")
 end
 
-local key = ip .. ":" .. tostring(port)
+local publicHost = tostring(body.PublicHost or "")
+if publicHost ~= "" then
+    local bare = publicHost:gsub("^%[", ""):gsub("%]$", "")
+    local validHost = #publicHost <= 253 and (
+        publicHost:match("^%[[%x:]+%]$") or
+        bare:match("^[%w%.%-]+$")
+    )
+    if not validHost then
+        publicHost = ""
+    end
+end
+local publicPort = tonumber(body.PublicPort)
+if not publicPort or publicPort <= 0 or publicPort > 65535 then
+    publicPort = port
+end
+local advertisedIp = publicHost ~= "" and publicHost or clientIp
+
+local key = clientIp .. ":" .. tostring(port)
 
 _G.MASTERSERVER_SWEEP_EMU_SERVERS()
+_G.MASTERSERVER_FEDERATION.Tick()
 
 if event == "Goodbye" then
-    _G.EMU_SERVERS[key] = nil
+    local existing = _G.EMU_SERVERS[key]
+    if existing ~= nil then
+        local instanceId = tostring(body.InstanceId or "")
+        local ownerMatches = (existing.HostUserId == nil and host == nil)
+            or (existing.HostUserId ~= nil and host ~= nil and existing.HostUserId == host.Id)
+        local instanceMatches = existing.InstanceId == "" or instanceId == "" or existing.InstanceId == instanceId
+        if ownerMatches and instanceMatches then
+            _G.EMU_SERVERS[key] = nil
+        end
+    end
     http_response_code(200)
     die("")
 end
@@ -83,18 +131,74 @@ else
     end
 end
 
-_G.EMU_SERVERS[key] = {
-    Ip           = ip,
-    Port         = port,
+local instanceId = tostring(body.InstanceId or "")
+local verifyReachable = reg.GetKeyValue("master.servers.verify_reachable") ~= false
+local sameEndpoint = existing ~= nil
+    and existing.Ip == advertisedIp
+    and existing.Port == publicPort
+    and existing.InstanceId == instanceId
+local node = {
+    Ip           = advertisedIp,
+    Port         = publicPort,
+    PublicHost   = advertisedIp,
+    ObservedIp   = clientIp,
     Name         = tostring(body.Name or ""),
     Version      = tostring(body.Version or ""),
+    InstanceId   = instanceId,
     HostIdentity = hostIdentity,
     HostName     = host and tostring(host.Name) or "",
     HostUserId   = host and host.Id or nil,
     FirstSeen    = existing and existing.FirstSeen or now,
     LastSeen     = now,
+    Reachable    = (not verifyReachable) or (sameEndpoint and existing.Reachable == true),
+    LastProbe    = sameEndpoint and existing.LastProbe or 0,
+    ProbeInflight = sameEndpoint and existing.ProbeInflight or false,
     Servers      = servers,
 }
+_G.EMU_SERVERS[key] = node
+
+function _G.MASTERSERVER_PROBE_EMULATOR(serverKey)
+    local current = _G.EMU_SERVERS[serverKey]
+    if current == nil or current.ProbeInflight then return end
+    if os.time() - (tonumber(current.LastProbe) or 0) < 60 then return end
+    local hostPart = current.Ip
+    if hostPart:find(":", 1, true) and hostPart:sub(1, 1) ~= "[" then
+        hostPart = "[" .. hostPart .. "]"
+    end
+    local probeBase = string.format("http://%s:%d", hostPart, current.Port)
+    if not _G.MASTERSERVER_FEDERATION.IsUrlAllowed(probeBase, nil) then
+        current.Reachable = false
+        current.LastProbe = os.time()
+        return
+    end
+    current.ProbeInflight = true
+    current.LastProbe = os.time()
+
+    local probeUrl = probeBase .. "/emu/v1/auth-info"
+    local client = NetClient.new()
+    client:SetTimeout(4)
+    client:SetConnectTimeout(2)
+    client:GetAsync(probeUrl, function(res)
+        local latest = _G.EMU_SERVERS[serverKey]
+        if latest == nil then return end
+        latest.ProbeInflight = false
+        local reachable = false
+        if res and res.Ok and (not res.Status or res.Status < 400) then
+            local parsed, info = pcall(json.parse, res.Body)
+            if parsed and type(info) == "table" then
+                local probed = tostring(info.instanceId or "")
+                reachable = current.InstanceId == "" or probed == current.InstanceId
+            end
+        end
+        if latest.InstanceId == current.InstanceId then
+            latest.Reachable = reachable
+        end
+    end)
+end
+
+if verifyReachable then
+    _G.MASTERSERVER_PROBE_EMULATOR(key)
+end
 
 http_response_code(200)
 die("")

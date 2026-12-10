@@ -21,9 +21,16 @@ if not ok or type(body) ~= "table" then
 end
 
 local fed = _G.MASTERSERVER_FEDERATION
-fed.AutoAccept(body.Viewer, body.OriginBaseUrl, body.PublicKey)
-local presence, err = fed.AnswerPresence(body.Viewer, body.Handles, body.ActionId, body.Signature)
+fed.Tick()
+fed.AutoAccept(body.Viewer, body.OriginBaseUrl)
+local presence, err, retry = fed.AnswerPresence(
+    body.Viewer, body.Handles, body.ActionId, body.Signature, body.Timestamp)
 if not presence then
+    if retry then
+        header("Retry-After: 2")
+        http_response_code(503)
+        die(json.stringify({ Error = tostring(err or "retry") }))
+    end
     http_response_code(400)
     die(json.stringify({ Error = tostring(err or "rejected") }))
 end

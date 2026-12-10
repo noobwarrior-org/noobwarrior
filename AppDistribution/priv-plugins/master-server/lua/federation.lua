@@ -7,6 +7,8 @@
 -- Started on: 6/25/2026
 -- ////////////////////////////////////////////////////////////////////////////////
 local fed = {}
+local peerKnown
+local recordOutbound
 
 local function db() return _G.MASTERSERVER_DB end
 
@@ -26,6 +28,90 @@ local function rstrip(url)
     return (tostring(url or ""):gsub("/+$", ""))
 end
 
+local function configNumber(key, fallback)
+    local value = tonumber(reg.GetKeyValue(key))
+    return value == nil and fallback or value
+end
+
+local function configSeconds(key, fallback)
+    local value = configNumber(key, fallback)
+    return value < 0 and 0 or value
+end
+
+-- Splits an http(s) URL into scheme, lowercase host and port. Anything else is refused, so a peer
+-- cannot hand us a file:// URL (or one with credentials) to fetch.
+local function parseUrl(url)
+    local scheme, rest = tostring(url or ""):match("^(%a[%w+.-]*)://(.+)$")
+    if not scheme then return nil end
+    scheme = scheme:lower()
+    if scheme ~= "http" and scheme ~= "https" then return nil end
+    local authority, tail = rest:match("^([^/?#]+)(.*)$")
+    if not authority then return nil end
+    local host, port
+    if authority:sub(1, 1) == "[" then
+        host, port = authority:match("^%[([^%]]+)%]:?(%d*)$")
+    else
+        host, port = authority:match("^([^:]+):?(%d*)$")
+    end
+    if not host or host == "" or authority:find("@", 1, true) then return nil end
+    port = tonumber(port)
+    if port ~= nil and (port <= 0 or port > 65535) then return nil end
+    return scheme, host:lower(), port or (scheme == "https" and 443 or 80), tail or ""
+end
+
+local function isPrivateAddress(host)
+    host = tostring(host or ""):lower():gsub("^%[", ""):gsub("%]$", ""):gsub("%.+$", "")
+    if host == "" then return true end
+    if host == "localhost" or host:match("%.localhost$") or host:match("%.local$") then return true end
+    -- Block integer, hex, octal, or shorthand IPv4 forms (e.g. 2130706433, 0x7f000001, 0177.0.0.1, 127.1).
+    if host:match("^%d+$") or host:match("^0x[%da-f]+$") then return true end
+    if host:match("^[%dx%.a-f]+$") and host:find("%.") and (host:match("^0%d") or host:match("%.0%d") or host:find("0x", 1, true)) then
+        return true
+    end
+    local a, b, c, d = host:match("^(%d+)%.(%d+)%.(%d+)%.(%d+)$")
+    if a then
+        a, b, c, d = tonumber(a), tonumber(b), tonumber(c), tonumber(d)
+        if not a or not b or not c or not d or a > 255 or b > 255 or c > 255 or d > 255 then return true end
+        if a == 0 or a == 10 or a == 127 then return true end
+        if a == 169 and b == 254 then return true end
+        if a == 172 and b >= 16 and b <= 31 then return true end
+        if a == 192 and b == 168 then return true end
+        if a == 100 and b >= 64 and b <= 127 then return true end -- carrier-grade NAT
+        if a == 198 and (b == 18 or b == 19) then return true end
+        if a >= 224 then return true end
+    elseif host:match("^%d+%.%d+$") or host:match("^%d+%.%d+%.%d+$") then
+        return true
+    end
+    if host:find(":", 1, true) then
+        if host == "::" or host == "::1" or host:match("^0+:0+:0+:0+:0+:0+:0+:0*1$") or host:match("^0+:0+:0+:0+:0+:0+:0+:0+$") then
+            return true
+        end
+        if host:match("^f[cd]") or host:match("^fe[89ab]") then return true end
+        if host:match("^::ffff:") then return true end
+    end
+    return false
+end
+
+function fed.AllowPrivatePeers()
+    local value = reg.GetKeyValue("master.federation.allow_private_peers")
+    return value == true or value == "true" or value == 1
+end
+
+-- Every outbound peer request goes through this: a URL may only name the host its domain says, and
+-- private, loopback and link-local addresses are refused unless the operator opted in for testing.
+-- Without it a malicious gossip entry or action could aim our requests at 169.254.169.254 or a LAN
+-- service and have the response treated as a peer's.
+function fed.IsUrlAllowed(url, expectedDomain)
+    local _, host, _, tail = parseUrl(url)
+    if host == nil then return false end
+    if tail ~= "" and tail ~= "/" then return false end
+    if expectedDomain ~= nil and tostring(expectedDomain) ~= "" then
+        if host ~= tostring(expectedDomain):lower() then return false end
+    end
+    if not fed.AllowPrivatePeers() and isPrivateAddress(host) then return false end
+    return true
+end
+
 local function newClient(timeout, connectTimeout)
     local c = NetClient.new()
     c:SetTimeout(timeout or 8)
@@ -34,11 +120,10 @@ local function newClient(timeout, connectTimeout)
 end
 
 local function parseLoopbackPort(url)
-    local scheme, host, port = tostring(url or ""):match("^(%w+)://([^:/]+):?(%d*)")
+    local _, host, port = parseUrl(url)
     if not host then return nil end
-    host = host:lower()
     if host ~= "127.0.0.1" and host ~= "localhost" and host ~= "::1" then return nil end
-    return tonumber(port) or (scheme == "https" and 443 or 80)
+    return port
 end
 
 local function isSelfMaster(url)
@@ -198,11 +283,32 @@ end
 
 function fed.GetPeers()
     local rows = db():QueryTyped(
-        "SELECT Id, Domain, BaseUrl, Name, FirstSeen, LastSeen, Status FROM Peer ORDER BY Domain ASC;")
+        "SELECT Id, Domain, BaseUrl, Name, FirstSeen, LastSeen, Status, PublicKey, " ..
+        "AllowFeed, AllowForums, AllowWorkshop, AllowServers, AllowVouchers, AllowMessaging, Note " ..
+        "FROM Peer ORDER BY Domain ASC;")
     return asList(rows)
 end
 
-local function activePeers()
+local ALLOWED_POLICY_FLAGS = {
+    AllowFeed = true,
+    AllowForums = true,
+    AllowWorkshop = true,
+    AllowServers = true,
+    AllowVouchers = true,
+    AllowMessaging = true,
+}
+
+-- Per-peer federation policy, one flag per surface. Missing rows mean "allowed".
+function fed.PeerAllows(domain, flag)
+    if blank(domain) or blank(flag) then return true end
+    flag = tostring(flag)
+    if not ALLOWED_POLICY_FLAGS[flag] then return false end
+    local row = firstRow(db():QueryTyped(
+        "SELECT " .. flag .. " AS Allow FROM Peer WHERE Domain = ? COLLATE NOCASE;", domain))
+    return row == nil or tonumber(row.Allow) ~= 0
+end
+
+local function activePeers(policyField)
     local out = {}
     for _, peer in ipairs(fed.GetPeers()) do
         local domain = tostring(peer.Domain or "")
@@ -210,6 +316,8 @@ local function activePeers()
             and tostring(peer.Status or ""):lower() ~= "banned"
             and not fed.IsBanned(domain)
             and not isSameProcessUrl(peer.BaseUrl)
+            and (policyField == nil or tonumber(peer[policyField]) ~= 0)
+            and fed.IsUrlAllowed(peer.BaseUrl, domain)
             and peerAvailable(domain) then
             out[#out + 1] = peer
         end
@@ -217,11 +325,11 @@ local function activePeers()
     return out
 end
 
-local function refreshPeerCache(cache, ttl, path, timeout, onPeerBody)
+local function refreshPeerCache(cache, ttl, path, timeout, onPeerBody, policyField)
     if cache.inflight or os.time() - cache.time < ttl then
         return
     end
-    local peers = activePeers()
+    local peers = activePeers(policyField)
     if #peers == 0 then
         cache.time = os.time()
         cache.list = {}
@@ -234,7 +342,7 @@ local function refreshPeerCache(cache, ttl, path, timeout, onPeerBody)
         httpGetAsync(rstrip(peer.BaseUrl) .. path, timeout, function(res)
             notePeerResult(peer.Domain, res ~= nil)
             if res then
-                onPeerBody(peer, res.Body, collected)
+                pcall(onPeerBody, peer, res.Body, collected)
             end
             remaining = remaining - 1
             if remaining == 0 then
@@ -248,8 +356,9 @@ end
 
 function fed.ResolveBaseUrl(domain)
     local row = firstRow(db():QueryTyped("SELECT BaseUrl FROM Peer WHERE Domain = ? COLLATE NOCASE;", domain))
-    if row and row.BaseUrl then return rstrip(row.BaseUrl) end
-    return "https://" .. tostring(domain)
+    local base = (row and not blank(row.BaseUrl)) and rstrip(row.BaseUrl) or ("https://" .. tostring(domain))
+    if not fed.IsUrlAllowed(base, domain) then return "" end
+    return base
 end
 
 -- Catalog federation: browse wearable items across masters. See the picker for how the origin is shown.
@@ -316,17 +425,223 @@ function fed.PeerCatalog(assetType, search)
     return entry.list
 end
 
--- Fetches an asset's thumbnail bytes from a federated peer's /fed/v1/thumbnail (for the catalog proxy).
--- Returns the raw image bytes, or nil.
-function fed.PeerThumbnail(domain, id)
-    domain = tostring(domain or "")
-    if domain == "" or fed.IsLocalDomain(domain) or fed.IsBanned(domain) then return nil end
-    local res = httpGet(fed.ResolveBaseUrl(domain) .. "/fed/v1/thumbnail?id=" .. tostring(tonumber(id) or 0), 5)
+local peerWorkshopCache, peerWorkshopCount = {}, 0
+
+function fed.AggregatePeerWorkshop(viewType, search)
+    viewType = tostring(viewType or "all")
+    search = tostring(search or "")
+    local key = viewType .. "|" .. search
+    local entry = peerWorkshopCache[key]
+    if entry == nil then
+        if peerWorkshopCount >= 64 then
+            peerWorkshopCache, peerWorkshopCount = {}, 0
+        end
+        entry = { time = 0, list = {}, inflight = false }
+        peerWorkshopCache[key] = entry
+        peerWorkshopCount = peerWorkshopCount + 1
+    end
+    local path = "/fed/v1/workshop?type=" .. _G.MASTERSERVER_URL_ENCODE(viewType)
+    if search ~= "" then
+        path = path .. "&q=" .. _G.MASTERSERVER_URL_ENCODE(search)
+    end
+    refreshPeerCache(entry, 30, path, 4, function(peer, bodyText, out)
+        local body = parseJson(bodyText)
+        if body and type(body.Items) == "table" then
+            for _, item in ipairs(body.Items) do
+                if item.Id then
+                    item.OriginDomain = peer.Domain
+                    item.OriginUrl = nil
+                    item.Federated = true
+                    out[#out + 1] = item
+                end
+            end
+        end
+    end, "AllowWorkshop")
+    return entry.list
+end
+
+local peerWorkshopItemCache, peerWorkshopItemCount = {}, 0
+
+function fed.FetchPeerWorkshopItem(domain, id)
+    id = tonumber(id) or 0
+    if id <= 0 or blank(domain) or fed.IsLocalDomain(domain) or fed.IsBanned(domain)
+        or not fed.PeerAllows(domain, "AllowWorkshop") then
+        return nil
+    end
+    local key = tostring(domain):lower() .. ":" .. tostring(id)
+    local cached = peerWorkshopItemCache[key]
+    if cached and os.time() - cached.Time < 30 then return cached.Value end
+    local base = fed.ResolveBaseUrl(domain)
+    if blank(base) then return nil end
+    local res = httpGet(base .. "/fed/v1/workshop/item?id=" .. tostring(id), 4)
+    local value = res and parseJson(res.Body)
+    if peerWorkshopItemCount >= 256 then peerWorkshopItemCache, peerWorkshopItemCount = {}, 0 end
+    if peerWorkshopItemCache[key] == nil then peerWorkshopItemCount = peerWorkshopItemCount + 1 end
+    peerWorkshopItemCache[key] = { Time = os.time(), Value = value }
+    return value
+end
+
+local peerWorkshopThumbCache, peerWorkshopThumbCount = {}, 0
+
+function fed.PeerWorkshopThumbnail(domain, id)
+    id = tonumber(id) or 0
+    if id <= 0 or blank(domain) or fed.IsLocalDomain(domain) or fed.IsBanned(domain)
+        or not fed.PeerAllows(domain, "AllowWorkshop") then
+        return nil
+    end
+    local key = tostring(domain):lower() .. ":" .. tostring(id)
+    local cached = peerWorkshopThumbCache[key]
+    if cached and os.time() - cached.Time < 120 then return cached.Body end
+    local base = fed.ResolveBaseUrl(domain)
+    if blank(base) then return nil end
+    local res = httpGet(base .. "/fed/v1/workshop/thumbnail?id=" .. tostring(id), 4)
     if not res or (res.Status and res.Status >= 400) or blank(res.Body) then return nil end
+    if peerWorkshopThumbCount >= 256 then peerWorkshopThumbCache, peerWorkshopThumbCount = {}, 0 end
+    if peerWorkshopThumbCache[key] == nil then peerWorkshopThumbCount = peerWorkshopThumbCount + 1 end
+    peerWorkshopThumbCache[key] = { Time = os.time(), Body = res.Body }
     return res.Body
 end
 
-local function peerKnown(domain)
+local peerWorkshopManifestCache, peerWorkshopManifestCount = {}, 0
+
+function fed.FetchPeerWorkshopManifest(domain, id)
+    id = tonumber(id) or 0
+    if id <= 0 or blank(domain) or fed.IsLocalDomain(domain) or fed.IsBanned(domain)
+        or not fed.PeerAllows(domain, "AllowWorkshop") then
+        return nil
+    end
+    local key = tostring(domain):lower() .. ":" .. tostring(id)
+    local cached = peerWorkshopManifestCache[key]
+    if cached and os.time() - cached.Time < 30 then return cached.Value end
+    local base = fed.ResolveBaseUrl(domain)
+    if blank(base) then return nil end
+    local res = httpGet(base .. "/v1/workshop/manifest?id=" .. tostring(id), 4)
+    local value = res and parseJson(res.Body)
+    if peerWorkshopManifestCount >= 256 then peerWorkshopManifestCache, peerWorkshopManifestCount = {}, 0 end
+    if peerWorkshopManifestCache[key] == nil then peerWorkshopManifestCount = peerWorkshopManifestCount + 1 end
+    peerWorkshopManifestCache[key] = { Time = os.time(), Value = value }
+    return value
+end
+
+function fed.VerifyWorkshopManifest(manifest)
+    if type(manifest) ~= "table" then return false, "bad manifest" end
+    local domain = tostring(manifest.Domain or "")
+    if blank(domain) then return false, "manifest has no domain" end
+    local canonical = table.concat({
+        "nw-workshop1", tostring(manifest.Id), tostring(manifest.Version), tostring(manifest.Hash),
+        tostring(manifest.SizeBytes),
+        manifest.EngineEra ~= nil and tostring(manifest.EngineEra) or "",
+        manifest.PlaceId ~= nil and tostring(manifest.PlaceId) or "",
+    }, "\n")
+    if not blank(manifest.ManifestCanonical) and tostring(manifest.ManifestCanonical) ~= canonical then
+        return false, "manifest fields do not match the signed payload"
+    end
+    local signature = tostring(manifest.ManifestSignature or "")
+    if blank(signature) then return false, "manifest is not signed" end
+    local publicKey
+    if fed.IsLocalDomain(domain) then
+        publicKey = _G.MASTERSERVER_PUBKEY
+    else
+        publicKey = fed.PeerPublicKey(domain)
+        if blank(publicKey) then
+            fed.FetchPeerKeyAsync(domain)
+            return false, "peer key is not pinned yet"
+        end
+    end
+    if blank(publicKey) or not crypto.Verify(publicKey, canonical, signature) then
+        return false, "bad manifest signature"
+    end
+    return true, canonical
+end
+
+local function workshopCommentCanonical(submissionId, body)
+    return table.concat({ "workshop-comment", tostring(submissionId), tostring(body) }, "\n")
+end
+
+function fed.SendWorkshopComment(fromUserId, fromUsername, originDomain, submissionId, body)
+    if blank(originDomain) or fed.IsLocalDomain(originDomain) then
+        return false, "not a remote submission"
+    end
+    if not fed.PeerAllows(originDomain, "AllowWorkshop") then
+        return false, "that server does not federate its workshop"
+    end
+    body = tostring(body or "")
+    if body:match("^%s*$") then return false, "comment cannot be empty" end
+    if #body > 2000 then return false, "comment is too long" end
+    submissionId = tonumber(submissionId)
+    if not submissionId then return false, "invalid submission" end
+
+    local actionId = hash.GenerateToken()
+    local fromIdentity = _G.MASTERSERVER_FULL_IDENTITY(fromUsername)
+    local canonical = workshopCommentCanonical(submissionId, body)
+    if not recordOutbound(actionId, fromUserId, fromUsername,
+            "workshop:" .. originDomain .. "/" .. tostring(submissionId), canonical) then
+        return false, "failed to record comment"
+    end
+    if not fed.QueueOutbound(originDomain, "/fed/v1/workshop/comment", actionId, fromIdentity,
+            canonical, { From = fromIdentity, SubmissionId = submissionId, Body = body }) then
+        return false, "failed to queue comment"
+    end
+    return true
+end
+
+function fed.ReceiveWorkshopComment(from, submissionId, body, actionId, signature, timestamp)
+    if not fed.ParseIdentity(from) then return false, "malformed sender identity", false end
+    if blank(actionId) then return false, "missing action id", false end
+    if fed.ActionSeen(actionId) then return false, "duplicate comment", false end
+    submissionId = tonumber(submissionId)
+    if not submissionId then return false, "invalid submission", false end
+    body = tostring(body or "")
+    if body:match("^%s*$") then return false, "comment cannot be empty", false end
+    if #body > 2000 then return false, "comment is too long", false end
+
+    local _, domain = fed.ParseIdentity(from)
+    if peerKnown(domain) and not fed.PeerAllows(domain, "AllowWorkshop") then
+        return false, "that server may not comment here", false
+    end
+    local sub = firstRow(db():QueryTyped("SELECT UploaderId FROM WorkshopSubmission WHERE Id = ?;", submissionId))
+    if not sub then
+        return false, "no such submission", false
+    end
+    if sub.UploaderId and fed.UserBlocked(sub.UploaderId, from) then
+        return false, "uploader has blocked that identity", false
+    end
+
+    local ok, err, retry = fed.VerifyRemoteAction(from, actionId,
+        workshopCommentCanonical(submissionId, body), signature, timestamp)
+    if not ok then return false, err, retry end
+
+    if db():QueryTyped(
+        "INSERT INTO WorkshopComment (SubmissionId, AuthorId, AuthorIdentity, Body, ActionId) VALUES (?, 0, ?, ?, ?);",
+        submissionId, from, body, actionId) == false then
+        return false, "duplicate comment", false
+    end
+    fed.MarkActionSeen(actionId, "workshop-comment")
+    return true
+end
+
+-- Fetches an asset's thumbnail bytes from a federated peer's /fed/v1/thumbnail (for the catalog proxy).
+-- Returns the raw image bytes, or nil. Bounded cache, short timeout, no inline first-contact answer.
+local peerThumbCache, peerThumbCount = {}, 0
+
+function fed.PeerThumbnail(domain, id)
+    domain = tostring(domain or "")
+    id = tonumber(id) or 0
+    if domain == "" or id <= 0 or fed.IsLocalDomain(domain) or fed.IsBanned(domain) then return nil end
+    local key = domain:lower() .. ":" .. tostring(id)
+    local cached = peerThumbCache[key]
+    if cached and os.time() - cached.Time < 120 then return cached.Body end
+    local base = fed.ResolveBaseUrl(domain)
+    if blank(base) then return nil end
+    local res = httpGet(base .. "/fed/v1/thumbnail?id=" .. tostring(id), 4)
+    if not res or (res.Status and res.Status >= 400) or blank(res.Body) then return nil end
+    if peerThumbCount >= 256 then peerThumbCache, peerThumbCount = {}, 0 end
+    peerThumbCache[key] = { Time = os.time(), Body = res.Body }
+    peerThumbCount = peerThumbCount + 1
+    return res.Body
+end
+
+peerKnown = function(domain)
     return firstRow(db():QueryTyped("SELECT 1 FROM Peer WHERE Domain = ? COLLATE NOCASE;", domain)) ~= nil
 end
 
@@ -338,8 +653,11 @@ function fed.AddPeer(baseUrl)
     if isSameProcessUrl(baseUrl) then
         return nil, "that peer is this server"
     end
+    if not fed.IsUrlAllowed(baseUrl, nil) then
+        return nil, "that address is not allowed (private or non-http)"
+    end
 
-    local res, err = httpGet(baseUrl .. "/fed/v1/info")
+    local res, err = httpGet(baseUrl .. "/fed/v1/info", 4)
     if not res then
         return nil, "could not reach peer: " .. tostring(err)
     end
@@ -352,9 +670,12 @@ function fed.AddPeer(baseUrl)
     if fed.IsLocalDomain(domain) then
         return nil, "that peer is this server"
     end
+    if not fed.IsUrlAllowed(baseUrl, domain) then
+        return nil, "the url does not match the peer's domain"
+    end
     local name = tostring(info.Name or domain)
     -- Pin the peer's Ed25519 key. A manual (re-)add trusts whatever key it currently presents, so this
-    -- is also how an operator rotates a peer's key after it regenerates one.
+    -- is also how an operator recovers a peer after it rotated without broadcasting.
     local pubKey = tostring(info.PublicKey or "")
 
     if peerKnown(domain) then
@@ -369,32 +690,51 @@ function fed.AddPeer(baseUrl)
     return { Domain = domain, BaseUrl = baseUrl, Name = name }
 end
 
-function fed.AutoAddPeer(domain, baseUrl)
-    if domain == nil or fed.IsLocalDomain(domain) or fed.IsBanned(domain) or peerKnown(domain) then
-        return
-    end
-    baseUrl = blank(baseUrl) and ("https://" .. domain) or rstrip(baseUrl)
-    if isSameProcessUrl(baseUrl) then
-        return
-    end
-    db():QueryTyped("INSERT INTO Peer (Domain, BaseUrl, Name) VALUES (?, ?, ?);", domain, baseUrl, domain)
+function fed.PeerCount()
+    local row = firstRow(db():QueryTyped("SELECT COUNT(*) AS Count FROM Peer;"))
+    return row and tonumber(row.Count) or 0
 end
 
--- A sender waits on its own request, so it can't answer us fetching its key. It offers the key with the action
--- instead, which we take only on first contact: the address we'd fetch the key from would come from the same
--- sender then, so it's no weaker. A peer we already knew of keeps the usual fetch.
-function fed.AutoAccept(fromIdentity, baseUrl, offeredKey)
-    if not fed.AutoEnabled() then
+function fed.AutoAddPeer(domain, baseUrl)
+    domain = tostring(domain or ""):lower():gsub("^%s*(.-)%s*$", "%1")
+    if domain == "" or fed.IsLocalDomain(domain) or fed.IsBanned(domain) or peerKnown(domain) then
         return
     end
-    local _, domain = fed.ParseIdentity(fromIdentity)
-    local firstContact = domain ~= nil and not peerKnown(domain)
-    fed.AutoAddPeer(domain, baseUrl)
-    if firstContact and not blank(offeredKey) and tostring(offeredKey):match("^%x+$") and not fed.IsBanned(domain) then
-        db():QueryTyped(
-            "UPDATE Peer SET PublicKey = ? WHERE Domain = ? COLLATE NOCASE AND (PublicKey IS NULL OR PublicKey = '');",
-            tostring(offeredKey):lower(), domain)
+    if fed.PeerCount() >= math.floor(configNumber("master.federation.max_peers", 500)) then
+        return
     end
+    local candidate = blank(baseUrl) and ("https://" .. domain) or rstrip(baseUrl)
+    -- Only trust a sender-supplied URL when its host is exactly the domain it claims. Anything else
+    -- would let a sender aim our later requests at another machine.
+    if not fed.IsUrlAllowed(candidate, domain) then
+        candidate = "https://" .. domain
+    end
+    if not fed.IsUrlAllowed(candidate, domain) or isSameProcessUrl(candidate) then
+        return
+    end
+    db():QueryTyped("INSERT INTO Peer (Domain, BaseUrl, Name) VALUES (?, ?, ?);", domain, candidate, domain)
+end
+
+-- First contact from a domain we don't know: add it (capped and host-checked) and fetch its key from
+-- its own /fed/v1/info. The key a request claims is never pinned: an attacker could claim a domain
+-- before its real master ever contacts us. Signed actions wait for the fetched key, and endpoints
+-- answer "retry" until it lands.
+function fed.AutoAccept(fromIdentity, baseUrl)
+    if not fed.AutoEnabled() then
+        return false
+    end
+    local _, domain = fed.ParseIdentity(fromIdentity)
+    if domain == nil or fed.IsLocalDomain(domain) or fed.IsBanned(domain) then
+        return false
+    end
+    -- On unverified first contact, default to https://<domain> unless private peers are explicitly
+    -- allowed for local testing (where non-443 http ports are common).
+    local safeBase = fed.AllowPrivatePeers() and baseUrl or nil
+    fed.AutoAddPeer(domain, safeBase)
+    if peerKnown(domain) and blank(fed.PeerPublicKey(domain)) then
+        fed.FetchPeerKeyAsync(domain)
+    end
+    return true
 end
 
 local gossipCache = { time = 0, list = {}, inflight = false }
@@ -403,31 +743,35 @@ function fed.GossipPeers()
     if not fed.AutoEnabled() then
         return
     end
-    refreshPeerCache(gossipCache, 60, "/fed/v1/peers", 5, function(_, bodyText)
+    refreshPeerCache(gossipCache, 60, "/fed/v1/peers", 4, function(_, bodyText)
         local data = parseJson(bodyText)
         if data and type(data.Peers) == "table" then
+            local cap = math.floor(configNumber("master.federation.max_gossip_per_peer", 25))
+            local added = 0
             for _, p in ipairs(data.Peers) do
-                fed.AutoAddPeer(p.Domain, p.BaseUrl)
+                if added >= cap then break end
+                if type(p) == "table" and not blank(p.Domain) then
+                    -- Only a host that is exactly the gossiped domain (and not a private address,
+                    -- unless allowed) may be used. A poisoned BaseUrl is dropped, the domain is still
+                    -- added and its key reached at https://<domain>.
+                    if not fed.IsUrlAllowed(p.BaseUrl or ("https://" .. tostring(p.Domain)), p.Domain) then
+                        p.BaseUrl = nil
+                    end
+                    fed.AutoAddPeer(p.Domain, p.BaseUrl)
+                    added = added + 1
+                end
             end
         end
     end)
 end
 
--- Origin-callback verification
+-- Outbound delivery
+--
+-- Sending used to run a blocking POST on the event loop, so one slow or dead peer stalled every
+-- request in the process. Writes now land in OutboundQueue and are delivered asynchronously, with
+-- the signature re-made on every attempt so a retried action never goes stale.
 
-local function deliver(peerDomain, path, payload)
-    payload.OriginBaseUrl = fed.SelfBaseUrl()
-    payload.PublicKey = _G.MASTERSERVER_PUBKEY
-    local res, err = httpPost(fed.ResolveBaseUrl(peerDomain) .. path, payload)
-    if not res then return false, "could not deliver to " .. peerDomain .. ": " .. tostring(err) end
-    if res.Status and res.Status >= 400 then
-        local body = parseJson(res.Body)
-        return false, (body and body.Error) or ("remote rejected (HTTP " .. tostring(res.Status) .. ")")
-    end
-    return true
-end
-
-local function recordOutbound(actionId, fromUserId, fromUsername, toIdentity, body)
+recordOutbound = function(actionId, fromUserId, fromUsername, toIdentity, body)
     return db():QueryTyped(
         "INSERT INTO OutboundMessage (ActionId, FromUserId, FromUsername, ToIdentity, Body, BodyHash) VALUES (?, ?, ?, ?, ?, ?);",
         actionId, fromUserId, fromUsername, toIdentity, body, hash.Sha256(body)) ~= false
@@ -438,76 +782,330 @@ function fed.LookupOutbound(actionId)
         "SELECT FromUsername, ToIdentity, BodyHash, CreatedTimestamp FROM OutboundMessage WHERE ActionId = ?;", actionId))
 end
 
--- A peer's pinned Ed25519 public key (hex), or nil. On first contact we fetch it from the peer's
--- /fed/v1/info and pin it (trust-on-first-use); an already-pinned key is never silently replaced
--- (re-add the peer to rotate it), so a later MITM can't swap a peer's key out from under us.
-function fed.PeerPublicKey(domain)
-    local row = firstRow(db():QueryTyped("SELECT PublicKey FROM Peer WHERE Domain = ? COLLATE NOCASE;", domain))
-    if row and not blank(row.PublicKey) then return row.PublicKey end
+local outboundDraining = false
 
-    -- First-contact key fetch. Runs inline on the single-threaded request loop and stalls it while it
-    -- waits, so use a short timeout: an unreachable/unknown peer must fail fast (well under the caller's
-    -- verify timeout) instead of hanging every request behind it.
-    local res = httpGet(fed.ResolveBaseUrl(domain) .. "/fed/v1/info", 3)
-    local info = res and parseJson(res.Body)
-    if not info or blank(info.PublicKey) then return nil end
-    if peerKnown(domain) then
-        db():QueryTyped(
-            "UPDATE Peer SET PublicKey = ? WHERE Domain = ? COLLATE NOCASE AND (PublicKey IS NULL OR PublicKey = '');",
-            info.PublicKey, domain)
-    else
-        db():QueryTyped("INSERT INTO Peer (Domain, BaseUrl, Name, PublicKey) VALUES (?, ?, ?, ?);",
-            domain, fed.ResolveBaseUrl(domain), domain, info.PublicKey)
+function fed.QueueOutbound(peerDomain, path, actionId, fromIdentity, canonicalBody, payload)
+    if blank(peerDomain) or blank(path) or blank(actionId) then return false end
+    local ok = db():QueryTyped(
+        "INSERT OR IGNORE INTO OutboundQueue (ActionId, PeerDomain, Path, FromIdentity, CanonicalBody, PayloadJson) " ..
+        "VALUES (?, ?, ?, ?, ?, ?);",
+        actionId, tostring(peerDomain):lower(), path, fromIdentity, canonicalBody,
+        json.stringify(payload or {})) ~= false
+    if ok then
+        fed.DrainOutbound()
     end
-    return info.PublicKey
+    return ok
 end
 
--- Every federated action is signed over these fixed, newline-joined fields. Binding the actionId, the
--- signer's identity and the recipient domain into the signature stops replay against a different target.
-function fed.SigningEnvelope(actionId, fromIdentity, targetDomain, body)
-    return table.concat({ "nwfed1", tostring(actionId), tostring(fromIdentity):lower(),
-                          tostring(targetDomain):lower(), tostring(body) }, "\n")
+local function noteQueueAttempt(id, domain, ok, err, permanent)
+    if ok then
+        db():QueryTyped("DELETE FROM OutboundQueue WHERE Id = ?;", id)
+        notePeerResult(domain, true)
+        return
+    end
+    if permanent then
+        db():QueryTyped("DELETE FROM OutboundQueue WHERE Id = ?;", id)
+        return
+    end
+    notePeerResult(domain, false)
+    local row = firstRow(db():QueryTyped("SELECT Attempts FROM OutboundQueue WHERE Id = ?;", id))
+    local attempts = (row and tonumber(row.Attempts) or 0) + 1
+    if attempts >= 10 then
+        db():QueryTyped("DELETE FROM OutboundQueue WHERE Id = ?;", id)
+        return
+    end
+    local delay = math.min(600, 5 * (2 ^ math.min(attempts, 7)))
+    db():QueryTyped(
+        "UPDATE OutboundQueue SET Attempts = ?, NextAttempt = unixepoch() + ?, LastError = ? WHERE Id = ?;",
+        attempts, delay, tostring(err or ""):sub(1, 500), id)
+end
+
+-- Sends a few queued deliveries. Each attempt re-signs with a fresh timestamp.
+function fed.DrainOutbound(limit)
+    if outboundDraining then return end
+    outboundDraining = true
+    local rows = db():QueryTyped(
+        "SELECT Id, ActionId, PeerDomain, Path, FromIdentity, CanonicalBody, PayloadJson " ..
+        "FROM OutboundQueue WHERE NextAttempt <= unixepoch() ORDER BY Id ASC LIMIT ?;",
+        math.max(1, math.min(tonumber(limit) or 4, 16)))
+    if type(rows) ~= "table" or #rows == 0 then
+        outboundDraining = false
+        return
+    end
+    local remaining = #rows
+    local function done()
+        remaining = remaining - 1
+        if remaining <= 0 then outboundDraining = false end
+    end
+    for _, row in ipairs(rows) do
+        local domain = tostring(row.PeerDomain)
+        local base = fed.ResolveBaseUrl(domain)
+        local payload = parseJson(row.PayloadJson) or {}
+        if blank(base) or fed.IsBanned(domain) or not fed.IsUrlAllowed(base, domain) then
+            pcall(noteQueueAttempt, row.Id, domain, false, "peer is blocked or its address is not allowed", true)
+            done()
+        else
+            local timestamp = os.time()
+            payload.ActionId = row.ActionId
+            payload.Timestamp = timestamp
+            payload.OriginBaseUrl = fed.SelfBaseUrl()
+            payload.PublicKey = _G.MASTERSERVER_PUBKEY
+            payload.Signature = fed.SignAction(row.ActionId, row.FromIdentity, domain, row.CanonicalBody, timestamp)
+            httpPostAsync(rstrip(base) .. row.Path, payload, 5, function(res)
+                pcall(function()
+                    local status = res and tonumber(res.Status) or 0
+                    if res and res.Ok and (status == 0 or status < 400) then
+                        noteQueueAttempt(row.Id, domain, true)
+                    else
+                        local reply = res and parseJson(res.Body)
+                        local err = (reply and reply.Error) or (res and res.Error) or "delivery failed"
+                        local permanent = status >= 400 and status < 500 and status ~= 408 and status ~= 429
+                        noteQueueAttempt(row.Id, domain, false, err, permanent)
+                    end
+                end)
+                done()
+            end)
+        end
+    end
+end
+
+-- A peer's pinned Ed25519 public key (hex), or nil. Never fetched inline: the first-contact fetch is
+-- asynchronous, and a signature that needs a key we don't have yet is refused as retryable.
+local peerKeyFetch = {} -- domain -> { Waiters = { fn } }
+
+function fed.PeerPublicKey(domain)
+    local row = firstRow(db():QueryTyped("SELECT PublicKey FROM Peer WHERE Domain = ? COLLATE NOCASE;", domain))
+    if row and not blank(row.PublicKey) then return tostring(row.PublicKey):lower() end
+    return nil
+end
+
+local function finishPeerKeyFetch(domain, key, err)
+    local fetch = peerKeyFetch[domain]
+    peerKeyFetch[domain] = nil
+    if fetch then
+        for _, waiter in ipairs(fetch.Waiters) do
+            pcall(waiter, key, err)
+        end
+    end
+end
+
+-- Fetches and pins a peer's key from the peer's own /fed/v1/info, asynchronously. The response must
+-- name the same domain we asked about, so one peer cannot claim another's identity.
+function fed.FetchPeerKeyAsync(domain, callback)
+    domain = tostring(domain or ""):lower()
+    if blank(domain) or fed.IsLocalDomain(domain) or fed.IsBanned(domain) then
+        if callback then callback(nil, "invalid peer domain") end
+        return
+    end
+    local pinned = fed.PeerPublicKey(domain)
+    if pinned then
+        if callback then callback(pinned) end
+        return
+    end
+    local fetch = peerKeyFetch[domain]
+    if fetch ~= nil then
+        if callback then table.insert(fetch.Waiters, callback) end
+        return
+    end
+    local base = fed.ResolveBaseUrl(domain)
+    if blank(base) or not fed.IsUrlAllowed(base, domain) then
+        if callback then callback(nil, "peer address is not allowed") end
+        return
+    end
+    fetch = { Waiters = callback and { callback } or {} }
+    peerKeyFetch[domain] = fetch
+    httpGetAsync(rstrip(base) .. "/fed/v1/info", 4, function(res)
+        local key, err
+        if not res then
+            err = "could not reach peer"
+        else
+            local info = parseJson(res.Body)
+            if info == nil or blank(info.PublicKey) then
+                err = "peer did not return a public key"
+            elseif blank(info.Domain) or tostring(info.Domain):lower() ~= domain then
+                err = "peer claimed a different domain"
+            elseif not tostring(info.PublicKey):match("^%x+$") or #tostring(info.PublicKey) ~= 64 then
+                err = "peer returned a malformed public key"
+            else
+                key = tostring(info.PublicKey):lower()
+                db():QueryTyped(
+                    "UPDATE Peer SET PublicKey = ?, LastSeen = unixepoch() " ..
+                    "WHERE Domain = ? COLLATE NOCASE AND (PublicKey IS NULL OR PublicKey = '');",
+                    key, domain)
+            end
+        end
+        notePeerResult(domain, key ~= nil)
+        finishPeerKeyFetch(domain, key, err)
+    end)
+end
+
+-- Every federated action is signed over these fixed, newline-joined fields. Binding the actionId, a
+-- timestamp, the signer's identity and the recipient domain into the signature stops replay against
+-- a different target and stops an old capture from being replayed at all.
+function fed.SigningEnvelope(actionId, timestamp, fromIdentity, targetDomain, body)
+    return table.concat({ "nwfed2", tostring(actionId), tostring(tonumber(timestamp) or 0),
+                          tostring(fromIdentity):lower(), tostring(targetDomain):lower(),
+                          tostring(body) }, "\n")
 end
 
 -- Sign an outbound action with this master's private key. targetDomain is the RECIPIENT's domain.
-function fed.SignAction(actionId, fromIdentity, targetDomain, body)
+function fed.SignAction(actionId, fromIdentity, targetDomain, body, timestamp)
     if blank(_G.MASTERSERVER_PRIVKEY) then return "" end
-    return crypto.Sign(_G.MASTERSERVER_PRIVKEY, fed.SigningEnvelope(actionId, fromIdentity, targetDomain, body))
+    return crypto.Sign(_G.MASTERSERVER_PRIVKEY,
+        fed.SigningEnvelope(actionId, timestamp or os.time(), fromIdentity, targetDomain, body))
 end
 
 -- Verify a signed federated action against the signer domain's pinned key. No callback to the origin:
 -- the signature is self-contained, so the issuer needn't be reachable. expectedTarget defaults to this
 -- server (the action must have been signed FOR us). A master can only vouch for its own users, because
 -- a foreign identity resolves to a different domain's key that this signature won't verify against.
-function fed.VerifyRemoteActionFor(fromIdentity, actionId, body, expectedTarget, signature)
+-- Returns ok, err, retry; retry means the peer key is still being fetched, so the caller should answer
+-- 503 + Retry-After rather than treat the action as forged.
+function fed.VerifyRemoteActionFor(fromIdentity, actionId, body, expectedTarget, signature, timestamp, maxAge)
     local _, domain = fed.ParseIdentity(fromIdentity)
-    if not domain then return false, "malformed sender identity" end
-    if fed.IsBanned(domain) then return false, "origin is defederated" end
-    if blank(signature) then return false, "missing signature" end
+    if not domain then return false, "malformed sender identity", false end
+    if fed.IsBanned(domain) then return false, "origin is defederated", false end
+    if blank(signature) then return false, "missing signature", false end
+
+    local ts = tonumber(timestamp)
+    if not ts or ts ~= ts then return false, "missing timestamp", false end
+    local now = os.time()
+    if ts > now + 60 then return false, "action timestamp is in the future", false end
+    if now - ts > (tonumber(maxAge) or configSeconds("master.federation.action_max_age_secs", 300)) then
+        return false, "stale action", false
+    end
 
     local pub = fed.PeerPublicKey(domain)
-    if blank(pub) then return false, "no public key for " .. domain end
+    if blank(pub) then
+        fed.FetchPeerKeyAsync(domain)
+        return false, "peer key is not pinned yet; retry", true
+    end
 
     local target = tostring(expectedTarget or _G.MASTERSERVER_DOMAIN()):lower()
-    if not crypto.Verify(pub, fed.SigningEnvelope(actionId, fromIdentity, target, body), tostring(signature)) then
-        return false, "bad signature"
+    if not crypto.Verify(pub, fed.SigningEnvelope(actionId, ts, fromIdentity, target, body), tostring(signature)) then
+        return false, "bad signature", false
     end
+    return true, nil, false
+end
+
+function fed.VerifyRemoteAction(fromIdentity, actionId, body, signature, timestamp, maxAge)
+    return fed.VerifyRemoteActionFor(fromIdentity, actionId, body, _G.MASTERSERVER_DOMAIN(),
+        signature, timestamp, maxAge)
+end
+
+-- Signed key rotation
+--
+-- A master can replace its own key without every peer operator re-adding it. The rotation is signed
+-- with the OLD key over the new key and its domain, and only applies while the old key is still the
+-- one we have pinned.
+function fed.RotateCanonical(actionId, timestamp, domain, newPublicKey)
+    return table.concat({ "nwfed2-rotate", tostring(actionId), tostring(tonumber(timestamp) or 0),
+                          tostring(domain):lower(), tostring(newPublicKey):lower() }, "\n")
+end
+
+function fed.ReceiveRotateKey(domain, oldPublicKey, newPublicKey, actionId, timestamp, signature)
+    domain = tostring(domain or ""):lower():gsub("^%s*(.-)%s*$", "%1")
+    newPublicKey = tostring(newPublicKey or ""):lower()
+    if domain == "" or fed.IsLocalDomain(domain) then return false, "invalid domain" end
+    if fed.IsBanned(domain) then return false, "that master server is defederated" end
+    if not newPublicKey:match("^%x+$") or #newPublicKey ~= 64 then return false, "malformed new key" end
+    if blank(actionId) or blank(signature) then return false, "missing action id or signature" end
+    if fed.ActionSeen(actionId) then return false, "rotation already applied" end
+
+    local ts = tonumber(timestamp)
+    if not ts or ts ~= ts then return false, "missing timestamp" end
+    local now = os.time()
+    if ts > now + 60 then return false, "rotation timestamp is in the future" end
+    if now - ts > configSeconds("master.federation.action_max_age_secs", 300) then
+        return false, "stale rotation"
+    end
+
+    local peer = firstRow(db():QueryTyped(
+        "SELECT PublicKey, Status FROM Peer WHERE Domain = ? COLLATE NOCASE;", domain))
+    if peer == nil or blank(peer.PublicKey) then return false, "no pinned key for that peer" end
+    if tostring(peer.Status or ""):lower() == "banned" then return false, "that master server is defederated" end
+    if tostring(peer.PublicKey):lower() ~= tostring(oldPublicKey or ""):lower() then
+        return false, "old key does not match the pinned key"
+    end
+    if not crypto.Verify(tostring(peer.PublicKey), fed.RotateCanonical(actionId, ts, domain, newPublicKey),
+            tostring(signature)) then
+        return false, "bad rotation signature"
+    end
+
+    db():QueryTyped(
+        "UPDATE Peer SET PublicKey = ?, LastSeen = unixepoch() WHERE Domain = ? COLLATE NOCASE;",
+        newPublicKey, domain)
+    fed.MarkActionSeen(actionId, "rotate-key")
     return true
 end
 
-function fed.VerifyRemoteAction(fromIdentity, actionId, body, signature)
-    return fed.VerifyRemoteActionFor(fromIdentity, actionId, body, _G.MASTERSERVER_DOMAIN(), signature)
+-- Generates a new keypair for this master, tells every active peer (signed with the old key), then
+-- swaps the persisted keypair. Peers that have us pinned verify and update; peers that never pinned
+-- us need the usual manual re-add.
+function fed.RotateOwnKey()
+    local vfs = core.GetPluginDataDir()
+    if vfs == nil then return false, "no plugin data directory" end
+    local kp = crypto.GenerateEd25519()
+    if not kp then return false, "could not generate a keypair" end
+    local oldPriv, oldPub = _G.MASTERSERVER_PRIVKEY, _G.MASTERSERVER_PUBKEY
+    if blank(oldPriv) or blank(oldPub) then return false, "this master has no keypair" end
+
+    local domain = _G.MASTERSERVER_DOMAIN():lower()
+    local actionId = hash.GenerateToken()
+    local ts = os.time()
+    local canonical = fed.RotateCanonical(actionId, ts, domain, kp.pub)
+    local signature = crypto.Sign(oldPriv, canonical)
+    local payload = {
+        Domain = domain, OldPublicKey = oldPub, NewPublicKey = kp.pub,
+        Timestamp = ts, ActionId = actionId, Signature = signature,
+    }
+
+    local sent = 0
+    for _, peer in ipairs(activePeers()) do
+        local base = fed.ResolveBaseUrl(peer.Domain)
+        if not blank(base) and fed.IsUrlAllowed(base, peer.Domain) then
+            sent = sent + 1
+            httpPostAsync(rstrip(base) .. "/fed/v1/rotate-key", payload, 5, function() end)
+        end
+    end
+
+    vfs:CreateDirectories("master")
+    vfs:WriteFile("master/federation.priv", kp.priv)
+    vfs:WriteFile("master/federation.pub", kp.pub)
+    _G.MASTERSERVER_PRIVKEY, _G.MASTERSERVER_PUBKEY = kp.priv, kp.pub
+    return true, sent
 end
 
--- Federated join vouchers. A player's home master mints a one-time voucher bound to the slave's
--- master (target), which then verifies it via origin-callback before admitting the player.
+-- Join vouchers
 
-function fed.JoinCanonical(identity, targetDomain, nonce)
-    return table.concat({ "join", tostring(identity), tostring(targetDomain):lower(), tostring(nonce) }, "\n")
+function fed.JoinCanonical(identity, targetDomain, nonce, timestamp)
+    return table.concat({ "join", tostring(identity), tostring(targetDomain):lower(), tostring(nonce),
+                          tostring(tonumber(timestamp) or 0) }, "\n")
+end
+
+local peerInfoCache = {} -- url -> { Time, Info }
+
+local function fetchPeerInfo(baseUrl, expectedDomain)
+    baseUrl = rstrip(baseUrl)
+    if blank(baseUrl) then return nil, "missing peer url" end
+    if not fed.IsUrlAllowed(baseUrl, expectedDomain) then
+        return nil, "peer url is not allowed"
+    end
+    local cached = peerInfoCache[baseUrl]
+    if cached and os.time() - cached.Time < 30 then return cached.Info end
+    local res, err = httpGet(baseUrl .. "/fed/v1/info", 4)
+    if not res then return nil, "could not reach peer: " .. tostring(err) end
+    local info = parseJson(res.Body)
+    if info == nil or blank(info.Domain) then return nil, "peer did not return valid federation info" end
+    if expectedDomain ~= nil and tostring(info.Domain):lower() ~= tostring(expectedDomain):lower() then
+        return nil, "peer claimed a different domain"
+    end
+    peerInfoCache[baseUrl] = { Time = os.time(), Info = info }
+    return info
 end
 
 -- Runs on the player's HOME master. user is the authenticated local user row {Id, Name}; targetUrl is
--- the slave's master URL. Returns { actionId, identity, body } or nil, err.
+-- the slave's master URL. Returns { actionId, identity, body, signature } or nil, err.
 function fed.MintJoinVoucher(user, targetUrl)
     if not user or blank(user.Name) then return nil, "not signed in" end
     if blank(targetUrl) then return nil, "missing target master url" end
@@ -516,29 +1114,33 @@ function fed.MintJoinVoucher(user, targetUrl)
     if isSelfMaster(targetUrl) then
         targetDomain = _G.MASTERSERVER_DOMAIN():lower()
     else
-        local res, err = httpGet(rstrip(targetUrl) .. "/fed/v1/info")
-        if not res then return nil, "could not reach target master: " .. tostring(err) end
-        local info = parseJson(res.Body)
-        if not info or blank(info.Domain) then return nil, "target is not a master server" end
+        local info, err = fetchPeerInfo(targetUrl, nil)
+        if not info then return nil, "target is not a master server: " .. tostring(err) end
         targetDomain = tostring(info.Domain):lower()
+        -- The URL we were handed must name the domain it claims, or it could point us at an internal
+        -- address and call the response another master's.
+        if not fed.IsUrlAllowed(targetUrl, targetDomain) then
+            return nil, "target master url does not match its domain"
+        end
     end
     if fed.IsBanned(targetDomain) then return nil, "you have defederated that server" end
 
     local identity = _G.MASTERSERVER_FULL_IDENTITY(user.Name)
     local nonce = hash.GenerateToken()
-    local body = fed.JoinCanonical(identity, targetDomain, nonce)
+    local timestamp = os.time()
+    local body = fed.JoinCanonical(identity, targetDomain, nonce, timestamp)
     local actionId = hash.GenerateToken()
     if not recordOutbound(actionId, user.Id, user.Name, targetDomain, body) then
         return nil, "failed to record voucher"
     end
-    local signature = fed.SignAction(actionId, identity, targetDomain, body)
+    local signature = fed.SignAction(actionId, identity, targetDomain, body, timestamp)
     if blank(signature) then return nil, "failed to sign voucher" end
-    return { actionId = actionId, identity = identity, body = body, signature = signature }
+    return { actionId = actionId, identity = identity, body = body, signature = signature, timestamp = timestamp }
 end
 
--- Runs on the slave's master. Confirms a voucher and returns the join identity, or nil, err.
+-- Runs on the slave's master. Confirms a voucher and returns the join identity, or nil, err, retry.
 -- allowForeign gates identities from OTHER masters; our own users are always allowed.
-function fed.VerifyFederatedJoin(identity, actionId, body, allowForeign, signature)
+function fed.VerifyFederatedJoin(identity, actionId, body, allowForeign, signature, timestamp)
     local username, domain = fed.ParseIdentity(identity)
     if not username then return nil, "malformed identity" end
     if blank(actionId) then return nil, "missing action id" end
@@ -548,18 +1150,40 @@ function fed.VerifyFederatedJoin(identity, actionId, body, allowForeign, signatu
     end
     if fed.ActionSeen(actionId) then return nil, "voucher already used" end
     body = tostring(body or "")
+    -- Older clients don't forward the envelope timestamp separately; the signed voucher body ends
+    -- with it, so recover it there.
+    timestamp = tonumber(timestamp) or tonumber(body:match("\n(%d+)$"))
+    if not timestamp then return nil, "missing voucher timestamp", false end
 
     if fed.IsLocalDomain(domain) then
         -- Our own user: verify the voucher we recorded without an HTTP round-trip to ourselves.
         local out = fed.LookupOutbound(actionId)
-        if not out then return nil, "unknown voucher" end
-        if tostring(out.ToIdentity):lower() ~= _G.MASTERSERVER_DOMAIN():lower() then return nil, "voucher not for this server" end
-        if _G.MASTERSERVER_FULL_IDENTITY(out.FromUsername):lower() ~= identity:lower() then return nil, "actor mismatch" end
-        if tostring(out.BodyHash or "") ~= hash.Sha256(body) then return nil, "body hash mismatch" end
+        if not out then return nil, "unknown voucher", false end
+        if tostring(out.ToIdentity):lower() ~= _G.MASTERSERVER_DOMAIN():lower() then
+            return nil, "voucher not for this server", false
+        end
+        if _G.MASTERSERVER_FULL_IDENTITY(out.FromUsername):lower() ~= identity:lower() then
+            return nil, "actor mismatch", false
+        end
+        if tostring(out.BodyHash or "") ~= hash.Sha256(body) then return nil, "body hash mismatch", false end
+        local ts = tonumber(timestamp)
+        if not ts or os.time() - ts > configSeconds("master.federation.voucher_ttl_secs", 120) then
+            return nil, "stale voucher", false
+        end
     else
-        if not peerKnown(domain) and not fed.AutoEnabled() then return nil, "that master server is not federated" end
-        local ok, err = fed.VerifyRemoteActionFor(identity, actionId, body, _G.MASTERSERVER_DOMAIN(), signature)
-        if not ok then return nil, err end
+        if not peerKnown(domain) then
+            if not fed.AutoEnabled() then
+                return nil, "that master server is not federated", false
+            end
+            fed.AutoAddPeer(domain, nil)
+        end
+        -- A peer's own vouchers pass the narrower AllowVouchers policy.
+        if peerKnown(domain) and not fed.PeerAllows(domain, "AllowVouchers") then
+            return nil, "that master server may not vouch for users here", false
+        end
+        local ok, err, retry = fed.VerifyRemoteActionFor(identity, actionId, body, _G.MASTERSERVER_DOMAIN(),
+            signature, timestamp, configSeconds("master.federation.voucher_ttl_secs", 120))
+        if not ok then return nil, err, retry == true end
     end
 
     fed.MarkActionSeen(actionId, "join")
@@ -613,16 +1237,29 @@ function fed.LocalUserProfile(username)
     }
 end
 
+local userCache, userCacheCount = {}, 0
+local USER_CACHE_TTL = 60
+
 function fed.ResolveUser(identifier)
     local username, domain = fed.ParseIdentity(identifier)
     if not username then username, domain = tostring(identifier), _G.MASTERSERVER_DOMAIN() end
     if fed.IsLocalDomain(domain) then return fed.LocalUserProfile(username) end
+    if fed.IsBanned(domain) then return nil, "that master server is defederated" end
 
-    local res, err = httpGet(fed.ResolveBaseUrl(domain) .. "/fed/v1/users/" .. _G.MASTERSERVER_URL_ENCODE(username))
+    local key = tostring(domain):lower() .. "/" .. tostring(username):lower()
+    local cached = userCache[key]
+    if cached and os.time() - cached.Time < USER_CACHE_TTL then return cached.Profile end
+
+    local base = fed.ResolveBaseUrl(domain)
+    if blank(base) then return nil, "peer address is not allowed" end
+    local res, err = httpGet(base .. "/fed/v1/users/" .. _G.MASTERSERVER_URL_ENCODE(username), 4)
     if not res then return nil, err end
     if res.Status and res.Status >= 400 then return nil, "remote user not found" end
     local profile = parseJson(res.Body)
     if not profile then return nil, "invalid profile response" end
+    if userCacheCount >= 256 then userCache, userCacheCount = {}, 0 end
+    if userCache[key] == nil then userCacheCount = userCacheCount + 1 end
+    userCache[key] = { Time = os.time(), Profile = profile }
     return profile
 end
 
@@ -632,6 +1269,16 @@ local function localUserRow(username)
 end
 
 -- Direct messages
+
+function fed.UserBlocked(userId, identity)
+    return firstRow(db():QueryTyped(
+        "SELECT 1 FROM UserBlock WHERE UserId = ? AND BlockedIdentity = ? COLLATE NOCASE LIMIT 1;",
+        userId, identity)) ~= nil
+end
+
+local function dmCanonical(toUsername, body)
+    return table.concat({ "dm", tostring(toUsername):lower(), tostring(body) }, "\n")
+end
 
 function fed.SendMessage(fromUserId, fromUsername, toIdentity, body)
     local toUser, toDomain = fed.ParseIdentity(toIdentity)
@@ -643,39 +1290,55 @@ function fed.SendMessage(fromUserId, fromUsername, toIdentity, body)
     if fed.IsLocalDomain(toDomain) then
         local recipient = localUserRow(toUser)
         if not recipient then return false, "no such user on this server" end
+        if fed.UserBlocked(recipient.Id, fromIdentity) then
+            return false, "that user is not accepting messages from you"
+        end
         db():QueryTyped(
             "INSERT INTO Message (FromIdentity, ToUserId, ToUsername, Body, Verified) VALUES (?, ?, ?, ?, 1);",
             fromIdentity, recipient.Id, recipient.Name, body)
         return true
     end
+    if fed.PeerAllows(toDomain, "AllowMessaging") == false then
+        return false, "that server's users are not accepting messages here"
+    end
 
     local actionId = hash.GenerateToken()
-    if not recordOutbound(actionId, fromUserId, fromUsername, _G.MASTERSERVER_FULL_IDENTITY(toUser, toDomain), body) then
+    local canonical = dmCanonical(toUser, body)
+    if not recordOutbound(actionId, fromUserId, fromUsername,
+            _G.MASTERSERVER_FULL_IDENTITY(toUser, toDomain), canonical) then
         return false, "failed to record outbound message"
     end
-    local signature = fed.SignAction(actionId, fromIdentity, toDomain, body)
-    return deliver(toDomain, "/fed/v1/inbox",
-        { From = fromIdentity, To = toUser, Body = body, ActionId = actionId, Signature = signature })
+    if not fed.QueueOutbound(toDomain, "/fed/v1/inbox", actionId, fromIdentity, canonical,
+            { From = fromIdentity, To = toUser, Body = body }) then
+        return false, "failed to queue message"
+    end
+    return true
 end
 
-function fed.ReceiveMessage(from, toUsername, body, actionId, signature)
-    if not fed.ParseIdentity(from) then return false, "malformed sender identity" end
-    if blank(actionId) then return false, "missing action id" end
-    if blank(toUsername) then return false, "missing recipient" end
+function fed.ReceiveMessage(from, toUsername, body, actionId, signature, timestamp)
+    if not fed.ParseIdentity(from) then return false, "malformed sender identity", false end
+    if blank(actionId) then return false, "missing action id", false end
+    if blank(toUsername) then return false, "missing recipient", false end
     body = tostring(body or "")
 
     local recipient = localUserRow(toUsername)
-    if not recipient then return false, "no such user on this server" end
-    if firstRow(db():QueryTyped("SELECT 1 FROM Message WHERE ActionId = ? LIMIT 1;", actionId)) then
-        return false, "duplicate message"
+    if not recipient then return false, "no such user on this server", false end
+    if fed.UserBlocked(recipient.Id, from) then return false, "recipient has blocked that identity", false end
+    if fed.ActionSeen(actionId) or firstRow(db():QueryTyped("SELECT 1 FROM Message WHERE ActionId = ? LIMIT 1;", actionId)) then
+        return false, "duplicate message", false
+    end
+    local _, domain = fed.ParseIdentity(from)
+    if peerKnown(domain) and not fed.PeerAllows(domain, "AllowMessaging") then
+        return false, "that server may not use messaging here", false
     end
 
-    local ok, err = fed.VerifyRemoteAction(from, actionId, body, signature)
-    if not ok then return false, err end
+    local ok, err, retry = fed.VerifyRemoteAction(from, actionId, dmCanonical(toUsername, body), signature, timestamp)
+    if not ok then return false, err, retry end
 
     db():QueryTyped(
         "INSERT INTO Message (FromIdentity, ToUserId, ToUsername, Body, ActionId, Verified) VALUES (?, ?, ?, ?, ?, 1);",
         from, recipient.Id, recipient.Name, body, actionId)
+    fed.MarkActionSeen(actionId, "dm")
     return true
 end
 
@@ -689,6 +1352,9 @@ end
 function fed.SendFriendAction(fromUserId, toIdentity, kind)
     local toUser, toDomain = fed.ParseIdentity(toIdentity)
     if not toUser then return nil, "malformed identity" end
+    if not fed.PeerAllows(toDomain, "AllowMessaging") then
+        return nil, "that server's users are not accepting friend actions here"
+    end
     local m = core.GetMasterDatabase()
     local sender = m and firstRow(m:QueryTyped("SELECT Name, DisplayName FROM User WHERE Id = ?;", fromUserId))
     if not sender then return nil, "no such sender" end
@@ -696,26 +1362,31 @@ function fed.SendFriendAction(fromUserId, toIdentity, kind)
     local displayName = tostring(sender.DisplayName or sender.Name)
     local actionId = hash.GenerateToken()
     local body = friendCanonical(kind, toUser, displayName)
-    local res, err = httpPost(fed.ResolveBaseUrl(toDomain) .. "/fed/v1/friends", {
+    if not fed.QueueOutbound(toDomain, "/fed/v1/friends", actionId, fromIdentity, body, {
         From = fromIdentity, To = toUser, Kind = kind, DisplayName = displayName,
-        ActionId = actionId, Signature = fed.SignAction(actionId, fromIdentity, toDomain, body),
-        OriginBaseUrl = fed.SelfBaseUrl(),
-        PublicKey = _G.MASTERSERVER_PUBKEY,
-    })
-    if not res then return nil, err end
-    local reply = parseJson(res.Body)
-    if res.Status and res.Status >= 400 then
-        return nil, (reply and reply.Error) or ("remote rejected (HTTP " .. tostring(res.Status) .. ")")
+    }) then
+        return nil, "failed to queue friend action"
     end
-    return reply and reply.State or "outgoing"
+    -- The delivery is asynchronous now, so report the state the local side is about to use. The
+    -- remote side applies the same action when the queue drains.
+    return kind == "accept" and "friends" or (kind == "remove" and "none" or "outgoing")
 end
 
-function fed.ReceiveFriendAction(from, toUsername, kind, displayName, actionId, signature)
-    if not fed.ParseIdentity(from) then return nil, "malformed sender identity" end
-    if blank(actionId) or blank(toUsername) then return nil, "missing action id or recipient" end
-    if fed.ActionSeen(actionId) then return nil, "duplicate action" end
-    local ok, err = fed.VerifyRemoteAction(from, actionId, friendCanonical(kind, toUsername, displayName), signature)
-    if not ok then return nil, err end
+function fed.ReceiveFriendAction(from, toUsername, kind, displayName, actionId, signature, timestamp)
+    if not fed.ParseIdentity(from) then return nil, "malformed sender identity", false end
+    if blank(actionId) or blank(toUsername) then return nil, "missing action id or recipient", false end
+    if fed.ActionSeen(actionId) then return nil, "duplicate action", false end
+    local recipient = localUserRow(toUsername)
+    if kind ~= "remove" and recipient and fed.UserBlocked(recipient.Id, from) then
+        return nil, "recipient has blocked that identity", false
+    end
+    local _, domain = fed.ParseIdentity(from)
+    if peerKnown(domain) and not fed.PeerAllows(domain, "AllowMessaging") then
+        return nil, "that server may not send friend actions here", false
+    end
+    local ok, err, retry = fed.VerifyRemoteAction(from, actionId,
+        friendCanonical(kind, toUsername, displayName), signature, timestamp)
+    if not ok then return nil, err, retry end
     fed.MarkActionSeen(actionId, "friend")
     return _G.MASTERSERVER_FRIENDS.ApplyRemote(from, toUsername, kind, tostring(displayName or ""):sub(1, 100))
 end
@@ -729,7 +1400,7 @@ local function presenceCanonical(handles)
     return "presence\n" .. table.concat(lowered, "\n")
 end
 
-local remotePresence = {} -- "viewer|domain" -> { Time, ByName }
+local remotePresence, remotePresenceCount = {}, 0 -- "viewer|domain" -> { Time, ByName }
 
 -- Presence by lowercased name@domain, for the remote identities given.
 function fed.RemotePresence(viewerUserId, identities)
@@ -741,7 +1412,8 @@ function fed.RemotePresence(viewerUserId, identities)
     local byDomain = {}
     for _, identity in ipairs(identities) do
         local name, domain = fed.ParseIdentity(identity)
-        if name and domain and not fed.IsLocalDomain(domain) and not fed.IsBanned(domain) then
+        if name and domain and not fed.IsLocalDomain(domain) and not fed.IsBanned(domain)
+            and fed.PeerAllows(domain, "AllowFeed") then
             domain = domain:lower()
             byDomain[domain] = byDomain[domain] or {}
             table.insert(byDomain[domain], name)
@@ -753,23 +1425,32 @@ function fed.RemotePresence(viewerUserId, identities)
         local key = viewerIdentity:lower() .. "|" .. domain
         local cached = remotePresence[key]
         if not cached then
+            if remotePresenceCount >= 512 then remotePresence, remotePresenceCount = {}, 0 end
             cached = { Time = 0, ByName = {}, Inflight = false }
             remotePresence[key] = cached
+            remotePresenceCount = remotePresenceCount + 1
         end
         if not cached.Inflight and os.time() - cached.Time > 30 and peerAvailable(domain) then
             cached.Inflight = true
             local actionId = hash.GenerateToken()
-            httpPostAsync(fed.ResolveBaseUrl(domain) .. "/fed/v1/presence", {
-                Viewer = viewerIdentity, Handles = names, ActionId = actionId,
-                Signature = fed.SignAction(actionId, viewerIdentity, domain, presenceCanonical(names)),
-                PublicKey = _G.MASTERSERVER_PUBKEY, OriginBaseUrl = fed.SelfBaseUrl(),
-            }, 3, function(res)
-                notePeerResult(domain, res ~= nil)
-                local reply = res and parseJson(res.Body)
+            local timestamp = os.time()
+            local base = fed.ResolveBaseUrl(domain)
+            if blank(base) then
                 cached.Time = os.time()
-                cached.ByName = (reply and type(reply.Presence) == "table") and reply.Presence or {}
                 cached.Inflight = false
-            end)
+            else
+                httpPostAsync(base .. "/fed/v1/presence", {
+                    Viewer = viewerIdentity, Handles = names, ActionId = actionId, Timestamp = timestamp,
+                    Signature = fed.SignAction(actionId, viewerIdentity, domain, presenceCanonical(names), timestamp),
+                    PublicKey = _G.MASTERSERVER_PUBKEY, OriginBaseUrl = fed.SelfBaseUrl(),
+                }, 3, function(res)
+                    notePeerResult(domain, res ~= nil)
+                    local reply = res and parseJson(res.Body)
+                    cached.Time = os.time()
+                    cached.ByName = (reply and type(reply.Presence) == "table") and reply.Presence or {}
+                    cached.Inflight = false
+                end)
+            end
         end
         for name, now in pairs(cached.ByName) do
             out[tostring(name):lower() .. "@" .. domain] = now
@@ -778,17 +1459,24 @@ function fed.RemotePresence(viewerUserId, identities)
     return out
 end
 
-function fed.AnswerPresence(viewer, handles, actionId, signature)
-    if not fed.ParseIdentity(viewer) then return nil, "malformed viewer identity" end
-    if type(handles) ~= "table" or #handles > 200 or blank(actionId) then return nil, "bad request" end
-    local ok, err = fed.VerifyRemoteAction(viewer, actionId, presenceCanonical(handles), signature)
-    if not ok then return nil, err end
+function fed.AnswerPresence(viewer, handles, actionId, signature, timestamp)
+    if not fed.ParseIdentity(viewer) then return nil, "malformed viewer identity", false end
+    if type(handles) ~= "table" or #handles > 200 or blank(actionId) then return nil, "bad request", false end
+    if fed.ActionSeen(actionId) then return nil, "duplicate action", false end
+    local _, viewerDomain = fed.ParseIdentity(viewer)
+    if peerKnown(viewerDomain) and not fed.PeerAllows(viewerDomain, "AllowFeed") then
+        return nil, "that server may not query presence here", false
+    end
+    local ok, err, retry = fed.VerifyRemoteAction(viewer, actionId, presenceCanonical(handles), signature,
+        timestamp, configSeconds("master.federation.presence_max_age_secs", 60))
+    if not ok then return nil, err, retry end
+    fed.MarkActionSeen(actionId, "presence")
 
     local m = core.GetMasterDatabase()
     local out = {}
     for _, handle in ipairs(handles) do
         local row = m and firstRow(m:QueryTyped("SELECT Id, Name FROM User WHERE Name = ? COLLATE NOCASE;", tostring(handle)))
-        if row and firstRow(db():QueryTyped(
+        if row and not fed.UserBlocked(row.Id, viewer) and firstRow(db():QueryTyped(
             "SELECT 1 FROM RemoteFriendship WHERE UserId = ? AND Identity = ? COLLATE NOCASE AND State = 'friends';",
             row.Id, viewer)) then
             out[tostring(row.Name):lower()] = _G.MASTERSERVER_FRIENDS.PresenceOf(row.Id, _G.MASTERSERVER_FULL_IDENTITY(row.Name))
@@ -802,12 +1490,12 @@ end
 local peerServersCache = { time = 0, list = {}, inflight = false }
 
 function fed.AggregatePeerServers()
-    refreshPeerCache(peerServersCache, 15, "/fed/v1/servers", 5, function(peer, bodyText, list)
+    refreshPeerCache(peerServersCache, 15, "/fed/v1/servers", 4, function(peer, bodyText, list)
         for _, s in ipairs(asList(parseJson(bodyText))) do
             s.PeerDomain, s.PeerBaseUrl = peer.Domain, peer.BaseUrl
             list[#list + 1] = s
         end
-    end)
+    end, "AllowServers")
     return peerServersCache.list
 end
 
@@ -844,18 +1532,17 @@ end
 local peerGamesCache = { time = 0, list = {}, inflight = false }
 
 function fed.AggregatePeerGames()
-    refreshPeerCache(peerGamesCache, 30, "/fed/v1/games", 5, function(peer, bodyText, list)
+    refreshPeerCache(peerGamesCache, 30, "/fed/v1/games", 4, function(peer, bodyText, list)
         for _, g in ipairs(asList(parseJson(bodyText))) do
             g.PeerDomain = peer.Domain
             list[#list + 1] = g
         end
-    end)
+    end, "AllowServers")
     return peerGamesCache.list
 end
 
 local peerIconCache, peerIconCount = {}, 0
 
--- A game icon from this master's directory, or from the peer whose directory lists it.
 function fed.GameIcon(iconHash, domain)
     iconHash = tostring(iconHash or ""):lower()
     if _G.EMU_GAME_ICONS[iconHash] then return _G.EMU_GAME_ICONS[iconHash] end
@@ -869,7 +1556,9 @@ function fed.GameIcon(iconHash, domain)
     end
     if not listed then return nil end
 
-    local res = httpGet(fed.ResolveBaseUrl(domain) .. "/fed/v1/game-icon?hash=" .. iconHash, 5)
+    local base = fed.ResolveBaseUrl(domain)
+    if blank(base) then return nil end
+    local res = httpGet(base .. "/fed/v1/game-icon?hash=" .. iconHash, 4)
     if not res or (res.Status and res.Status >= 400) or blank(res.Body) then return nil end
     if hash.Sha256(res.Body) ~= iconHash then return nil end
     if peerIconCount >= 256 then peerIconCache, peerIconCount = {}, 0 end
@@ -978,6 +1667,9 @@ function fed.SendForumPost(fromUserId, fromUsername, peerDomain, action)
     if blank(action.Content) then
         return false, "content is empty"
     end
+    if not fed.PeerAllows(peerDomain, "AllowForums") then
+        return false, "that server does not accept federated forum posts"
+    end
 
     local actionId = hash.GenerateToken()
     local canonical = fed.ForumCanonical(action)
@@ -986,44 +1678,52 @@ function fed.SendForumPost(fromUserId, fromUsername, peerDomain, action)
     end
 
     local fromIdentity = _G.MASTERSERVER_FULL_IDENTITY(fromUsername)
-    local payload = { From = fromIdentity, Type = action.Type, Content = action.Content, ActionId = actionId,
-                      Signature = fed.SignAction(actionId, fromIdentity, peerDomain, canonical) }
+    local payload = { From = fromIdentity, Type = action.Type, Content = action.Content }
     if action.Type == "thread" then
         payload.ForumId, payload.Subject = action.ForumId, action.Subject
     else
         payload.ThreadId = action.ThreadId
     end
-    return deliver(peerDomain, "/fed/v1/forum-post", payload)
+    if not fed.QueueOutbound(peerDomain, "/fed/v1/forum-post", actionId, fromIdentity, canonical, payload) then
+        return false, "failed to queue forum post"
+    end
+    return true
 end
 
-function fed.ReceiveForumPost(from, action, actionId, signature)
+function fed.ReceiveForumPost(from, action, actionId, signature, timestamp)
     if not fed.ParseIdentity(from) then
-        return false, "malformed sender identity"
+        return false, "malformed sender identity", false
     end
     if blank(actionId) then
-        return false, "missing action id"
+        return false, "missing action id", false
     end
     if fed.ActionSeen(actionId) then
-        return false, "duplicate post"
+        return false, "duplicate post", false
     end
 
     local m = core.GetMasterDatabase()
     if m == nil then
-        return false, "no master database"
+        return false, "no master database", false
+    end
+
+    local _, domain = fed.ParseIdentity(from)
+    if peerKnown(domain) and not fed.PeerAllows(domain, "AllowForums") then
+        return false, "that server may not post here", false
     end
 
     local ok, err = validateForumTarget(m, action)
     if not ok then
-        return false, err
+        return false, err, false
     end
-    ok, err = fed.VerifyRemoteAction(from, actionId, fed.ForumCanonical(action), signature)
+    local retry
+    ok, err, retry = fed.VerifyRemoteAction(from, actionId, fed.ForumCanonical(action), signature, timestamp)
     if not ok then
-        return false, err
+        return false, err, retry
     end
 
     local authorId = findOrCreateFederatedAuthor(m, from)
     if not authorId then
-        return false, "could not record author"
+        return false, "could not record author", false
     end
     insertForumPost(m, action, authorId)
     fed.MarkActionSeen(actionId, "forum")
@@ -1042,16 +1742,31 @@ end
 local peerForumsCache = { time = 0, list = {}, inflight = false }
 
 function fed.AggregatePeerForums()
-    refreshPeerCache(peerForumsCache, 30, "/fed/v1/forums", 5, function(peer, bodyText, list)
+    refreshPeerCache(peerForumsCache, 30, "/fed/v1/forums", 4, function(peer, bodyText, list)
         local tree = parseJson(bodyText)
         if tree and tree.Categories then list[#list + 1] = { Peer = peer, Tree = tree } end
-    end)
+    end, "AllowForums")
     return peerForumsCache.list
 end
 
+local peerThreadCache, peerThreadCount = {}, 0
+
 function fed.FetchPeerThread(peerDomain, threadId)
-    local res = httpGet(fed.ResolveBaseUrl(peerDomain) .. "/fed/v1/forums?thread=" .. tostring(tonumber(threadId) or 0))
-    return res and parseJson(res.Body)
+    if blank(peerDomain) or fed.IsBanned(peerDomain) or not fed.PeerAllows(peerDomain, "AllowForums") then
+        return nil
+    end
+    threadId = tonumber(threadId) or 0
+    local key = tostring(peerDomain):lower() .. ":" .. tostring(threadId)
+    local cached = peerThreadCache[key]
+    if cached and os.time() - cached.Time < 30 then return cached.Value end
+    local base = fed.ResolveBaseUrl(peerDomain)
+    if blank(base) then return nil end
+    local res = httpGet(base .. "/fed/v1/forums?thread=" .. tostring(threadId), 4)
+    local value = res and parseJson(res.Body)
+    if peerThreadCount >= 256 then peerThreadCache, peerThreadCount = {}, 0 end
+    if peerThreadCache[key] == nil then peerThreadCount = peerThreadCount + 1 end
+    peerThreadCache[key] = { Time = os.time(), Value = value }
+    return value
 end
 
 -- "My Feed" statuses
@@ -1094,19 +1809,27 @@ end
 -- Local statuses
 local feedPeerCache = { time = 0, list = {}, inflight = false }
 
-function fed.AggregateFeed(limit)
+function fed.AggregateFeed(limit, viewerUserId)
     limit = tonumber(limit) or 50
     local list = {}
-    for _, s in ipairs(fed.LocalStatuses(limit)) do list[#list + 1] = feedItem("local", s) end
+    local function keep(item)
+        return viewerUserId == nil or not fed.UserBlocked(viewerUserId, item.AuthorIdentity)
+    end
+    for _, s in ipairs(fed.LocalStatuses(limit)) do
+        local item = feedItem("local", s)
+        if keep(item) then list[#list + 1] = item end
+    end
 
     fed.GossipPeers()
-    refreshPeerCache(feedPeerCache, 15, "/fed/v1/statuses", 5, function(peer, bodyText, peerList)
+    refreshPeerCache(feedPeerCache, 15, "/fed/v1/statuses", 4, function(peer, bodyText, peerList)
         local data = parseJson(bodyText)
         if data and type(data.Statuses) == "table" then
             for _, s in ipairs(data.Statuses) do peerList[#peerList + 1] = feedItem(peer.Domain, s) end
         end
-    end)
-    for _, s in ipairs(feedPeerCache.list) do list[#list + 1] = s end
+    end, "AllowFeed")
+    for _, s in ipairs(feedPeerCache.list) do
+        if keep(s) then list[#list + 1] = s end
+    end
 
     table.sort(list, function(a, b) return (tonumber(a.Created) or 0) > (tonumber(b.Created) or 0) end)
     local trimmed = {}
@@ -1114,9 +1837,24 @@ function fed.AggregateFeed(limit)
     return trimmed
 end
 
+local peerStatusThreadCache, peerStatusThreadCount = {}, 0
+
 function fed.FetchPeerStatusThread(domain, statusId)
-    local res = httpGet(fed.ResolveBaseUrl(domain) .. "/fed/v1/statuses?status=" .. tostring(tonumber(statusId) or 0))
-    return res and parseJson(res.Body)
+    if blank(domain) or fed.IsBanned(domain) or not fed.PeerAllows(domain, "AllowFeed") then
+        return nil
+    end
+    statusId = tonumber(statusId) or 0
+    local key = tostring(domain):lower() .. ":" .. tostring(statusId)
+    local cached = peerStatusThreadCache[key]
+    if cached and os.time() - cached.Time < 30 then return cached.Value end
+    local base = fed.ResolveBaseUrl(domain)
+    if blank(base) then return nil end
+    local res = httpGet(base .. "/fed/v1/statuses?status=" .. tostring(statusId), 4)
+    local value = res and parseJson(res.Body)
+    if peerStatusThreadCount >= 256 then peerStatusThreadCache, peerStatusThreadCount = {}, 0 end
+    if peerStatusThreadCache[key] == nil then peerStatusThreadCount = peerStatusThreadCount + 1 end
+    peerStatusThreadCache[key] = { Time = os.time(), Value = value }
+    return value
 end
 
 local function statusReplyCanonical(parentStatusId, body)
@@ -1130,12 +1868,24 @@ function fed.ReplyToStatus(fromUserId, fromUsername, parentOrigin, parentStatusI
     if not parentStatusId then return false, "invalid parent status" end
 
     if parentOrigin == nil or parentOrigin == "local" or fed.IsLocalDomain(parentOrigin) then
-        if not firstRow(db():QueryTyped("SELECT 1 FROM Status WHERE Id = ?;", parentStatusId)) then
+        local parent = firstRow(db():QueryTyped("SELECT AuthorIdentity FROM Status WHERE Id = ?;", parentStatusId))
+        if not parent then
             return false, "that status doesn't exist"
         end
+        local fromIdentity = _G.MASTERSERVER_FULL_IDENTITY(fromUsername)
+        local localAuthor, authorDomain = fed.ParseIdentity(parent.AuthorIdentity)
+        if localAuthor and authorDomain and fed.IsLocalDomain(authorDomain) then
+            local authorRow = localUserRow(localAuthor)
+            if authorRow and fed.UserBlocked(authorRow.Id, fromIdentity) then
+                return false, "author has blocked you"
+            end
+        end
         db():QueryTyped("INSERT INTO Status (AuthorIdentity, Body, ParentId) VALUES (?, ?, ?);",
-            _G.MASTERSERVER_FULL_IDENTITY(fromUsername), body, parentStatusId)
+            fromIdentity, body, parentStatusId)
         return true
+    end
+    if not fed.PeerAllows(parentOrigin, "AllowFeed") then
+        return false, "that server does not federate its feed"
     end
 
     local actionId = hash.GenerateToken()
@@ -1145,31 +1895,72 @@ function fed.ReplyToStatus(fromUserId, fromUsername, parentOrigin, parentStatusI
     end
     fed.AutoAddPeer(parentOrigin, nil)
     local fromIdentity = _G.MASTERSERVER_FULL_IDENTITY(fromUsername)
-    return deliver(parentOrigin, "/fed/v1/status-reply",
-        { From = fromIdentity, ParentStatusId = parentStatusId, Body = body, ActionId = actionId,
-          Signature = fed.SignAction(actionId, fromIdentity, parentOrigin, canonical) })
+    if not fed.QueueOutbound(parentOrigin, "/fed/v1/status-reply", actionId, fromIdentity, canonical,
+            { From = fromIdentity, ParentStatusId = parentStatusId, Body = body }) then
+        return false, "failed to queue reply"
+    end
+    return true
 end
 
-function fed.ReceiveStatusReply(from, parentStatusId, body, actionId, signature)
-    if not fed.ParseIdentity(from) then return false, "malformed sender identity" end
-    if blank(actionId) then return false, "missing action id" end
-    if fed.ActionSeen(actionId) then return false, "duplicate reply" end
+function fed.ReceiveStatusReply(from, parentStatusId, body, actionId, signature, timestamp)
+    if not fed.ParseIdentity(from) then return false, "malformed sender identity", false end
+    if blank(actionId) then return false, "missing action id", false end
+    if fed.ActionSeen(actionId) then return false, "duplicate reply", false end
     parentStatusId = tonumber(parentStatusId)
-    if not parentStatusId then return false, "invalid parent status" end
-    if blank(body) then return false, "empty reply" end
+    if not parentStatusId then return false, "invalid parent status", false end
+    if blank(body) then return false, "empty reply", false end
     body = tostring(body)
 
-    if not firstRow(db():QueryTyped("SELECT 1 FROM Status WHERE Id = ?;", parentStatusId)) then
-        return false, "no such status"
+    local parent = firstRow(db():QueryTyped(
+        "SELECT AuthorIdentity FROM Status WHERE Id = ?;", parentStatusId))
+    if not parent then
+        return false, "no such status", false
     end
 
-    local ok, err = fed.VerifyRemoteAction(from, actionId, statusReplyCanonical(parentStatusId, body), signature)
-    if not ok then return false, err end
+    local _, domain = fed.ParseIdentity(from)
+    if peerKnown(domain) and not fed.PeerAllows(domain, "AllowFeed") then
+        return false, "that server may not reply to the feed here", false
+    end
+
+    local localAuthor, authorDomain = fed.ParseIdentity(parent.AuthorIdentity)
+    if localAuthor and authorDomain and fed.IsLocalDomain(authorDomain) then
+        local m = core.GetMasterDatabase()
+        local authorRow = m and firstRow(m:QueryTyped("SELECT Id FROM User WHERE Name = ? COLLATE NOCASE;", localAuthor))
+        if authorRow and fed.UserBlocked(authorRow.Id, from) then
+            return false, "author has blocked that identity", false
+        end
+    end
+
+    local ok, err, retry = fed.VerifyRemoteAction(from, actionId,
+        statusReplyCanonical(parentStatusId, body), signature, timestamp)
+    if not ok then return false, err, retry end
 
     db():QueryTyped("INSERT INTO Status (AuthorIdentity, Body, ParentId, ActionId) VALUES (?, ?, ?, ?);",
         from, body, parentStatusId, actionId)
     fed.MarkActionSeen(actionId, "status-reply")
     return true
+end
+
+local lastMaintenance = 0
+
+function fed.MaintenanceSweep(force)
+    local now = os.time()
+    if not force and now - lastMaintenance < 300 then return end
+    lastMaintenance = now
+    local grace = configSeconds("master.federation.action_max_age_secs", 300) + 3600
+    db():QueryTyped("DELETE FROM ReceivedAction WHERE ReceivedAt < unixepoch() - ?;", grace)
+    db():QueryTyped("DELETE FROM OutboundMessage WHERE CreatedTimestamp < unixepoch() - ?;", grace)
+    db():QueryTyped("DELETE FROM OutboundQueue WHERE CreatedTimestamp < unixepoch() - ?;", grace + 86400)
+    local deadDays = configNumber("master.federation.prune_dead_days", 14)
+    if deadDays > 0 then
+        db():QueryTyped("DELETE FROM Peer WHERE Status <> 'banned' AND LastSeen < unixepoch() - ?;",
+            math.floor(deadDays * 86400))
+    end
+end
+
+function fed.Tick()
+    fed.MaintenanceSweep()
+    fed.DrainOutbound()
 end
 
 return fed

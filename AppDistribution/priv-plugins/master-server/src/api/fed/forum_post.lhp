@@ -19,11 +19,18 @@ local action = {
     Content  = body.Content,
 }
 
-_G.MASTERSERVER_FEDERATION.AutoAccept(body.From, body.OriginBaseUrl, body.PublicKey)
-local okp, err = _G.MASTERSERVER_FEDERATION.ReceiveForumPost(body.From, action, body.ActionId, body.Signature)
+_G.MASTERSERVER_FEDERATION.Tick()
+_G.MASTERSERVER_FEDERATION.AutoAccept(body.From, body.OriginBaseUrl)
+local okp, err, retry = _G.MASTERSERVER_FEDERATION.ReceiveForumPost(
+    body.From, action, body.ActionId, body.Signature, body.Timestamp)
 
 header("Content-Type: application/json")
 if not okp then
+    if retry then
+        header("Retry-After: 2")
+        http_response_code(503)
+        die(json.stringify({ Error = tostring(err or "retry") }))
+    end
     http_response_code(400)
     die(json.stringify({ Error = tostring(err or "rejected") }))
 end

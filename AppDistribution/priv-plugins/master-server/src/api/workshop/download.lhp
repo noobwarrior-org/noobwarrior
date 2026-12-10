@@ -10,6 +10,23 @@ if _G.MASTERSERVER_DB == nil then
     die("No master server database available")
 end
 
+local origin = tostring(_GET["origin"] or "")
+if origin ~= "" and not _G.MASTERSERVER_FEDERATION.IsLocalDomain(origin) then
+    if _G.MASTERSERVER_FEDERATION.IsBanned(origin)
+        or not _G.MASTERSERVER_FEDERATION.PeerAllows(origin, "AllowWorkshop") then
+        http_response_code(403)
+        die("That master server's workshop is not allowed here")
+    end
+    local base = _G.MASTERSERVER_FEDERATION.ResolveBaseUrl(origin)
+    if _G.MASTERSERVER_BLANK(base) then
+        http_response_code(404)
+        die("That master server is not reachable")
+    end
+    header("Location: " .. base .. "/v1/workshop/download?id=" .. tostring(idParam))
+    http_response_code(302)
+    die("")
+end
+
 local rows = _G.MASTERSERVER_DB:QueryTyped(
     "SELECT Name, Filename, SizeBytes, Hash FROM WorkshopSubmission WHERE Id = ?;",
     idParam

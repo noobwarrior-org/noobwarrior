@@ -417,6 +417,7 @@ target_sources(NoobWarrior.Core PRIVATE
     Source/HttpServer/Base/WasmClientHandler.cpp
     Source/HttpServer/Emulator/ServerEmulator.cpp
     Source/HttpServer/Emulator/EmulatorProxy.cpp
+    Source/HttpServer/Emulator/VolunteerManager.cpp
     Source/HttpServer/Emulator/AuthUtil.cpp
     Source/HttpServer/Emulator/AuthInfoHandler.cpp
     Source/HttpServer/Emulator/ProcessPingHandler.cpp

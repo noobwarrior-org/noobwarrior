@@ -440,6 +440,44 @@ RegistryResponse Registry::Open() {
     SetKeyValueIfNotSet<int64_t>("emu.servers.idle_shutdown_secs", 30);
     SetKeyComment("emu.servers.idle_shutdown_secs", "How many seconds a game server started on demand may sit empty before it is stopped. 0 keeps them running. Servers you start yourself are never stopped.");
 
+    SetKeyValueIfNotSet<int64_t>("workshop.solo_cache_max_mb", 4096);
+    SetKeyComment("workshop.solo_cache_max_mb", "How much disk space the Play Solo workshop cache under cache/workshop_solo may use before the least recently used games are deleted.");
+
+    SetKeyValueIfNotSet("workshop.volunteer_preference", "verified_first");
+    SetKeyComment("workshop.volunteer_preference", "Which workshop volunteer hosts Play should prefer: \"verified_first\", \"verified_only\" or \"any\".");
+
+    SetKeyValueIfNotSet("emu.volunteer.enabled", false);
+    SetKeyComment("emu.volunteer.enabled", "Host workshop games on demand for other players. Off by default: only turn this on if you understand that games downloaded from a master server will run on this computer.");
+
+    sol::table volunteerMasters = mLua->create_table();
+    SetKeyValueIfNotSet("emu.volunteer.masters", volunteerMasters);
+    SetKeyComment("emu.volunteer.masters", "Master server base URLs this emulator accepts volunteer jobs from, e.g. { \"https://master.example.com\" }. Jobs are never accepted from a master not in this list.");
+
+    SetKeyValueIfNotSet("emu.volunteer.trust_mode", "master_only");
+    SetKeyComment("emu.volunteer.trust_mode", "Which workshop games may be hosted: \"master_only\" (uploaded to a listed master), \"verified_only\" (admin-approved hashes), or \"federated\" (any non-banned master the listed master federates with).");
+
+    sol::table volunteerUploaders = mLua->create_table();
+    SetKeyValueIfNotSet("emu.volunteer.allowed_uploaders", volunteerUploaders);
+    SetKeyComment("emu.volunteer.allowed_uploaders", "Optional list of user@domain handles whose workshop games may be hosted. Empty means any uploader the trust mode allows.");
+
+    SetKeyValueIfNotSet<int64_t>("emu.volunteer.max_concurrent_servers", 2);
+    SetKeyComment("emu.volunteer.max_concurrent_servers", "The most workshop game servers this emulator will run for volunteer jobs at once.");
+
+    SetKeyValueIfNotSet<int64_t>("emu.volunteer.max_db_size_mb", 512);
+    SetKeyComment("emu.volunteer.max_db_size_mb", "Refuse volunteer jobs whose .nwdb is larger than this many megabytes.");
+
+    SetKeyValueIfNotSet<int64_t>("emu.volunteer.cache_max_mb", 4096);
+    SetKeyComment("emu.volunteer.cache_max_mb", "How much disk space downloaded volunteer .nwdb files under cache/volunteer may use before the least recently used ones are deleted.");
+
+    SetKeyValueIfNotSet<int64_t>("emu.volunteer.idle_shutdown_secs", 180);
+    SetKeyComment("emu.volunteer.idle_shutdown_secs", "Stop and unmount a volunteer game server after it has had no players for this many seconds.");
+
+    SetKeyValueIfNotSet("emu.volunteer.region", "");
+    SetKeyComment("emu.volunteer.region", "Optional region tag this emulator reports to the master server, such as \"us-east\" or \"eu-west\".");
+
+    SetKeyValueIfNotSet("emu.permissions.volunteer.verified", 200);
+    SetKeyComment("emu.permissions.volunteer.verified", "What rank on a master server is marked as a verified workshop volunteer host.");
+
     SetKeyValueIfNotSet("emu.servers.headless", true);
     SetKeyComment("emu.servers.headless", "If enabled, game servers run by Studio (Local RCC) or RCCService are started hidden, and Studio servers also without graphics where the Studio build allows it. Each one gets a server status window in noobWarrior instead, with its output, players and a command bar that runs Luau on the server. Turn this off to show the engine's own window as before.");
 

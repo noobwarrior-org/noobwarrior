@@ -51,6 +51,10 @@ function SetupSubmissionUploadSystem() {
         const name = document.getElementById("ws-name").value.trim();
         const kind = document.getElementById("ws-type").value;
         const description = document.getElementById("ws-desc").value;
+        const placeIdInput = document.getElementById("ws-place-id");
+        const engineEraInput = document.getElementById("ws-engine-era");
+        const placeIdVal = placeIdInput ? parseInt(placeIdInput.value, 10) : NaN;
+        const engineEraVal = engineEraInput ? parseInt(engineEraInput.value, 10) : NaN;
         const file = document.getElementById("ws-file").files[0];
         const thumbInput = document.getElementById("ws-thumb");
         const thumb = thumbInput ? thumbInput.files[0] : null;
@@ -64,13 +68,16 @@ function SetupSubmissionUploadSystem() {
         statusEl.textContent = "Starting upload...";
 
         try {
-            const start = await postJson("/v1/workshop/start-upload", {
+            const startPayload = {
                 Name: name,
                 Description: description,
                 Type: kind,
                 Filename: file.name,
                 Size: file.size,
-            });
+            };
+            if (Number.isInteger(placeIdVal) && placeIdVal > 0) startPayload.PlaceId = placeIdVal;
+            if (Number.isInteger(engineEraVal) && engineEraVal > 0) startPayload.EngineEra = engineEraVal;
+            const start = await postJson("/v1/workshop/start-upload", startPayload);
             const uploadToken = start.UploadToken;
 
             let offset = 0;

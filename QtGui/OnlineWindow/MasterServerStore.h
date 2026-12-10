@@ -34,6 +34,7 @@ struct MasterServerEntry {
     QString Name;    // branding title reported by /fed/v1/info, else the host
     QString Domain;  // the master's federation domain, when it reported one
     QString Tagline;
+    QString PublicKey; // pinned Ed25519 key (hex), captured from /fed/v1/info on first contact
 };
 
 class MasterServerStore {
@@ -47,6 +48,8 @@ public:
     // Updates the cached branding of an already-listed master. No-op if it isn't listed.
     static void UpdateBranding(const QString &url, const QString &name, const QString &domain,
                                const QString &tagline);
+    // Pins (or replaces) the public key remembered for a listed master.
+    static void TrustKey(const QString &url, const QString &publicKey);
 
     static std::optional<MasterServerEntry> Find(const QString &url);
 

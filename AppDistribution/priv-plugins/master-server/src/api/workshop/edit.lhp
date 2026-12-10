@@ -44,20 +44,37 @@ if kind ~= "database" and kind ~= "plugin" then
 end
 
 -- Only the uploader may edit their own submission.
-local rows = _G.MASTERSERVER_DB:QueryTyped("SELECT UploaderId, Name FROM WorkshopSubmission WHERE Id = ?;", id)
+local rows = _G.MASTERSERVER_DB:QueryTyped(
+    "SELECT UploaderId, Name, Version, Hash, SizeBytes FROM WorkshopSubmission WHERE Id = ?;", id)
 if rows == nil or rows[1] == nil then
     http_response_code(404)
     die("Submission not found")
 end
-local moderating = rows[1].UploaderId ~= user.Id
+local existing = rows[1]
+local moderating = existing.UploaderId ~= user.Id
 if moderating and not has_permission("workshop.moderate") then
     http_response_code(403)
     die("This submission does not belong to you")
 end
 
+local placeId = tonumber(_POST["placeId"])
+if placeId == nil or placeId <= 0 or math.floor(placeId) ~= placeId then
+    placeId = nil
+end
+local engineEra = tonumber(_POST["engineEra"])
+if engineEra == nil or engineEra <= 0 or math.floor(engineEra) ~= engineEra then
+    engineEra = nil
+end
+
+local version = tonumber(existing.Version) or 1
+local signature = _G.MASTERSERVER_SIGN_WORKSHOP(
+    id, version, existing.Hash, existing.SizeBytes, engineEra, placeId)
+
 local updated = _G.MASTERSERVER_DB:QueryTyped(
-    "UPDATE WorkshopSubmission SET Name = ?, Description = ?, Type = ? WHERE Id = ?;",
-    name, description, kind, id)
+    "UPDATE WorkshopSubmission SET Name = ?, Description = ?, Type = ?, " ..
+    "PlaceId = NULLIF(?, 0), EngineEra = NULLIF(?, 0), ManifestSignature = ?, " ..
+    "UpdatedTimestamp = unixepoch() WHERE Id = ?;",
+    name, description, kind, placeId or 0, engineEra or 0, signature, id)
 if updated == false then
     http_response_code(500)
     die("Failed to save changes")

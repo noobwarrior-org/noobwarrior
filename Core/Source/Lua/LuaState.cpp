@@ -584,7 +584,9 @@ int LuaState::Open() {
         for (auto v : va) {
             idx++;
             sol::object o = v;
-            if (o.get_type() == sol::type::number) {
+            if (o.get_type() == sol::type::lua_nil || o.get_type() == sol::type::none) {
+                stmt.Bind(idx, SqlValue{std::monostate{}});
+            } else if (o.get_type() == sol::type::number) {
                 // LuaJIT numbers are doubles; bind whole numbers as 64-bit ints so that
                 // ids above 2^31 (User.Id, asset ids, ...) aren't truncated to int32.
                 double d = o.as<double>();

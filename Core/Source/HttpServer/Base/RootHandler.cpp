@@ -188,6 +188,8 @@ void RootHandler::OnRequest(evhttp_request* req, void *userdata) {
     headersTbl["User-Agent"]   = evhttp_find_header(headers, "User-Agent");
     headersTbl["Host"]         = evhttp_find_header(headers, "Host");
     headersTbl["Content-Type"] = evhttp_find_header(headers, "Content-Type");
+    headersTbl["X-Forwarded-For"] = evhttp_find_header(headers, "X-Forwarded-For");
+    headersTbl["X-Real-IP"] = evhttp_find_header(headers, "X-Real-IP");
     reqTbl["Headers"] = headersTbl;
 
     evhttp_cmd_type method = evhttp_request_get_command(req);

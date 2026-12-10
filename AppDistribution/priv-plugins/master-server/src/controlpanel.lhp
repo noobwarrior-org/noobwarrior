@@ -59,7 +59,28 @@ Accounts here show up elsewhere as <code>username@%s</code>. Change the domain w
     end
 
     h[#h + 1] = [[<div class="cp-table-wrap"><table class="cp-table">
-    <thead><tr><th>Server</th><th>Status</th><th>Last seen</th><th></th></tr></thead><tbody>]]
+    <thead><tr><th>Server</th><th>Status</th><th>Last seen</th><th>Federation policy</th><th></th></tr></thead><tbody>]]
+
+    local policyFlags = {
+        { Field = "AllowFeed", Label = "Feed" },
+        { Field = "AllowForums", Label = "Forums" },
+        { Field = "AllowWorkshop", Label = "Workshop" },
+        { Field = "AllowServers", Label = "Servers" },
+        { Field = "AllowVouchers", Label = "Joins" },
+        { Field = "AllowMessaging", Label = "DMs" },
+    }
+    local function PolicyToggles(p)
+        local parts = {}
+        for _, policy in ipairs(policyFlags) do
+            local enabled = tonumber(p[policy.Field]) ~= 0
+            parts[#parts + 1] = string.format(
+                [[<form action="/v1/federation/set-policy" method="post" style="display:inline;"><input type="hidden" name="domain" value="%s"><input type="hidden" name="flag" value="%s"><input type="hidden" name="enabled" value="%s"><button type="submit" class="cp-badge %s" title="Toggle %s federation">%s</button></form>]],
+                esc(p.Domain), policy.Field, enabled and "0" or "1",
+                enabled and "cp-on" or "", policy.Label, policy.Label)
+        end
+        return table.concat(parts, " ")
+    end
+
     for _, p in ipairs(peers) do
         local banned = fed.IsBanned(p.Domain) or tostring(p.Status):lower() == "banned"
         local status = banned and '<span class="cp-badge cp-warn">Defederated</span>'
@@ -70,9 +91,11 @@ Accounts here show up elsewhere as <code>username@%s</code>. Change the domain w
             <td>%s<span class="cp-sub">%s</span></td>
             <td>%s</td>
             <td class="cp-nowrap">%s</td>
+            <td>%s</td>
             <td><form action="/v1/federation/%s-peer" method="post"><input type="hidden" name="domain" value="%s"><button type="submit">%s</button></form></td>
         </tr>]], name, esc((p.BaseUrl or "") ~= "" and p.BaseUrl or p.Domain), status,
             tonumber(p.LastSeen) and os.date("%b %d, %Y %H:%M", tonumber(p.LastSeen)) or "",
+            banned and "" or PolicyToggles(p),
             banned and "unban" or "ban", esc(p.Domain), banned and "Re-federate" or "Defederate")
     end
     h[#h + 1] = "</tbody></table></div>"

@@ -56,6 +56,7 @@ std::vector<MasterServerEntry> MasterServerStore::Load() {
         entry.Name = TableString(master, "name");
         entry.Domain = TableString(master, "domain");
         entry.Tagline = TableString(master, "tagline");
+        entry.PublicKey = TableString(master, "public_key");
         if (entry.Name.isEmpty())
             entry.Name = HostOf(entry.Url);
         entries.push_back(std::move(entry));
@@ -76,6 +77,7 @@ void MasterServerStore::Save(const std::vector<MasterServerEntry> &entries) {
         masterTbl["name"] = entry.Name.toStdString();
         masterTbl["domain"] = entry.Domain.toStdString();
         masterTbl["tagline"] = entry.Tagline.toStdString();
+        masterTbl["public_key"] = entry.PublicKey.toStdString();
         mastersTbl[i++] = masterTbl;
     }
 
@@ -131,6 +133,18 @@ void MasterServerStore::UpdateBranding(const QString &url, const QString &name, 
 
     if (changed)
         Save(entries);
+}
+
+void MasterServerStore::TrustKey(const QString &url, const QString &publicKey) {
+    QString target = NormalizeUrl(url);
+    std::vector<MasterServerEntry> entries = Load();
+    for (MasterServerEntry &entry : entries) {
+        if (entry.Url.compare(target, Qt::CaseInsensitive) != 0)
+            continue;
+        entry.PublicKey = publicKey;
+        Save(entries);
+        return;
+    }
 }
 
 std::optional<MasterServerEntry> MasterServerStore::Find(const QString &url) {

@@ -163,6 +163,59 @@ CREATE TABLE IF NOT EXISTS RemoteFriendship (
 );
 ]]
     },
+    {
+        -- Federation policy per peer, per-user identity blocks, and the asynchronous outbound
+        -- delivery queue (so a slow peer never blocks a request).
+        version = "v11",
+        sql = [[
+ALTER TABLE Peer ADD COLUMN AllowFeed INTEGER NOT NULL DEFAULT 1;
+ALTER TABLE Peer ADD COLUMN AllowForums INTEGER NOT NULL DEFAULT 1;
+ALTER TABLE Peer ADD COLUMN AllowWorkshop INTEGER NOT NULL DEFAULT 1;
+ALTER TABLE Peer ADD COLUMN AllowServers INTEGER NOT NULL DEFAULT 1;
+ALTER TABLE Peer ADD COLUMN AllowVouchers INTEGER NOT NULL DEFAULT 1;
+ALTER TABLE Peer ADD COLUMN AllowMessaging INTEGER NOT NULL DEFAULT 1;
+ALTER TABLE Peer ADD COLUMN Note TEXT;
+
+CREATE TABLE IF NOT EXISTS UserBlock (
+    UserId          INTEGER NOT NULL,
+    BlockedIdentity TEXT    NOT NULL,
+    Created         INTEGER NOT NULL DEFAULT (unixepoch()),
+    PRIMARY KEY (UserId, BlockedIdentity)
+);
+
+CREATE TABLE IF NOT EXISTS OutboundQueue (
+    Id               INTEGER PRIMARY KEY,
+    ActionId         TEXT    NOT NULL UNIQUE,
+    PeerDomain       TEXT    NOT NULL,
+    Path             TEXT    NOT NULL,
+    FromIdentity     TEXT    NOT NULL,
+    CanonicalBody    TEXT    NOT NULL,
+    PayloadJson      TEXT    NOT NULL,
+    Attempts         INTEGER NOT NULL DEFAULT 0,
+    NextAttempt      INTEGER NOT NULL DEFAULT (unixepoch()),
+    CreatedTimestamp INTEGER NOT NULL DEFAULT (unixepoch()),
+    LastError        TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_outboundqueue_next ON OutboundQueue(NextAttempt);
+]]
+    },
+    {
+        -- Workshop metadata, signed manifests, and federated comments.
+        version = "v12",
+        sql = [[
+ALTER TABLE WorkshopSubmission ADD COLUMN Version INTEGER NOT NULL DEFAULT 1;
+ALTER TABLE WorkshopSubmission ADD COLUMN EngineEra INTEGER;
+ALTER TABLE WorkshopSubmission ADD COLUMN PlaceId INTEGER;
+ALTER TABLE WorkshopSubmission ADD COLUMN MaxPlayers INTEGER DEFAULT 16;
+ALTER TABLE WorkshopSubmission ADD COLUMN DependenciesJson TEXT;
+ALTER TABLE WorkshopSubmission ADD COLUMN ManifestSignature TEXT;
+ALTER TABLE WorkshopSubmission ADD COLUMN UpdatedTimestamp INTEGER NOT NULL DEFAULT 0;
+UPDATE WorkshopSubmission SET UpdatedTimestamp = CreatedTimestamp;
+ALTER TABLE WorkshopComment ADD COLUMN AuthorIdentity TEXT;
+ALTER TABLE WorkshopComment ADD COLUMN ActionId TEXT;
+CREATE UNIQUE INDEX IF NOT EXISTS idx_workshopcomment_action ON WorkshopComment(ActionId) WHERE ActionId IS NOT NULL;
+]]
+    },
 }
 
 local SCHEMA_MIGRATION = [[

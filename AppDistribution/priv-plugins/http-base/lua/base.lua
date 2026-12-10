@@ -414,6 +414,8 @@ function http_base.AttachToServer(srv, params)
                         HTTP_USER_AGENT = req.Headers["User-Agent"] or "",
                         REQUEST_METHOD = req.Method or "GET",
                         REMOTE_ADDR = req.PeerIp or "",
+                        HTTP_X_FORWARDED_FOR = req.Headers["X-Forwarded-For"] or "",
+                        HTTP_X_REAL_IP = req.Headers["X-Real-IP"] or "",
                         QUERY_STRING = uri_with_params_only,
                     },
                     ["_GET"] = get_tbl,

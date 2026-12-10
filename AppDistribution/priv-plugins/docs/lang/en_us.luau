@@ -55,5 +55,7 @@ return {
     ["docs.internals.rendering"] = "Rendering",
     ["docs.internals.registration"] = "Registration and invites",
     ["docs.internals.joining"] = "Joining from the website",
+    ["docs.internals.federation"] = "Master server federation",
+    ["docs.internals.workshop_volunteers"] = "Workshop and volunteer hosting",
     ["docs.internals.roblox_files"] = "Roblox files"
 }

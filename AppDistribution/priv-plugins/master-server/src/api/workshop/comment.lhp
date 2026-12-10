@@ -31,6 +31,20 @@ if #body > 2000 then
     die("Comment cannot be longer than 2000 characters")
 end
 
+local origin = tostring(_POST["origin"] or "")
+if origin ~= "" and not _G.MASTERSERVER_FEDERATION.IsLocalDomain(origin) then
+    local queued, err = _G.MASTERSERVER_FEDERATION.SendWorkshopComment(
+        user.Id, user.Name, origin, submissionId, body)
+    if not queued then
+        http_response_code(400)
+        die(tostring(err or "Failed to post comment"))
+    end
+    header("Location: /workshop?type=details&origin=" .. _G.MASTERSERVER_URL_ENCODE(origin) ..
+        "&id=" .. tostring(submissionId) .. "#comments")
+    http_response_code(302)
+    die("")
+end
+
 -- Make sure the submission actually exists before attaching a comment to it
 local exists = _G.MASTERSERVER_DB:QueryTyped("SELECT 1 FROM WorkshopSubmission WHERE Id = ?;", submissionId)
 if exists == nil or exists[1] == nil then

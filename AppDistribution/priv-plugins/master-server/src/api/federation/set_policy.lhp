@@ -1,0 +1,47 @@
+<?lua
+local function enc(s)
+    return (tostring(s):gsub("[^%w%-_%.~]", function(c)
+        return string.format("%%%02X", string.byte(c))
+    end))
+end
+local function back(param, message)
+    header(string.format("Location: /control-panel?category=federation&%s=%s", param, enc(message)))
+    http_response_code(302)
+    die("")
+end
+
+if _SERVER.REQUEST_METHOD ~= "POST" then
+    http_response_code(405)
+    die("Request method needs to be POST")
+end
+
+local user = _G.MASTERSERVER_RESOLVE_SESSION_USER(_COOKIE[".ROBLOSECURITY"])
+if user == nil then
+    http_response_code(401)
+    die("You must be logged in to manage federation")
+end
+
+local domain = tostring(_POST["domain"] or "")
+if domain == "" then
+    back("err", "No server was given.")
+end
+
+local allowedColumns = {
+    AllowFeed = true, AllowForums = true, AllowWorkshop = true,
+    AllowServers = true, AllowVouchers = true, AllowMessaging = true,
+}
+local flag = tostring(_POST["flag"] or "")
+if allowedColumns[flag] == nil then
+    back("err", "Unknown policy setting.")
+end
+
+local enabled = (_POST["enabled"] == "1" or _POST["enabled"] == "true") and 1 or 0
+local updated = _G.MASTERSERVER_DB:QueryTyped(
+    "UPDATE Peer SET " .. flag .. " = ? WHERE Domain = ? COLLATE NOCASE;", enabled, domain)
+if updated == false then
+    back("err", "Couldn't save that policy.")
+end
+
+audit("federation.policy", domain, string.format("%s=%d for %s", flag, enabled, domain))
+back("msg", string.format("%s %s for %s.", flag, enabled == 1 and "enabled" or "disabled", domain))
+?>

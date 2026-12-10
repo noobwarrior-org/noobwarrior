@@ -30,6 +30,7 @@ local searchValue = (searchQuery and not searchQuery:match("^%s*$")) and searchQ
             <li><a href="/workshop">All</a></li>
             <li><a href="/workshop?type=databases">Databases</a></li>
             <li><a href="/workshop?type=plugins">Plugins</a></li>
+            <li><a href="/workshop?scope=federated">Federated</a></li>
             <?lua
             if _SESSION.User then
                 echo([[<li><a href="/workshop?type=my-submissions">My Submissions</a></li>]])
@@ -51,21 +52,39 @@ local searchValue = (searchQuery and not searchQuery:match("^%s*$")) and searchQ
 <?lua
 local function RenderCard(row, mine)
     local uploader = _G.MASTERSERVER_RESOLVE_UPLOADER_NAME(row.UploaderId)
+    if row.Federated or (row.OriginDomain and not _G.MASTERSERVER_FEDERATION.IsLocalDomain(row.OriginDomain)) then
+        uploader = tostring(row.UploaderIdentity or row.Uploader or (tostring(row.OriginDomain) .. " volunteer"))
+    end
     local typeLabel = (row.Type == "plugin") and "Plugin" or "Database"
     local desc = row.Description or ""
     if #desc > 160 then desc = desc:sub(1, 157) .. "..." end
+    local origin = tostring(row.OriginDomain or _G.MASTERSERVER_DOMAIN())
+    local remote = row.Federated or not _G.MASTERSERVER_FEDERATION.IsLocalDomain(origin)
+    local detailsUrl = string.format("/workshop?type=details&id=%d", tonumber(row.Id) or 0)
+    local downloadUrl = string.format("/v1/workshop/download?id=%d", tonumber(row.Id) or 0)
+    if remote then
+        local encOrigin = _G.MASTERSERVER_URL_ENCODE(origin)
+        detailsUrl = string.format("/workshop?type=details&origin=%s&id=%d", encOrigin, tonumber(row.Id) or 0)
+        downloadUrl = string.format("/v1/workshop/download?origin=%s&id=%d", encOrigin, tonumber(row.Id) or 0)
+    end
 
     echo([[<div class="workshop-submission-card">]])
     echo(string.format([[<div class="ws-card-type">%s</div>]], _G.MASTERSERVER_HTML_ESCAPE(typeLabel)))
-    echo(string.format([[<a class="ws-card-name" href="/workshop?type=details&id=%d">%s</a>]],
-        tonumber(row.Id) or 0, _G.MASTERSERVER_HTML_ESCAPE(row.Name or "Untitled")))
-    echo(string.format([[<p class="ws-card-meta">By %s &middot; %s</p>]],
-        _G.MASTERSERVER_HTML_ESCAPE(uploader), _G.MASTERSERVER_HTML_ESCAPE(_G.MASTERSERVER_HUMAN_SIZE(row.SizeBytes))))
+    if remote then
+        echo(string.format([[<div class="ws-origin-badge">%s</div>]], _G.MASTERSERVER_HTML_ESCAPE(origin)))
+    end
+    echo(string.format([[<a class="ws-card-name" href="%s">%s</a>]],
+        _G.MASTERSERVER_HTML_ESCAPE(detailsUrl), _G.MASTERSERVER_HTML_ESCAPE(row.Name or "Untitled")))
+    echo(string.format([[<p class="ws-card-meta">By %s &middot; %s%s</p>]],
+        _G.MASTERSERVER_HTML_ESCAPE(uploader), _G.MASTERSERVER_HTML_ESCAPE(_G.MASTERSERVER_HUMAN_SIZE(row.SizeBytes)),
+        (tonumber(row.Version) and tonumber(row.Version) > 1)
+            and (" &middot; v" .. tostring(tonumber(row.Version))) or ""))
     if not desc:match("^%s*$") then
         echo(string.format([[<p class="ws-card-desc">%s</p>]], _G.MASTERSERVER_HTML_ESCAPE(desc)))
     end
     echo([[<div class="ws-card-actions">]])
-    echo(string.format([[<a class="ws-button" href="/v1/workshop/download?id=%d">Download</a>]], tonumber(row.Id) or 0))
+    echo(string.format([[<a class="ws-button" href="%s">Download</a>]],
+        _G.MASTERSERVER_HTML_ESCAPE(downloadUrl)))
     if mine then
         echo(string.format(
             [[<form class="ws-delete-form" action="/v1/workshop/delete?id=%d" method="post" onsubmit="return confirm('Delete this submission?');"><button type="submit" class="ws-button ws-button-danger">Delete</button></form>]],
@@ -106,6 +125,12 @@ if viewType == "upload" then
                 <label for="ws-desc"><b>Description</b></label>
                 <textarea id="ws-desc" placeholder="Describe your submission..."></textarea>
 
+                <label for="ws-place-id"><b>Place ID</b> <span style="color:var(--nw-text-faint);font-weight:normal;">(optional, for playable databases)</span></label>
+                <input type="number" id="ws-place-id" min="1" placeholder="Root place ID">
+
+                <label for="ws-engine-era"><b>Engine Era</b> <span style="color:var(--nw-text-faint);font-weight:normal;">(optional, e.g. 463, 574, 749)</span></label>
+                <input type="number" id="ws-engine-era" min="1" placeholder="Engine era">
+
                 <label for="ws-file"><b>File</b></label>
                 <input type="file" id="ws-file" required>
 
@@ -136,32 +161,65 @@ elseif viewType == "my-submissions" then
 
 elseif viewType == "details" then
     local id = _GET["id"]
-    local rows = _G.MASTERSERVER_DB:QueryTyped(
-            "SELECT Id, Name, Description, Type, SizeBytes, UploaderId, CreatedTimestamp, ThumbnailHash " ..
-            "FROM WorkshopSubmission WHERE Id = ? ORDER BY CreatedTimestamp DESC LIMIT 1;",
-            id)
-    local row = _G.MASTERSERVER_FIRST_ROW(rows)
+    local origin = tostring(_GET["origin"] or "")
+    local remote = origin ~= "" and not _G.MASTERSERVER_FEDERATION.IsLocalDomain(origin)
+    local row, comments, mine, remoteBase
+
+    if remote then
+        row = _G.MASTERSERVER_FEDERATION.FetchPeerWorkshopItem(origin, tonumber(id))
+        comments = type(row) == "table" and row.Comments or nil
+        mine = false
+        remoteBase = _G.MASTERSERVER_FEDERATION.ResolveBaseUrl(origin)
+        if _G.MASTERSERVER_BLANK(remoteBase) then remoteBase = "https://" .. origin end
+    else
+        local rows = _G.MASTERSERVER_DB:QueryTyped(
+            "SELECT Id, Name, Description, Type, SizeBytes, Hash, UploaderId, CreatedTimestamp, ThumbnailHash, " ..
+            "Version, EngineEra, PlaceId, MaxPlayers, ManifestSignature FROM WorkshopSubmission " ..
+            "WHERE Id = ? ORDER BY CreatedTimestamp DESC LIMIT 1;", id)
+        row = _G.MASTERSERVER_FIRST_ROW(rows)
+        if row then
+            comments = _G.MASTERSERVER_DB:QueryTyped(
+                "SELECT Id, AuthorId, AuthorIdentity, Body, CreatedTimestamp FROM WorkshopComment " ..
+                "WHERE SubmissionId = ? ORDER BY CreatedTimestamp DESC;", tonumber(row.Id))
+            mine = _SESSION.User and _SESSION.User.Id == row.UploaderId
+        end
+    end
+
     if row then
         local esc = _G.MASTERSERVER_HTML_ESCAPE
         local submissionId = tonumber(row.Id) or 0
         local isPlugin = row.Type == "plugin"
         local typeLabel = isPlugin and "Plugin" or "Database"
-        local uploader = _G.MASTERSERVER_RESOLVE_UPLOADER_NAME(row.UploaderId)
+        local uploader = remote and tostring(row.UploaderIdentity or row.Uploader or origin)
+            or _G.MASTERSERVER_RESOLVE_UPLOADER_NAME(row.UploaderId)
         local sizeText = _G.MASTERSERVER_HUMAN_SIZE(row.SizeBytes)
-        local posted = row.CreatedTimestamp and os.date("%b %d, %Y @ %I:%M %p", tonumber(row.CreatedTimestamp)) or "Unknown"
-
-        local mine = _SESSION.User and _SESSION.User.Id == row.UploaderId
-        local canManage = mine or has_permission("workshop.moderate")
+        local created = tonumber(row.UpdatedTimestamp) or tonumber(row.CreatedTimestamp)
+        local posted = created and os.date("%b %d, %Y @ %I:%M %p", created) or "Unknown"
+        local canManage = mine or (not remote and has_permission("workshop.moderate"))
+        local hasThumb = remote and row.HasThumbnail or not _G.MASTERSERVER_BLANK(row.ThumbnailHash)
+        local thumbnailUrl = string.format("/v1/workshop/thumbnail?id=%d", submissionId)
+        local downloadUrl = string.format("/v1/workshop/download?id=%d", submissionId)
+        local detailsUrl = string.format("/workshop?type=details&id=%d", submissionId)
+        if remote then
+            thumbnailUrl = string.format("/v1/workshop/thumbnail?origin=%s&id=%d",
+                _G.MASTERSERVER_URL_ENCODE(origin), submissionId)
+            downloadUrl = remoteBase .. downloadUrl
+            detailsUrl = remoteBase .. detailsUrl
+        end
 
         echo([[<div class="ws-details-container">]])
         echo(string.format([[<h1 class="ws-details-title">%s</h1>]], esc(row.Name or "Untitled")))
+        if remote then
+            echo(string.format([[<p class="ws-origin-badge">Federated from <a href="%s">%s</a></p>]],
+                esc(remoteBase), esc(origin)))
+        end
         echo([[<div class="ws-details">]])
 
         echo([[<div class="ws-details-media">]])
-        if not _G.MASTERSERVER_BLANK(row.ThumbnailHash) then
+        if hasThumb then
             echo(string.format(
-                [[<img class="ws-details-thumb" src="/v1/workshop/thumbnail?id=%d" alt="%s thumbnail">]],
-                submissionId, esc(row.Name or "Submission")))
+                [[<img class="ws-details-thumb" src="%s" alt="%s thumbnail">]],
+                esc(thumbnailUrl), esc(row.Name or "Submission")))
         else
             echo([[<img class="ws-details-thumb" src="/img/empty-database-wide.png" alt="Empty thumbnail">]])
         end
@@ -174,11 +232,43 @@ elseif viewType == "details" then
         echo(string.format([[<dt>Uploaded by</dt><dd>%s</dd>]], esc(uploader)))
         echo(string.format([[<dt>File size</dt><dd>%s</dd>]], esc(sizeText)))
         echo(string.format([[<dt>Posted</dt><dd>%s</dd>]], esc(posted)))
+        if tonumber(row.Version) then
+            echo(string.format([[<dt>Version</dt><dd>%d</dd>]], tonumber(row.Version)))
+        end
+        if tonumber(row.EngineEra) then
+            echo(string.format([[<dt>Engine era</dt><dd>%d</dd>]], tonumber(row.EngineEra)))
+        end
+        if tonumber(row.PlaceId) then
+            echo(string.format([[<dt>Place ID</dt><dd>%d</dd>]], tonumber(row.PlaceId)))
+        end
         echo([[</dl>]])
-        echo(string.format(
-            [[<a class="ws-button ws-button-block" href="/v1/workshop/download?id=%d">Download</a>]],
-            submissionId))
-        if _SESSION.User and not mine and has_permission("report") then
+        local itemOrigin = remote and origin or _G.MASTERSERVER_DOMAIN()
+        local itemHash = tostring(row.Hash or ""):lower()
+        local hashQuery = (itemHash:match("^[0-9a-f]+$") and #itemHash == 64) and ("?hash=" .. itemHash) or ""
+        local uriTarget = string.format("%d@%s%s", submissionId, itemOrigin, hashQuery)
+        local hasPlace = not isPlugin and (tonumber(row.PlaceId) or 0) > 0
+        if hasPlace then
+            echo(string.format(
+                [[<a class="ws-button ws-button-block" href="%s">Play</a>]],
+                esc("noobwarrior://play/" .. uriTarget)))
+            echo(string.format(
+                [[<a class="ws-button ws-button-block ws-button-secondary" href="%s">Play Solo</a>]],
+                esc("noobwarrior://play-solo/" .. uriTarget)))
+            echo(string.format(
+                [[<a class="ws-button ws-button-block ws-button-secondary" href="%s">Subscribe</a>]],
+                esc("noobwarrior://subscribe/" .. uriTarget)))
+            echo(string.format(
+                [[<a class="ws-button ws-button-block ws-button-secondary" href="%s">Download</a>]],
+                esc(downloadUrl)))
+        else
+            echo(string.format(
+                [[<a class="ws-button ws-button-block" href="%s">Subscribe</a>]],
+                esc("noobwarrior://subscribe/" .. uriTarget)))
+            echo(string.format(
+                [[<a class="ws-button ws-button-block ws-button-secondary" href="%s">Download</a>]],
+                esc(downloadUrl)))
+        end
+        if _SESSION.User and not mine and not remote and has_permission("report") then
             echo(string.format(
                 [[<a class="ws-button ws-button-block ws-button-secondary" href="/report?type=workshop&id=%d&back=%%2Fworkshop%%3Ftype%%3Ddetails%%26id%%3D%d">Report</a>]],
                 submissionId, submissionId))
@@ -205,9 +295,6 @@ elseif viewType == "details" then
         end
         echo([[</div>]])
 
-        local comments = _G.MASTERSERVER_DB:QueryTyped(
-            "SELECT Id, AuthorId, Body, CreatedTimestamp FROM WorkshopComment " ..
-            "WHERE SubmissionId = ? ORDER BY CreatedTimestamp DESC;", submissionId)
         local commentCount = (type(comments) == "table") and #comments or 0
 
         echo([[<div class="ws-comments" id="comments">]])
@@ -217,9 +304,10 @@ elseif viewType == "details" then
             echo(string.format([[
                 <form class="ws-comment-form" action="/v1/workshop/comment" method="post">
                     <input type="hidden" name="submissionId" value="%d">
+                    <input type="hidden" name="origin" value="%s">
                     <textarea name="body" rows="3" maxlength="2000" placeholder="Leave a comment..." required></textarea>
                     <button type="submit" class="ws-button">Post comment</button>
-                </form>]], submissionId))
+                </form>]], submissionId, esc(remote and origin or "")))
         else
             echo([[<p class="server-list-empty">You must <a href="/login">log in</a> to leave a comment.</p>]])
         end
@@ -229,13 +317,21 @@ elseif viewType == "details" then
         else
             echo([[<div class="ws-comment-list">]])
             for _, c in ipairs(comments) do
-                local author = _G.MASTERSERVER_RESOLVE_UPLOADER_NAME(c.AuthorId)
+                local authorIdentity = c.AuthorIdentity
+                local author
+                if _G.MASTERSERVER_BLANK(authorIdentity) then
+                    author = _G.MASTERSERVER_RESOLVE_UPLOADER_NAME(c.AuthorId)
+                    authorIdentity = _G.MASTERSERVER_FULL_IDENTITY(author)
+                else
+                    author = tostring(authorIdentity)
+                end
                 local when = c.CreatedTimestamp and os.date("%b %d, %Y @ %I:%M %p", tonumber(c.CreatedTimestamp)) or ""
-                local canDelete = _SESSION.User and (_SESSION.User.Id == c.AuthorId or mine or has_permission("workshop.moderate"))
+                local canDelete = not remote and _SESSION.User
+                    and (_SESSION.User.Id == c.AuthorId or mine or has_permission("workshop.moderate"))
                 echo([[<div class="ws-comment">]])
                 echo([[<div class="ws-comment-head">]])
                 echo(string.format([[<a class="ws-comment-author" href="%s">%s</a>]],
-                    _G.MASTERSERVER_PROFILE_URL(_G.MASTERSERVER_FULL_IDENTITY(author)), esc(author)))
+                    esc(_G.MASTERSERVER_PROFILE_URL(authorIdentity)), esc(author)))
                 echo(string.format([[<span class="ws-comment-date">%s</span>]], esc(when)))
                 if canDelete then
                     echo(string.format([[
@@ -263,7 +359,7 @@ elseif viewType == "edit" then
     local row
     if id then
         local rows = _G.MASTERSERVER_DB:QueryTyped(
-            "SELECT Id, Name, Description, Type, UploaderId, ThumbnailHash FROM WorkshopSubmission WHERE Id = ?;", id)
+            "SELECT Id, Name, Description, Type, UploaderId, ThumbnailHash, PlaceId, EngineEra FROM WorkshopSubmission WHERE Id = ?;", id)
         row = _G.MASTERSERVER_FIRST_ROW(rows)
     end
 
@@ -298,6 +394,16 @@ elseif viewType == "edit" then
         echo(string.format(
             [[<textarea id="ws-edit-desc" name="description" maxlength="4096" placeholder="Describe your submission...">%s</textarea>]],
             esc(row.Description or "")))
+
+        echo([[<label for="ws-edit-place-id"><b>Place ID</b> <span style="color:var(--nw-text-faint);font-weight:normal;">(optional, for playable databases)</span></label>]])
+        echo(string.format(
+            [[<input type="number" id="ws-edit-place-id" name="placeId" min="1" placeholder="Root place ID" value="%s">]],
+            tonumber(row.PlaceId) and tostring(tonumber(row.PlaceId)) or ""))
+
+        echo([[<label for="ws-edit-engine-era"><b>Engine Era</b> <span style="color:var(--nw-text-faint);font-weight:normal;">(optional, e.g. 463, 574, 749)</span></label>]])
+        echo(string.format(
+            [[<input type="number" id="ws-edit-engine-era" name="engineEra" min="1" placeholder="Engine era" value="%s">]],
+            tonumber(row.EngineEra) and tostring(tonumber(row.EngineEra)) or ""))
 
         echo([[<button type="submit" class="ws-button">Save changes</button>]])
         echo([[</form>]])
@@ -340,11 +446,23 @@ else
         params[#params + 1] = like
     end
 
-    local sql = "SELECT Id, Name, Description, Type, SizeBytes, UploaderId, CreatedTimestamp FROM WorkshopSubmission"
+    local sql = "SELECT Id, Name, Description, Type, SizeBytes, UploaderId, CreatedTimestamp, " ..
+        "Version, EngineEra, PlaceId FROM WorkshopSubmission"
     if #where > 0 then sql = sql .. " WHERE " .. table.concat(where, " AND ") end
     sql = sql .. " ORDER BY CreatedTimestamp DESC;"
 
-    local rows = _G.MASTERSERVER_DB:QueryTyped(sql, unpack(params))
+    local scope = tostring(_GET["scope"] or "all")
+    local rows = {}
+    if scope ~= "federated" then
+        local localRows = _G.MASTERSERVER_DB:QueryTyped(sql, unpack(params))
+        if type(localRows) == "table" then rows = localRows end
+    end
+    if scope ~= "local" then
+        for _, item in ipairs(_G.MASTERSERVER_FEDERATION.AggregatePeerWorkshop(viewType, searchValue) or {}) do
+            rows[#rows + 1] = item
+        end
+    end
+
     RenderList(rows, false, "Wow, there really are no submissions yet. How about you upload some of your own?")
 end
 ?>

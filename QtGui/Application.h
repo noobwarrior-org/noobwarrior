@@ -38,6 +38,7 @@
 #include <vector>
 
 class QLocalServer;
+class QUrl;
 
 namespace NoobWarrior { class ServerStatusWindow; }
 
@@ -62,6 +63,9 @@ public:
     // Opens a noobwarrior://join link from a website: signs in with its launch ticket, or the usual way
     // when it has none, then joins the place, starting a server for it if the emulator allows that.
     void HandleLaunchUrl(const QString &url);
+    // noobwarrior://play, play-solo and subscribe links: verify a workshop manifest, download its
+    // .nwdb, then mount it and (for play modes) start and join a local server.
+    void HandleWorkshopUrl(const QUrl &link);
     void ShowSystemNotification(const QString &title, const QString &message);
     void ApplyStyle();
 protected:
@@ -88,7 +92,8 @@ private:
     // Joins one place: its running server, or a Player whose join starts one on demand.
     // serverPort picks one of its servers, from a website's per-server Join button.
     void JoinPlace(const std::string &ip, uint16_t port, const std::string &sessionToken, int64_t placeId,
-                   std::optional<uint16_t> serverPort = std::nullopt);
+                   std::optional<uint16_t> serverPort = std::nullopt,
+                   const QString &attribution = QString());
 
     // One app per data folder. Returns false when another one is already running, after handing it
     // this launch's join link (if any) to open.

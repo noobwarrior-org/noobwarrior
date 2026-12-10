@@ -116,6 +116,7 @@
 #include "AuthInfoHandler.h"
 #include "AuthUtil.h"
 #include "EmulatorProxy.h"
+#include "VolunteerManager.h"
 
 #include <NoobWarrior/Video/VideoTranscoder.h>
 
@@ -126,6 +127,7 @@
 #include <filesystem>
 #include <functional>
 #include <map>
+#include <memory>
 #include <mutex>
 #include <optional>
 #include <set>
@@ -136,6 +138,7 @@
 
 namespace NoobWarrior {
 class Core;
+class VolunteerManager;
 struct RunningInstance {
     int Pid {0};
     EngineSide Side {};
@@ -531,6 +534,7 @@ private:
 
     AssetEnricher mAssetEnricher;
     VideoTranscoder mVideoTranscoder;
+    std::unique_ptr<VolunteerManager> mVolunteerManager;
 
     /* Master-list announcer. When emu.master.announce is enabled, a background
      * thread periodically POSTs a Hello/Heartbeat to emu.auth.master/v1/emu-ping

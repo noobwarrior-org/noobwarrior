@@ -1,0 +1,18 @@
+<?lua
+header("Content-Type: application/json")
+
+local user = _G.MASTERSERVER_RESOLVE_SESSION_USER(_COOKIE[".ROBLOSECURITY"])
+if user == nil then
+    http_response_code(401)
+    die(json.stringify({ Error = "Volunteers must be signed in to this master server" }))
+end
+
+local job, err = _G.MASTERSERVER_VOLUNTEER.Poll(user)
+if job == nil and err ~= nil then
+    http_response_code(400)
+    die(json.stringify({ Error = tostring(err) }))
+end
+
+http_response_code(200)
+die(json.stringify({ Job = _G.MASTERSERVER_VOLUNTEER.PublicJob(job) }))
+?>

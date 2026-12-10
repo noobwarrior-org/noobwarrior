@@ -117,6 +117,7 @@ void AddMasterServerDialog::Resolve() {
         mResult.Name = QString::fromStdString(info.value("Name", std::string{}));
         mResult.Domain = QString::fromStdString(info.value("Domain", std::string{}));
         mResult.Tagline = QString::fromStdString(info.value("Tagline", std::string{}));
+        mResult.PublicKey = QString::fromStdString(info.value("PublicKey", std::string{}));
         if (mResult.Name.isEmpty())
             mResult.Name = MasterServerStore::HostOf(url);
 

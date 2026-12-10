@@ -10,6 +10,20 @@ if _G.MASTERSERVER_DB == nil then
     die("No master server database available")
 end
 
+local origin = tostring(_GET["origin"] or "")
+if origin ~= "" and not _G.MASTERSERVER_FEDERATION.IsLocalDomain(origin) then
+    local body = _G.MASTERSERVER_FEDERATION.PeerWorkshopThumbnail(origin, idParam)
+    if body == nil then
+        http_response_code(404)
+        die("That master has no thumbnail for this submission")
+    end
+    local iconType = _G.MASTERSERVER_ICON_TYPE(body)
+    header("Content-Type: " .. (iconType and iconType.mime or "application/octet-stream"))
+    header("Cache-Control: public, max-age=3600")
+    http_response_code(200)
+    die(body)
+end
+
 local rows = _G.MASTERSERVER_DB:QueryTyped(
     "SELECT ThumbnailHash, ThumbnailMime FROM WorkshopSubmission WHERE Id = ?;", idParam)
 if rows == nil or rows[1] == nil then

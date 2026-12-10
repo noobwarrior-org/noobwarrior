@@ -21,9 +21,16 @@ if not ok or type(body) ~= "table" then
 end
 
 local fed = _G.MASTERSERVER_FEDERATION
-fed.AutoAccept(body.From, body.OriginBaseUrl, body.PublicKey)
-local state, err = fed.ReceiveFriendAction(body.From, body.To, body.Kind, body.DisplayName, body.ActionId, body.Signature)
+fed.Tick()
+fed.AutoAccept(body.From, body.OriginBaseUrl)
+local state, err, retry = fed.ReceiveFriendAction(
+    body.From, body.To, body.Kind, body.DisplayName, body.ActionId, body.Signature, body.Timestamp)
 if not state then
+    if retry then
+        header("Retry-After: 2")
+        http_response_code(503)
+        die(json.stringify({ Error = tostring(err or "retry") }))
+    end
     http_response_code(400)
     die(json.stringify({ Error = tostring(err or "rejected") }))
 end

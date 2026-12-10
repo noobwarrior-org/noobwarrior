@@ -43,6 +43,48 @@ reg.SetKeyComment("master.federation.auto", "When true, federation is automatic:
 reg.SetKeyValueIfNotSet("master.federation.banned", {})
 reg.SetKeyComment("master.federation.banned", "List of defederated (banned) master server domains. Banned masters cannot federate, message, post, or have their users join servers that trust you. Managed from the control panel's Federation tab.")
 
+reg.SetKeyValueIfNotSet("master.federation.voucher_ttl_secs", 120)
+reg.SetKeyComment("master.federation.voucher_ttl_secs", "How many seconds a federated join voucher stays valid after it is minted.")
+
+reg.SetKeyValueIfNotSet("master.federation.presence_max_age_secs", 60)
+reg.SetKeyComment("master.federation.presence_max_age_secs", "How old a signed presence query may be before it is refused as stale.")
+
+reg.SetKeyValueIfNotSet("master.federation.action_max_age_secs", 300)
+reg.SetKeyComment("master.federation.action_max_age_secs", "How old a signed federated action (message, friend action, forum post, status reply, key rotation) may be before it is refused as stale.")
+
+reg.SetKeyValueIfNotSet("master.federation.max_peers", 500)
+reg.SetKeyComment("master.federation.max_peers", "The most peer masters automatic federation and gossip may add.")
+
+reg.SetKeyValueIfNotSet("master.federation.max_gossip_per_peer", 25)
+reg.SetKeyComment("master.federation.max_gossip_per_peer", "The most peers accepted from one peer's gossip response at a time.")
+
+reg.SetKeyValueIfNotSet("master.federation.prune_dead_days", 14)
+reg.SetKeyComment("master.federation.prune_dead_days", "Peers not heard from in this many days are dropped. Banned peers are kept.")
+
+reg.SetKeyValueIfNotSet("master.federation.allow_private_peers", false)
+reg.SetKeyComment("master.federation.allow_private_peers", "Allow peer URLs on loopback, link-local and private addresses. Turn this on only for testing multiple masters on one machine or LAN.")
+
+reg.SetKeyValueIfNotSet("master.trusted_proxies", {})
+reg.SetKeyComment("master.trusted_proxies", "IP addresses of reverse proxies whose X-Forwarded-For header may be trusted for emulator announcements.")
+
+reg.SetKeyValueIfNotSet("master.servers.verify_reachable", true)
+reg.SetKeyComment("master.servers.verify_reachable", "Probe an announced emulator's /emu/v1/auth-info before marking its servers reachable in the server list.")
+
+reg.SetKeyValueIfNotSet("master.volunteer.enabled", true)
+reg.SetKeyComment("master.volunteer.enabled", "Accept volunteers that host workshop games on demand, and let players start workshop games through them.")
+
+reg.SetKeyValueIfNotSet("master.volunteer.job_ttl_secs", 45)
+reg.SetKeyComment("master.volunteer.job_ttl_secs", "How long a volunteer has to claim and start a dispatched workshop game before it is reassigned.")
+
+reg.SetKeyValueIfNotSet("master.volunteer.max_retries", 2)
+reg.SetKeyComment("master.volunteer.max_retries", "How many other volunteers a failed workshop job is tried on before it is reported as unavailable.")
+
+reg.SetKeyValueIfNotSet("master.volunteer.stale_secs", 20)
+reg.SetKeyComment("master.volunteer.stale_secs", "A volunteer that has not polled in this many seconds is dropped from the pool.")
+
+reg.SetKeyValueIfNotSet("master.volunteer.verified_hashes", {})
+reg.SetKeyComment("master.volunteer.verified_hashes", "Workshop .nwdb SHA-256 hashes this master marks as verified for volunteers that only accept verified games.")
+
 reg.SetKeyValueIfNotSet("master.auth.require_for_hosting", true)
 reg.SetKeyComment("master.auth.require_for_hosting", "If true, a server emulator must be signed in to an account on this master server before it may announce itself and appear in the server list. Turn off to let anyone list a server here.")
 
@@ -54,8 +96,18 @@ reg.SetKeyComment("master.workshop.max_upload_mb", "Maximum size in megabytes of
 
 core.ConsoleAdded:Connect(function(console)
     console:RegisterCommand("master", function(ctx)
-        ctx:Reply("Hello from master server!")
-    end, "Master server commands.")
+        local sub = tostring(ctx.Args[1] or ""):lower()
+        if sub == "rotate-key" then
+            local ok, sentOrErr = _G.MASTERSERVER_FEDERATION.RotateOwnKey()
+            if not ok then
+                ctx:Reply("Could not rotate the federation key: " .. tostring(sentOrErr))
+                return
+            end
+            ctx:Reply(string.format("Rotated the federation key and notified %d peer(s).", sentOrErr))
+            return
+        end
+        ctx:Reply("Hello from master server! Commands: rotate-key")
+    end, "Master server commands.", "federation.manage")
 end)
 
 local createDirSuccess = core.GetPluginDataDir():CreateDirectories("master")
@@ -251,7 +303,7 @@ function _G.MASTERSERVER_RESOLVE_SESSION_USER(token)
     -- Reject sessions idle past the TTL (0 = never expire), matching the native resolver.
     local ttl = (tonumber(reg.GetKeyValue("emu.auth.session_ttl_days")) or 30) * 86400
     local rows = db:QueryTyped(
-        "SELECT u.Id AS Id, u.Name AS Name, u.DisplayName AS DisplayName " ..
+        "SELECT u.Id AS Id, u.Name AS Name, u.DisplayName AS DisplayName, u.Rank AS Rank " ..
         "FROM LoginSession s INNER JOIN User u ON u.Id = s.UserId " ..
         "WHERE s.Token = ? AND (? <= 0 OR (unixepoch() - s.LastUsedTimestamp) < ?);",
         token, ttl, ttl
@@ -299,8 +351,23 @@ local function loadOrGenerateFederationKeypair()
 end
 _G.MASTERSERVER_PRIVKEY, _G.MASTERSERVER_PUBKEY = loadOrGenerateFederationKeypair()
 
+function _G.MASTERSERVER_WORKSHOP_MANIFEST_CANONICAL(id, version, hash, sizeBytes, engineEra, placeId)
+    return table.concat({
+        "nw-workshop1", tostring(id), tostring(version), tostring(hash), tostring(sizeBytes),
+        engineEra ~= nil and tostring(engineEra) or "",
+        placeId ~= nil and tostring(placeId) or "",
+    }, "\n")
+end
+
+function _G.MASTERSERVER_SIGN_WORKSHOP(id, version, hash, sizeBytes, engineEra, placeId)
+    if _G.MASTERSERVER_BLANK(_G.MASTERSERVER_PRIVKEY) then return "" end
+    return crypto.Sign(_G.MASTERSERVER_PRIVKEY,
+        _G.MASTERSERVER_WORKSHOP_MANIFEST_CANONICAL(id, version, hash, sizeBytes, engineEra, placeId))
+end
+
 _G.MASTERSERVER_FEDERATION = require("plugin://master-server@noobwarrior.org/lua/federation.lua")
 _G.MASTERSERVER_FRIENDS = require("plugin://master-server@noobwarrior.org/lua/friends.lua")
+_G.MASTERSERVER_VOLUNTEER = require("plugin://master-server@noobwarrior.org/lua/volunteer.lua")
 
 -- A one-button form for /v1/friends/<action>, returning to back afterwards.
 function _G.MASTERSERVER_FRIEND_BUTTON(action, username, label, back)
@@ -493,6 +560,7 @@ local sitemap = {
     ["/v1/federation/set-auto"] = { Page = "/src/api/federation/set_auto.lhp", Permission = "federation.manage" },
     ["/v1/federation/ban-peer"] = { Page = "/src/api/federation/ban_peer.lhp", Permission = "federation.manage" },
     ["/v1/federation/unban-peer"] = { Page = "/src/api/federation/unban_peer.lhp", Permission = "federation.manage" },
+    ["/v1/federation/set-policy"] = { Page = "/src/api/federation/set_policy.lhp", Permission = "federation.manage" },
     ["/v1/join/mint-voucher"] = "/src/api/join/mint_voucher.lhp",
     ["/v1/join/verify-federated"] = "/src/api/join/verify_federated.lhp",
     ["/emu/v1/avatar/mine"] = "/src/api/avatar/mine.lhp",
@@ -510,9 +578,16 @@ local sitemap = {
     ["/v1/workshop/edit"] = "/src/api/workshop/edit.lhp",
     ["/v1/workshop/comment"] = "/src/api/workshop/comment.lhp",
     ["/v1/workshop/comment-delete"] = "/src/api/workshop/comment_delete.lhp",
+    ["/v1/workshop/manifest"] = "/src/api/workshop/manifest.lhp",
+    ["/v1/workshop/play"] = "/src/api/workshop/play.lhp",
+    ["/v1/workshop/play-status"] = "/src/api/workshop/play_status.lhp",
+    ["/v1/volunteer/register"] = "/src/api/volunteer/register.lhp",
+    ["/v1/volunteer/poll"] = "/src/api/volunteer/poll.lhp",
+    ["/v1/volunteer/job-update"] = "/src/api/volunteer/job_update.lhp",
 
     -- Federation protocol
     ["/fed/v1/info"] = "/src/api/fed/info.lhp",
+    ["/fed/v1/rotate-key"] = "/src/api/fed/rotate_key.lhp",
     ["/fed/v1/users/:username"] = "/src/api/fed/user.lhp",
     ["/fed/v1/avatar"] = "/src/api/fed/avatar.lhp",
     ["/fed/v1/catalog"] = "/src/api/fed/catalog.lhp",
@@ -525,6 +600,10 @@ local sitemap = {
     ["/fed/v1/forums"] = "/src/api/fed/forums.lhp",
     ["/fed/v1/forum-post"] = "/src/api/fed/forum_post.lhp",
     ["/fed/v1/peers"] = "/src/api/fed/peers.lhp",
+    ["/fed/v1/workshop"] = "/src/api/fed/workshop.lhp",
+    ["/fed/v1/workshop/item"] = "/src/api/fed/workshop_item.lhp",
+    ["/fed/v1/workshop/thumbnail"] = "/src/api/workshop/thumbnail.lhp",
+    ["/fed/v1/workshop/comment"] = "/src/api/fed/workshop_comment.lhp",
     ["/fed/v1/statuses"] = "/src/api/fed/statuses.lhp",
     ["/fed/v1/status-reply"] = "/src/api/fed/status_reply.lhp"
 }

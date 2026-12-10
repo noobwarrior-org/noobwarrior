@@ -61,14 +61,17 @@ else
             echo([[<p class="server-list-empty">No replies yet.</p>]])
         else
             echo([[<div class="feed">]])
+            local viewerId = _SESSION.User and _SESSION.User.Id or nil
             for _, r in ipairs(data.Replies) do
-                echo(string.format([[<div class="feed-item feed-reply">
-                        <div class="feed-author"><a href="%s">%s</a></div>
-                        <div class="feed-body">%s</div>
-                        <div class="feed-meta">%s%s</div>
-                    </div>]],
-                    esc(_G.MASTERSERVER_PROFILE_URL(r.AuthorIdentity)), esc(r.AuthorIdentity),
-                    (esc(r.Body):gsub("\n", "<br>")), fdate(r.Created), statusActions(tonumber(r.Id), r.AuthorIdentity)))
+                if not (viewerId and _G.MASTERSERVER_FEDERATION.UserBlocked(viewerId, r.AuthorIdentity)) then
+                    echo(string.format([[<div class="feed-item feed-reply">
+                            <div class="feed-author"><a href="%s">%s</a></div>
+                            <div class="feed-body">%s</div>
+                            <div class="feed-meta">%s%s</div>
+                        </div>]],
+                        esc(_G.MASTERSERVER_PROFILE_URL(r.AuthorIdentity)), esc(r.AuthorIdentity),
+                        (esc(r.Body):gsub("\n", "<br>")), fdate(r.Created), statusActions(tonumber(r.Id), r.AuthorIdentity)))
+                end
             end
             echo([[</div>]])
         end

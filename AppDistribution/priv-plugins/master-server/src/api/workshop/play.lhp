@@ -1,0 +1,27 @@
+<?lua
+header("Content-Type: application/json")
+if _SERVER.REQUEST_METHOD ~= "POST" then
+    http_response_code(405)
+    die(json.stringify({ Error = "Request method needs to be POST" }))
+end
+
+local ok, body = pcall(json.parse, _RAW_POST or "")
+if not ok or type(body) ~= "table" then
+    http_response_code(400)
+    die(json.stringify({ Error = "Malformed JSON" }))
+end
+
+local user = _G.MASTERSERVER_RESOLVE_SESSION_USER(_COOKIE[".ROBLOSECURITY"])
+local result, err = _G.MASTERSERVER_VOLUNTEER.RequestPlay(user, body)
+if result == nil then
+    if tostring(err) == "no_volunteers_available" then
+        http_response_code(503)
+        die(json.stringify({ Error = "no_volunteers_available", Fallback = "play_solo" }))
+    end
+    http_response_code(400)
+    die(json.stringify({ Error = tostring(err or "could not start the game") }))
+end
+
+http_response_code(200)
+die(json.stringify(result))
+?>

@@ -49,6 +49,37 @@ if #filename > 256 then
     die("Filename cannot be longer than 256 characters")
 end
 
+local submissionId = tonumber(body.SubmissionId)
+if submissionId then
+    local existing = _G.MASTERSERVER_FIRST_ROW(_G.MASTERSERVER_DB:QueryTyped(
+        "SELECT UploaderId FROM WorkshopSubmission WHERE Id = ?;", submissionId))
+    if existing == nil then
+        http_response_code(404)
+        die("Submission not found")
+    end
+    if tonumber(existing.UploaderId) ~= tonumber(user.Id) then
+        http_response_code(403)
+        die("This submission does not belong to you")
+    end
+end
+
+local engineEra = tonumber(body.EngineEra)
+local placeId = tonumber(body.PlaceId)
+local maxPlayers = tonumber(body.MaxPlayers)
+if maxPlayers and (maxPlayers < 1 or maxPlayers > 1000) then
+    http_response_code(400)
+    die("MaxPlayers is out of range")
+end
+
+local dependenciesJson = nil
+if type(body.Dependencies) == "table" then
+    local encoded = json.stringify(body.Dependencies)
+    if #encoded <= 65536 then dependenciesJson = encoded end
+elseif type(body.DependenciesJson) == "string" and #body.DependenciesJson <= 65536 then
+    local okDeps, deps = pcall(json.parse, body.DependenciesJson)
+    if okDeps and type(deps) == "table" then dependenciesJson = body.DependenciesJson end
+end
+
 local maxBytes = _G.MASTERSERVER_WORKSHOP_MAX_UPLOAD_BYTES()
 local expected = tonumber(body.Size) or 0
 if expected < 0 then
@@ -71,6 +102,11 @@ _G.WORKSHOP_UPLOADS[uploadToken] = {
     Description   = description,
     Type          = kind,
     Filename      = filename,
+    SubmissionId  = submissionId,
+    EngineEra     = engineEra,
+    PlaceId       = placeId,
+    MaxPlayers    = maxPlayers,
+    DependenciesJson = dependenciesJson,
     ExpectedBytes = expected,  -- 0 means the client didn't declare a size
     ReceivedBytes = 0,
     Chunks        = {},

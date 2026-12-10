@@ -63,6 +63,7 @@
 using namespace NoobWarrior;
 
 static constexpr int kRoleSubmissionId = Qt::UserRole + 1;
+static constexpr int kRoleOrigin = Qt::UserRole + 2;
 static constexpr int kThumbnailSize = 128;
 // Room under the icon for a wrapped, two-line name.
 static const QSize kCellSize(kThumbnailSize + 40, kThumbnailSize + 56);
@@ -123,7 +124,8 @@ void WorkshopPage::InitWidgets() {
                     ClearDetails();
                     return;
                 }
-                ShowDetails(current->data(kRoleSubmissionId).toLongLong());
+                ShowDetails(current->data(kRoleSubmissionId).toLongLong(),
+                            current->data(kRoleOrigin).toString());
             });
     splitter->addWidget(mList);
 
@@ -154,6 +156,7 @@ QWidget *WorkshopPage::BuildTopBar() {
     mFilter->addItem("All", "all");
     mFilter->addItem("Databases", "database");
     mFilter->addItem("Plugins", "plugin");
+    mFilter->addItem("Federated", "federated");
     mFilter->addItem("My Submissions", "mine");
     connect(mFilter, &QComboBox::currentIndexChanged, this, [this](int) { FetchList(); });
     layout->addWidget(mFilter);
@@ -226,6 +229,18 @@ QWidget *WorkshopPage::BuildDetails() {
     layout->addWidget(mDescription);
 
     auto *buttons = new QHBoxLayout();
+    mPlayButton = new QPushButton("Play", mDetails);
+    connect(mPlayButton, &QPushButton::clicked, this, [this]() { LaunchWorkshopAction("play"); });
+    buttons->addWidget(mPlayButton);
+
+    mPlaySoloButton = new QPushButton("Play Solo", mDetails);
+    connect(mPlaySoloButton, &QPushButton::clicked, this, [this]() { LaunchWorkshopAction("play-solo"); });
+    buttons->addWidget(mPlaySoloButton);
+
+    mSubscribeButton = new QPushButton("Subscribe", mDetails);
+    connect(mSubscribeButton, &QPushButton::clicked, this, [this]() { LaunchWorkshopAction("subscribe"); });
+    buttons->addWidget(mSubscribeButton);
+
     mDownloadButton = new QPushButton(QIcon(":/images/silk/package_go.png"), "Download", mDetails);
     connect(mDownloadButton, &QPushButton::clicked, this, &WorkshopPage::Download);
     buttons->addWidget(mDownloadButton);
@@ -239,8 +254,10 @@ QWidget *WorkshopPage::BuildDetails() {
     connect(openButton, &QPushButton::clicked, this, [this]() {
         if (mMasterUrl.isEmpty() || mCurrentId == 0)
             return;
-        QDesktopServices::openUrl(QUrl(MasterHttp::ResolveUrl(
-            mMasterUrl, QString("/workshop?type=details&id=%1").arg(mCurrentId))));
+        QString path = QString("/workshop?type=details&id=%1").arg(mCurrentId);
+        if (!mCurrentOrigin.isEmpty())
+            path += "&origin=" + QString::fromUtf8(QUrl::toPercentEncoding(mCurrentOrigin));
+        QDesktopServices::openUrl(QUrl(MasterHttp::ResolveUrl(mMasterUrl, path)));
     });
     buttons->addWidget(openButton);
     buttons->addStretch();
@@ -294,27 +311,36 @@ void WorkshopPage::Reload() {
     FetchList();
 }
 
-QListWidgetItem *WorkshopPage::FindItem(int64_t submissionId) const {
+QListWidgetItem *WorkshopPage::FindItem(int64_t submissionId, const QString &origin) const {
     for (int i = 0; i < mList->count(); i++) {
         QListWidgetItem *item = mList->item(i);
-        if (item->data(kRoleSubmissionId).toLongLong() == submissionId)
+        if (item->data(kRoleSubmissionId).toLongLong() == submissionId &&
+            item->data(kRoleOrigin).toString() == origin)
             return item;
     }
     return nullptr;
 }
 
 void WorkshopPage::FetchList() {
-    mList->clear();
-    ClearDetails();
-
     if (mMasterUrl.isEmpty()) {
+        mList->clear();
+        ClearDetails();
         emit StatusChanged(QString());
         return;
     }
     if (mLoading)
         return;
 
-    QString path = QString("/v1/workshop/list?type=%1").arg(mFilter->currentData().toString());
+    mList->clear();
+    ClearDetails();
+
+    const QString filter = mFilter->currentData().toString();
+    const QString type = filter == "federated" ? "all" : filter;
+    QString path = QString("/v1/workshop/list?type=%1").arg(type);
+    if (filter == "federated")
+        path += "&scope=federated";
+    else if (filter != "mine")
+        path += "&scope=all";
     QString search = mSearch->text().trimmed();
     if (!search.isEmpty())
         path += "&q=" + QString::fromUtf8(QUrl::toPercentEncoding(search));
@@ -342,16 +368,23 @@ void WorkshopPage::FetchList() {
             QString uploader = QString::fromStdString(entry.value("Uploader", std::string{}));
             QString sizeText = QString::fromStdString(entry.value("SizeText", std::string{}));
             QString type = QString::fromStdString(entry.value("Type", std::string{}));
+            QString origin = QString::fromStdString(entry.value("OriginDomain", std::string{}));
+            bool federated = entry.value("Federated", false);
+            if (!federated)
+                origin.clear();
 
             auto *item = new QListWidgetItem(name, mList);
             item->setData(kRoleSubmissionId, static_cast<qlonglong>(id));
-            item->setToolTip(QString("%1\nBy %2 - %3").arg(name, uploader, sizeText));
+            item->setData(kRoleOrigin, origin);
+            item->setToolTip(origin.isEmpty()
+                ? QString("%1\nBy %2 - %3").arg(name, uploader, sizeText)
+                : QString("%1\nBy %2 - %3\nFrom %4").arg(name, uploader, sizeText, origin));
             item->setIcon(PlaceholderIcon(type));
             item->setSizeHint(kCellSize);
             item->setTextAlignment(Qt::AlignHCenter | Qt::AlignTop);
 
             if (entry.value("HasThumbnail", false))
-                FetchThumbnail(id);
+                FetchThumbnail(id, origin);
         }
 
         emit StatusChanged(mList->count() == 1
@@ -360,9 +393,11 @@ void WorkshopPage::FetchList() {
     });
 }
 
-void WorkshopPage::FetchThumbnail(int64_t submissionId) {
+void WorkshopPage::FetchThumbnail(int64_t submissionId, const QString &origin) {
     QString path = QString("/v1/workshop/thumbnail?id=%1").arg(submissionId);
-    MasterHttp::Get(this, mMasterUrl, path, [this, submissionId](const MasterResponse &response) {
+    if (!origin.isEmpty())
+        path += "&origin=" + QString::fromUtf8(QUrl::toPercentEncoding(origin));
+    MasterHttp::Get(this, mMasterUrl, path, [this, submissionId, origin](const MasterResponse &response) {
         if (!response.Ok)
             return;
 
@@ -371,12 +406,10 @@ void WorkshopPage::FetchThumbnail(int64_t submissionId) {
                                  static_cast<uint>(response.Body.size())))
             return;
 
-        // The list may have been refiltered while this was in flight, so match on the id rather
-        // than holding on to the item pointer.
-        if (QListWidgetItem *item = FindItem(submissionId); item != nullptr)
+        if (QListWidgetItem *item = FindItem(submissionId, origin); item != nullptr)
             item->setIcon(CardIcon(pixmap));
 
-        if (mCurrentId == submissionId)
+        if (mCurrentId == submissionId && mCurrentOrigin == origin)
             mThumbnail->setPixmap(pixmap.scaled(QSize(240, 240), Qt::KeepAspectRatio,
                                                 Qt::SmoothTransformation));
     });
@@ -384,16 +417,20 @@ void WorkshopPage::FetchThumbnail(int64_t submissionId) {
 
 void WorkshopPage::ClearDetails() {
     mCurrentId = 0;
+    mCurrentOrigin.clear();
     mCurrentIsMine = false;
     mCurrentName.clear();
+    mCurrentHash.clear();
+    mCurrentIsPlugin = false;
     mDetailStack->setCurrentWidget(mEmptyDetails);
 }
 
-void WorkshopPage::ShowDetails(int64_t submissionId) {
+void WorkshopPage::ShowDetails(int64_t submissionId, const QString &origin) {
     if (submissionId == 0 || mMasterUrl.isEmpty())
         return;
 
     mCurrentId = submissionId;
+    mCurrentOrigin = origin;
     mCurrentIsMine = false;
     mThumbnail->clear();
     mComments->clear();
@@ -401,9 +438,10 @@ void WorkshopPage::ShowDetails(int64_t submissionId) {
     mDetailStack->setCurrentIndex(1);
 
     QString path = QString("/v1/workshop/item?id=%1").arg(submissionId);
-    MasterHttp::Get(this, mMasterUrl, path, [this, submissionId](const MasterResponse &response) {
-        // The user may have clicked another submission while this was loading.
-        if (mCurrentId != submissionId)
+    if (!origin.isEmpty())
+        path += "&origin=" + QString::fromUtf8(QUrl::toPercentEncoding(origin));
+    MasterHttp::Get(this, mMasterUrl, path, [this, submissionId, origin](const MasterResponse &response) {
+        if (mCurrentId != submissionId || mCurrentOrigin != origin)
             return;
 
         if (!response.Ok) {
@@ -420,9 +458,17 @@ void WorkshopPage::ShowDetails(int64_t submissionId) {
 
         mCurrentName = QString::fromStdString(item.value("Name", std::string{}));
         mCurrentIsMine = item.value("IsMine", false);
+        mCurrentIsPlugin = item.value("Type", std::string{}) == "plugin";
+        mCurrentHash = QString::fromStdString(item.value("Hash", std::string{})).toLower();
 
-        mTitle->setText(mCurrentName);
-        mTypeValue->setText(item.value("Type", std::string{}) == "plugin" ? "Plugin" : "Database");
+        mTitle->setText(QString("%1%2").arg(mCurrentName,
+            origin.isEmpty() ? QString() : QString("  [%1]").arg(origin)));
+        mTypeValue->setText(mCurrentIsPlugin ? "Plugin" : "Database");
+        const int64_t placeId = item.contains("PlaceId") && item["PlaceId"].is_number_integer()
+            ? item["PlaceId"].get<int64_t>() : 0;
+        const bool playable = !mCurrentIsPlugin && placeId > 0;
+        mPlayButton->setVisible(playable);
+        mPlaySoloButton->setVisible(playable);
         mUploaderValue->setText(QString::fromStdString(item.value("Uploader", std::string{})));
         mSizeValue->setText(QString::fromStdString(item.value("SizeText", std::string{})));
 
@@ -434,7 +480,7 @@ void WorkshopPage::ShowDetails(int64_t submissionId) {
         QString description = QString::fromStdString(item.value("Description", std::string{})).trimmed();
         mDescription->setText(description.isEmpty() ? "No description was provided." : description);
 
-        mDeleteButton->setVisible(mCurrentIsMine);
+        mDeleteButton->setVisible(mCurrentIsMine && origin.isEmpty());
 
         bool canComment = item.value("CanComment", false);
         mCommentBody->setVisible(canComment);
@@ -458,8 +504,31 @@ void WorkshopPage::ShowDetails(int64_t submissionId) {
             mComments->addItem("No comments yet.");
 
         if (item.value("HasThumbnail", false))
-            FetchThumbnail(submissionId);
+            FetchThumbnail(submissionId, origin);
     });
+}
+
+void WorkshopPage::LaunchWorkshopAction(const QString &mode) {
+    if (mCurrentId == 0 || mMasterUrl.isEmpty() || gApp == nullptr)
+        return;
+    QString domain = mCurrentOrigin;
+    if (domain.isEmpty()) {
+        for (const MasterServerEntry &entry : MasterServerStore::Load()) {
+            if (entry.Url.compare(mMasterUrl, Qt::CaseInsensitive) == 0 && !entry.Domain.isEmpty()) {
+                domain = entry.Domain;
+                break;
+            }
+        }
+    }
+    if (domain.isEmpty())
+        domain = QUrl(mMasterUrl).host();
+    if (domain.isEmpty())
+        return;
+
+    QString uri = QString("noobwarrior://%1/%2@%3").arg(mode).arg(mCurrentId).arg(domain);
+    if (mCurrentHash.size() == 64)
+        uri += "?hash=" + mCurrentHash;
+    gApp->HandleLaunchUrl(uri);
 }
 
 void WorkshopPage::Download() {
@@ -474,24 +543,24 @@ void WorkshopPage::Download() {
     if (target.isEmpty())
         return;
 
-    // Submissions are whole .nwdb databases and can run to gigabytes, so stream straight to disk
-    // instead of buffering the body the way the other endpoints do.
     auto *dialog = new LoadingDialog(this);
     dialog->setAttribute(Qt::WA_DeleteOnClose);
     dialog->SetText("Downloading " + mCurrentName + "...");
     dialog->DisableCancel(true);
     dialog->show();
 
-    std::string url = MasterHttp::ResolveUrl(mMasterUrl,
-        QString("/v1/workshop/download?id=%1").arg(mCurrentId)).toStdString();
+    QString path = QString("/v1/workshop/download?id=%1").arg(mCurrentId);
+    if (!mCurrentOrigin.isEmpty())
+        path += "&origin=" + QString::fromUtf8(QUrl::toPercentEncoding(mCurrentOrigin));
+    std::string url = MasterHttp::ResolveUrl(mMasterUrl, path).toStdString();
     std::string token = MasterHttp::SessionToken(mMasterUrl);
-    std::string path = target.toStdString();
+    std::string pathOnDisk = target.toStdString();
 
     QPointer<LoadingDialog> dialogPtr(dialog);
     QPointer<WorkshopPage> self(this);
 
-    std::thread([url, token, path, dialogPtr, self]() {
-        std::ofstream out(path, std::ios::binary);
+    std::thread([url, token, pathOnDisk, dialogPtr, self]() {
+        std::ofstream out(pathOnDisk, std::ios::binary);
         bool opened = out.is_open();
 
         cpr::Header header {};
@@ -501,6 +570,7 @@ void WorkshopPage::Download() {
         cpr::Response res;
         if (opened) {
             res = cpr::Download(out, cpr::Url{url}, header, cpr::VerifySsl{false},
+                cpr::Redirect{true},
                 cpr::ProgressCallback([dialogPtr](cpr::cpr_pf_arg_t downloadTotal,
                                                   cpr::cpr_pf_arg_t downloadNow,
                                                   cpr::cpr_pf_arg_t, cpr::cpr_pf_arg_t, intptr_t) -> bool {
@@ -524,25 +594,24 @@ void WorkshopPage::Download() {
         else if (res.status_code >= 400)
             error = QString("The master server answered HTTP %1").arg(res.status_code);
 
-        QTimer::singleShot(0, qApp, [dialogPtr, self, error, path]() {
+        QTimer::singleShot(0, qApp, [dialogPtr, self, error, pathOnDisk]() {
             if (dialogPtr)
                 dialogPtr->close();
             if (!self)
                 return;
             if (!error.isEmpty()) {
-                // A failed download leaves a truncated or error-body file behind; don't keep it.
-                std::remove(path.c_str());
+                std::remove(pathOnDisk.c_str());
                 QMessageBox::warning(self, "Download", "The download failed: " + error);
                 emit self->StatusChanged("Download failed.");
                 return;
             }
-            emit self->StatusChanged("Saved to " + QString::fromStdString(path));
+            emit self->StatusChanged("Saved to " + QString::fromStdString(pathOnDisk));
         });
     }).detach();
 }
 
 void WorkshopPage::DeleteSelected() {
-    if (mCurrentId == 0 || mMasterUrl.isEmpty() || !mCurrentIsMine)
+    if (mCurrentId == 0 || mMasterUrl.isEmpty() || !mCurrentIsMine || !mCurrentOrigin.isEmpty())
         return;
 
     if (QMessageBox::question(this, "Delete submission",
@@ -573,11 +642,17 @@ void WorkshopPage::PostComment() {
 
     mCommentButton->setEnabled(false);
     int64_t submissionId = mCurrentId;
+    const QString origin = mCurrentOrigin;
 
-    MasterHttp::Post(this, mMasterUrl, "/v1/workshop/comment",
-                     {{"submissionId", QString::number(submissionId).toStdString()},
-                      {"body", body.toStdString()}},
-                     [this, submissionId](const MasterResponse &response) {
+    std::vector<MasterHttp::Field> fields {
+        {"submissionId", QString::number(submissionId).toStdString()},
+        {"body", body.toStdString()},
+    };
+    if (!origin.isEmpty())
+        fields.push_back({"origin", origin.toStdString()});
+
+    MasterHttp::Post(this, mMasterUrl, "/v1/workshop/comment", fields,
+                     [this, submissionId, origin](const MasterResponse &response) {
         mCommentButton->setEnabled(true);
         if (!response.Ok) {
             QMessageBox::warning(this, "Post comment",
@@ -585,6 +660,6 @@ void WorkshopPage::PostComment() {
             return;
         }
         mCommentBody->clear();
-        ShowDetails(submissionId);
+        ShowDetails(submissionId, origin);
     });
 }

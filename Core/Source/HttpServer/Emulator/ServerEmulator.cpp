@@ -194,10 +194,13 @@ ServerEmulator::ServerEmulator(Core *core) : HttpServer(core, "ServerEmulator"),
     mVideoTranscoder(mCore)
 {
     mAssetEnricher.Start();
+    mVolunteerManager = std::make_unique<VolunteerManager>(this);
     StartAnnouncer();
 }
 
 ServerEmulator::~ServerEmulator() {
+    if (mVolunteerManager)
+        mVolunteerManager->Stop();
     StopAnnouncer();
     mAssetEnricher.Stop();
 }
@@ -547,12 +550,16 @@ int ServerEmulator::Start(uint16_t port) {
     mEmulatorProxy.Resume();
     const int result = HttpServer::Start(port);
     mVoiceChatHandler.StartTurnRelay();
+    if (result != 0 && mVolunteerManager)
+        mVolunteerManager->Start();
     return result;
 }
 
 int ServerEmulator::Stop() {
     // Must pause the proxy pools before HttpServer::Stop frees the evhttp, so no in-flight proxy
     // fetch/forward replies to a freed connection.
+    if (mVolunteerManager)
+        mVolunteerManager->Stop();
     mVoiceChatHandler.StopTurnRelay();
     mAssetHandler.PauseProxy();
     mMarketplaceProductInfoHandler.PauseProxy();
@@ -1273,6 +1280,7 @@ void ServerEmulator::SendMasterPing(const std::string &event, const MasterAnnoun
     body["Name"] = settings.Name;
     body["Version"] = NOOBWARRIOR_VERSION;
     body["ServerCount"] = static_cast<int>(servers.size());
+    body["InstanceId"] = GetInstanceId();
     // Surface the first server's placeId so the master can show a "Game" column.
     if (!servers.empty() && servers.front().PlaceId.has_value())
         body["PlaceId"] = servers.front().PlaceId.value();

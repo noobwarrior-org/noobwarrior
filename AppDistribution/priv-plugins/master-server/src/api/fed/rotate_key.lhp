@@ -1,0 +1,24 @@
+<?lua
+header("Content-Type: application/json")
+if _SERVER.REQUEST_METHOD ~= "POST" then
+    http_response_code(405)
+    die(json.stringify({ Error = "Request method needs to be POST" }))
+end
+
+local ok, body = pcall(json.parse, _RAW_POST or "")
+if not ok or type(body) ~= "table" then
+    http_response_code(400)
+    die(json.stringify({ Error = "Malformed JSON" }))
+end
+
+_G.MASTERSERVER_FEDERATION.Tick()
+local done, err = _G.MASTERSERVER_FEDERATION.ReceiveRotateKey(
+    body.Domain, body.OldPublicKey, body.NewPublicKey, body.ActionId, body.Timestamp, body.Signature)
+if not done then
+    http_response_code(400)
+    die(json.stringify({ Error = tostring(err or "key rotation rejected") }))
+end
+
+http_response_code(200)
+die(json.stringify({ Ok = true }))
+?>

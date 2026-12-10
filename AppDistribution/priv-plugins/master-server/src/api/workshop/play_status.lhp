@@ -1,0 +1,18 @@
+<?lua
+header("Content-Type: application/json")
+
+local jobId = tostring(_GET["job"] or "")
+if jobId == "" then
+    http_response_code(400)
+    die(json.stringify({ Error = "Missing job id" }))
+end
+
+local status, err = _G.MASTERSERVER_VOLUNTEER.Status(jobId)
+if status == nil then
+    http_response_code(404)
+    die(json.stringify({ Error = tostring(err or "unknown job") }))
+end
+
+http_response_code(200)
+die(json.stringify(status))
+?>

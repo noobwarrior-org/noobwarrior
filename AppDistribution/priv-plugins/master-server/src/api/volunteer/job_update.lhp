@@ -1,0 +1,28 @@
+<?lua
+header("Content-Type: application/json")
+if _SERVER.REQUEST_METHOD ~= "POST" then
+    http_response_code(405)
+    die(json.stringify({ Error = "Request method needs to be POST" }))
+end
+
+local user = _G.MASTERSERVER_RESOLVE_SESSION_USER(_COOKIE[".ROBLOSECURITY"])
+if user == nil then
+    http_response_code(401)
+    die(json.stringify({ Error = "Volunteers must be signed in to this master server" }))
+end
+
+local ok, body = pcall(json.parse, _RAW_POST or "")
+if not ok or type(body) ~= "table" then
+    http_response_code(400)
+    die(json.stringify({ Error = "Malformed JSON" }))
+end
+
+local updated, err = _G.MASTERSERVER_VOLUNTEER.Update(user, body)
+if not updated then
+    http_response_code(400)
+    die(json.stringify({ Error = tostring(err or "job update rejected") }))
+end
+
+http_response_code(200)
+die(json.stringify({ Ok = true }))
+?>

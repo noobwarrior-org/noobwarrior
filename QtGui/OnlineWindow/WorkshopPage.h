@@ -60,20 +60,24 @@ private:
     QLabel *AddRow(QFormLayout *form, QWidget *parent, const QString &label);
 
     void FetchList();
-    void FetchThumbnail(int64_t submissionId);
-    void ShowDetails(int64_t submissionId);
+    void FetchThumbnail(int64_t submissionId, const QString &origin);
+    void ShowDetails(int64_t submissionId, const QString &origin);
     void ClearDetails();
 
     void Download();
+    void LaunchWorkshopAction(const QString &mode);
     void DeleteSelected();
     void PostComment();
 
-    QListWidgetItem *FindItem(int64_t submissionId) const;
+    QListWidgetItem *FindItem(int64_t submissionId, const QString &origin) const;
 
     QString mMasterUrl;
     int64_t mCurrentId { 0 };
+    QString mCurrentOrigin;
     bool mCurrentIsMine { false };
     QString mCurrentName;
+    QString mCurrentHash;
+    bool mCurrentIsPlugin { false };
     bool mLoading { false };
 
     QComboBox *mFilter { nullptr };
@@ -92,6 +96,9 @@ private:
     QLabel *mSizeValue { nullptr };
     QLabel *mPostedValue { nullptr };
     QLabel *mDescription { nullptr };
+    QPushButton *mPlayButton { nullptr };
+    QPushButton *mPlaySoloButton { nullptr };
+    QPushButton *mSubscribeButton { nullptr };
     QPushButton *mDownloadButton { nullptr };
     QPushButton *mDeleteButton { nullptr };
     QListWidget *mComments { nullptr };

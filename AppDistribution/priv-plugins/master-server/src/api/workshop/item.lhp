@@ -18,9 +18,26 @@ if not id then
     die("Missing or invalid submission id")
 end
 
+local origin = tostring(_GET["origin"] or "")
+if origin ~= "" and not _G.MASTERSERVER_FEDERATION.IsLocalDomain(origin) then
+    local item = _G.MASTERSERVER_FEDERATION.FetchPeerWorkshopItem(origin, id)
+    if item == nil then
+        http_response_code(404)
+        die("Submission not found on that master")
+    end
+    local viewer = _G.MASTERSERVER_RESOLVE_SESSION_USER(_COOKIE[".ROBLOSECURITY"])
+    item.Federated = true
+    item.IsMine = false
+    item.CanComment = viewer ~= nil
+    header("Content-Type: application/json")
+    http_response_code(200)
+    die(json.stringify(item))
+end
+
 local row = _G.MASTERSERVER_FIRST_ROW(_G.MASTERSERVER_DB:QueryTyped(
-    "SELECT Id, Name, Description, Type, Filename, SizeBytes, UploaderId, CreatedTimestamp, " ..
-    "ThumbnailHash FROM WorkshopSubmission WHERE Id = ?;", id))
+    "SELECT Id, Name, Description, Type, Filename, SizeBytes, Hash, UploaderId, CreatedTimestamp, " ..
+    "ThumbnailHash, Version, EngineEra, PlaceId, MaxPlayers, ManifestSignature, UpdatedTimestamp " ..
+    "FROM WorkshopSubmission WHERE Id = ?;", id))
 if row == nil then
     http_response_code(404)
     die("Submission not found")
@@ -31,14 +48,21 @@ local viewer = _G.MASTERSERVER_RESOLVE_SESSION_USER(_COOKIE[".ROBLOSECURITY"])
 
 local comments = {}
 local commentRows = _G.MASTERSERVER_DB:QueryTyped(
-    "SELECT Id, AuthorId, Body, CreatedTimestamp FROM WorkshopComment " ..
+    "SELECT Id, AuthorId, AuthorIdentity, Body, CreatedTimestamp FROM WorkshopComment " ..
     "WHERE SubmissionId = ? ORDER BY CreatedTimestamp DESC;", id)
 if type(commentRows) == "table" then
     for _, c in ipairs(commentRows) do
+        local identity = c.AuthorIdentity
+        if _G.MASTERSERVER_BLANK(identity) then
+            identity = _G.MASTERSERVER_FULL_IDENTITY(_G.MASTERSERVER_RESOLVE_UPLOADER_NAME(c.AuthorId))
+        end
+        local authorId = tonumber(c.AuthorId) or 0
+        local authorName = authorId > 0 and _G.MASTERSERVER_RESOLVE_UPLOADER_NAME(authorId) or tostring(identity or "Unknown")
         comments[#comments + 1] = {
             Id               = tonumber(c.Id) or 0,
-            AuthorId         = tonumber(c.AuthorId) or 0,
-            Author           = _G.MASTERSERVER_RESOLVE_UPLOADER_NAME(c.AuthorId),
+            AuthorId         = authorId,
+            AuthorIdentity   = tostring(identity or ""),
+            Author           = authorName,
             Body             = tostring(c.Body or ""),
             CreatedTimestamp = tonumber(c.CreatedTimestamp) or 0,
             CanDelete        = viewer ~= nil and (viewer.Id == c.AuthorId or viewer.Id == row.UploaderId),
@@ -56,10 +80,19 @@ die(json.stringify({
     Filename         = tostring(row.Filename or ""),
     SizeBytes        = tonumber(row.SizeBytes) or 0,
     SizeText         = _G.MASTERSERVER_HUMAN_SIZE(row.SizeBytes),
+    Hash             = tostring(row.Hash or ""),
     UploaderId       = tonumber(row.UploaderId) or 0,
     Uploader         = _G.MASTERSERVER_RESOLVE_UPLOADER_NAME(row.UploaderId),
     CreatedTimestamp = tonumber(row.CreatedTimestamp) or 0,
+    UpdatedTimestamp = tonumber(row.UpdatedTimestamp) or tonumber(row.CreatedTimestamp) or 0,
     HasThumbnail     = not _G.MASTERSERVER_BLANK(row.ThumbnailHash),
+    Version          = tonumber(row.Version) or 1,
+    EngineEra        = tonumber(row.EngineEra),
+    PlaceId          = tonumber(row.PlaceId),
+    MaxPlayers       = tonumber(row.MaxPlayers) or 16,
+    ManifestSignature = tostring(row.ManifestSignature or ""),
+    OriginDomain     = _G.MASTERSERVER_DOMAIN(),
+    Federated        = false,
     IsMine           = viewer ~= nil and viewer.Id == row.UploaderId,
     CanComment       = viewer ~= nil,
     Comments         = comments,

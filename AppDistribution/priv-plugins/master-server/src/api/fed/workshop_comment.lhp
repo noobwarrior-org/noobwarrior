@@ -1,0 +1,30 @@
+<?lua
+header("Content-Type: application/json")
+if _SERVER.REQUEST_METHOD ~= "POST" then
+    http_response_code(405)
+    die(json.stringify({ Error = "Request method needs to be POST" }))
+end
+
+local ok, body = pcall(json.parse, _RAW_POST or "")
+if not ok or type(body) ~= "table" then
+    http_response_code(400)
+    die(json.stringify({ Error = "Malformed JSON" }))
+end
+
+_G.MASTERSERVER_FEDERATION.Tick()
+_G.MASTERSERVER_FEDERATION.AutoAccept(body.From, body.OriginBaseUrl)
+local done, err, retry = _G.MASTERSERVER_FEDERATION.ReceiveWorkshopComment(
+    body.From, body.SubmissionId, body.Body, body.ActionId, body.Signature, body.Timestamp)
+if not done then
+    if retry then
+        header("Retry-After: 2")
+        http_response_code(503)
+        die(json.stringify({ Error = tostring(err or "retry") }))
+    end
+    http_response_code(400)
+    die(json.stringify({ Error = tostring(err or "rejected") }))
+end
+
+http_response_code(200)
+die(json.stringify({ Ok = true }))
+?>

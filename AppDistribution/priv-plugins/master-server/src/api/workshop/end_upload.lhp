@@ -66,42 +66,88 @@ if not vfs:WriteFile("/master/submissions/" .. digest .. ".nwdb", data) then
     die("Failed to write submission to storage")
 end
 
-local insertSuccess = _G.MASTERSERVER_DB:QueryTyped(
-    "INSERT INTO WorkshopSubmission (UploaderId, Name, Description, Type, Filename, SizeBytes, Hash) " ..
-    "VALUES (?, ?, ?, ?, ?, ?, ?);",
-    up.UploaderId, up.Name, up.Description, up.Type, up.Filename, up.ReceivedBytes, digest
-)
-if insertSuccess == false then
+local existing = up.SubmissionId and _G.MASTERSERVER_FIRST_ROW(_G.MASTERSERVER_DB:QueryTyped(
+    "SELECT Id, UploaderId, Version, Hash, EngineEra, PlaceId, MaxPlayers, DependenciesJson " ..
+    "FROM WorkshopSubmission WHERE Id = ?;", up.SubmissionId)) or nil
+if up.SubmissionId and existing == nil then
     _G.WORKSHOP_UPLOADS[uploadToken] = nil
-    http_response_code(500)
-    die("Failed to insert workshop submission into database")
+    http_response_code(404)
+    die("Submission not found")
+end
+if existing and tonumber(existing.UploaderId) ~= tonumber(up.UploaderId) then
+    _G.WORKSHOP_UPLOADS[uploadToken] = nil
+    http_response_code(403)
+    die("This submission does not belong to you")
 end
 
-local idRows = _G.MASTERSERVER_DB:Query("SELECT last_insert_rowid() AS Id;")
-local submissionId = idRows and idRows[1] and idRows[1].Id or nil
-if not submissionId then
-    _G.WORKSHOP_UPLOADS[uploadToken] = nil
-    http_response_code(500)
-    die("Failed to retrieve workshop submission ID")
+local version = existing and (tonumber(existing.Version) or 1) + 1 or 1
+local engineEra = up.EngineEra or (existing and tonumber(existing.EngineEra)) or nil
+local placeId = up.PlaceId or (existing and tonumber(existing.PlaceId)) or nil
+local maxPlayers = up.MaxPlayers or (existing and tonumber(existing.MaxPlayers)) or 16
+local dependenciesJson = up.DependenciesJson or (existing and existing.DependenciesJson) or nil
+
+local submissionId
+if existing then
+    submissionId = tonumber(existing.Id)
+    local updated = _G.MASTERSERVER_DB:QueryTyped(
+        "UPDATE WorkshopSubmission SET Name = ?, Description = ?, Type = ?, Filename = ?, SizeBytes = ?, " ..
+        "Hash = ?, Version = ?, EngineEra = NULLIF(?, 0), PlaceId = NULLIF(?, 0), MaxPlayers = ?, " ..
+        "DependenciesJson = NULLIF(?, ''), UpdatedTimestamp = unixepoch() WHERE Id = ?;",
+        up.Name, up.Description, up.Type, up.Filename, up.ReceivedBytes,
+        digest, version, engineEra or 0, placeId or 0, maxPlayers, dependenciesJson or "", submissionId)
+    if updated == false then
+        _G.WORKSHOP_UPLOADS[uploadToken] = nil
+        http_response_code(500)
+        die("Failed to update workshop submission")
+    end
+else
+    local insertSuccess = _G.MASTERSERVER_DB:QueryTyped(
+        "INSERT INTO WorkshopSubmission (UploaderId, Name, Description, Type, Filename, SizeBytes, Hash, " ..
+        "Version, EngineEra, PlaceId, MaxPlayers, DependenciesJson, UpdatedTimestamp) " ..
+        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULLIF(?, 0), NULLIF(?, 0), ?, NULLIF(?, ''), unixepoch());",
+        up.UploaderId, up.Name, up.Description, up.Type, up.Filename, up.ReceivedBytes, digest,
+        version, engineEra or 0, placeId or 0, maxPlayers, dependenciesJson or "")
+    if insertSuccess == false then
+        _G.WORKSHOP_UPLOADS[uploadToken] = nil
+        http_response_code(500)
+        die("Failed to insert workshop submission into database")
+    end
+    local idRows = _G.MASTERSERVER_DB:Query("SELECT last_insert_rowid() AS Id;")
+    submissionId = idRows and idRows[1] and tonumber(idRows[1].Id) or nil
+    if not submissionId then
+        _G.WORKSHOP_UPLOADS[uploadToken] = nil
+        http_response_code(500)
+        die("Failed to retrieve workshop submission ID")
+    end
 end
 
---[[ this stores the workshop submission id as the file name instead of the sha256 hash like from earlier.
-    i commented it out because well, preventing data redundancy is nice
-if not vfs:WriteFile("/master/submissions/" .. submissionId .. ".nwdb", data) then
-    _G.WORKSHOP_UPLOADS[uploadToken] = nil
-    http_response_code(500)
-    die("Failed to write submission to storage")
+local manifestSignature = _G.MASTERSERVER_SIGN_WORKSHOP(
+    submissionId, version, digest, up.ReceivedBytes, engineEra, placeId)
+_G.MASTERSERVER_DB:QueryTyped(
+    "UPDATE WorkshopSubmission SET ManifestSignature = ? WHERE Id = ?;", manifestSignature, submissionId)
+
+if existing and tostring(existing.Hash or "") ~= digest then
+    local stillReferenced = _G.MASTERSERVER_DB:QueryTyped(
+        "SELECT 1 FROM WorkshopSubmission WHERE Hash = ? LIMIT 1;", existing.Hash)
+    if stillReferenced == nil or stillReferenced[1] == nil then
+        local oldPath = "/master/submissions/" .. tostring(existing.Hash) .. ".nwdb"
+        if vfs:EntryExists(oldPath) then vfs:DeleteEntry(oldPath) end
+    end
 end
-]]
 
 _G.WORKSHOP_UPLOADS[uploadToken] = nil
 
 header("Content-Type: application/json")
 http_response_code(200)
 die(json.stringify({
-    SubmissionId = submissionId,
-    Name         = up.Name,
-    Type         = up.Type,
-    SizeBytes    = up.ReceivedBytes,
-    Hash         = digest,
+    SubmissionId      = submissionId,
+    Name              = up.Name,
+    Type              = up.Type,
+    SizeBytes         = up.ReceivedBytes,
+    Hash              = digest,
+    Version           = version,
+    EngineEra         = engineEra,
+    PlaceId           = placeId,
+    Updated           = existing ~= nil,
+    ManifestSignature = manifestSignature,
 }))

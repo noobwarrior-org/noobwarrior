@@ -1,0 +1,88 @@
+<?lua
+if _G.MASTERSERVER_DB == nil then
+    http_response_code(500)
+    die("No master server database available")
+end
+
+_G.MASTERSERVER_FEDERATION.Tick()
+
+local id = tonumber(_GET["id"])
+if not id then
+    http_response_code(400)
+    die("Missing or invalid submission id")
+end
+
+local row = _G.MASTERSERVER_FIRST_ROW(_G.MASTERSERVER_DB:QueryTyped(
+    "SELECT Id, Name, Description, Type, Filename, SizeBytes, Hash, UploaderId, CreatedTimestamp, " ..
+    "Version, EngineEra, PlaceId, MaxPlayers, DependenciesJson, ManifestSignature, UpdatedTimestamp, ThumbnailHash " ..
+    "FROM WorkshopSubmission WHERE Id = ?;", id))
+if row == nil then
+    http_response_code(404)
+    die("Submission not found")
+end
+
+local version = tonumber(row.Version) or 1
+local engineEra = tonumber(row.EngineEra)
+local placeId = tonumber(row.PlaceId)
+local signature = tostring(row.ManifestSignature or "")
+if signature == "" then
+    signature = _G.MASTERSERVER_SIGN_WORKSHOP(row.Id, version, row.Hash, row.SizeBytes, engineEra, placeId)
+    _G.MASTERSERVER_DB:QueryTyped(
+        "UPDATE WorkshopSubmission SET ManifestSignature = ? WHERE Id = ?;", signature, row.Id)
+end
+
+local comments = {}
+local commentRows = _G.MASTERSERVER_DB:QueryTyped(
+    "SELECT Id, AuthorId, AuthorIdentity, Body, CreatedTimestamp FROM WorkshopComment " ..
+    "WHERE SubmissionId = ? ORDER BY CreatedTimestamp DESC;", id)
+if type(commentRows) == "table" then
+    for _, c in ipairs(commentRows) do
+        local identity = c.AuthorIdentity
+        if _G.MASTERSERVER_BLANK(identity) then
+            identity = _G.MASTERSERVER_FULL_IDENTITY(_G.MASTERSERVER_RESOLVE_UPLOADER_NAME(c.AuthorId))
+        end
+        local authorId = tonumber(c.AuthorId) or 0
+        local authorName = authorId > 0 and _G.MASTERSERVER_RESOLVE_UPLOADER_NAME(authorId) or tostring(identity or "Unknown")
+        comments[#comments + 1] = {
+            Id               = tonumber(c.Id) or 0,
+            AuthorIdentity   = tostring(identity or ""),
+            Author           = authorName,
+            Body             = tostring(c.Body or ""),
+            CreatedTimestamp = tonumber(c.CreatedTimestamp) or 0,
+        }
+    end
+end
+
+local dependencies = nil
+if not _G.MASTERSERVER_BLANK(row.DependenciesJson) then
+    local ok, parsed = pcall(json.parse, row.DependenciesJson)
+    if ok and type(parsed) == "table" then dependencies = parsed end
+end
+
+header("Content-Type: application/json")
+http_response_code(200)
+die(json.stringify({
+    Id                = tonumber(row.Id) or 0,
+    Domain            = _G.MASTERSERVER_DOMAIN(),
+    OriginDomain      = _G.MASTERSERVER_DOMAIN(),
+    Name              = tostring(row.Name or "Untitled"),
+    Description       = tostring(row.Description or ""),
+    Type              = tostring(row.Type or "database"),
+    Filename          = tostring(row.Filename or ""),
+    Version           = version,
+    Hash              = tostring(row.Hash or ""),
+    SizeBytes         = tonumber(row.SizeBytes) or 0,
+    EngineEra         = engineEra,
+    PlaceId           = placeId,
+    MaxPlayers        = tonumber(row.MaxPlayers) or 16,
+    Dependencies      = dependencies,
+    UploaderId        = tonumber(row.UploaderId) or 0,
+    UploaderIdentity  = _G.MASTERSERVER_FULL_IDENTITY(_G.MASTERSERVER_RESOLVE_UPLOADER_NAME(row.UploaderId)),
+    ManifestSignature = signature,
+    CreatedTimestamp  = tonumber(row.CreatedTimestamp) or 0,
+    UpdatedTimestamp  = tonumber(row.UpdatedTimestamp) or tonumber(row.CreatedTimestamp) or 0,
+    HasThumbnail      = not _G.MASTERSERVER_BLANK(row.ThumbnailHash),
+    DownloadUrl       = "/v1/workshop/download?id=" .. tostring(tonumber(row.Id) or 0),
+    Comments          = comments,
+}))
+?>

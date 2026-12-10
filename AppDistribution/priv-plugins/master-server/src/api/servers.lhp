@@ -20,6 +20,7 @@ for _, node in pairs(_G.EMU_SERVERS) do
             Version    = s.Version or node.Version,
             Players    = s.Players or 0,
             MaxPlayers = 0,
+            Reachable  = node.Reachable ~= false,
             FirstSeen  = s.FirstSeen,
             LastSeen   = s.LastSeen,
         }

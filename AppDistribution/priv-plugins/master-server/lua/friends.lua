@@ -191,6 +191,10 @@ function friends.Request(userId, handle)
     end
     local targetId = tonumber(target.Id)
     if targetId == tonumber(userId) then return false, "You can't add yourself as a friend." end
+    local sender = userById(userId)
+    if sender and fed().UserBlocked(targetId, _G.MASTERSERVER_FULL_IDENTITY(sender.Name)) then
+        return false, "That user isn't accepting friend requests from you."
+    end
     local status = friends.Status(userId, target.Name)
     if status == "friends" or status == "outgoing" then return true end
     if status == "incoming" then

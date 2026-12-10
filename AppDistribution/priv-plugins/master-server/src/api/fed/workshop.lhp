@@ -1,0 +1,79 @@
+<?lua
+if _G.MASTERSERVER_DB == nil then
+    http_response_code(500)
+    die("No master server database available")
+end
+
+_G.MASTERSERVER_FEDERATION.Tick()
+
+local viewType = tostring(_GET["type"] or "all")
+local search = _GET["q"]
+if _G.MASTERSERVER_BLANK(search) then search = nil end
+
+local where, args = {}, {}
+if viewType == "database" or viewType == "databases" then
+    where[#where + 1] = "Type = ?"
+    args[#args + 1] = "database"
+elseif viewType == "plugin" or viewType == "plugins" then
+    where[#where + 1] = "Type = ?"
+    args[#args + 1] = "plugin"
+end
+if search ~= nil then
+    where[#where + 1] = "(Name LIKE ? OR Description LIKE ?)"
+    args[#args + 1] = "%" .. tostring(search) .. "%"
+    args[#args + 1] = "%" .. tostring(search) .. "%"
+end
+
+local sql = "SELECT Id, Name, Description, Type, Filename, SizeBytes, Hash, UploaderId, CreatedTimestamp, " ..
+    "Version, EngineEra, PlaceId, MaxPlayers, DependenciesJson, ManifestSignature, UpdatedTimestamp, ThumbnailHash " ..
+    "FROM WorkshopSubmission"
+if #where > 0 then sql = sql .. " WHERE " .. table.concat(where, " AND ") end
+sql = sql .. " ORDER BY UpdatedTimestamp DESC, CreatedTimestamp DESC LIMIT 500;"
+
+local unpack = unpack or table.unpack
+local rows = #args == 0 and _G.MASTERSERVER_DB:QueryTyped(sql)
+    or _G.MASTERSERVER_DB:QueryTyped(sql, unpack(args))
+if type(rows) ~= "table" then rows = {} end
+
+local items = {}
+for _, row in ipairs(rows) do
+    local version = tonumber(row.Version) or 1
+    local engineEra = tonumber(row.EngineEra)
+    local placeId = tonumber(row.PlaceId)
+    local signature = tostring(row.ManifestSignature or "")
+    if signature == "" then
+        signature = _G.MASTERSERVER_SIGN_WORKSHOP(row.Id, version, row.Hash, row.SizeBytes, engineEra, placeId)
+        _G.MASTERSERVER_DB:QueryTyped(
+            "UPDATE WorkshopSubmission SET ManifestSignature = ? WHERE Id = ?;", signature, row.Id)
+    end
+    local dependencies = nil
+    if not _G.MASTERSERVER_BLANK(row.DependenciesJson) then
+        local ok, parsed = pcall(json.parse, row.DependenciesJson)
+        if ok and type(parsed) == "table" then dependencies = parsed end
+    end
+    items[#items + 1] = {
+        Id                = tonumber(row.Id) or 0,
+        OriginDomain      = _G.MASTERSERVER_DOMAIN(),
+        Name              = tostring(row.Name or "Untitled"),
+        Description       = tostring(row.Description or ""),
+        Type              = tostring(row.Type or "database"),
+        Version           = version,
+        SizeBytes         = tonumber(row.SizeBytes) or 0,
+        Hash              = tostring(row.Hash or ""),
+        EngineEra         = engineEra,
+        PlaceId           = placeId,
+        MaxPlayers        = tonumber(row.MaxPlayers) or 16,
+        Dependencies      = dependencies,
+        UploaderId        = tonumber(row.UploaderId) or 0,
+        UploaderIdentity  = _G.MASTERSERVER_FULL_IDENTITY(_G.MASTERSERVER_RESOLVE_UPLOADER_NAME(row.UploaderId)),
+        ManifestSignature = signature,
+        HasThumbnail      = not _G.MASTERSERVER_BLANK(row.ThumbnailHash),
+        CreatedTimestamp  = tonumber(row.CreatedTimestamp) or 0,
+        UpdatedTimestamp  = tonumber(row.UpdatedTimestamp) or tonumber(row.CreatedTimestamp) or 0,
+    }
+end
+
+header("Content-Type: application/json")
+http_response_code(200)
+die(json.stringify({ Domain = _G.MASTERSERVER_DOMAIN(), Items = items }))
+?>

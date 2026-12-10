@@ -12,11 +12,18 @@ if not ok or type(body) ~= "table" then
     die(json.stringify({ ok = false, Error = "Malformed JSON" }))
 end
 
+_G.MASTERSERVER_FEDERATION.Tick()
 local allowForeign = body.allowForeign
 if allowForeign == nil then allowForeign = true end
-local user, err = _G.MASTERSERVER_FEDERATION.VerifyFederatedJoin(body.identity, body.actionId, body.body, allowForeign, body.signature)
+local user, err, retry = _G.MASTERSERVER_FEDERATION.VerifyFederatedJoin(
+    body.identity, body.actionId, body.body, allowForeign, body.signature, body.timestamp or body.Timestamp)
 if not user then
     print("[master] verify-federated REFUSED " .. tostring(body.identity) .. ": " .. tostring(err))
+    if retry then
+        header("Retry-After: 2")
+        http_response_code(503)
+        die(json.stringify({ ok = false, Error = tostring(err or "retry") }))
+    end
     http_response_code(401)
     die(json.stringify({ ok = false, Error = tostring(err or "verification failed") }))
 end
