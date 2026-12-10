@@ -1,0 +1,256 @@
+name: CI
+
+on:
+  push:
+    branches: [master, main]
+  pull_request:
+    branches: [master, main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/master' && github.ref != 'refs/heads/main' }}
+
+env:
+  CMAKE_BUILD_TYPE: Release
+
+jobs:
+  linux:
+    name: Linux (Core, NoGui, QtGui, UnitTest)
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            ninja-build \
+            pkg-config \
+            libssl-dev \
+            libglib2.0-dev \
+            libsecret-1-dev \
+            qt6-base-dev \
+            qt6-multimedia-dev \
+            libgl-dev
+
+      - name: Cache CPM sources
+        uses: actions/cache@v4
+        with:
+          path: .cache/cpm
+          key: cpm-linux-${{ hashFiles('CMakeLists.txt', 'Core/CMakeLists.txt', 'UnitTest/CMakeLists.txt') }}
+          restore-keys: |
+            cpm-linux-
+
+      - name: Configure
+        run: |
+          cmake -S . -B build -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DNOOBWARRIOR_TARGET_CORE=ON \
+            -DNOOBWARRIOR_TARGET_NOGUI=ON \
+            -DNOOBWARRIOR_TARGET_QTGUI=ON \
+            -DNOOBWARRIOR_TARGET_UNITTEST=ON \
+            -DNOOBWARRIOR_TARGET_HOOK=OFF \
+            -DNOOBWARRIOR_TARGET_INJECTOR=OFF \
+            -DNOOBWARRIOR_TARGET_ANDROIDRUNTIME=OFF
+
+      - name: Build
+        run: |
+          cmake --build build --parallel --target \
+            NoobWarrior.Core \
+            NoobWarrior.NoGui \
+            NoobWarrior.QtGui \
+            NoobWarrior.UnitTest
+
+      - name: Run unit tests
+        run: |
+          mkdir -p "${RUNNER_TEMP}/nw-home"
+          HOME="${RUNNER_TEMP}/nw-home" \
+            ./build/UnitTest/NoobWarrior.UnitTest \
+            --gtest_output=xml:build/test-results-linux.xml
+
+      - name: Upload test results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-results-linux
+          path: build/test-results-linux.xml
+          if-no-files-found: ignore
+
+  macos:
+    name: macOS (Core, NoGui, QtGui, UnitTest)
+    runs-on: macos-15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install dependencies
+        run: |
+          brew update
+          brew install ninja openssl@3 qt@6
+
+      - name: Cache CPM sources
+        uses: actions/cache@v4
+        with:
+          path: .cache/cpm
+          key: cpm-macos-${{ hashFiles('CMakeLists.txt', 'Core/CMakeLists.txt', 'UnitTest/CMakeLists.txt') }}
+          restore-keys: |
+            cpm-macos-
+
+      - name: Configure
+        run: |
+          OPENSSL_PREFIX="$(brew --prefix openssl@3)"
+          QT_PREFIX="$(brew --prefix qt@6)"
+          cmake -S . -B build -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DOPENSSL_ROOT_DIR="${OPENSSL_PREFIX}" \
+            -DCMAKE_PREFIX_PATH="${QT_PREFIX}" \
+            -DNOOBWARRIOR_TARGET_CORE=ON \
+            -DNOOBWARRIOR_TARGET_NOGUI=ON \
+            -DNOOBWARRIOR_TARGET_QTGUI=ON \
+            -DNOOBWARRIOR_TARGET_UNITTEST=ON \
+            -DNOOBWARRIOR_TARGET_HOOK=OFF \
+            -DNOOBWARRIOR_TARGET_INJECTOR=OFF \
+            -DNOOBWARRIOR_TARGET_ANDROIDRUNTIME=OFF
+
+      - name: Build
+        run: |
+          cmake --build build --parallel --target \
+            NoobWarrior.Core \
+            NoobWarrior.NoGui \
+            NoobWarrior.QtGui \
+            NoobWarrior.UnitTest
+
+      - name: Run unit tests
+        run: |
+          mkdir -p "${RUNNER_TEMP}/nw-home"
+          HOME="${RUNNER_TEMP}/nw-home" \
+            ./build/UnitTest/NoobWarrior.UnitTest \
+            --gtest_output=xml:build/test-results-macos.xml
+
+      - name: Upload test results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-results-macos
+          path: build/test-results-macos.xml
+          if-no-files-found: ignore
+
+  windows-app:
+    name: Windows MSYS2 CLANG64 (Core, NoGui, QtGui, UnitTest)
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: msys2 {0}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup MSYS2 CLANG64
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: CLANG64
+          update: true
+          install: >-
+            mingw-w64-clang-x86_64-toolchain
+            mingw-w64-clang-x86_64-cmake
+            mingw-w64-clang-x86_64-ninja
+            mingw-w64-clang-x86_64-openssl
+            mingw-w64-clang-x86_64-qt6-base
+            mingw-w64-clang-x86_64-qt6-multimedia
+
+      - name: Cache CPM sources
+        uses: actions/cache@v4
+        with:
+          path: .cache/cpm
+          key: cpm-win-clang64-${{ hashFiles('CMakeLists.txt', 'Core/CMakeLists.txt', 'UnitTest/CMakeLists.txt') }}
+          restore-keys: |
+            cpm-win-clang64-
+
+      - name: Configure
+        run: |
+          cmake -S . -B build -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DNOOBWARRIOR_TARGET_CORE=ON \
+            -DNOOBWARRIOR_TARGET_NOGUI=ON \
+            -DNOOBWARRIOR_TARGET_QTGUI=ON \
+            -DNOOBWARRIOR_TARGET_UNITTEST=ON \
+            -DNOOBWARRIOR_TARGET_HOOK=OFF \
+            -DNOOBWARRIOR_TARGET_INJECTOR=OFF \
+            -DNOOBWARRIOR_TARGET_ANDROIDRUNTIME=OFF
+
+      - name: Build
+        run: |
+          cmake --build build --parallel --target \
+            NoobWarrior.Core \
+            NoobWarrior.NoGui \
+            NoobWarrior.QtGui \
+            NoobWarrior.UnitTest
+
+      - name: Run unit tests
+        run: |
+          ./build/UnitTest/NoobWarrior.UnitTest.exe \
+            --gtest_output=xml:build/test-results-windows.xml
+
+      - name: Upload test results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-results-windows
+          path: build/test-results-windows.xml
+          if-no-files-found: ignore
+
+  windows-hook:
+    name: Windows MSVC Hook & Injector (${{ matrix.label }})
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - label: x64 (LocalRcc 0.749)
+            arch: x64
+            luau_version: "0.749"
+            build_dir: build-hook-x64-0749
+          - label: x64 (LocalRcc 0.574)
+            arch: x64
+            luau_version: "0.574"
+            build_dir: build-hook-x64-0574
+          - label: x86 (Win32)
+            arch: Win32
+            luau_version: "0.749"
+            build_dir: build-hook-x86
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Cache CPM sources
+        uses: actions/cache@v4
+        with:
+          path: .cache/cpm
+          key: cpm-win-hook-${{ matrix.arch }}-${{ matrix.luau_version }}-${{ hashFiles('Hook/CMakeLists.txt', 'Hook/LocalRcc/CMakeLists.txt', 'Hook/LuauCompile/CMakeLists.txt') }}
+          restore-keys: |
+            cpm-win-hook-${{ matrix.arch }}-${{ matrix.luau_version }}-
+
+      - name: Configure
+        shell: pwsh
+        run: |
+          cmake -S . -B ${{ matrix.build_dir }} `
+            -A ${{ matrix.arch }} `
+            -DNOOBWARRIOR_TARGET_CORE=OFF `
+            -DNOOBWARRIOR_TARGET_NOGUI=OFF `
+            -DNOOBWARRIOR_TARGET_QTGUI=OFF `
+            -DNOOBWARRIOR_TARGET_UNITTEST=OFF `
+            -DNOOBWARRIOR_TARGET_ANDROIDRUNTIME=OFF `
+            -DNOOBWARRIOR_TARGET_ROBLOX_GENERATOR=OFF `
+            -DNOOBWARRIOR_TARGET_HOOK=ON `
+            -DNOOBWARRIOR_TARGET_INJECTOR=ON `
+            -DNOOBWARRIOR_LOCALRCC_LUAU_VERSION=${{ matrix.luau_version }}
+
+      - name: Build
+        shell: pwsh
+        run: |
+          cmake --build ${{ matrix.build_dir }} --config Release --parallel
