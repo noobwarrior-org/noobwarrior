@@ -129,10 +129,10 @@ struct ProcessOptions {
     // LocalFile: the .rbxl/.rbxlx/.rbxm to scan; every asset it references is backed up.
     std::string TargetFilePath;
 
-    DestinationType DestinationType;
+    Backup::DestinationType DestinationType;
 
     // Database: an EmuDb*. FileSystem: a null-terminated C string with the output directory path.
-    Destination Destination { nullptr };
+    Backup::Destination Destination { nullptr };
 
     // Scan downloaded Roblox files for Content references and back those assets up too
     // (bounded by the same discovery caps as phase 1).

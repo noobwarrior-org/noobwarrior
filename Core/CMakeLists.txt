@@ -270,6 +270,12 @@ if (WIN32)
     if (NOT TARGET LibDataChannel::LibDataChannelStatic)
         message(FATAL_ERROR "Core: static libdatachannel target was not created")
     endif()
+    # Pinned libdatachannel's src/configuration.cpp uses std::transform without including
+    # <algorithm>, which fails on newer libc++ (e.g. MSYS2 CLANG64).
+    if (NOT MSVC AND TARGET datachannel-static)
+        target_compile_options(datachannel-static PRIVATE
+            $<$<COMPILE_LANGUAGE:CXX>:SHELL:-include algorithm>)
+    endif()
 endif()
 add_subdirectory(${PROJECT_SOURCE_DIR}/VoiceSfu ${CMAKE_CURRENT_BINARY_DIR}/VoiceSfu)
 
@@ -646,4 +652,5 @@ endif()
 
 if (CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
     target_link_libraries(NoobWarrior.Core PUBLIC -static-libgcc -static-libstdc++)
+    target_compile_options(NoobWarrior.Core PUBLIC $<$<COMPILE_LANGUAGE:CXX>:-Wno-changes-meaning>)
 endif()

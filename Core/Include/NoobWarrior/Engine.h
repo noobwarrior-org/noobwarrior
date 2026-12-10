@@ -96,7 +96,7 @@ struct Engine {
 };
 
 struct EngineStartParameters {
-    Engine Engine {};
+    NoobWarrior::Engine Engine {};
     std::string Ip {};
     std::optional<uint16_t> Port { std::nullopt };
     std::optional<int64_t> PlaceId { std::nullopt };

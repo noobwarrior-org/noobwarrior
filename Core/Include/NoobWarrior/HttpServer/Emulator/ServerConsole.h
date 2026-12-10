@@ -52,7 +52,7 @@ struct ServerConsoleSession {
     uint64_t Id {0};
     int64_t PlaceId {0};
     uint16_t Port {0};
-    Engine Engine {};
+    NoobWarrior::Engine Engine {};
     time_t StartedAt {0};
     time_t LastContact {0};
     bool Ended {false};

@@ -81,6 +81,19 @@ jobs:
           path: build/test-results-linux.xml
           if-no-files-found: ignore
 
+      - name: Stage build artifact
+        run: |
+          mkdir -p dist/linux
+          cp build/QtGui/noobwarrior dist/linux/
+          cp build/NoGui/noobwarrior-cli dist/linux/
+          cp -r AppDistribution/. dist/linux/
+
+      - name: Upload build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: noobwarrior-linux-x86_64-app
+          path: dist/linux/
+
   macos:
     name: macOS (Core, NoGui, QtGui, UnitTest)
     runs-on: macos-15
@@ -139,6 +152,19 @@ jobs:
           name: test-results-macos
           path: build/test-results-macos.xml
           if-no-files-found: ignore
+
+      - name: Stage build artifact
+        run: |
+          mkdir -p dist/macos
+          cp build/QtGui/noobwarrior dist/macos/
+          cp build/NoGui/noobwarrior-cli dist/macos/
+          cp -r AppDistribution/. dist/macos/
+
+      - name: Upload build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: noobwarrior-macos-arm64-app
+          path: dist/macos/
 
   windows-app:
     name: Windows MSYS2 CLANG64 (Core, NoGui, QtGui, UnitTest)
@@ -204,6 +230,31 @@ jobs:
           path: build/test-results-windows.xml
           if-no-files-found: ignore
 
+      - name: Stage build artifact
+        run: |
+          mkdir -p dist/windows
+          cp build/QtGui/noobwarrior.exe dist/windows/
+          cp build/NoGui/noobwarrior-cli.exe dist/windows/
+          cp -r AppDistribution/. dist/windows/
+
+          WINDEPLOYQT="$(command -v windeployqt-qt6 || command -v windeployqt6 || true)"
+          if [ -n "${WINDEPLOYQT}" ]; then
+            "${WINDEPLOYQT}" --no-translations --no-system-d3d-compiler --no-opengl-sw dist/windows/noobwarrior.exe
+          fi
+
+          # Bundle remaining MSYS2 CLANG64 runtime DLLs (OpenSSL, libc++, etc.)
+          for exe in dist/windows/noobwarrior.exe dist/windows/noobwarrior-cli.exe; do
+            ldd "${exe}" | awk '/\/clang64\/bin\// {print $3}' | while read -r dll; do
+              cp -u "${dll}" dist/windows/
+            done
+          done
+
+      - name: Upload build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: noobwarrior-windows-x86_64-app
+          path: dist/windows/
+
   windows-hook:
     name: Windows MSVC Hook & Injector (${{ matrix.label }})
     runs-on: windows-latest
@@ -212,14 +263,17 @@ jobs:
       matrix:
         include:
           - label: x64 (LocalRcc 0.749)
+            artifact_suffix: x64-0749
             arch: x64
             luau_version: "0.749"
             build_dir: build-hook-x64-0749
           - label: x64 (LocalRcc 0.574)
+            artifact_suffix: x64-0574
             arch: x64
             luau_version: "0.574"
             build_dir: build-hook-x64-0574
           - label: x86 (Win32)
+            artifact_suffix: x86
             arch: Win32
             luau_version: "0.749"
             build_dir: build-hook-x86
@@ -248,9 +302,68 @@ jobs:
             -DNOOBWARRIOR_TARGET_ROBLOX_GENERATOR=OFF `
             -DNOOBWARRIOR_TARGET_HOOK=ON `
             -DNOOBWARRIOR_TARGET_INJECTOR=ON `
-            -DNOOBWARRIOR_LOCALRCC_LUAU_VERSION=${{ matrix.luau_version }}
+            "-DNOOBWARRIOR_LOCALRCC_LUAU_VERSION=${{ matrix.luau_version }}"
 
       - name: Build
         shell: pwsh
         run: |
           cmake --build ${{ matrix.build_dir }} --config Release --parallel
+
+      - name: Stage hook artifact
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path dist/hook | Out-Null
+          Get-ChildItem -Path ${{ matrix.build_dir }}/Hook, ${{ matrix.build_dir }}/Injector -Recurse -File |
+            Where-Object { $_.Name -like 'noobhook*' -and ($_.Extension -eq '.dll' -or $_.Extension -eq '.exe') } |
+            ForEach-Object { Copy-Item $_.FullName -Destination dist/hook/ -Force }
+          Get-ChildItem dist/hook
+
+      - name: Upload hook artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: noobwarrior-hook-${{ matrix.artifact_suffix }}
+          path: dist/hook/
+
+  package:
+    name: Package Complete Bundles
+    runs-on: ubuntu-24.04
+    needs: [linux, macos, windows-app, windows-hook]
+    steps:
+      - name: Download all build artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+
+      - name: Merge hook binaries into platform bundles
+        run: |
+          mkdir -p hooks
+          cp -f artifacts/noobwarrior-hook-x64-0749/* hooks/
+          cp -f artifacts/noobwarrior-hook-x64-0574/noobhook_x86-64_localrcc_0574.dll hooks/
+          cp -f artifacts/noobwarrior-hook-x86/* hooks/
+
+          for platform in linux-x86_64 macos-arm64 windows-x86_64; do
+            mkdir -p "release/noobwarrior-${platform}"
+            cp -a "artifacts/noobwarrior-${platform}-app/." "release/noobwarrior-${platform}/"
+            cp -f hooks/* "release/noobwarrior-${platform}/"
+          done
+
+          chmod +x release/noobwarrior-linux-x86_64/noobwarrior release/noobwarrior-linux-x86_64/noobwarrior-cli
+          chmod +x release/noobwarrior-macos-arm64/noobwarrior release/noobwarrior-macos-arm64/noobwarrior-cli
+
+      - name: Upload Linux bundle
+        uses: actions/upload-artifact@v4
+        with:
+          name: noobwarrior-linux-x86_64
+          path: release/noobwarrior-linux-x86_64/
+
+      - name: Upload macOS bundle
+        uses: actions/upload-artifact@v4
+        with:
+          name: noobwarrior-macos-arm64
+          path: release/noobwarrior-macos-arm64/
+
+      - name: Upload Windows bundle
+        uses: actions/upload-artifact@v4
+        with:
+          name: noobwarrior-windows-x86_64
+          path: release/noobwarrior-windows-x86_64/

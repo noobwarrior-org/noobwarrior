@@ -85,7 +85,7 @@ struct Background {
 };
 
 struct Camera {
-    CFrame CFrame;
+    Render::CFrame CFrame;
     float FieldOfView {70}; // vertical, degrees, like Camera.FieldOfView
     float Near {0.1f};
     float Far {10000};
