@@ -29,6 +29,8 @@
 #include <NoobWarrior/FileSystem/StdFileSystem.h>
 #include <NoobWarrior/Log.h>
 
+#include <algorithm>
+
 using namespace NoobWarrior;
 
 OverlayFileSystem::OverlayFileSystem() = default;

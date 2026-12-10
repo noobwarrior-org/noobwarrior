@@ -342,7 +342,7 @@ CPMAddPackage(
 CPMAddPackage(
     NAME draco
     GITHUB_REPOSITORY google/draco
-    GIT_TAG 1.5.7
+    GIT_TAG 1.5.9
     OPTIONS
     "BUILD_SHARED_LIBS OFF"
     "DRACO_TESTS OFF"
