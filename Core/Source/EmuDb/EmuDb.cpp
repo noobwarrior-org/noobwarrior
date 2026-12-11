@@ -269,7 +269,10 @@ bool EmuDb::MigrateToLatestVersion() {
 		if (success) { \
 			Statement addToListStmt = PrepareStatement("INSERT INTO Migration (Version) VALUES (?)"); \
 			addToListStmt.Bind(1, #migration); \
-			if (addToListStmt.Step() == SQLITE_DONE) { Out("Migrated to " #migration); MarkDirty(); } \
+			if (addToListStmt.Step() == SQLITE_DONE) { \
+				/* Out("Migrated to " #migration); */ \
+				MarkDirty(); \
+			} \
 			else { Out("Failed to insert row into migraton table. Message: \"{}\"", GetLastErrorMsg()); return false; } \
 		} else { \
 			mMigrationFailMsg = std::format("Migration to " #migration " failed: \"{}\"", GetLastErrorMsg()); \

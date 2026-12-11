@@ -55,7 +55,8 @@ SqlDb::SqlDb(const std::string &path, const std::string &logName, OpenMode openM
         mOpenMode == OpenMode::ReadOnly ? SQLITE_OPEN_READONLY : SQLITE_OPEN_READWRITE, nullptr);
 
     switch (val) {
-    case SQLITE_OK: Out("Opened"); break;
+    // case SQLITE_OK: Out("Opened"); break;
+    case SQLITE_OK: break;
     case SQLITE_CANTOPEN: Out("Failed to open: {}", GetLastErrorMsg()); mFailReason = FailReason::CantOpen; return;
     default: Out("Failed to open: {}", GetLastErrorMsg()); mFailReason = FailReason::Unknown; return;
     }
@@ -68,7 +69,7 @@ SqlDb::SqlDb(const std::string &path, const std::string &logName, OpenMode openM
 SqlDb::~SqlDb() {
     if (mDb != nullptr) {
         sqlite3_close_v2(mDb);
-        Out("Closed");
+        // Out("Closed");
     }
 }
 
