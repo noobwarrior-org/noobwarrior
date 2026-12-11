@@ -20,24 +20,51 @@ return {
         Fallback = "User Guides",
         Children = {
             {
+                Title = "docs.user_guides.launcher",
+                Fallback = "Using the launcher",
+                File = "002-user-guides/001-launcher.md"
+            }
+        }
+    },
+    {
+        Title = "docs.server_guides",
+        Fallback = "Server Guides",
+        Children = {
+            {
                 Title = "docs.user_guides.ssh",
                 Fallback = "Signing in over SSH",
-                File = "002-user-guides/001-ssh.md"
+                File = "003-server-guides/001-ssh.md"
             },
             {
                 Title = "docs.user_guides.email",
                 Fallback = "Setting up email",
-                File = "002-user-guides/002-email.md"
+                File = "003-server-guides/002-email.md"
             },
             {
                 Title = "docs.user_guides.game_servers",
                 Fallback = "Running game servers",
-                File = "002-user-guides/003-game-servers.md"
+                File = "003-server-guides/003-game-servers.md"
             },
             {
                 Title = "docs.user_guides.overlay",
                 Fallback = "Using the in-game overlay",
-                File = "002-user-guides/004-overlay.md"
+                File = "003-server-guides/004-overlay.md"
+            }
+        }
+    },
+    {
+        Title = "docs.dev_guides",
+        Fallback = "Developer Guides",
+        Children = {
+            {
+                Title = "docs.dev_guides.first_plugin",
+                Fallback = "Making your first plugin",
+                File = "004-dev-guides/001-first-plugin.md"
+            },
+            {
+                Title = "docs.dev_guides.lhp_introduction",
+                Fallback = "Introduction to LHP",
+                File = "004-dev-guides/002-lhp-introduction.md"
             }
         }
     }
