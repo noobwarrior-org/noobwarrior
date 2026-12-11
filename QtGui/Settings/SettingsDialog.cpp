@@ -31,7 +31,7 @@
 #include <QFrame>
 #include <QLineEdit>
 #include <QMessageBox>
-#include <qdialogbuttonbox.h>
+#include <QPushButton>
 
 #include "GeneralPage.h"
 #include "ServerEmulatorPage.h"
@@ -46,8 +46,7 @@ using namespace NoobWarrior;
 
 SettingsDialog::SettingsDialog(QWidget *parent) : QDialog(parent),
     ListWidget(nullptr),
-    StackedWidget(nullptr),
-    ButtonBox(nullptr)
+    StackedWidget(nullptr)
 {
     setWindowTitle("noobWarrior Settings");
     InitWidgets();
@@ -63,22 +62,25 @@ void SettingsDialog::InitWidgets() {
 
     StackedWidget = new QStackedWidget();
 
-    ButtonBox = new QDialogButtonBox(QDialogButtonBox::Apply | QDialogButtonBox::Save | QDialogButtonBox::Discard, this);
-    connect(ButtonBox, &QDialogButtonBox::accepted, [this]() {
-        for (int i = 0; i < StackedWidget->count(); i++) {
-            QWidget* widget = StackedWidget->widget(i);
-            auto *page = dynamic_cast<SettingsPage*>(widget);
-            if (page != nullptr) {
-                page->Serialize(gApp->GetCore()->GetRegistry());
-            }
-        }
-        Registry *reg = gApp->GetCore()->GetRegistry();
-        if (reg->Save() != RegistryResponse::Success) {
-            QMessageBox::critical(this, "Could Not Save Settings", QString::fromStdString(reg->GetLuaError()));
-            return;
-        }
-        gApp->GetCore()->Out("SettingsDialog", "Saved!");
-        close();
+    auto *applyButton = new QPushButton("Apply", this);
+    auto *discardButton = new QPushButton("Don't Save", this);
+    auto *saveButton = new QPushButton("Save", this);
+    saveButton->setDefault(true);
+    saveButton->setProperty("accent", true);
+
+    auto *buttonLayout = new QHBoxLayout();
+    buttonLayout->addStretch();
+    buttonLayout->addWidget(applyButton);
+    buttonLayout->addWidget(discardButton);
+    buttonLayout->addWidget(saveButton);
+
+    connect(applyButton, &QPushButton::clicked, this, [this]() {
+        SaveSettings();
+    });
+    connect(discardButton, &QPushButton::clicked, this, &QDialog::reject);
+    connect(saveButton, &QPushButton::clicked, this, [this]() {
+        if (SaveSettings())
+            accept();
     });
 
     InitPages();
@@ -94,9 +96,24 @@ void SettingsDialog::InitWidgets() {
     mSideLayout->addWidget(StackedWidget);
 
     mLayout->addLayout(mSideLayout);
-    mLayout->addWidget(ButtonBox);
+    mLayout->addLayout(buttonLayout);
 
     setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
+}
+
+bool SettingsDialog::SaveSettings() {
+    Registry *reg = gApp->GetCore()->GetRegistry();
+    for (int i = 0; i < StackedWidget->count(); i++) {
+        auto *page = dynamic_cast<SettingsPage*>(StackedWidget->widget(i));
+        if (page != nullptr)
+            page->Serialize(reg);
+    }
+    if (reg->Save() != RegistryResponse::Success) {
+        QMessageBox::critical(this, "Could Not Save Settings", QString::fromStdString(reg->GetLuaError()));
+        return false;
+    }
+    gApp->GetCore()->Out("SettingsDialog", "Saved!");
+    return true;
 }
 
 void SettingsDialog::InitPages() {

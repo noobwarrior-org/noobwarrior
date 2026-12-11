@@ -318,7 +318,7 @@ void DrawMenuShadow(QPainter *p, const QRectF &panel, const QSize &size) {
 bool IsAccentButton(const QStyleOption *opt, const QWidget *w) {
     const auto *btn = qstyleoption_cast<const QStyleOptionButton*>(opt);
     return btn != nullptr && (btn->features & QStyleOptionButton::DefaultButton) && (opt->state & QStyle::State_Enabled)
-        && w != nullptr && qobject_cast<const QDialogButtonBox*>(w->parentWidget()) != nullptr;
+        && w != nullptr && (qobject_cast<const QDialogButtonBox*>(w->parentWidget()) != nullptr || w->property("accent").toBool());
 }
 
 QIcon GlyphIcon(QStyle::StandardPixmap sp, const FluentTheme &theme) {

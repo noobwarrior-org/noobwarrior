@@ -33,7 +33,6 @@
 #include <QVBoxLayout>
 #include <QHBoxLayout>
 #include <QStackedWidget>
-#include <QDialogButtonBox>
 
 namespace NoobWarrior {
 class SettingsDialog : public QDialog {
@@ -44,11 +43,11 @@ public:
     void InitPages();
     void AddPage(SettingsPage *page);
 private:
+    bool SaveSettings();
     QVBoxLayout* mLayout;
     QHBoxLayout* mSideLayout;
     QListWidget* ListWidget;
     QStackedWidget* StackedWidget;
-    QDialogButtonBox* ButtonBox;
     std::vector<SettingsPage*> Pages;
 };
 }
