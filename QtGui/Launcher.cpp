@@ -66,7 +66,7 @@ using namespace NoobWarrior;
 static QPushButton *CreateLauncherRow(const QIcon &icon, const QString &title, const QString &description, QWidget *parent) {
     auto *button = new QPushButton(parent);
     // button->setFlat(true);
-    button->setMinimumSize(240, 42);
+    // button->setMinimumSize(240, 42);
 
     auto *row = new QHBoxLayout(button);
     row->setContentsMargins(10, 4, 10, 4);
@@ -81,14 +81,14 @@ static QPushButton *CreateLauncherRow(const QIcon &icon, const QString &title, c
     text->setSpacing(0);
     auto *titleLabel = new QLabel(title, button);
     titleLabel->setAttribute(Qt::WA_TransparentForMouseEvents);
-    auto *descriptionLabel = new QLabel(description, button);
-    descriptionLabel->setAttribute(Qt::WA_TransparentForMouseEvents);
-    descriptionLabel->setForegroundRole(QPalette::PlaceholderText);
-    QFont small = descriptionLabel->font();
-    small.setPointSizeF(small.pointSizeF() - 1);
-    descriptionLabel->setFont(small);
+    // auto *descriptionLabel = new QLabel(description, button);
+    // descriptionLabel->setAttribute(Qt::WA_TransparentForMouseEvents);
+    // descriptionLabel->setForegroundRole(QPalette::PlaceholderText);
+    // QFont small = descriptionLabel->font();
+    // small.setPointSizeF(small.pointSizeF() - 1);
+    // descriptionLabel->setFont(small);
     text->addWidget(titleLabel);
-    text->addWidget(descriptionLabel);
+    // text->addWidget(descriptionLabel);
     row->addLayout(text, 1);
     return button;
 }
@@ -221,9 +221,9 @@ Launcher::Launcher(QWidget *parent) : QDialog(parent),
 {
     // ui->setupUi(this);
 #ifndef POC_BUILD
-    setWindowTitle("noobWarrior");
+    setWindowTitle(NOOBWARRIOR_BRAND);
 #else
-    setWindowTitle("noobWarrior - PoC Build");
+    setWindowTitle(NOOBWARRIOR_BRAND " - PoC Build");
 #endif
 
     Layout = new QVBoxLayout(this);
@@ -262,14 +262,14 @@ Launcher::Launcher(QWidget *parent) : QDialog(parent),
     logoLayout->addLayout(headingLayout, 1);
 
     auto *titleLabel = new QLabel();
-    titleLabel->setText("noobWarrior");
+    titleLabel->setText(NOOBWARRIOR_BRAND);
     titleLabel->setAlignment(Qt::AlignLeft | Qt::AlignBottom);
 
     QFont font = titleLabel->font();
 #if !defined(Q_OS_MACOS)
     font.setPointSize(20);
 #else
-    font.setPointSize(30); // fonts are smaller on Macs for whatever reason so we have to adjust for it
+    font.setPointSize(25); // fonts are smaller on Macs for whatever reason so we have to adjust for it
 #endif
     titleLabel->setFont(font);
     headingLayout->addWidget(titleLabel);
@@ -295,7 +295,7 @@ Launcher::Launcher(QWidget *parent) : QDialog(parent),
 
     auto *frameGrid = new QGridLayout(frame);
     frameGrid->setContentsMargins(0, 4, 0, 4);
-    frameGrid->setSpacing(2);
+    // frameGrid->setSpacing(2);
     frame->setLayout(frameGrid);
     for (int i = 0; i < NOOBWARRIOR_ARRAY_SIZE(sCategoryNames); i++) {
         auto *label = new QLabel(this);
