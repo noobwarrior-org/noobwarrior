@@ -25,6 +25,8 @@
 #include <NoobWarrior/HttpServer/Emulator/GuacBundlesStudioHandler.h>
 #include <NoobWarrior/NoobWarrior.h>
 
+#include "GuacJson/GuacV2_V1_Bundles_AppPolicy.json.inc.cpp"
+
 #include <chrono>
 #include <string>
 
@@ -50,7 +52,8 @@ void GuacBundlesStudioHandler::OnRequest(evhttp_request *req, void *userdata) {
     if (path == "/guac-v2/v1/bundles/app-policy") {
         // GUAC v2 bundle endpoints return the policy dictionary directly. A missing key reads as
         // off, and the Android app only shows its search button with SearchBar on.
-        json = "{\"SearchBar\":true}";
+        // json = "{\"SearchBar\":true}";
+        json = GuacV2_V1_Bundles_AppPolicy_json;
     } else if (path == "/guac-v2/v1/bundles/intl-auth-compliance") {
         json = "{\"disableSignupCheckbox\":false}";
     } else {

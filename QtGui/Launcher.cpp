@@ -153,6 +153,7 @@ static void ShowDatabaseMenu(Launcher &launcher) { HANDLE_QDIALOG(launcher.mData
 static void ShowPluginMenu(Launcher &launcher) { HANDLE_QDIALOG(launcher.mPluginDialog, PluginDialog) }
 static void ShowLocalPlayer(Launcher &launcher) { HANDLE_QDIALOG(launcher.mPlayerDialog, PlayerDialog) }
 static void ShowDownloadAssetDialog(Launcher &launcher) { HANDLE_QDIALOG(launcher.mAssetDownload, AssetDownloader) }
+static void ShowTrafficInspector(Launcher &launcher) { HANDLE_QDIALOG(launcher.mTrafficInspectorDialog, TrafficInspectorDialog) }
 static void LaunchOfflineStudio(Launcher &launcher) {
     SelectStudioVersionDialog dialog;
     dialog.exec();
@@ -190,7 +191,8 @@ static const void* sPlay[][4] = {
 
 static const void* sTools[][4] = {
     {"Launch SDK", (void*)&LaunchDatabaseEditor, ":/images/sdk.png", "Edit databases and plugins"},
-    {"Launch Studio", (void*)&LaunchOfflineStudio, ":/images/silk/application_side_tree.png", "Open Roblox Studio offline"}
+    {"Launch Studio", (void*)&LaunchOfflineStudio, ":/images/silk/application_side_tree.png", "Open Roblox Studio offline"},
+    {"Traffic Inspector", (void*)&ShowTrafficInspector, ":/images/silk/monitor.png", "Inspect live emulator HTTP requests"}
     // {"Download Asset(s)", (void*)&ShowDownloadAssetDialog, ":/images/silk/page_save.png"},
     // {"Model/Place Explorer", nullptr, ":/images/silk/bricks.png"},
     // {"Scan Roblox Clients", nullptr, ":/images/silk/drive_magnify.png"},
@@ -217,7 +219,8 @@ Launcher::Launcher(QWidget *parent) : QDialog(parent),
     mOnlineWindow(nullptr),
     mDatabaseDialog(nullptr),
     mPluginDialog(nullptr),
-    mPlayerDialog(nullptr)
+    mPlayerDialog(nullptr),
+    mTrafficInspectorDialog(nullptr)
 {
     // ui->setupUi(this);
 #ifndef POC_BUILD

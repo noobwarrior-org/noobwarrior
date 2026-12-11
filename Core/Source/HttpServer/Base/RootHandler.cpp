@@ -165,6 +165,23 @@ void RootHandler::OnRequest(evhttp_request* req, void *userdata) {
         path.resize(q);
     path = CollapseSlashes(path);
 
+    TrafficRecorder *recorder = mServer->GetTrafficRecorder();
+    const bool isHttps = conn != nullptr && mServer->mServerSecure != nullptr &&
+                         evhttp_connection_get_server(conn) == mServer->mServerSecure;
+    const bool recording = recorder != nullptr &&
+        recorder->BeginRequest(req, peer_address != nullptr ? peer_address : "", peer_port, path, isHttps) != 0;
+    if (recording)
+        evhttp_request_set_on_complete_cb(req, &TrafficRecorder::OnRequestComplete, recorder);
+
+    // evhttp writes a body for HEAD unless the reply is explicitly empty, which a keep-alive client
+    // would then read as the next response. Answer before dispatching to any route handler.
+    if (evhttp_request_get_command(req) == EVHTTP_REQ_HEAD) {
+        if (recording)
+            recorder->SetRouteMatch(req, "<head>", "head");
+        evhttp_send_reply(req, HTTP_OK, "OK", nullptr);
+        return;
+    }
+
     for (const auto &entry : mServer->mStoredHandlers) {
         if (!entry.uri) continue;
         Handler *handler = std::get<0>(*entry.raw);
@@ -172,6 +189,8 @@ void RootHandler::OnRequest(evhttp_request* req, void *userdata) {
         std::map<std::string, std::string> params;
         if (MatchRoute(*entry.uri, path, params)) {
             mServer->mRouteParams = std::move(params);
+            if (recording)
+                recorder->SetRouteMatch(req, *entry.uri, "cpp");
             handler->OnRequest(req, std::get<1>(*entry.raw));
             return;
         }
@@ -244,11 +263,13 @@ void RootHandler::OnRequest(evhttp_request* req, void *userdata) {
         sentReply = true;
     };
     // Turns the request into the control panel's shell. The page checks who's asking first.
-    reqTbl["OpenShell"] = [this, req, &sentReply](sol::table self, std::string ticket) -> std::tuple<bool, std::string> {
+    reqTbl["OpenShell"] = [this, req, &sentReply, recorder, recording](sol::table self, std::string ticket) -> std::tuple<bool, std::string> {
         if (sentReply)
             return { false, "This request was already answered." };
         switch (mServer->GetCore()->GetWebShell()->Open(req, ticket)) {
         case WebShell::OpenResult::Opened:
+            if (recording)
+                recorder->SetNote(req, "WebSocket upgrade");
             sentReply = true;
             return { true, "" };
         case WebShell::OpenResult::NotWebSocket:
@@ -438,6 +459,8 @@ void RootHandler::OnRequest(evhttp_request* req, void *userdata) {
             for (const auto &[k, v] : params)
                 paramsTbl[k] = v;
             reqTbl["Params"] = paramsTbl;
+            if (recording)
+                recorder->SetRouteMatch(req, entry.route, "lua");
             sol::protected_function_result res = entry.callback(reqTbl);
             if (!res.valid()) {
                 sol::error err = res;
@@ -452,7 +475,12 @@ void RootHandler::OnRequest(evhttp_request* req, void *userdata) {
             return;
         }
     }
+    if (recording)
+        recorder->SetRouteMatch(req, "<signal>", "signal");
     mServer->GetOnRequestSignal()->Fire(reqTbl);
-    if (!sentReply)
+    if (!sentReply) {
+        if (recording)
+            recorder->SetRouteMatch(req, "<unhandled>", "unhandled");
         evhttp_send_reply(req, HTTP_OK, nullptr, nullptr);
+    }
 }

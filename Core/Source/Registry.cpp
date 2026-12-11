@@ -97,6 +97,9 @@ RegistryResponse Registry::Open() {
 
     SetKeyValueIfNotSet("debug.log_http_server_requests", false);
 
+    SetKeyValueIfNotSet("debug.capture_http_traffic", false);
+    SetKeyComment("debug.capture_http_traffic", "If true, the Traffic Inspector starts recording HTTP requests as soon as the emulator server starts. Opening the inspector enables recording too. Bodies are capped at 64 KiB each.");
+
     SetKeyValueIfNotSet("debug.log_voice_transport", false);
     SetKeyComment("debug.log_voice_transport", "If true, logs high-frequency voice transport diagnostics, including TURN/STUN packet traces and SignalR heartbeat frames. Leave disabled unless troubleshooting voice connectivity.");
 

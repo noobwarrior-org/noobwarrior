@@ -84,11 +84,6 @@ HttpServer::~HttpServer() {
 }
 
 static void CFuncToObjectFuncHandler(struct evhttp_request *req, void *userdata) {
-    if (evhttp_request_get_command(req) == EVHTTP_REQ_HEAD) {
-        // evhttp still writes a reply body for HEAD, which a keep-alive client then reads as its next response.
-        evhttp_send_reply(req, HTTP_OK, "OK", nullptr);
-        return;
-    }
     auto tuple = static_cast<std::tuple<Handler*, void*>*>(userdata);
     Handler* handler = std::get<0>(*tuple);
     void* data = std::get<1>(*tuple);
@@ -113,6 +108,9 @@ void HttpServer::ApplyHandlersToServer(evhttp *server) {
 int HttpServer::Start(uint16_t port) {
     if (mRunning)
         return 0;
+
+    if (mCore->GetRegistry()->GetKeyValue<bool>("debug.capture_http_traffic").value_or(false))
+        mTrafficRecorder.SetEnabled(true);
 
     mPreStartSignal.Fire(false); // We're passing "false" because this is the insecure variant of the server
     mServer = evhttp_new(mCore->GetEventBase());
@@ -144,6 +142,7 @@ int HttpServer::Stop() {
     evhttp_free(mServer);
     mServer = nullptr;
     if (!mRunningSecure) {
+        mTrafficRecorder.ResetInFlight();
         HandlerUserdata.clear();
         mStoredHandlers.clear();
         mHandlersSetUp = false;
@@ -173,6 +172,9 @@ static int HttpServerAlpnSelectCb(SSL*, const unsigned char** out, unsigned char
 int HttpServer::StartSecure(uint16_t port) {
     if (mRunningSecure)
         return 0;
+
+    if (mCore->GetRegistry()->GetKeyValue<bool>("debug.capture_http_traffic").value_or(false))
+        mTrafficRecorder.SetEnabled(true);
 
     mPreStartSignal.Fire(true); // We're passing "true" because this is the secure variant of the server
 
@@ -255,6 +257,7 @@ int HttpServer::StopSecure() {
     evhttp_free(mServerSecure);
     mServerSecure = nullptr;
     if (!mRunning) {
+        mTrafficRecorder.ResetInFlight();
         HandlerUserdata.clear();
         mStoredHandlers.clear();
         mHandlersSetUp = false;
@@ -333,6 +336,10 @@ Core *HttpServer::GetCore() {
 
 OverlayFileSystem* HttpServer::GetVfs() {
     return mVfs;
+}
+
+TrafficRecorder *HttpServer::GetTrafficRecorder() {
+    return &mTrafficRecorder;
 }
 
 std::string HttpServer::RegisterWasmProxySession(const std::string &host, uint16_t port, const std::string &cookie) {

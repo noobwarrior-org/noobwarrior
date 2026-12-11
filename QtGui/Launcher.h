@@ -30,6 +30,7 @@
 #include "Dialog/DatabaseDialog.h"
 #include "Dialog/PluginDialog.h"
 #include "Dialog/PlayerDialog.h"
+#include "Dialog/TrafficInspectorDialog.h"
 #include "ServerHost/HostServerDialog.h"
 #include "OnlineWindow/OnlineWindow.h"
 
@@ -52,6 +53,7 @@ public:
     DatabaseDialog *mDatabaseDialog;
     PluginDialog *mPluginDialog;
     PlayerDialog *mPlayerDialog;
+    TrafficInspectorDialog *mTrafficInspectorDialog;
 protected:
     void paintEvent(QPaintEvent *event) override;
 private:

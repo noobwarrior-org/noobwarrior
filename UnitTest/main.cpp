@@ -38,7 +38,11 @@
 #include <NoobWarrior/TaskScheduler.h>
 #include <NoobWarrior/Email/EmailSender.h>
 #include <NoobWarrior/HttpServer/Emulator/AvatarAppearance.h>
+#include <NoobWarrior/HttpServer/Base/TrafficRecorder.h>
 #include <nlohmann/json.hpp>
+
+#include <event2/buffer.h>
+#include <event2/http.h>
 
 #include <zlib.h>
 #include <zip.h>
@@ -1814,6 +1818,204 @@ TEST(Database, ProfileTablesAndDeleteCascade) {
     EXPECT_EQ(sStmt.GetInt64FromColumnIndex(0), 0);
 }
 
+
+TEST(TrafficRecorder, DisabledByDefault) {
+    TrafficRecorder recorder(8);
+    EXPECT_FALSE(recorder.IsEnabled());
+    EXPECT_EQ(recorder.BeginRequest(nullptr, "127.0.0.1", 1234, "/nope"), 0u);
+    EXPECT_TRUE(recorder.Snapshot().empty());
+    EXPECT_EQ(recorder.GetRevision(), 0u);
+
+    recorder.SetEnabled(true);
+    EXPECT_TRUE(recorder.IsEnabled());
+    recorder.SetEnabled(false);
+    EXPECT_FALSE(recorder.IsEnabled());
+}
+
+TEST(TrafficRecorder, RingBufferCapacity) {
+    TrafficRecorder recorder(5);
+    recorder.SetEnabled(true);
+
+    std::vector<evhttp_request*> requests;
+    for (int i = 0; i < 10; ++i) {
+        evhttp_request *req = evhttp_request_new(nullptr, nullptr);
+        ASSERT_NE(req, nullptr);
+        evhttp_add_header(evhttp_request_get_input_headers(req), "Host", "localhost:8080");
+        const uint64_t id = recorder.BeginRequest(req, "127.0.0.1", static_cast<uint16_t>(50000 + i),
+                                                  "/test/" + std::to_string(i));
+        ASSERT_NE(id, 0u);
+        recorder.SetRouteMatch(req, "/test/:id", "cpp");
+        requests.push_back(req);
+    }
+
+    const std::vector<TrafficEntry> snapshot = recorder.Snapshot();
+    ASSERT_EQ(snapshot.size(), 5u);
+    EXPECT_EQ(snapshot.front().Path, "/test/5");
+    EXPECT_EQ(snapshot.back().Path, "/test/9");
+    EXPECT_EQ(snapshot.back().Host, "localhost:8080");
+    EXPECT_EQ(snapshot.back().MatchedRoute, "/test/:id");
+    EXPECT_EQ(snapshot.back().HandlerKind, "cpp");
+    EXPECT_EQ(snapshot.back().Method, "GET");
+    EXPECT_FALSE(snapshot.back().Completed);
+
+    recorder.ResetInFlight();
+    for (evhttp_request *req : requests)
+        evhttp_request_free(req);
+}
+
+TEST(TrafficRecorder, BodyTruncation) {
+    TrafficRecorder recorder(4);
+    recorder.SetEnabled(true);
+
+    evhttp_request *req = evhttp_request_new(nullptr, nullptr);
+    ASSERT_NE(req, nullptr);
+    const std::string body(TrafficRecorder::kMaxBodyBytes + 100, 'a');
+    evbuffer_add(evhttp_request_get_input_buffer(req), body.data(), body.size());
+    recorder.BeginRequest(req, "::1", 1234, "/upload");
+
+    // Capture must not consume the request body: downstream handlers still read it.
+    EXPECT_EQ(evbuffer_get_length(evhttp_request_get_input_buffer(req)), body.size());
+
+    std::vector<TrafficEntry> snapshot = recorder.Snapshot();
+    ASSERT_EQ(snapshot.size(), 1u);
+    EXPECT_EQ(snapshot[0].RequestBody.size(), TrafficRecorder::kMaxBodyBytes);
+    EXPECT_TRUE(snapshot[0].RequestBodyTruncated);
+
+    recorder.SetResponseBody(req, std::string(TrafficRecorder::kMaxBodyBytes + 100, 'b'));
+    snapshot = recorder.Snapshot();
+    ASSERT_EQ(snapshot.size(), 1u);
+    EXPECT_EQ(snapshot[0].ResponseBody.size(), TrafficRecorder::kMaxBodyBytes);
+    EXPECT_TRUE(snapshot[0].ResponseBodyTruncated);
+
+    recorder.ResetInFlight();
+    evhttp_request_free(req);
+
+    evhttp_request *small = evhttp_request_new(nullptr, nullptr);
+    ASSERT_NE(small, nullptr);
+    const std::string smallBody = "hello";
+    evbuffer_add(evhttp_request_get_input_buffer(small), smallBody.data(), smallBody.size());
+    recorder.BeginRequest(small, "::1", 1235, "/small");
+
+    snapshot = recorder.Snapshot();
+    ASSERT_EQ(snapshot.size(), 2u);
+    EXPECT_EQ(snapshot[1].RequestBody, "hello");
+    EXPECT_FALSE(snapshot[1].RequestBodyTruncated);
+
+    recorder.ResetInFlight();
+    evhttp_request_free(small);
+}
+
+TEST(TrafficRecorder, CompletionMarksEntryAndCapturesHeaders) {
+    TrafficRecorder recorder(4);
+    recorder.SetEnabled(true);
+
+    evhttp_request *req = evhttp_request_new(nullptr, nullptr);
+    ASSERT_NE(req, nullptr);
+    recorder.BeginRequest(req, "127.0.0.1", 1, "/done");
+    evhttp_add_header(evhttp_request_get_output_headers(req), "X-Test", "yes");
+
+    const uint64_t beforeCompletion = recorder.GetRevision();
+    TrafficRecorder::OnRequestComplete(req, &recorder);
+
+    const std::vector<TrafficEntry> snapshot = recorder.Snapshot();
+    ASSERT_EQ(snapshot.size(), 1u);
+    EXPECT_TRUE(snapshot[0].Completed);
+    EXPECT_GE(snapshot[0].DurationMs, 0.0);
+    ASSERT_EQ(snapshot[0].ResponseHeaders.size(), 1u);
+    EXPECT_EQ(snapshot[0].ResponseHeaders[0].first, "X-Test");
+    EXPECT_EQ(snapshot[0].ResponseHeaders[0].second, "yes");
+    EXPECT_GT(recorder.GetRevision(), beforeCompletion);
+
+    // A second completion for the same request is a no-op, not a second revision bump.
+    const uint64_t afterCompletion = recorder.GetRevision();
+    TrafficRecorder::OnRequestComplete(req, &recorder);
+    EXPECT_EQ(recorder.GetRevision(), afterCompletion);
+
+    evhttp_request_free(req);
+}
+
+TEST(TrafficRecorder, ClearResetsEntriesAndIncrementsRevision) {
+    TrafficRecorder recorder(4);
+    recorder.SetEnabled(true);
+
+    evhttp_request *req = evhttp_request_new(nullptr, nullptr);
+    ASSERT_NE(req, nullptr);
+    recorder.BeginRequest(req, "127.0.0.1", 1, "/one");
+    const uint64_t beforeClear = recorder.GetRevision();
+    EXPECT_EQ(recorder.Snapshot().size(), 1u);
+
+    recorder.Clear();
+    EXPECT_TRUE(recorder.Snapshot().empty());
+    EXPECT_GT(recorder.GetRevision(), beforeClear);
+
+    recorder.ResetInFlight();
+    evhttp_request_free(req);
+}
+
+TEST(TrafficRecorder, OutputBufferCapturesResponseBodyAutomatically) {
+    TrafficRecorder recorder(4);
+    recorder.SetEnabled(true);
+
+    evhttp_request *req = evhttp_request_new(nullptr, nullptr);
+    ASSERT_NE(req, nullptr);
+    recorder.BeginRequest(req, "127.0.0.1", 1, "/json");
+
+    evbuffer *out = evhttp_request_get_output_buffer(req);
+    ASSERT_NE(out, nullptr);
+    const std::string payload = R"({"hello":"world"})";
+    evbuffer_add(out, payload.data(), payload.size());
+
+    const std::vector<TrafficEntry> snapshot = recorder.Snapshot();
+    ASSERT_EQ(snapshot.size(), 1u);
+    EXPECT_EQ(snapshot[0].ResponseBody, payload);
+    EXPECT_FALSE(snapshot[0].ResponseBodyTruncated);
+
+    recorder.ResetInFlight();
+    evhttp_request_free(req);
+}
+
+TEST(TrafficRecorder, MarkAbortedCompletesEntryWithReason) {
+    TrafficRecorder recorder(4);
+    recorder.SetEnabled(true);
+
+    evhttp_request *req = evhttp_request_new(nullptr, nullptr);
+    ASSERT_NE(req, nullptr);
+    recorder.BeginRequest(req, "127.0.0.1", 1, "/asset");
+    recorder.MarkAborted(req, "Client disconnected");
+
+    const std::vector<TrafficEntry> snapshot = recorder.Snapshot();
+    ASSERT_EQ(snapshot.size(), 1u);
+    EXPECT_TRUE(snapshot[0].Completed);
+    EXPECT_TRUE(snapshot[0].Aborted);
+    EXPECT_GE(snapshot[0].DurationMs, 0.0);
+    EXPECT_EQ(snapshot[0].Note, "Client disconnected");
+
+    evhttp_request_free(req);
+}
+
+TEST(TrafficRecorder, DecompressBodyGzip) {
+    const unsigned char gzipBytes[] = {
+        0x1F, 0x8B, 0x08, 0x00, 0x00, 0x00, 0x00, 0x00, 0x02, 0xFF, 0xAB, 0x56,
+        0xCA, 0xCF, 0x56, 0xB2, 0x2A, 0x29, 0x2A, 0x4D, 0xAD, 0x05, 0x00, 0x90,
+        0x5F, 0xD4, 0xA7, 0x0B, 0x00, 0x00, 0x00
+    };
+    const std::string_view encoded(reinterpret_cast<const char*>(gzipBytes), sizeof(gzipBytes));
+    std::string decoded;
+    std::string detected;
+    bool truncated = false;
+
+    ASSERT_TRUE(TrafficRecorder::DecompressBody(encoded, "gzip", &decoded, &detected, &truncated));
+    EXPECT_EQ(decoded, R"({"ok":true})");
+    EXPECT_EQ(detected, "gzip");
+    EXPECT_FALSE(truncated);
+
+    // Also works from magic bytes alone when Content-Encoding is missing.
+    decoded.clear();
+    detected.clear();
+    ASSERT_TRUE(TrafficRecorder::DecompressBody(encoded, "", &decoded, &detected, &truncated));
+    EXPECT_EQ(decoded, R"({"ok":true})");
+    EXPECT_EQ(detected, "gzip");
+}
 
 int main(int argc, char** argv) {
     #if defined(_WIN32)

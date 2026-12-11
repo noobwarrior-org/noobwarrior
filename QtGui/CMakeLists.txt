@@ -27,6 +27,7 @@ set(SOURCES
     Dialog/AvatarPreviewWidget.cpp
     Dialog/PluginDialog.cpp
     Dialog/SelectStudioVersionDialog.cpp
+    Dialog/TrafficInspectorDialog.cpp
     ServerHost/HostServerDialog.cpp
     ServerHost/PlaceInfoCardWidget.cpp
     ServerHost/ServerStatusWindow.cpp

@@ -41,6 +41,7 @@
 
 namespace NoobWarrior {
 class ServerEmulator;
+class TrafficRecorder;
 
 // AssetHandler serves asset requests. If an asset isn't in the local database, it's fetched from
 // Roblox. That fetch is slow, so instead of blocking the single HTTP thread it's handed to a pool
@@ -66,6 +67,7 @@ private:
     struct ProxyFetch {
         evhttp_request*    Request    {nullptr};
         evhttp_connection* Connection {nullptr};
+        TrafficRecorder*   Recorder   {nullptr};
         std::atomic<bool>  ClientConnected {true}; // set false if the client hangs up mid-fetch
 
         int64_t         Id      {0};
@@ -118,7 +120,7 @@ private:
     // evhttp_send_error wipes the output headers before it sends its own page.
     void AddPlaceIdHeader(evhttp_request *req);
     void SaveGrabbedAsset(const std::string &dbFilePath, int64_t id, int version,
-                          const std::vector<unsigned char> &data);
+                          const std::vector<unsigned char> &data, evhttp_request *req = nullptr);
     static void OnClientDisconnect(evhttp_connection *conn, void *arg);
 
     ServerEmulator *mServerEmulator;

@@ -223,7 +223,10 @@ void AssetHandler::RememberBody(const std::string &key, const std::vector<unsign
 void AssetHandler::OnClientDisconnect(evhttp_connection *conn, void *arg) {
     // The client hung up before its fetch finished. Just note it; OnFetchComplete will see the flag
     // and skip the reply. (arg stays valid: mActiveFetches holds the ProxyFetch until then.)
-    static_cast<ProxyFetch*>(arg)->ClientConnected = false;
+    auto *fetch = static_cast<ProxyFetch*>(arg);
+    fetch->ClientConnected = false;
+    if (fetch->Recorder != nullptr)
+        fetch->Recorder->MarkAborted(fetch->Request, "Client disconnected");
 }
 
 void AssetHandler::RunProxyWorker() {
@@ -335,7 +338,8 @@ void AssetHandler::OnFetchComplete(std::shared_ptr<ProxyFetch> fetch, bool ok, l
     // fresh local copy instead of paying the Roblox round-trip again. Federated bodies are never
     // captured: they live in a foreign master's id space, and the scratch db already caches them.
     if (fetchedOk && fetch->SaveToGrabDb && !fetch->FromFederated)
-        SaveGrabbedAsset(fetch->GrabDbPath, fetch->Id, fetch->Version, data);
+        SaveGrabbedAsset(fetch->GrabDbPath, fetch->Id, fetch->Version, data,
+                         fetch->ClientConnected ? fetch->Request : nullptr);
 
     if (!fetch->ClientConnected)  return; // client hung up; its request is already gone
 
@@ -359,7 +363,7 @@ void AssetHandler::OnFetchComplete(std::shared_ptr<ProxyFetch> fetch, bool ok, l
 }
 
 void AssetHandler::SaveGrabbedAsset(const std::string &dbFilePath, int64_t id, int version,
-                                    const std::vector<unsigned char> &data) {
+                                    const std::vector<unsigned char> &data, evhttp_request *req) {
     EmuDb* db = mServerEmulator->GetCore()->GetEmuDbManager()->GetDbFromFilePath(std::filesystem::path(dbFilePath));
     if (db == nullptr) {
         // Grabs are being silently discarded otherwise, tell the user once, like the read-only
@@ -401,6 +405,10 @@ void AssetHandler::SaveGrabbedAsset(const std::string &dbFilePath, int64_t id, i
     else
         db->MarkDirty();
 
+    if (req != nullptr) {
+        if (TrafficRecorder *recorder = mServerEmulator->GetTrafficRecorder(); recorder->IsEnabled())
+            recorder->SetNote(req, "Grabbed to database");
+    }
     mServerEmulator->GetAssetEnricher()->Enqueue(dbFilePath, id);
 }
 
@@ -473,6 +481,8 @@ void AssetHandler::ReplyWithAsset(evhttp_request *req, SqlDb::Response res,
         break;
     }
     case SqlDb::Response::NotFound:
+        if (TrafficRecorder *recorder = mServerEmulator->GetTrafficRecorder(); recorder->IsEnabled())
+            recorder->SetNote(req, "Missing (404)");
         evhttp_send_error(req, 404, "Asset not found");
         break;
     case SqlDb::Response::MissingBlob:
@@ -685,6 +695,10 @@ void AssetHandler::OnRequest(evhttp_request *req, void *userdata) {
                   || (res == SqlDb::Response::Success && data.empty());
     
     if (!needFetch) {
+        if (res == SqlDb::Response::Success) {
+            if (TrafficRecorder *recorder = mServerEmulator->GetTrafficRecorder(); recorder->IsEnabled())
+                recorder->SetNote(req, "EmuDb hit");
+        }
         ReplyWithAsset(req, res, data, hash);
         return;
     }
@@ -736,6 +750,7 @@ void AssetHandler::BeginProxyFetch(evhttp_request *req, int64_t id, int version,
     auto fetch = std::make_shared<ProxyFetch>();
     fetch->Request      = req;
     fetch->Connection   = evhttp_request_get_connection(req);
+    fetch->Recorder     = mServerEmulator->GetTrafficRecorder();
     fetch->Id           = id;
     fetch->Version      = version;
     fetch->MissResult   = missResult;
@@ -775,6 +790,8 @@ void AssetHandler::BeginProxyFetch(evhttp_request *req, int64_t id, int version,
 
     if (auto recent = mRecentBodies.find(fetch->Key); recent != mRecentBodies.end()) {
         if (std::chrono::steady_clock::now() < recent->second.Expires) {
+            if (TrafficRecorder *recorder = mServerEmulator->GetTrafficRecorder(); recorder->IsEnabled())
+                recorder->SetNote(req, "Proxied (cached)");
             ReplyWithAsset(req, SqlDb::Response::Success, recent->second.Data, "");
             return;
         }
@@ -789,10 +806,14 @@ void AssetHandler::BeginProxyFetch(evhttp_request *req, int64_t id, int version,
     mActiveFetches.insert(fetch);
 
     if (auto leader = mFetchesByKey.find(fetch->Key); leader != mFetchesByKey.end()) {
+        if (TrafficRecorder *recorder = mServerEmulator->GetTrafficRecorder(); recorder->IsEnabled())
+            recorder->SetNote(req, "Proxied (joined in-flight fetch)");
         leader->second->Followers.push_back(fetch);
         return;
     }
     mFetchesByKey[fetch->Key] = fetch;
+    if (TrafficRecorder *recorder = mServerEmulator->GetTrafficRecorder(); recorder->IsEnabled())
+        recorder->SetNote(req, "Proxied (upstream fetch)");
 
     {
         std::lock_guard<std::mutex> lock(mProxyMutex);

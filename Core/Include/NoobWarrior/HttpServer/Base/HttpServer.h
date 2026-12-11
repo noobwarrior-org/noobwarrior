@@ -26,6 +26,7 @@
 #include "Handler.h"
 #include "RootHandler.h"
 #include "TestHandler.h"
+#include "TrafficRecorder.h"
 #include "WasmClientHandler.h"
 
 #include <NoobWarrior/Lua/LuaSignal.h>
@@ -85,6 +86,7 @@ public:
 
     Core *GetCore();
     OverlayFileSystem* GetVfs();
+    TrafficRecorder *GetTrafficRecorder();
 
     std::string RegisterWasmProxySession(const std::string &host, uint16_t port, const std::string &cookie);
 
@@ -96,6 +98,8 @@ protected:
     std::string mLogName;
     
     Core *mCore;
+    // Declared before the evhttp servers so ~TrafficRecorder runs after Stop()/StopSecure().
+    TrafficRecorder mTrafficRecorder;
     evhttp* mServer;
     OverlayFileSystem* mVfs;
 
