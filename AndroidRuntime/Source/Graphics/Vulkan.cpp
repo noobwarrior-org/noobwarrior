@@ -36,10 +36,17 @@
 #include <vulkan/vulkan_core.h>
 #include <vulkan/vulkan_win32.h>
 #else
+#ifdef __APPLE__
 #define VK_USE_PLATFORM_METAL_EXT
+#endif
 #include <dlfcn.h>
 #include <vulkan/vulkan_core.h>
+#ifdef __APPLE__
 #include <vulkan/vulkan_metal.h>
+#else
+#include <SDL3/SDL.h>
+#include <SDL3/SDL_vulkan.h>
+#endif
 #endif
 
 #include "Vulkan.h"
@@ -47,6 +54,7 @@
 #include "../Runtime.h"
 #include "../Window.h"
 
+#include <algorithm>
 #include <atomic>
 #include <cstdlib>
 #include <cstring>
@@ -71,11 +79,25 @@ struct AndroidSurfaceCreateInfo {
 };
 
 #ifdef _WIN32
-constexpr const char *kHostSurface = VK_KHR_WIN32_SURFACE_EXTENSION_NAME;
+const char *HostSurface() { return VK_KHR_WIN32_SURFACE_EXTENSION_NAME; }
 HMODULE sLoader = nullptr;
 void *LoaderSymbol(const char *name) { return (void *)GetProcAddress(sLoader, name); }
 #else
-constexpr const char *kHostSurface = VK_EXT_METAL_SURFACE_EXTENSION_NAME;
+#ifdef __linux__
+const char *HostSurface() {
+    Uint32 count = 0;
+    const char *const *extensions = SDL_Vulkan_GetInstanceExtensions(&count);
+    for (Uint32 i = 0; i < count; ++i) {
+        const char *name = extensions[i];
+        if (!strcmp(name, "VK_KHR_wayland_surface") || !strcmp(name, "VK_KHR_xlib_surface") ||
+            !strcmp(name, "VK_KHR_xcb_surface"))
+            return name;
+    }
+    return kAndroidSurface;
+}
+#else
+const char *HostSurface() { return VK_EXT_METAL_SURFACE_EXTENSION_NAME; }
+#endif
 void *sLoader = nullptr;
 void *LoaderSymbol(const char *name) { return dlsym(sLoader, name); }
 #endif
@@ -165,7 +187,7 @@ extern "C" SYSV VkResult nwvk_vkEnumerateInstanceExtensionProperties(const char 
     VkResult r = sEnumerateInstanceExtensions(layer, count, props);
     if (props && !layer && (r == VK_SUCCESS || r == VK_INCOMPLETE))
         for (uint32_t i = 0; i < *count; i++)
-            if (strcmp(props[i].extensionName, kHostSurface) == 0) {
+            if (strcmp(props[i].extensionName, HostSurface()) == 0) {
                 strcpy(props[i].extensionName, kAndroidSurface);
                 props[i].specVersion = 6;
             }
@@ -180,7 +202,7 @@ extern "C" SYSV VkResult nwvk_vkCreateInstance(const VkInstanceCreateInfo *ci, c
     for (uint32_t i = 0; i < ci->enabledExtensionCount; i++) {
         const char *name = ci->ppEnabledExtensionNames[i];
         if (strcmp(name, kAndroidSurface) == 0)
-            name = kHostSurface;
+            name = HostSurface();
         extensions.push_back(name);
         list += std::string(list.empty() ? "" : " ") + name;
     }
@@ -212,7 +234,16 @@ std::atomic<bool> sWindowSurfaceCreated{false};
 
 extern "C" SYSV VkResult nwvk_vkCreateAndroidSurfaceKHR(VkInstance instance, const AndroidSurfaceCreateInfo *ci,
                                                         const VkAllocationCallbacks *, VkSurfaceKHR *surface) {
-#ifndef _WIN32
+#ifdef __linux__
+    GameWindow *target = ci && ci->window ? ci->window : MainGameWindow();
+    if (!ci || ci->sType != kAndroidSurfaceCreateInfo || !target || !target->nativeHandle ||
+        !SDL_Vulkan_CreateSurface(static_cast<SDL_Window *>(target->nativeHandle), instance, nullptr, surface)) {
+        Log("[vulkan] SDL surface creation failed: %s", SDL_GetError());
+        return VK_ERROR_INITIALIZATION_FAILED;
+    }
+    sWindowSurfaceCreated = true;
+    return VK_SUCCESS;
+#elif defined(__APPLE__)
     auto createMetal = (PFN_vkCreateMetalSurfaceEXT)sGipa(instance, "vkCreateMetalSurfaceEXT");
     GameWindow *target = ci && ci->window ? ci->window : MainGameWindow();
     if (!createMetal || !ci || ci->sType != kAndroidSurfaceCreateInfo || !target || !target->nativeHandle) {
@@ -263,6 +294,22 @@ extern "C" SYSV VkResult nwvk_vkCreateDebugReportCallbackEXT(VkInstance, const v
 extern "C" SYSV void nwvk_DebugNoop() {}
 
 namespace {
+#ifdef __linux__
+PFN_vkGetPhysicalDeviceSurfaceCapabilitiesKHR sSurfaceCapabilities = nullptr;
+
+SYSV VkResult SurfaceCapabilities(VkPhysicalDevice device, VkSurfaceKHR surface, VkSurfaceCapabilitiesKHR *caps) {
+    VkResult result = sSurfaceCapabilities(device, surface, caps);
+    // Wayland lets the application choose the extent. Android clients expect a concrete size.
+    if (result == VK_SUCCESS && caps->currentExtent.width == UINT32_MAX) {
+        GameWindow *window = MainGameWindow();
+        caps->currentExtent.width = std::clamp<uint32_t>(GameWindowWidth(window), caps->minImageExtent.width,
+                                                        caps->maxImageExtent.width);
+        caps->currentExtent.height = std::clamp<uint32_t>(GameWindowHeight(window), caps->minImageExtent.height,
+                                                         caps->maxImageExtent.height);
+    }
+    return result;
+}
+#endif
 PFN_vkCreateSwapchainKHR sCreateSwapchain = nullptr;
 PFN_vkQueuePresentKHR sQueuePresent = nullptr;
 PFN_vkAcquireNextImageKHR sAcquireNextImage = nullptr;
@@ -304,14 +351,25 @@ void *OpenVulkan() {
     static std::once_flag once;
     static void *handle = nullptr;
     std::call_once(once, [] {
+#ifdef __linux__
+        if (getenv("NW_GLES"))
+            Log("[vulkan] ANGLE is unavailable on Linux, using Vulkan");
+#else
         if (getenv("NW_GLES")) {
             Log("[vulkan] disabled by android.gles; the engine will use GLES");
             return;
         }
+#endif
 #ifdef _WIN32
         sLoader = LoadLibraryW(L"vulkan-1.dll");
         if (!sLoader) {
             Log("[vulkan] vulkan-1.dll is not installed (error %lu); the engine will use GLES", GetLastError());
+            return;
+        }
+#elif defined(__linux__)
+        sLoader = dlopen("libvulkan.so.1", RTLD_NOW | RTLD_LOCAL);
+        if (!sLoader) {
+            Log("[vulkan] loader unavailable: %s", dlerror());
             return;
         }
 #else
@@ -352,10 +410,16 @@ void *OpenVulkan() {
             {"vkCreateDebugReportCallbackEXT", (void *)&nwvk_vkCreateDebugReportCallbackEXT},
             {"vkDestroyDebugReportCallbackEXT", (void *)&nwvk_DebugNoop},
             {"vkDebugReportMessageEXT", (void *)&nwvk_DebugNoop},
+#ifdef __linux__
+            {"vkGetPhysicalDeviceSurfaceCapabilitiesKHR", (void *)&SurfaceCapabilities},
+#endif
             {"vkCreateSwapchainKHR", (void *)&nwvk_Logged_vkCreateSwapchainKHR},
             {"vkAcquireNextImageKHR", (void *)&nwvk_Logged_vkAcquireNextImageKHR},
             {"vkQueuePresentKHR", (void *)&nwvk_Logged_vkQueuePresentKHR},
         };
+#ifdef __linux__
+        sSurfaceCapabilities = (PFN_vkGetPhysicalDeviceSurfaceCapabilitiesKHR)LoaderSymbol("vkGetPhysicalDeviceSurfaceCapabilitiesKHR");
+#endif
         sCreateSwapchain = (PFN_vkCreateSwapchainKHR)LoaderSymbol("vkCreateSwapchainKHR");
         sAcquireNextImage = (PFN_vkAcquireNextImageKHR)LoaderSymbol("vkAcquireNextImageKHR");
         sQueuePresent = (PFN_vkQueuePresentKHR)LoaderSymbol("vkQueuePresentKHR");

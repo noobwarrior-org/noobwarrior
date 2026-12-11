@@ -33,8 +33,10 @@
 #include <windows.h>
 #else
 #include <dlfcn.h>
+#ifdef __APPLE__
 #include <libkern/OSCacheControl.h>
 #include <mach-o/dyld.h>
+#endif
 #include <sys/mman.h>
 #include <signal.h>
 #include <sys/stat.h>
@@ -173,6 +175,8 @@ std::filesystem::path ExecutableDir() {
     wchar_t path[MAX_PATH];
     GetModuleFileNameW(nullptr, path, MAX_PATH);
     return std::filesystem::path(path).parent_path();
+#elif defined(__linux__)
+    return std::filesystem::read_symlink("/proc/self/exe").parent_path();
 #else
     char path[4096];
     uint32_t size = sizeof(path);
@@ -216,7 +220,9 @@ void SealCodePages(uint8_t *pages, size_t size) {
 #else
     if (mprotect(pages, size, PROT_READ | PROT_EXEC) != 0)
         Fatal("could not make generated code executable (errno %d)", errno);
+#ifdef __APPLE__
     sys_icache_invalidate(pages, size);
+#endif
 #endif
 }
 

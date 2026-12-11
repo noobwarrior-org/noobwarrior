@@ -41,7 +41,9 @@
 #include <cerrno>
 #include <ifaddrs.h>
 #include <net/if.h>
+#ifdef __APPLE__
 #include <net/if_types.h>
+#endif
 #include <netdb.h>
 #include <netinet/in.h>
 #include <netinet/tcp.h>
@@ -232,7 +234,9 @@ int ToHostAddr(const void *addr, unsigned len, sockaddr_storage &out) {
     out.ss_family = (ADDRESS_FAMILY)ToHostFamily(((const uint16_t *)addr)[0]);
 #else
     out.ss_family = (sa_family_t)ToHostFamily(((const uint16_t *)addr)[0]);
+#ifdef __APPLE__
     out.ss_len = (uint8_t)std::min<size_t>(len, sizeof(out));
+#endif
 #endif
     return (int)len;
 }
@@ -253,6 +257,11 @@ int Fail() {
 }
 
 bool MapSockOpt(int &level, int &name) {
+#ifdef __linux__
+    // Android uses the same kernel socket options on x86-64 Linux.
+    if (level == IPPROTO_TCP || (level == SOL_SOCKET && name == SO_REUSEPORT))
+        return true;
+#endif
     if (level == 1) {
         level = SOL_SOCKET;
         switch (name) {

@@ -34,7 +34,7 @@
 #include <mfidl.h>
 #include <mftransform.h>
 #include <wmcodecdsp.h>
-#else
+#elif defined(__APPLE__)
 #include <AudioToolbox/AudioToolbox.h>
 #include <CoreMedia/CoreMedia.h>
 #include <CoreVideo/CoreVideo.h>
@@ -406,6 +406,9 @@ Codec *CreateDecoder(const char *mime) {
     c->name = name;
     return c;
 }
+#elif defined(__linux__)
+struct Codec {};
+Codec *CreateDecoder(const char *) { return nullptr; }
 #else
 enum class Kind { Avc, Aac };
 
@@ -1041,7 +1044,7 @@ BIONIC_FN(MediaFormat *, AMediaCodec_getOutputFormat, Codec *c) {
     std::lock_guard lock(c->m);
     return new MediaFormat(c->outputFormat);
 }
-#else
+#elif defined(__APPLE__)
 BIONIC_FN(int32_t, AMediaCodec_getName, Codec *c, char **out) {
     *out = c ? strdup(c->name.c_str()) : nullptr;
     return c ? kOk : kErrorInvalidParameter;

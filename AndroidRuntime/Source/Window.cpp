@@ -33,7 +33,7 @@
 #include "Bionic/Bionic.h"
 
 #include <SDL3/SDL.h>
-#ifndef _WIN32
+#ifdef __APPLE__
 #include <SDL3/SDL_metal.h>
 #include <CoreGraphics/CoreGraphics.h>
 #include <objc/message.h>
@@ -445,6 +445,9 @@ GameWindow *CreateGameWindow(int width, int height) {
         SDL_SetBooleanProperty(props, SDL_PROP_WINDOW_CREATE_RESIZABLE_BOOLEAN, true);
         SDL_SetBooleanProperty(props, SDL_PROP_WINDOW_CREATE_HIGH_PIXEL_DENSITY_BOOLEAN, true);
         SDL_SetBooleanProperty(props, SDL_PROP_WINDOW_CREATE_MAXIMIZED_BOOLEAN, restored && sPlacement.maximized);
+#ifdef __linux__
+        SDL_SetBooleanProperty(props, SDL_PROP_WINDOW_CREATE_VULKAN_BOOLEAN, true);
+#endif
         sWindow = SDL_CreateWindowWithProperties(props);
         SDL_DestroyProperties(props);
         if (!sWindow)
@@ -460,6 +463,8 @@ GameWindow *CreateGameWindow(int width, int height) {
 #ifdef _WIN32
         void *handle = SDL_GetPointerProperty(SDL_GetWindowProperties(sWindow), SDL_PROP_WINDOW_WIN32_HWND_POINTER,
                                               nullptr);
+#elif defined(__linux__)
+        void *handle = sWindow;
 #else
         SDL_MetalView view = SDL_Metal_CreateView(sWindow);
         void *handle = view ? SDL_Metal_GetLayer(view) : nullptr;
@@ -499,7 +504,7 @@ int GameWindowHeight(GameWindow *window) { return window ? window->height.load()
 GameWindow *MainGameWindow() { return sGameWindow; }
 
 double HostDisplayScale() {
-#ifdef _WIN32
+#ifndef __APPLE__
     return 1.0;
 #else
     double scale = 1.0;

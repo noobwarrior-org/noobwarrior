@@ -35,9 +35,15 @@
 #include <bcrypt.h>
 #include <malloc.h>
 #else
+#ifdef __linux__
+#include <malloc.h>
+#else
 #include <malloc/malloc.h>
+#endif
+#ifdef __APPLE__
 #include <mach/mach.h>
 #include <sys/sysctl.h>
+#endif
 #include <unistd.h>
 #endif
 
@@ -71,7 +77,11 @@ void *HostAlloc(size_t n, size_t align) {
 }
 void HostFree(void *p) { free(p); }
 void *HostRealloc(void *p, size_t n) { return realloc(p, n); }
+#ifdef __linux__
+size_t HostUsableSize(void *p) { return malloc_usable_size(p); }
+#else
 size_t HostUsableSize(void *p) { return malloc_size(p); }
+#endif
 char *HostStrdup(const char *s) { return strdup(s); }
 #endif
 
@@ -519,6 +529,13 @@ unsigned long long AvailableMemory() {
     return ms.ullAvailPhys;
 }
 long long UptimeSeconds() { return (long long)(GetTickCount64() / 1000); }
+#elif defined(__linux__)
+constexpr long long kPageSize = 4096;
+constexpr unsigned long long kHwcap = 0x178bfbff;
+long long CpuCount() { return sysconf(_SC_NPROCESSORS_ONLN); }
+unsigned long long TotalMemory() { return sysconf(_SC_PHYS_PAGES) * kPageSize; }
+unsigned long long AvailableMemory() { return sysconf(_SC_AVPHYS_PAGES) * kPageSize; }
+long long UptimeSeconds() { return TickMs() / 1000; }
 #else
 constexpr long long kPageSize = 16384;
 constexpr unsigned long long kHwcap = 0x3fb3f7ff;

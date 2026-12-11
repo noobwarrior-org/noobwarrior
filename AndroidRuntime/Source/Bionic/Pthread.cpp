@@ -66,7 +66,7 @@ struct ThreadRecord {
 #ifdef _WIN32
     HANDLE handle = nullptr;
 #else
-    pthread_t handle = nullptr;
+    pthread_t handle{};
     uint64_t tls[16] = {};
 #endif
     uint32_t tid = 0;
@@ -97,8 +97,19 @@ void BindThreadPointer(ThreadRecord *rec) {
     rec->stackHigh = high;
 #else
     pthread_t self = pthread_self();
+#ifdef __linux__
+    pthread_attr_t attr;
+    void *base;
+    size_t size;
+    if (pthread_getattr_np(self, &attr) != 0 || pthread_attr_getstack(&attr, &base, &size) != 0)
+        Fatal("Cannot query stack bounds");
+    pthread_attr_destroy(&attr);
+    rec->stackLow = (uintptr_t)base;
+    rec->stackHigh = rec->stackLow + size;
+#else
     rec->stackHigh = (uintptr_t)pthread_get_stackaddr_np(self);
     rec->stackLow = rec->stackHigh - pthread_get_stacksize_np(self);
+#endif
     if (!rec->tid)
         rec->tid = HostThreadId();
 #endif
@@ -387,6 +398,9 @@ BIONIC_FN(int, pthread_setname_np, ThreadRecord *t, const char *name) {
 #ifdef _WIN32
     std::wstring w(name, name + strlen(name));
     SetThreadDescription(t->handle ? t->handle : GetCurrentThread(), w.c_str());
+#elif defined(__linux__)
+    if (t == tCurrent && name)
+        pthread_setname_np(pthread_self(), name);
 #else
     if (t == tCurrent && name)
         pthread_setname_np(name);

@@ -167,8 +167,10 @@ std::string EmulatorGet(const char *path, const char *host, unsigned long *statu
     if (s >= 0) {
         setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout));
         setsockopt(s, SOL_SOCKET, SO_SNDTIMEO, &timeout, sizeof(timeout));
+#ifdef SO_NOSIGPIPE
         int one = 1;
         setsockopt(s, SOL_SOCKET, SO_NOSIGPIPE, &one, sizeof(one));
+#endif
     }
     if (s >= 0 && connect(s, (sockaddr *)&addr, sizeof(addr)) == 0) {
         const char *token = getenv("NW_SESSION_TOKEN");

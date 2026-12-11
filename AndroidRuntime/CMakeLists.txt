@@ -4,24 +4,31 @@ if (WIN32 AND CMAKE_CXX_COMPILER_ID MATCHES "Clang" AND NOT MSVC AND CMAKE_SIZEO
     set(NOOBWARRIOR_ANDROID_WINDOWS ON)
 elseif (APPLE AND (CMAKE_OSX_ARCHITECTURES STREQUAL "arm64" OR (NOT CMAKE_OSX_ARCHITECTURES AND CMAKE_SYSTEM_PROCESSOR MATCHES "arm64|aarch64")))
     set(NOOBWARRIOR_ANDROID_MACOS ON)
+elseif (CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_SYSTEM_PROCESSOR MATCHES "x86_64|amd64")
+    set(NOOBWARRIOR_ANDROID_LINUX ON)
 else()
-    message(STATUS "NoobWarrior.AndroidRuntime needs 64-bit Windows Clang or arm64 macOS; skipping")
+    message(STATUS "Skipping AndroidRuntime on unsupported host")
     return()
 endif()
 
 enable_language(ASM)
 
-CPMAddPackage(
-    NAME SDL3
-    GIT_REPOSITORY "https://github.com/libsdl-org/SDL.git"
-    GIT_TAG "release-3.4.14"
-    OPTIONS
-    "SDL_SHARED OFF"
-    "SDL_STATIC ON"
-    "SDL_TEST_LIBRARY OFF"
-    "SDL_TESTS OFF"
-    "SDL_EXAMPLES OFF"
-)
+if (NOOBWARRIOR_ANDROID_LINUX)
+    find_package(SDL3 3.4 CONFIG QUIET)
+endif()
+if (NOT NOOBWARRIOR_ANDROID_LINUX OR NOT TARGET SDL3::SDL3)
+    CPMAddPackage(
+        NAME SDL3
+        GIT_REPOSITORY "https://github.com/libsdl-org/SDL.git"
+        GIT_TAG "release-3.4.14"
+        OPTIONS
+        "SDL_SHARED OFF"
+        "SDL_STATIC ON"
+        "SDL_TEST_LIBRARY OFF"
+        "SDL_TESTS OFF"
+        "SDL_EXAMPLES OFF"
+    )
+endif()
 
 if (NOOBWARRIOR_ANDROID_MACOS)
     set(_noobwarrior_vulkan_sdk_default "$ENV{VULKAN_SDK}")
@@ -53,6 +60,8 @@ endif()
 set(NOOBWARRIOR_ANDROID_PLATFORM_SOURCES)
 if (NOOBWARRIOR_ANDROID_WINDOWS)
     list(APPEND NOOBWARRIOR_ANDROID_PLATFORM_SOURCES Source/Variadic.S Source/Resources.rc)
+elseif (NOOBWARRIOR_ANDROID_LINUX)
+    list(APPEND NOOBWARRIOR_ANDROID_PLATFORM_SOURCES Source/Variadic.S)
 else()
     list(APPEND NOOBWARRIOR_ANDROID_PLATFORM_SOURCES Source/VariadicArm64.S)
 endif()
@@ -88,6 +97,9 @@ add_executable(NoobWarrior.AndroidRuntime
 )
 set_target_properties(NoobWarrior.AndroidRuntime PROPERTIES OUTPUT_NAME "noobwarrior-android")
 if (TARGET NoobWarrior.QtGui)
+    if (NOOBWARRIOR_ANDROID_LINUX)
+        add_dependencies(NoobWarrior.QtGui NoobWarrior.AndroidRuntime)
+    endif()
     set_target_properties(NoobWarrior.AndroidRuntime PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/QtGui")
 endif()
 target_compile_features(NoobWarrior.AndroidRuntime PRIVATE cxx_std_23)
@@ -95,6 +107,8 @@ target_include_directories(NoobWarrior.AndroidRuntime PRIVATE "${NOOBWARRIOR_VUL
 if (NOOBWARRIOR_ANDROID_WINDOWS)
     target_link_options(NoobWarrior.AndroidRuntime PRIVATE -municode)
     target_link_libraries(NoobWarrior.AndroidRuntime PRIVATE synchronization bcrypt ws2_32 iphlpapi winmm winhttp mfplat mfuuid wmcodecdspuuid d3d11 ole32 SDL3::SDL3-static)
+elseif (NOOBWARRIOR_ANDROID_LINUX)
+    target_link_libraries(NoobWarrior.AndroidRuntime PRIVATE SDL3::SDL3 ${CMAKE_DL_LIBS})
 else()
     target_link_libraries(NoobWarrior.AndroidRuntime PRIVATE SDL3::SDL3-static "-framework VideoToolbox"
                           "-framework CoreMedia" "-framework CoreVideo" "-framework AudioToolbox" "-framework CoreFoundation" "-framework CoreGraphics")

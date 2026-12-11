@@ -126,10 +126,19 @@ long long CpuTimeNs(bool thread) {
 
 void SleepNs(long long ns) { Sleep((DWORD)((ns + 999999) / 1000000)); }
 #else
-long long RealtimeNs() { return (long long)clock_gettime_nsec_np(CLOCK_REALTIME); }
-long long MonotonicNs() { return (long long)clock_gettime_nsec_np(CLOCK_UPTIME_RAW); }
+long long ClockNs(clockid_t id) {
+    timespec ts{};
+    clock_gettime(id, &ts);
+    return ts.tv_sec * 1000000000ll + ts.tv_nsec;
+}
+long long RealtimeNs() { return ClockNs(CLOCK_REALTIME); }
+#ifdef __APPLE__
+long long MonotonicNs() { return ClockNs(CLOCK_UPTIME_RAW); }
+#else
+long long MonotonicNs() { return ClockNs(CLOCK_MONOTONIC); }
+#endif
 long long CpuTimeNs(bool thread) {
-    return (long long)clock_gettime_nsec_np(thread ? CLOCK_THREAD_CPUTIME_ID : CLOCK_PROCESS_CPUTIME_ID);
+    return ClockNs(thread ? CLOCK_THREAD_CPUTIME_ID : CLOCK_PROCESS_CPUTIME_ID);
 }
 void SleepNs(long long ns) {
     timespec ts{(time_t)(ns / 1000000000), (long)(ns % 1000000000)};

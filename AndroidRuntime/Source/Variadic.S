@@ -31,10 +31,12 @@
 
 .macro SYSV_VARIADIC name, impl, fixed, vareg
     .globl \name
+#ifdef _WIN32
     .def \name
     .scl 2
     .type 32
     .endef
+#endif
     .p2align 4
 \name:
     push rbp
@@ -94,10 +96,12 @@ SYSV_VARIADIC nw_jni_callstatic_double_entry, NwJniCallStaticDoubleV, 3, rcx
 SYSV_VARIADIC nw_jni_newobject_entry, NwJniNewObjectV, 3, rcx
 
     .globl bionic_setjmp
+#ifdef _WIN32
     .def bionic_setjmp
     .scl 2
     .type 32
     .endef
+#endif
     .p2align 4
 bionic_setjmp:
     mov [rdi + 0], rbx
@@ -114,10 +118,12 @@ bionic_setjmp:
     ret
 
     .globl bionic_longjmp
+#ifdef _WIN32
     .def bionic_longjmp
     .scl 2
     .type 32
     .endef
+#endif
     .p2align 4
 bionic_longjmp:
     mov eax, esi
@@ -133,3 +139,7 @@ bionic_longjmp:
     mov r15, [rdi + 40]
     mov rsp, [rdi + 48]
     jmp qword ptr [rdi + 56]
+
+#ifdef __linux__
+.section .note.GNU-stack,"",@progbits
+#endif

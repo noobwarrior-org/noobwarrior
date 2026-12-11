@@ -1818,14 +1818,14 @@ EngineLaunchResponse Core::LaunchAndroidEngine(const std::filesystem::path &engi
         mAndroidProcesses.push_back({static_cast<int>(pi.dwProcessId), "Android " + params.Engine.Version, pi.hProcess, nullptr});
     }
     return EngineLaunchResponse::Success;
-#elif defined(__APPLE__) && defined(__aarch64__)
+#elif (defined(__APPLE__) && defined(__aarch64__)) || (defined(__linux__) && defined(__x86_64__) && !defined(__ANDROID__))
     const std::filesystem::path runtime = GetInstallDataDir() / "noobwarrior-android";
     if (!std::filesystem::exists(runtime)) {
         Out("LaunchEngine", "The Android runtime is missing (expected \"{}\")", runtime.string());
         return EngineLaunchResponse::NoValidExecutable;
     }
     if (ReadElfArchitecture(library) != kAndroidHostArchitecture) {
-        Out("LaunchEngine", "\"{}\" is not an {} library; import an APK with {} libraries to play on this Mac",
+        Out("LaunchEngine", "\"{}\" is not an {} library; import an APK with {} libraries to play on this system",
             library.string(), kAndroidAbi, kAndroidAbi);
         return EngineLaunchResponse::NoValidExecutable;
     }
@@ -1893,7 +1893,7 @@ EngineLaunchResponse Core::LaunchAndroidEngine(const std::filesystem::path &engi
     }).detach();
     return EngineLaunchResponse::Success;
 #else
-    Out("LaunchEngine", "Android clients can only be launched on Windows and Apple silicon Macs for now");
+    Out("LaunchEngine", "Android clients require Windows, x86-64 Linux or an Apple silicon Mac");
     return EngineLaunchResponse::FailedToCreateProcess;
 #endif
 }

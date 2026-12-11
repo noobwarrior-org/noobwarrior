@@ -41,7 +41,9 @@
 #else
 #include <pthread.h>
 #include <signal.h>
+#ifdef __APPLE__
 #include <sys/sysctl.h>
+#endif
 #include <sys/ucontext.h>
 #include <unistd.h>
 #endif
@@ -99,7 +101,7 @@ LONG CALLBACK CrashHandler(EXCEPTION_POINTERS *ep) {
     TerminateProcess(GetCurrentProcess(), 4);
     return EXCEPTION_CONTINUE_SEARCH;
 }
-#else
+#elif defined(__APPLE__)
 void CrashHandler(int sig, siginfo_t *info, void *context) {
     auto *uc = (ucontext_t *)context;
     const auto &ss = uc->uc_mcontext->__ss;
@@ -256,10 +258,14 @@ extern "C" void NwSyscallGate();
 
 int main(int argc, char **argv) {
     if (argc < 2) {
-        fprintf(stderr, "usage: %s <path to arm64 libroblox.so> [android root dir]\n", argv[0]);
+        fprintf(stderr, "usage: %s <path to libroblox.so> [android root dir]\n", argv[0]);
         return 1;
     }
+#ifdef __APPLE__
     InstallCrashHandler();
+#else
+    signal(SIGPIPE, SIG_IGN);
+#endif
 
     const std::filesystem::path root = argc >= 3 ? std::filesystem::path(argv[2]) : ExecutableDir() / "android-root";
     std::error_code ec;
@@ -267,12 +273,16 @@ int main(int argc, char **argv) {
     SetFilesystemRoot(root);
 
     pthread_key_t threadKey;
+#ifdef __APPLE__
     if (pthread_key_create(&threadKey, nullptr) != 0 || !TsdSlotIsThreadPointer(threadKey)) {
         Log("the thread pointer TSD slot cannot be read through tpidrro_el0");
         FlushLog();
         return 2;
     }
-    InitThreadPointerSlots((uint32_t)threadKey, (uint32_t)threadKey);
+#else
+    if (pthread_key_create(&threadKey, nullptr) != 0) return 2;
+#endif
+    InitThreadPointerSlots(threadKey, threadKey);
 
     RegisterGlesThunks();
     ElfImage::Response r = sImage.Load(argv[1]);
@@ -288,12 +298,14 @@ int main(int argc, char **argv) {
     for (size_t i = 0; i < sImage.UnresolvedImportCount(); i++)
         Log("  unresolved: %s", sImage.ImportName(i));
 
+#ifdef __APPLE__
     ElfPatchStats stats;
     sImage.RewriteThreadPointerReads((uint32_t)threadKey, stats);
     sImage.RouteSyscalls((void *)&NwSyscallGate, stats);
     sImage.RewriteCacheTypeReads(HostCacheType(), stats);
     Log("rewrote %zu tpidr_el0 reads to TSD slot %u and %zu ctr_el0 reads; routed %zu raw syscalls",
         stats.threadPointerReads, (unsigned)threadKey, stats.cacheTypeReads, stats.syscalls);
+#endif
     ApplyRuntimePatches(sImage);
     sImage.ApplyProtections();
     StartElfThread(&ElfMain, nullptr, kMainStack);

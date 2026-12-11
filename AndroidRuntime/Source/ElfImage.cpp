@@ -30,7 +30,9 @@
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #else
+#ifdef __APPLE__
 #include <libkern/OSCacheControl.h>
+#endif
 #include <sys/mman.h>
 #include <unistd.h>
 #endif
@@ -96,7 +98,11 @@ constexpr size_t kStubPoolSize = 512 * 1024;
 constexpr uint8_t STB_WEAK = 2;
 
 constexpr size_t kStubSize = 32;
+#ifdef __linux__
+constexpr size_t kPageSize = 4096;
+#else
 constexpr size_t kPageSize = 16384;
+#endif
 
 const ElfImage *sImage = nullptr;
 volatile long sInitIndex = -1;
@@ -502,7 +508,9 @@ void ElfImage::WriteCode(uintptr_t address, const void *bytes, size_t size) {
         mprotect((void *)first, last - first, PROT_READ | PROT_EXEC);
     } else
         memcpy((void *)address, bytes, size);
+#ifdef __APPLE__
     sys_icache_invalidate((void *)address, size);
+#endif
 #endif
 }
 
@@ -537,7 +545,9 @@ void ElfImage::ApplyProtections() {
     }
     if (mprotect(mStubPool, kStubPoolSize, PROT_READ | PROT_EXEC) != 0)
         Fatal("could not make the stub pool executable (errno %d)", errno);
+#ifdef __APPLE__
     sys_icache_invalidate((void *)mBase, mSize + kStubPoolSize);
+#endif
     mProtected = true;
 #endif
 }

@@ -37,7 +37,13 @@
 #include <windows.h>
 #include <bcrypt.h>
 #else
+#ifdef __linux__
+#include <linux/futex.h>
+#include <sys/syscall.h>
+#include <unistd.h>
+#else
 #include <os/os_sync_wait_on_address.h>
+#endif
 #include <pthread.h>
 #include <sched.h>
 #include <stdlib.h>
@@ -72,6 +78,18 @@ inline void UnlockShared(SlimLock *l) { ReleaseSRWLockShared(l); }
 #else
 
 inline bool WaitOnU32(volatile void *addr, uint32_t expected, uint32_t ms) {
+#ifdef __linux__
+    timespec timeout{ms / 1000, long(ms % 1000) * 1000000};
+    return syscall(SYS_futex, addr, FUTEX_WAIT_PRIVATE, expected, ms == kWaitForever ? nullptr : &timeout) >= 0 || errno != ETIMEDOUT;
+}
+inline void WakeOneU32(void *addr) { syscall(SYS_futex, addr, FUTEX_WAKE_PRIVATE, 1); }
+inline void WakeAllU32(void *addr) { syscall(SYS_futex, addr, FUTEX_WAKE_PRIVATE, INT32_MAX); }
+inline uint64_t TickMs() {
+    timespec ts{};
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return ts.tv_sec * 1000ull + ts.tv_nsec / 1000000;
+}
+#else
     int r;
     if (ms == kWaitForever)
         r = os_sync_wait_on_address((void *)addr, expected, 4, OS_SYNC_WAIT_ON_ADDRESS_NONE);
@@ -83,14 +101,19 @@ inline bool WaitOnU32(volatile void *addr, uint32_t expected, uint32_t ms) {
 inline void WakeOneU32(void *addr) { os_sync_wake_by_address_any(addr, 4, OS_SYNC_WAKE_BY_ADDRESS_NONE); }
 inline void WakeAllU32(void *addr) { os_sync_wake_by_address_all(addr, 4, OS_SYNC_WAKE_BY_ADDRESS_NONE); }
 inline uint64_t TickMs() { return clock_gettime_nsec_np(CLOCK_UPTIME_RAW) / 1000000ull; }
+#endif
 inline void SleepMs(uint32_t ms) {
     timespec ts{(time_t)(ms / 1000), (long)(ms % 1000) * 1000000L};
     nanosleep(&ts, nullptr);
 }
 inline uint32_t HostThreadId() {
+#ifdef __linux__
+    return gettid();
+#else
     uint64_t id = 0;
     pthread_threadid_np(nullptr, &id);
     return (uint32_t)id;
+#endif
 }
 inline void FillRandom(void *buf, size_t n) { arc4random_buf(buf, n); }
 

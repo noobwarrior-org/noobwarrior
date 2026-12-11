@@ -36,11 +36,16 @@
 #else
 #include <condition_variable>
 #include <dirent.h>
+#ifdef __APPLE__
 #include <mach/mach.h>
 #include <mach/mach_vm.h>
+#endif
 #include <sys/mman.h>
+#include <fstream>
 #include <sys/statvfs.h>
+#ifdef __APPLE__
 #include <sys/sysctl.h>
+#endif
 #include <unistd.h>
 #endif
 
@@ -351,12 +356,21 @@ void FillStat(const struct stat &h, BionicStat *s) {
     s->st_size = h.st_size;
     s->st_blksize = 4096;
     s->st_blocks = (h.st_size + 511) / 512;
+#ifdef __linux__
+    s->st_atime_ = h.st_atim.tv_sec;
+    s->st_atime_nsec = h.st_atim.tv_nsec;
+    s->st_mtime_ = h.st_mtim.tv_sec;
+    s->st_mtime_nsec = h.st_mtim.tv_nsec;
+    s->st_ctime_ = h.st_ctim.tv_sec;
+    s->st_ctime_nsec = h.st_ctim.tv_nsec;
+#else
     s->st_atime_ = h.st_atimespec.tv_sec;
     s->st_atime_nsec = h.st_atimespec.tv_nsec;
     s->st_mtime_ = h.st_mtimespec.tv_sec;
     s->st_mtime_nsec = h.st_mtimespec.tv_nsec;
     s->st_ctime_ = h.st_ctimespec.tv_sec;
     s->st_ctime_nsec = h.st_ctimespec.tv_nsec;
+#endif
 }
 #endif
 
@@ -401,6 +415,15 @@ std::string ProcSelfStat() {
     return s + "\n";
 }
 #else
+#ifdef __linux__
+int HostCpuCount() { return sysconf(_SC_NPROCESSORS_ONLN); }
+std::string ProcInfo(const char *path) {
+    std::ifstream in(path);
+    return std::string(std::istreambuf_iterator<char>(in), {});
+}
+std::string CpuInfo() { return ProcInfo("/proc/cpuinfo"); }
+std::string MemInfo() { return ProcInfo("/proc/meminfo"); }
+#else
 int HostCpuCount() {
     int n = 0;
     size_t size = sizeof(n);
@@ -432,7 +455,7 @@ std::string MemInfo() {
            std::to_string((uint64_t)vm.free_count * page / 1024) + " kB\nMemAvailable:   " +
            std::to_string(available / 1024) + " kB\n";
 }
-
+#endif
 std::string ProcSelfStat() {
     clock_t ticks = clock();
     const unsigned long long user = (unsigned long long)ticks * 100 / CLOCKS_PER_SEC;
@@ -989,6 +1012,7 @@ BIONIC_FN(int, closedir, void *dir) {
 
 namespace {
 
+#ifdef __APPLE__
 bool PrivateReadWrite(void *addr, size_t len) {
     mach_vm_address_t address = (mach_vm_address_t)addr;
     mach_vm_size_t size = 0;
@@ -1002,6 +1026,7 @@ bool PrivateReadWrite(void *addr, size_t len) {
            info.protection == (VM_PROT_READ | VM_PROT_WRITE) && !info.shared;
 }
 
+#endif
 int HostProt(int prot) {
     int r = PROT_NONE;
     if (prot & 1) r |= PROT_READ;
@@ -1058,6 +1083,9 @@ BIONIC_FN(int, mprotect, void *addr, size_t len, int prot) {
     return 0;
 }
 BIONIC_FN(int, madvise, void *addr, size_t len, int advice) {
+#ifdef __linux__
+    return ::madvise(addr, len, advice) == 0 ? 0 : FailWithHostErrno();
+#else
     if (advice == 4 && PrivateReadWrite(addr, len)) {
         if (::mmap(addr, len, PROT_READ | PROT_WRITE, MAP_FIXED | MAP_PRIVATE | MAP_ANON, -1, 0) == MAP_FAILED)
             memset(addr, 0, len);
@@ -1066,6 +1094,7 @@ BIONIC_FN(int, madvise, void *addr, size_t len, int advice) {
     if (advice == 4 || advice == 8)
         ::madvise(addr, len, MADV_FREE);
     return 0;
+#endif
 }
 BIONIC_FN(int, msync, void *addr, size_t len, int flags) {
     int hostFlags = (flags & 4) ? MS_SYNC : MS_ASYNC;
@@ -1258,7 +1287,11 @@ BIONIC_FN(int, prctl_impl, int option, ElfVaList *ap) {
             std::wstring w(name, name + strlen(name));
             SetThreadDescription(GetCurrentThread(), w.c_str());
 #else
+#ifdef __linux__
+            pthread_setname_np(pthread_self(), name);
+#else
             pthread_setname_np(name);
+#endif
 #endif
         }
         return 0;

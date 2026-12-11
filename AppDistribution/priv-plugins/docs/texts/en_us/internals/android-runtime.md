@@ -1,10 +1,10 @@
 # Android runtime
-The Android runtime runs the Android Roblox client on Windows and Apple silicon Macs without an emulator. It loads the client's `libroblox.so` straight into the host process, supplies the Linux, Android and Java pieces the library expects, and draws into an SDL3 window. The code lives in `AndroidRuntime/` and builds to `noobwarrior-android.exe` on Windows and `noobwarrior-android` on macOS. It builds with Clang targeting 64-bit Windows, which runs the x86_64 library, or arm64 macOS, which runs the arm64-v8a library.
+The Android runtime runs the Android Roblox client on x86-64 Linux, Windows and Apple silicon Macs without an emulator. It loads the client's `libroblox.so` straight into the host process, supplies the Linux, Android and Java pieces the library expects, and draws into an SDL3 window. The code lives in `AndroidRuntime/` and builds to `noobwarrior-android.exe` on Windows and `noobwarrior-android` on Linux and macOS. It builds with Clang targeting x86-64 Linux or 64-bit Windows, which run the x86_64 library, or arm64 macOS, which runs the arm64-v8a library.
 
 The only tested build is `2.748.1527` (x86_64 build id `00ce2627…`, arm64 build id `c9b85f90…`). Most of the runtime works through stable interfaces (exported JNI functions, NDK and libc calls), but a handful of patches find engine code by byte pattern. Those are listed under [Patches](#patches) and are the first thing to check on a new build.
 
 # How it is launched
-Importing an Android engine in Settings > Roblox Installations takes an APK, checks that it has a `libroblox.so` for the host (x86_64 on Windows, arm64-v8a on a Mac), and unpacks it into `<userdata>/engines/android-<version>/`. The library sits at the top of that folder and the rest of the APK goes under `root/`, which becomes the fake Android file system.
+Importing an Android engine in Settings > Roblox Installations takes an APK, checks that it has a `libroblox.so` for the host (x86_64 on Windows and Linux, arm64-v8a on a Mac), and unpacks it into `<userdata>/engines/android-<version>/`. The library sits at the top of that folder and the rest of the APK goes under `root/`, which becomes the fake Android file system.
 
 `Core::LaunchAndroidEngine()` in `Engine.cpp` starts the runtime with the library and root as arguments and passes everything else through the environment:
 
@@ -18,7 +18,12 @@ Importing an Android engine in Settings > Roblox Installations takes an APK, che
 | `NW_SESSION_TOKEN` | The launcher's session token, when it has one. Sent as the `.ROBLOSECURITY` cookie. |
 | `NW_GLES` | Set when `android.gles` is on, to use OpenGL ES through ANGLE instead of Vulkan. |
 
-On Windows the process is created with `DETACHED_PROCESS`, so it has no console. [Logging](#logging) explains why that is required. On macOS it is started with `posix_spawn` in its own session, with its standard streams on `/dev/null`.
+On Windows the process is created with `DETACHED_PROCESS`, so it has no console. [Logging](#logging) explains why that is required. On Linux and macOS it is started with `posix_spawn` in its own session, with its standard streams on `/dev/null`.
+
+## Linux
+Build the `NoobWarrior.QtGui` target to put `noobwarrior-android` beside the launcher. CMake uses system SDL 3.4 and Vulkan headers when available. On Arch the packages are `sdl3` and `vulkan-headers`. Running the client requires a Vulkan loader and driver. Linux uses Vulkan even if `android.gles` is enabled. Android media decoding is unavailable.
+
+The x86-64 loader uses the native Linux thread pointer, stack guard and syscall ABI. SDL supplies the Vulkan surface extension and creates the surface. When Wayland leaves the surface extent up to the application, the runtime reports the window size in pixels to the client.
 
 # Source layout
 | File | What it does |
