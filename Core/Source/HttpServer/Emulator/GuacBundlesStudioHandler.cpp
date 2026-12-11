@@ -21,7 +21,9 @@
 // File: GuacBundlesStudioHandler.cpp
 // Started by: Hattozo
 // Started on: 8/8/2026
-// Description:
+// Description: a note because the geniuses on Reddit kept making guacamole jokes:
+// GUAC stands for Global Universal App Configuration
+// TODO: Rename this file because it does more than being a handler for studio GUAC
 #include <NoobWarrior/HttpServer/Emulator/GuacBundlesStudioHandler.h>
 #include <NoobWarrior/NoobWarrior.h>
 
@@ -50,14 +52,11 @@ void GuacBundlesStudioHandler::OnRequest(evhttp_request *req, void *userdata) {
 
     std::string json;
     if (path == "/guac-v2/v1/bundles/app-policy") {
-        // GUAC v2 bundle endpoints return the policy dictionary directly. A missing key reads as
-        // off, and the Android app only shows its search button with SearchBar on.
-        // json = "{\"SearchBar\":true}";
+        // A list of random features that the roblox Luau app has
         json = GuacV2_V1_Bundles_AppPolicy_json;
     } else if (path == "/guac-v2/v1/bundles/intl-auth-compliance") {
         json = "{\"disableSignupCheckbox\":false}";
     } else {
-        // Preserve the older Studio response that this handler was originally written for.
         long long nowMs = std::chrono::duration_cast<std::chrono::milliseconds>(
             std::chrono::system_clock::now().time_since_epoch()).count();
         json =
