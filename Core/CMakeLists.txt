@@ -559,7 +559,18 @@ elseif (UNIX AND NOT APPLE)
     target_link_libraries(NoobWarrior.Core PRIVATE ${CMAKE_DL_LIBS})
 endif()
 
-target_include_directories(NoobWarrior.Core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/Include)
+# sol2 auto-detects a system Lua when one is installed. A Lua dev package adds
+# lua.hpp and lauxlib.h to /usr/include, and those pull in the system lua.h, which
+# redefines the Luau VM's types. Luau ships neither header, so SOL_LUAU pins sol2
+# to Luau, SOL_NO_LUA_HPP skips the C++ wrapper, and Include/LuauCompat/lauxlib.h
+# redirects the lauxlib probe to Luau's lualib.h.
+target_include_directories(NoobWarrior.Core PUBLIC
+    ${CMAKE_CURRENT_SOURCE_DIR}/Include
+    ${CMAKE_CURRENT_SOURCE_DIR}/Include/LuauCompat)
+target_compile_definitions(NoobWarrior.Core PUBLIC
+    SOL_LUAU=1
+    SOL_NO_LUA_HPP=1)
+
 target_link_libraries(NoobWarrior.Core PUBLIC
     OpenSSL::SSL
     OpenSSL::Crypto
