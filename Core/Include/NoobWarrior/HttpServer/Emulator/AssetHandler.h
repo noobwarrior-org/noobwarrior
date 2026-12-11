@@ -108,8 +108,8 @@ private:
     // upstreamQuery carries the engine's content-representation parameters through to assetdelivery;
     // without them it answers with a texture pack descriptor instead of the requested texture.
     void BeginProxyFetch(evhttp_request *req, int64_t id, int version, SqlDb::Response missResult,
-                         const std::string &upstreamQuery = "", bool tryFederated = false,
-                         bool tryRoblox = true);
+                         const std::string &upstreamQuery, bool tryFederated,
+                         bool tryRoblox, const std::string &accept);
     // Called on the event loop once a worker's network fetch finishes. The cpr result is decoded
     // into plain fields by the worker so this header doesn't depend on the HTTP client.
     void OnFetchComplete(std::shared_ptr<ProxyFetch> fetch, bool ok, long httpStatus, std::vector<unsigned char> data);
@@ -147,11 +147,12 @@ private:
     };
     std::unordered_map<std::string, std::shared_ptr<ProxyFetch>> mFetchesByKey;
     std::unordered_map<std::string, RecentBody> mRecentBodies;
+    std::deque<std::string> mRecentOrder;
     size_t mRecentBytes {0};
     void RememberBody(const std::string &key, const std::vector<unsigned char> &data);
 
-    static constexpr auto   kRecentBodyLifetime = std::chrono::minutes(5);
-    static constexpr size_t kRecentBodiesMaxBytes = 64 * 1024 * 1024;
+    static constexpr auto   kRecentBodyLifetime = std::chrono::minutes(10);
+    static constexpr size_t kRecentBodiesMaxBytes = 128 * 1024 * 1024;
 
     static constexpr size_t kProxyThreadCount = 8;
     static constexpr int    kProxyMaxAttempts = 3; // 1 try + 2 retries on transient failures

@@ -677,7 +677,9 @@ bool ServerEmulator::TryFetchFederatedAsset(int64_t id, std::vector<unsigned cha
         return false;
 
     for (const std::string &base : origins) {
-        cpr::Response res = cpr::Get(cpr::Url{base + std::to_string(id)},
+        // A primary emulator may be this very server. A miss must not
+        // enqueue another proxy job that waits on the original fetch.
+        cpr::Response res = cpr::Get(cpr::Url{base + std::to_string(id) + "&localOnly=true"},
                                      cpr::Timeout{std::chrono::milliseconds(3000)}, cpr::VerifySsl{false});
         if (res.error.code != cpr::ErrorCode::OK || res.status_code >= 400 || res.text.empty())
             continue;

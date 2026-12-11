@@ -40,6 +40,7 @@
 #include <fstream>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <system_error>
 #include <vector>
 
@@ -62,11 +63,11 @@ std::string LastPathSegment(const char *uri) {
 // The dictionary name in the URL is a content hash, so it is only ever a file
 // name; reject anything else rather than letting it walk the filesystem.
 bool IsSafeDictionaryName(const std::string &name) {
-    if (name.empty() || name.size() > 128 || !name.ends_with(".dcz"))
+    if (name.size() != 64 + 4 || !name.ends_with(".dcz"))
         return false;
-    for (const char c : name) {
+    for (const char c : std::string_view(name).substr(0, 64)) {
         const bool allowed = (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') ||
-                             (c >= 'A' && c <= 'F') || c == '.';
+                             (c >= 'A' && c <= 'F');
         if (!allowed)
             return false;
     }

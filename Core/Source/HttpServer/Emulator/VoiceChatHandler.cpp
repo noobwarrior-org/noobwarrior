@@ -24,11 +24,19 @@
 // Description: Voice eligibility endpoints and the local Team Test TURN relay.
 // (Disclaimer: Assisted by GPT 5.6 Sol)
 #if defined(NOOBWARRIOR_VOICE_TURN_RELAY)
+#ifdef _WIN32
 // iptypes.h exposes GetAdaptersAddresses and the GAA flags only when Winsock 2
 // has already been selected. Keep this before project/libevent headers because
 // windows.h otherwise selects the legacy Winsock 1 declarations under MinGW.
 #include <winsock2.h>
 #include <iphlpapi.h>
+#else
+#include <arpa/inet.h>
+#include <ifaddrs.h>
+#include <net/if.h>
+#include <fstream>
+#include <sstream>
+#endif
 #endif
 
 #include <NoobWarrior/HttpServer/Emulator/VoiceChatHandler.h>
@@ -152,12 +160,13 @@ bool IsUsableTurnIpv4(const sockaddr_in *address) {
         return false;
 
     const auto *octets = reinterpret_cast<const unsigned char *>(
-        &address->sin_addr.S_un.S_addr);
+        &address->sin_addr.s_addr);
     return octets[0] != 0 && octets[0] != 127 && octets[0] < 224 &&
            !(octets[0] == 169 && octets[1] == 254);
 }
 
 std::string FindTurnIpv4Address() {
+#ifdef _WIN32
     ULONG bufferSize = 16 * 1024;
     std::vector<unsigned char> buffer(bufferSize);
     constexpr ULONG flags = GAA_FLAG_SKIP_ANYCAST | GAA_FLAG_SKIP_MULTICAST |
@@ -196,7 +205,7 @@ std::string FindTurnIpv4Address() {
                     continue;
 
                 const auto *octets = reinterpret_cast<const unsigned char *>(
-                    &address->sin_addr.S_un.S_addr);
+                    &address->sin_addr.s_addr);
                 char text[16] {};
                 std::snprintf(text, sizeof(text), "%u.%u.%u.%u",
                     static_cast<unsigned>(octets[0]),
@@ -208,6 +217,44 @@ std::string FindTurnIpv4Address() {
         }
     }
     return {};
+#else
+    // Prefer the default LAN route over container bridges and other virtual adapters.
+    std::ifstream routes("/proc/net/route");
+    std::string line, preferred;
+    unsigned bestMetric = ~0u;
+    while (std::getline(routes, line)) {
+        std::istringstream row(line);
+        std::string iface, destination, gateway, flags, refs, use, mask;
+        unsigned metric;
+        if (row >> iface >> destination >> gateway >> flags >> refs >> use >> metric >> mask &&
+            destination == "00000000" && mask == "00000000" && metric < bestMetric) {
+            preferred = iface;
+            bestMetric = metric;
+        }
+    }
+
+    ifaddrs *interfaces = nullptr;
+    if (getifaddrs(&interfaces) != 0)
+        return {};
+    std::string result;
+    for (auto *it = interfaces; it; it = it->ifa_next) {
+        if (!it->ifa_addr || it->ifa_addr->sa_family != AF_INET ||
+            !(it->ifa_flags & IFF_UP) || (it->ifa_flags & (IFF_LOOPBACK | IFF_POINTOPOINT)))
+            continue;
+        auto *address = reinterpret_cast<const sockaddr_in *>(it->ifa_addr);
+        char text[INET_ADDRSTRLEN];
+        if (!IsUsableTurnIpv4(address) || !inet_ntop(AF_INET, &address->sin_addr, text, sizeof(text)))
+            continue;
+        if (preferred == it->ifa_name) {
+            result = text;
+            break;
+        }
+        if (result.empty())
+            result = text;
+    }
+    freeifaddrs(interfaces);
+    return result;
+#endif
 }
 
 void LogTurnRelay(juice_log_level_t level, const char *message) {

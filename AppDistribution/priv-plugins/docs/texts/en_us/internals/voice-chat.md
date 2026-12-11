@@ -12,7 +12,7 @@ Both versions send audio the same way, over WebRTC, through one shared selective
 | SFU | `VoiceSfu`, automatic mode | `VoiceSfu`, client-driven mode |
 
 # The SFU
-`VoiceSfu/` is a small library with no engine code in it. It builds into the LocalRcc sidecar with MSVC and Mbed TLS, and into Core with MinGW and OpenSSL. Both link the same pinned libdatachannel. Core hands libdatachannel its existing libjuice target through `Core/CMake/FindLibJuice.cmake`, because the TURN relay already links that exact commit and two copies would collide at link time.
+`VoiceSfu/` is a small library with no engine code in it. It builds into the LocalRcc sidecar with MSVC and Mbed TLS, and into Core with OpenSSL on Windows and Linux. Both link the same pinned libdatachannel. Core hands libdatachannel its existing libjuice target through `Core/CMake/FindLibJuice.cmake`, because the TURN relay already links that exact commit and two copies would collide at link time.
 
 Each participant has one publishing peer, which receives its microphone, and one subscription peer, which carries one send-only audio track per remote speaker. Packets arriving on a publisher are copied to every subscription route that names it. RTCP from a subscriber goes back to the publisher, and the `sdes:mid` header extension is rewritten when the subscriber's mid differs from the publisher's.
 

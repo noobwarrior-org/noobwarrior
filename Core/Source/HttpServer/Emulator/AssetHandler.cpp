@@ -23,6 +23,7 @@
 // Started on: 6/19/2025
 // Description: HTTP request handler that simulates the action of getting an asset from Roblox services.
 //              Some assistance by Claude Opus 4.8
+#include "MaterialTexture.h"
 #include <cpr/cpr.h>
 
 #include <NoobWarrior/HttpServer/Emulator/AssetHandler.h>
@@ -199,23 +200,22 @@ void AssetHandler::RememberBody(const std::string &key, const std::vector<unsign
     if (data.size() > kRecentBodiesMaxBytes / 8)
         return;
     const auto now = std::chrono::steady_clock::now();
-    if (auto existing = mRecentBodies.find(key); existing != mRecentBodies.end()) {
-        mRecentBytes -= existing->second.Data.size();
-        mRecentBodies.erase(existing);
+    // Fixed TTL and one in-flight fetch per key keep eviction in insertion order.
+    // Avoid scanning every cached body on the HTTP thread for each texture.
+    while (!mRecentOrder.empty()) {
+        auto oldest = mRecentBodies.find(mRecentOrder.front());
+        if (oldest != mRecentBodies.end()) {
+            if (oldest->second.Expires > now && mRecentBytes + data.size() <= kRecentBodiesMaxBytes &&
+                mRecentOrder.size() < 4096)
+                break;
+            mRecentBytes -= oldest->second.Data.size();
+            mRecentBodies.erase(oldest);
+        }
+        mRecentOrder.pop_front();
     }
-    // Expired bodies go first, then the ones closest to expiring, until the new one fits.
-    std::erase_if(mRecentBodies, [&](const auto &entry) {
-        const bool expired = entry.second.Expires <= now;
-        if (expired)
-            mRecentBytes -= entry.second.Data.size();
-        return expired;
-    });
-    while (!mRecentBodies.empty() && mRecentBytes + data.size() > kRecentBodiesMaxBytes) {
-        auto oldest = std::min_element(mRecentBodies.begin(), mRecentBodies.end(),
-            [](const auto &a, const auto &b) { return a.second.Expires < b.second.Expires; });
-        mRecentBytes -= oldest->second.Data.size();
-        mRecentBodies.erase(oldest);
-    }
+    if (mRecentBodies.contains(key))
+        return;
+    mRecentOrder.push_back(key);
     mRecentBodies[key] = {data, now + kRecentBodyLifetime};
     mRecentBytes += data.size();
 }
@@ -301,6 +301,22 @@ void AssetHandler::RunProxyWorker() {
                 break;
             }
             std::this_thread::sleep_for(std::chrono::milliseconds(150 * (attempt + 1)));
+        }
+
+        // Legacy Studio asks for a DXT channel, but asset delivery can now
+        // return a pack descriptor instead. Resolve its numeric image ids on
+        // the worker, before sharing the result with followers or the cache.
+        if (ok && httpStatus == 200 && !body.empty()) {
+            ok = MaterialTexture::Resolve(fetch->Accept, body, [&](int64_t imageId) {
+                if (!mPoolRunning)
+                    return MaterialTexture::Bytes{};
+                session.SetHeader(cpr::Header{});
+                session.SetUrl(cpr::Url{"https://assetdelivery.roblox.com/v1/asset/?id=" + std::to_string(imageId)});
+                auto image = session.Get();
+                if (image.error.code != cpr::ErrorCode::OK || image.status_code != 200)
+                    return MaterialTexture::Bytes{};
+                return MaterialTexture::Bytes(image.text.begin(), image.text.end());
+            });
         }
 
         // The fetch is done; everything else (the reply, the DB write) happens on the event loop.
@@ -516,6 +532,21 @@ bool AssetHandler::RedirectToSelfForResolution(evhttp_request *req, const char *
     return true;
 }
 
+// Batch clients carry the requested format in the location URL. Only
+// promote known texture types to a header, never arbitrary query text.
+static std::string_view AssetAccept(evhttp_request *req, evkeyvalq *query) {
+    const char *header = evhttp_find_header(evhttp_request_get_input_headers(req), "Accept");
+    if (const char *value = evhttp_find_header(query, "accept")) {
+        const std::string_view format(value);
+        if (format == "rbx-format/color_dxt" || format == "rbx-format/norm_dxt" ||
+            format == "rbx-format/spec_dxt" || format == "ktx/dxt")
+            return format;
+    }
+    // curl supplies */* when Accept is absent. Share that in-flight fetch
+    // between Studio and Android even when one sends the default explicitly.
+    return header && std::string_view(header) != "*/*" ? header : "";
+}
+
 void AssetHandler::OnRequest(evhttp_request *req, void *userdata) {
     const char* uri = evhttp_request_get_uri(req);
     evhttp_connection* conn = evhttp_request_get_connection(req);
@@ -550,10 +581,8 @@ void AssetHandler::OnRequest(evhttp_request *req, void *userdata) {
     // without this header) for all of colour/normal/specular -> flat, untextured materials. For these
     // requests skip the map and cache and always proxy, forwarding the Accept so each representation is
     // fetched correctly. (Guarded to numeric ids so legacy rbxmtl-*.dds filename lookups are untouched.)
-    const char *acceptHdr = evhttp_find_header(evhttp_request_get_input_headers(req), "Accept");
-    bool isMaterialFormat = acceptHdr &&
-        (std::string_view(acceptHdr).starts_with("rbx-format/") ||
-         std::string_view(acceptHdr) == "ktx/dxt");
+    const std::string_view acceptHdr = AssetAccept(req, &headers);
+    bool isMaterialFormat = acceptHdr.starts_with("rbx-format/") || acceptHdr == "ktx/dxt";
     /* The batch reply put the engine's chosen representation into this URL (see AssetBatchHandler).
      * Carry it upstream: assetdelivery answers a bare id with a 268-byte
      * "<roblox><texturepack_version>" descriptor rather than a texture, so a fetch that loses the
@@ -687,10 +716,18 @@ void AssetHandler::OnRequest(evhttp_request *req, void *userdata) {
 
     std::vector<unsigned char> data;
     std::string hash;
-    SqlDb::Response res = mEmuDbManager->RetrieveAssetData(id, ver, &data, &hash);
+    // The id-only blob cannot satisfy a negotiated texture. Avoid reading it
+    // from disk just to discard it for every mip level.
+    SqlDb::Response res = bypassForMaterial ? SqlDb::Response::NotFound
+                                           : mEmuDbManager->RetrieveAssetData(id, ver, &data, &hash);
 
-    bool needFetch = bypassForMaterial
-                  || res == SqlDb::Response::NotFound
+    const char *localOnly = evhttp_find_header(&headers, "localOnly");
+    if (localOnly && std::string_view(localOnly) == "true") {
+        ReplyWithAsset(req, res, data, hash);
+        return;
+    }
+
+    bool needFetch = res == SqlDb::Response::NotFound
                   || res == SqlDb::Response::MissingBlob
                   || (res == SqlDb::Response::Success && data.empty());
     
@@ -711,10 +748,10 @@ void AssetHandler::OnRequest(evhttp_request *req, void *userdata) {
     bool tryFederated = !bypassForMaterial && mServerEmulator->HasFederatedOrigins();
 
     bool proxyEnabled = mServerEmulator->GetCore()->GetRegistry()->GetKeyValue<bool>("emu.enable_roblox_proxy").value_or(true);
-    auto robloxFallback = [this, id, ver, res, proxyEnabled, tryFederated, upstreamQuery](evhttp_request *r) {
+    auto robloxFallback = [this, id, ver, res, proxyEnabled, tryFederated, upstreamQuery, accept = std::string(acceptHdr)](evhttp_request *r) {
         // Either source needs the worker; only give up outright when neither is available.
         if (proxyEnabled || tryFederated)
-            BeginProxyFetch(r, id, ver, res, upstreamQuery, tryFederated, proxyEnabled); // reply happens later, in OnFetchComplete
+            BeginProxyFetch(r, id, ver, res, upstreamQuery, tryFederated, proxyEnabled, accept); // reply happens later, in OnFetchComplete
         else
             ReplyWithAsset(r, res, std::vector<unsigned char>{}, std::string{});
     };
@@ -744,7 +781,8 @@ void AssetHandler::OnRequest(evhttp_request *req, void *userdata) {
 }
 
 void AssetHandler::BeginProxyFetch(evhttp_request *req, int64_t id, int version, SqlDb::Response missResult,
-                                   const std::string &upstreamQuery, bool tryFederated, bool tryRoblox) {
+                                   const std::string &upstreamQuery, bool tryFederated, bool tryRoblox,
+                                   const std::string &accept) {
     Core *core = mServerEmulator->GetCore();
 
     auto fetch = std::make_shared<ProxyFetch>();
@@ -765,8 +803,7 @@ void AssetHandler::BeginProxyFetch(evhttp_request *req, int64_t id, int version,
     // Forward the engine's Accept header so assetdelivery returns the requested texture
     // representation (rbx-format/{color,norm,spec}_dxt or ktx/dxt) instead of the baseline XML
     // descriptor; the same id yields a different texture per representation.
-    if (const char *accept = evhttp_find_header(evhttp_request_get_input_headers(req), "Accept"))
-        fetch->Accept = accept;
+    fetch->Accept = accept;
 
     if (auto *acc = core->GetRbxKeychain()->GetActiveAccount())
         fetch->Cookie = ".ROBLOSECURITY=" + acc->Token + ";";
@@ -795,8 +832,7 @@ void AssetHandler::BeginProxyFetch(evhttp_request *req, int64_t id, int version,
             ReplyWithAsset(req, SqlDb::Response::Success, recent->second.Data, "");
             return;
         }
-        mRecentBytes -= recent->second.Data.size();
-        mRecentBodies.erase(recent);
+        // RememberBody removes expired entries from the front of the queue.
     }
 
     // Get told if the client disconnects before the fetch finishes.

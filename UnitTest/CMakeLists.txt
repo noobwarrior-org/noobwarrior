@@ -24,6 +24,7 @@ target_sources(NoobWarrior.UnitTest PRIVATE
     PRNTTest.cpp
     PROPTest.cpp
     StudioServerPlaceCacheTest.cpp
+    MaterialTextureTest.cpp
     VoiceSfuSdpTest.cpp
     RenderTest.cpp
 )

@@ -108,8 +108,8 @@ CPMAddPackage("gh:nlohmann/json#v3.11.3")
 # Roblox's voice client deliberately gathers relay candidates only. Core owns
 # the lightweight TURN server, its public advertised address and short-lived
 # credentials; LocalRCC remains the version-specific WebRTC/RemoteEvent bridge.
-# The relay is currently Windows-only. libjuice is MPL-2.0.
-if (WIN32)
+# libjuice is MPL-2.0.
+if (WIN32 OR CMAKE_SYSTEM_NAME STREQUAL "Linux")
     CPMAddPackage(
         NAME noobwarrior_libjuice
         GITHUB_REPOSITORY "paullouisageneau/libjuice"
@@ -202,8 +202,8 @@ if (WIN32)
     )
     target_link_libraries(noobwarrior_voice_juice PRIVATE
         Threads::Threads
-        ws2_32
-        bcrypt
+        $<$<PLATFORM_ID:Windows>:ws2_32>
+        $<$<PLATFORM_ID:Windows>:bcrypt>
     )
     set_property(TARGET noobwarrior_voice_juice PROPERTY
         POSITION_INDEPENDENT_CODE ON)
@@ -442,6 +442,7 @@ target_sources(NoobWarrior.Core PRIVATE
     Source/HttpServer/Emulator/TeleportAuthorizeHandler.cpp
     Source/Video/VideoTranscoder.cpp
     Source/HttpServer/Emulator/AssetHandler.cpp
+    Source/HttpServer/Emulator/MaterialTexture.cpp
     Source/HttpServer/Emulator/VideoHandler.cpp
     Source/HttpServer/Emulator/AssetBatchHandler.cpp
     Source/HttpServer/Emulator/AssetThumbnailJsonHandler.cpp
@@ -591,11 +592,11 @@ target_link_libraries(NoobWarrior.Core PUBLIC
     libzip::zip
     pugixml-static
 )
-if (WIN32)
+if (TARGET NoobWarrior.VoiceSfu)
     target_link_libraries(NoobWarrior.Core PRIVATE
         noobwarrior_voice_juice
         NoobWarrior.VoiceSfu
-        iphlpapi)
+        $<$<PLATFORM_ID:Windows>:iphlpapi>)
     target_compile_definitions(NoobWarrior.Core PRIVATE
         NOOBWARRIOR_VOICE_TURN_RELAY=1
         NOOBWARRIOR_VOICE_SFU=1)

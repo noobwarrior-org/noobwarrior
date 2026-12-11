@@ -19,7 +19,7 @@ env:
 
 jobs:
   linux:
-    name: Linux (Core, NoGui, QtGui, UnitTest)
+    name: Linux (Core, NoGui, QtGui, AndroidRuntime, UnitTest)
     runs-on: ubuntu-24.04
     steps:
       - name: Checkout
@@ -36,7 +36,21 @@ jobs:
             libglib2.0-dev \
             libsecret-1-dev \
             libxkbcommon-dev \
-            libgl-dev
+            libgl-dev \
+            libegl-dev libdrm-dev libgbm-dev \
+            libwayland-dev wayland-protocols libdecor-0-dev \
+            libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxi-dev \
+            libxfixes-dev libxss-dev libxtst-dev libxkbcommon-x11-dev \
+            libasound2-dev libpulse-dev libpipewire-0.3-dev libudev-dev
+
+      # The generated Vulkan thunks need newer headers than Ubuntu 24.04 ships.
+      - name: Check out Vulkan headers
+        uses: actions/checkout@v4
+        with:
+          repository: KhronosGroup/Vulkan-Headers
+          ref: v1.4.357
+          path: .cache/vulkan-headers
+          persist-credentials: false
 
       - name: Install Qt 6.8.3
         uses: jurplel/install-qt-action@v4
@@ -66,7 +80,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: .cache/cpm
-          key: cpm-linux-${{ hashFiles('CMakeLists.txt', 'Core/CMakeLists.txt', 'UnitTest/CMakeLists.txt') }}
+          key: cpm-linux-${{ hashFiles('CMakeLists.txt', 'Core/CMakeLists.txt', 'UnitTest/CMakeLists.txt', 'AndroidRuntime/CMakeLists.txt') }}
           restore-keys: |
             cpm-linux-
 
@@ -83,7 +97,9 @@ jobs:
             -DNOOBWARRIOR_TARGET_UNITTEST=ON \
             -DNOOBWARRIOR_TARGET_HOOK=OFF \
             -DNOOBWARRIOR_TARGET_INJECTOR=OFF \
-            -DNOOBWARRIOR_TARGET_ANDROIDRUNTIME=OFF
+            -DNOOBWARRIOR_TARGET_ANDROIDRUNTIME=ON \
+            -DNOOBWARRIOR_VULKAN_INCLUDE_DIR="${GITHUB_WORKSPACE}/.cache/vulkan-headers/include" \
+            -DCMAKE_DISABLE_FIND_PACKAGE_SDL3=ON
 
       - name: Build
         run: |
@@ -91,6 +107,7 @@ jobs:
             NoobWarrior.Core \
             NoobWarrior.NoGui \
             NoobWarrior.QtGui \
+            NoobWarrior.AndroidRuntime \
             NoobWarrior.UnitTest
 
       - name: Run unit tests
@@ -112,6 +129,7 @@ jobs:
         run: |
           mkdir -p dist/linux
           cp build/QtGui/noobwarrior dist/linux/
+          cp build/QtGui/noobwarrior-android dist/linux/
           cp build/NoGui/noobwarrior-cli dist/linux/
           cp -r AppDistribution/. dist/linux/
 
@@ -419,7 +437,7 @@ jobs:
             cp -f artifacts/noobwarrior-hooks/* "release/noobwarrior-${platform}/"
           done
 
-          chmod +x release/noobwarrior-linux-x86_64/noobwarrior release/noobwarrior-linux-x86_64/noobwarrior-cli
+          chmod +x release/noobwarrior-linux-x86_64/noobwarrior release/noobwarrior-linux-x86_64/noobwarrior-android release/noobwarrior-linux-x86_64/noobwarrior-cli
           chmod +x release/noobwarrior-macos-arm64/noobwarrior release/noobwarrior-macos-arm64/noobwarrior-android release/noobwarrior-macos-arm64/noobwarrior-cli
 
       - name: Upload Linux bundle
