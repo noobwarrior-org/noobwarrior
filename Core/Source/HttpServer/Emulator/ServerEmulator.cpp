@@ -1673,6 +1673,11 @@ ServerEmulator::GameDirectory ServerEmulator::ReadGameDirectory() {
             game.CreatorName = dbm->GetItemName(ItemType::User, summary->UserId.value_or(selfUserId)).value_or(selfUserName);
         }
 
+        std::string placeHash;
+        if (dbm->RetrieveAssetDataHash(rootPlaceId, 0, &placeHash) == SqlDb::Response::Success &&
+            placeHash.size() == 64)
+            game.PlaceHash = std::move(placeHash);
+
         std::vector<unsigned char> icon = dbm->RetrieveImageData(ItemType::Universe, universeId);
         if (!icon.empty()) {
             game.IconHash = Sha256Hex(icon.data(), icon.size());
@@ -1698,6 +1703,7 @@ void ServerEmulator::SendGameDirectory(const MasterAnnounce &settings, const Gam
             {"CreatorType", game.CreatorType},
             {"Updated", game.Updated},
             {"IconHash", game.IconHash},
+            {"PlaceHash", game.PlaceHash},
             {"Players", game.Players},
             {"PlayerIds", game.PlayerIds},
         });

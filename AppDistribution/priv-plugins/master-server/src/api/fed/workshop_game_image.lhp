@@ -1,0 +1,21 @@
+<?lua
+-- ////////////////////////////////////////////////////////////////////////////////
+-- noobWarrior
+-- Plugin: Master Server
+-- File: api/fed/workshop_game_image.lhp
+-- Description: Public federation endpoint - an image from inside one of this master's Workshop games
+-- Started by: Hattozo
+-- Started on: 12/12/2026
+-- ////////////////////////////////////////////////////////////////////////////////
+local body = _G.MASTERSERVER_GAMES.Image(_GET["id"], "", tostring(_GET["type"] or "Asset"), _GET["item"])
+local iconType = body and _G.MASTERSERVER_ICON_TYPE(body)
+if not iconType then
+    header("Cache-Control: max-age=60")
+    http_response_code(404)
+    die("")
+end
+header("Content-Type: " .. iconType.mime)
+header("Cache-Control: public, max-age=3600")
+http_response_code(200)
+die(body)
+?>

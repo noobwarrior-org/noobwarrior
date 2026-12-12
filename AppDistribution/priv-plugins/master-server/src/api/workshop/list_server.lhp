@@ -1,0 +1,23 @@
+<?lua
+-- ////////////////////////////////////////////////////////////////////////////////
+-- noobWarrior
+-- Plugin: Master Server
+-- File: api/workshop/list_server.lhp
+-- Description: Creates or updates a server-only Games listing for a game the user's emulator hosts
+-- Started by: Hattozo
+-- Started on: 12/12/2026
+-- ////////////////////////////////////////////////////////////////////////////////
+if _SERVER.REQUEST_METHOD ~= "POST" then
+    http_response_code(405)
+    die("Request method needs to be POST")
+end
+local user = _G.MASTERSERVER_RESOLVE_SESSION_USER(_COOKIE[".ROBLOSECURITY"])
+local target, err = _G.MASTERSERVER_GAMES.SaveServerOnly(user, _POST)
+if target == nil then
+    http_response_code(user == nil and 401 or 400)
+    die(tostring(err))
+end
+header("Location: " .. target)
+http_response_code(302)
+die("")
+?>

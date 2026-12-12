@@ -77,6 +77,14 @@ bool SqlDb::Fail() {
     return mFailReason != FailReason::None;
 }
 
+void SqlDb::Close() {
+    if (mDb != nullptr) {
+        sqlite3_close_v2(mDb);
+        mDb = nullptr;
+    }
+    mFailReason = FailReason::Uninitialized;
+}
+
 bool SqlDb::ExecStatement(const std::string &stmtStr) {
 	int res = sqlite3_exec(mDb, stmtStr.c_str(), nullptr, nullptr, nullptr);
 	return res == SQLITE_OK;

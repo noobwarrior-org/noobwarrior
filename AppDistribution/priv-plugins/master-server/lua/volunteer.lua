@@ -92,6 +92,14 @@ local function hostEligible(host, job)
     if (tonumber(host.MaxDbSizeMb) or 0) * 1024 * 1024 < (tonumber(job.SizeBytes) or 0) then return false end
     if job.EngineDate and not host.SupportsEngineDate then return false end
     if type(host.SupportedEras) == "table" and next(host.SupportedEras) == nil then return false end
+    local placeId = tonumber(job.PlaceId)
+    if placeId and host.RunningPlaceIds and host.RunningPlaceIds[placeId] then return false end
+    for _, other in pairs(_G.VOLUNTEER_JOBS) do
+        if other ~= job and other.HostIdentity == host.Identity and tonumber(other.PlaceId) == placeId
+            and other.State ~= "stopped" and other.State ~= "failed" then
+            return false
+        end
+    end
     return true
 end
 
@@ -102,6 +110,7 @@ local function pickHost(job, preferredRegion, preferVerified)
             local score = (tonumber(host.FreeSlots) or 0)
             if preferredRegion and preferredRegion ~= "" and host.Region == preferredRegion then score = score + 1000 end
             if preferVerified and host.Verified then score = score + 500 end
+            if host.CachedHashes and host.CachedHashes[tostring(job.Hash or "")] then score = score + 700 end
             if not bestScore or score > bestScore then
                 best, bestScore = host, score
             end
@@ -203,6 +212,15 @@ function volunteer.Register(user, body, remoteIp)
         end
     end
 
+    local cachedHashes, runningPlaceIds = {}, {}
+    for i, h in ipairs(type(body.CachedHashes) == "table" and body.CachedHashes or {}) do
+        h = tostring(h):lower()
+        if i <= 64 and #h == 64 and h:match("^%x+$") then cachedHashes[h] = true end
+    end
+    for i, id in ipairs(type(body.RunningPlaceIds) == "table" and body.RunningPlaceIds or {}) do
+        if i <= 256 and tonumber(id) then runningPlaceIds[tonumber(id)] = true end
+    end
+
     local verified = false
     pcall(function()
         verified = core.HasPermission(user, "volunteer.verified") == true
@@ -239,6 +257,8 @@ function volunteer.Register(user, body, remoteIp)
         Reachable = existing and existing.Reachable or nil,
         LastProbe = existing and existing.LastProbe or 0,
         Reserved = reserved,
+        CachedHashes = cachedHashes,
+        RunningPlaceIds = runningPlaceIds,
     }
     _G.VOLUNTEER_POOL[identity] = host
     probeHost(identity)
@@ -337,7 +357,7 @@ local function localManifest(submissionId)
     local row = firstRow(db():QueryTyped(
         "SELECT Id, Name, Description, Type, Filename, SizeBytes, Hash, UploaderId, " ..
         "Version, EngineDate, PlaceId, MaxPlayers, DependenciesJson, ManifestSignature, UpdatedTimestamp " ..
-        "FROM WorkshopSubmission WHERE Id = ?;", submissionId))
+        "FROM WorkshopSubmission WHERE Id = ? AND ServerOnly = 0;", submissionId))
     if row == nil then return nil, "submission not found" end
 
     local version = tonumber(row.Version) or 1

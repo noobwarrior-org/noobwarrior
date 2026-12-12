@@ -92,7 +92,7 @@ if existing then
     local updated = _G.MASTERSERVER_DB:QueryTyped(
         "UPDATE WorkshopSubmission SET Name = ?, Description = ?, Type = ?, Filename = ?, SizeBytes = ?, " ..
         "Hash = ?, Version = ?, EngineDate = NULLIF(?, 0), PlaceId = NULLIF(?, 0), MaxPlayers = ?, " ..
-        "DependenciesJson = NULLIF(?, ''), UpdatedTimestamp = unixepoch() WHERE Id = ?;",
+        "DependenciesJson = NULLIF(?, ''), PlaceHash = NULL, ServerOnly = 0, UpdatedTimestamp = unixepoch() WHERE Id = ?;",
         up.Name, up.Description, up.Type, up.Filename, up.ReceivedBytes,
         digest, version, engineDate or 0, placeId or 0, maxPlayers, dependenciesJson or "", submissionId)
     if updated == false then
@@ -126,6 +126,9 @@ local manifestSignature = _G.MASTERSERVER_SIGN_WORKSHOP(
 _G.MASTERSERVER_DB:QueryTyped(
     "UPDATE WorkshopSubmission SET ManifestSignature = ? WHERE Id = ?;", manifestSignature, submissionId)
 
+local placeHash = _G.MASTERSERVER_GAMES.SubmissionPlaceHash({
+    Id = submissionId, Type = up.Type, Hash = digest, PlaceId = placeId })
+
 if existing and tostring(existing.Hash or "") ~= digest then
     local stillReferenced = _G.MASTERSERVER_DB:QueryTyped(
         "SELECT 1 FROM WorkshopSubmission WHERE Hash = ? LIMIT 1;", existing.Hash)
@@ -148,6 +151,7 @@ die(json.stringify({
     Version           = version,
     EngineDate         = engineDate,
     PlaceId           = placeId,
+    PlaceHash         = placeHash,
     Updated           = existing ~= nil,
     ManifestSignature = manifestSignature,
 }))

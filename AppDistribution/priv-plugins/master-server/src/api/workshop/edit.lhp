@@ -69,7 +69,7 @@ local signature = _G.MASTERSERVER_SIGN_WORKSHOP(
 
 local updated = _G.MASTERSERVER_DB:QueryTyped(
     "UPDATE WorkshopSubmission SET Name = ?, Description = ?, Type = ?, " ..
-    "PlaceId = NULLIF(?, 0), EngineDate = NULLIF(?, 0), ManifestSignature = ?, " ..
+    "PlaceId = NULLIF(?, 0), EngineDate = NULLIF(?, 0), ManifestSignature = ?, PlaceHash = NULL, " ..
     "UpdatedTimestamp = unixepoch() WHERE Id = ?;",
     name, description, kind, placeId or 0, engineDate or 0, signature, id)
 if updated == false then

@@ -463,14 +463,19 @@ void WorkshopPage::ShowDetails(int64_t submissionId, const QString &origin) {
 
         mTitle->setText(QString("%1%2").arg(mCurrentName,
             origin.isEmpty() ? QString() : QString("  [%1]").arg(origin)));
-        mTypeValue->setText(mCurrentIsPlugin ? "Plugin" : "Database");
+        // A server-only listing has no file: it is joined from its page on the master's website.
+        const bool serverOnly = item.value("ServerOnly", false);
+        mTypeValue->setText(mCurrentIsPlugin ? "Plugin" : (serverOnly ? "Server-only game" : "Database"));
         const int64_t placeId = item.contains("PlaceId") && item["PlaceId"].is_number_integer()
             ? item["PlaceId"].get<int64_t>() : 0;
-        const bool playable = !mCurrentIsPlugin && placeId > 0;
+        const bool playable = !mCurrentIsPlugin && placeId > 0 && !serverOnly;
         mPlayButton->setVisible(playable);
         mPlaySoloButton->setVisible(playable);
+        mSubscribeButton->setVisible(!serverOnly);
+        mDownloadButton->setVisible(!serverOnly);
         mUploaderValue->setText(QString::fromStdString(item.value("Uploader", std::string{})));
-        mSizeValue->setText(QString::fromStdString(item.value("SizeText", std::string{})));
+        mSizeValue->setText(serverOnly ? QString("Hosted only")
+            : QString::fromStdString(item.value("SizeText", std::string{})));
 
         auto created = item.value("CreatedTimestamp", static_cast<int64_t>(0));
         mPostedValue->setText(created > 0

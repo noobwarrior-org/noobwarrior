@@ -258,6 +258,37 @@
     margin: 0;
 }
 
+.gp-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5em;
+    padding-top: 0.75em;
+    border-top: 1px solid var(--nw-divider);
+}
+
+.gp-action-btn,
+.gp-action-btn:visited {
+    display: inline-flex;
+    align-items: center;
+    padding: 0.3em 0.9em;
+    border: 1px solid var(--nw-input-border);
+    border-radius: 3px;
+    background-color: var(--nw-surface);
+    color: var(--nw-text-muted);
+    font: inherit;
+    text-decoration: none;
+    cursor: pointer;
+}
+
+.gp-action-btn:hover {
+    background-color: var(--nw-hover);
+    color: var(--nw-text);
+}
+
+.gp-action-danger:hover {
+    color: var(--nw-danger-text);
+}
+
 .gp-fav-form {
     display: inline-flex;
     margin: 0;

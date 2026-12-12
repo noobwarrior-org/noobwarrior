@@ -28,6 +28,7 @@ MASTERSERVER_FEDERATION = {
     SelfBaseUrl = function() return "http://localhost" end,
 }
 
+MASTERSERVER_GAMES = { Get = function() return nil end }
 local file = assert(io.open(root .. "src/api/workshop/play.lhp"))
 local endpoint = assert(loadstring(file:read("*a"):match("<%?lua(.-)%?>")))
 file:close()
@@ -80,4 +81,28 @@ play("saved", "abc", 503)
 manifest.EngineDate = 1767225600
 manifest.PlaceId = 2
 play("saved", "abc", 503)
+
+local function volunteerHost(name, extra)
+    local h = { Identity = name, Ip = "10.0.0.1", Port = 8080, MaxDbSizeMb = 100, Reachable = true,
+        FreeSlots = 2, SupportsEngineDate = true }
+    for k, v in pairs(extra or {}) do h[k] = v end
+    return h
+end
+local function assign(placeId, hash, region)
+    return volunteer.AssignNext({ JobId = "j-" .. tostring(placeId) .. tostring(region), PlaceId = placeId, Hash = hash,
+        SizeBytes = 1, EngineDate = 1, PreferredRegion = region })
+end
+for k in pairs(VOLUNTEER_JOBS) do VOLUNTEER_JOBS[k] = nil end
+VOLUNTEER_POOL = { cold = volunteerHost("cold", { FreeSlots = 4 }),
+    warm = volunteerHost("warm", { CachedHashes = { cafe = true } }) }
+assert(assign(10, "cafe").Identity == "warm", "a volunteer with the file cached wins")
+VOLUNTEER_POOL = { cold = volunteerHost("cold", { Region = "eu" }),
+    warm = volunteerHost("warm", { CachedHashes = { cafe = true } }) }
+assert(assign(11, "cafe", "eu").Identity == "cold", "region still outweighs the cache")
+VOLUNTEER_POOL = { busy = volunteerHost("busy", { FreeSlots = 9, RunningPlaceIds = { [12] = true } }),
+    free = volunteerHost("free") }
+assert(assign(12, "beef").Identity == "free", "a host already running that place is skipped")
+VOLUNTEER_JOBS.other = { JobId = "other", HostIdentity = "free", PlaceId = 13, State = "starting" }
+VOLUNTEER_POOL = { free = volunteerHost("free") }
+assert(assign(13, "beef") == nil, "nor one the master just gave a job for that place")
 print("Workshop play tests passed")

@@ -545,10 +545,13 @@ int LuaState::Open() {
     auto zipFsType = new_usertype<ZipFileSystem>("ZipFileSystem", sol::constructors<ZipFileSystem(const std::filesystem::path&)>(), sol::base_classes, sol::bases<VirtualFileSystem>());
 
     auto sqlDbType = new_usertype<SqlDb>("SqlDb", sol::no_constructor);
-    sqlDbType["new"] = [this](std::string url, std::string logName) {
+    sqlDbType["new"] = [this](std::string url, std::string logName, sol::optional<bool> readOnly) {
         std::filesystem::path path = Url(url).ResolveAsLocalPath(mCore);
-        return std::make_unique<SqlDb>(path.string(), !logName.empty() ? logName : "SqlDb");
+        return std::make_unique<SqlDb>(path.string(), !logName.empty() ? logName : "SqlDb",
+            readOnly.value_or(false) ? SqlDb::OpenMode::ReadOnly : SqlDb::OpenMode::ReadWrite);
     };
+    sqlDbType["Fail"] = &SqlDb::Fail;
+    sqlDbType["Close"] = &SqlDb::Close;
     sqlDbType["ExecStatement"] = &SqlDb::ExecStatement;
     sqlDbType["SetPragma"] = &SqlDb::SetPragma;
     sqlDbType["GetFileName"] = &SqlDb::GetFileName;
@@ -658,7 +661,9 @@ int LuaState::Open() {
     auto emuDbType = new_usertype<EmuDb>("EmuDb", sol::no_constructor, sol::base_classes, sol::bases<SqlDb>());
     emuDbType["new"] = [this](std::string url, sol::variadic_args va) {
         std::filesystem::path path = Url(url).ResolveAsLocalPath(mCore);
-        return std::make_unique<EmuDb>(path.string(), va.size() > 0 ? va.get<bool>(0) : false);
+        const bool readOnly = va.size() > 1 && va.get<bool>(1);
+        return std::make_unique<EmuDb>(path.string(), va.size() > 0 ? va.get<bool>(0) : false,
+            readOnly ? SqlDb::OpenMode::ReadOnly : SqlDb::OpenMode::ReadWrite);
     };
 
     emuDbType["IsZstdCompressed"] = [stringToBytes](const std::string &data) -> bool {

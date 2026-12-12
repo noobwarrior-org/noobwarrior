@@ -265,40 +265,29 @@ homeContext = {
 
     LoadGames = function(limit)
         limit = tonumber(limit) or 8
-        local out, seen = {}, {}
-        for _, g in ipairs(_G.MASTERSERVER_FEDERATION.LocalGames() or {}) do
-            if #out >= limit then break end
-            local key = tostring(g.RootPlaceId) .. "@" .. tostring(g.EmulatorIp or "") .. ":" .. tostring(g.EmulatorPort or 0)
-            if not seen[key] then
-                seen[key] = true
-                local iconUrl = (g.IconHash and g.IconHash ~= "") and ("/v1/emu-game-icon?hash=" .. urlEnc(g.IconHash)) or nil
-                local players = tonumber(g.Players) or 0
-                out[#out + 1] = {
-                    Name = g.Name or "Untitled game",
-                    Url = string.format("/join?emu=%s&port=%d&placeId=%d",
-                        urlEnc(tostring(g.EmulatorIp or "")), tonumber(g.EmulatorPort) or 0, tonumber(g.RootPlaceId) or 0),
-                    IconUrl = iconUrl,
-                    HasIcon = iconUrl ~= nil,
-                    Meta = players > 0 and (games.number(players) .. " playing") or tostring(g.EmulatorName or "Hosted"),
-                    Live = players > 0,
-                }
-            end
+        local out = {}
+        for _, g in ipairs(_G.MASTERSERVER_GAMES.List({ Limit = limit })) do
+            out[#out + 1] = {
+                Name = g.Name,
+                Url = g.Url,
+                IconUrl = g.ThumbnailUrl,
+                HasIcon = g.ThumbnailUrl ~= nil,
+                Meta = g.Players > 0 and (games.number(g.Players) .. " playing")
+                    or (g.Remote and g.OriginDomain or ("By " .. g.Creator)),
+                Live = g.Players > 0,
+            }
         end
         if #out < limit then
             for _, g in ipairs(games.list()) do
                 if #out >= limit then break end
-                local key = "local:" .. tostring(g.PlaceId)
-                if not seen[key] then
-                    seen[key] = true
-                    out[#out + 1] = {
-                        Name = g.Name,
-                        Url = games.url(g),
-                        IconUrl = nil,
-                        HasIcon = false,
-                        Meta = g.Visits > 0 and (games.number(g.Visits) .. " visits") or "Place",
-                        Live = false,
-                    }
-                end
+                out[#out + 1] = {
+                    Name = g.Name,
+                    Url = games.url(g),
+                    IconUrl = nil,
+                    HasIcon = false,
+                    Meta = g.Visits > 0 and (games.number(g.Visits) .. " visits") or "Place",
+                    Live = false,
+                }
             end
         end
         return out

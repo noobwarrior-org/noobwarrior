@@ -4,10 +4,12 @@ A connection to an SQLite database. Plugins use it for databases of their own, s
 # Constructors
 ## SqlDb.new
 ```luau
-SqlDb.new(url: string, logName: string): SqlDb
+SqlDb.new(url: string, logName: string, readOnly: boolean?): SqlDb
 ```
 
 Opens the database at `url`, creating the file if it doesn't exist. Use a `data://` URL so the file lands in a writable folder. `logName` labels the database's messages in the log. Pass `""` to use `"SqlDb"`.
+
+Pass `true` for `readOnly` to open a file without changing it. A read-only open never creates or writes the file, so opening one that doesn't exist fails. Check [Fail](#fail) after opening.
 
 # Methods
 ## Query
@@ -29,6 +31,20 @@ SqlDb:QueryTyped(sql: string, ...: any): { Row }? | false
 Like [Query](#query), but `?` placeholders in `sql` are filled from the extra arguments, in order. Values are bound safely, so this is the right way to put user input into a query. Whole numbers are bound as 64-bit integers.
 
 Columns that are `NULL` are left out of the row table, so reading one gives `nil`.
+
+## Fail
+```luau
+SqlDb:Fail(): boolean
+```
+
+Returns `true` if the database could not be opened, or was closed with [Close](#close).
+
+## Close
+```luau
+SqlDb:Close()
+```
+
+Closes the connection right away instead of waiting for garbage collection. Every call after that fails. Close a database before you move or delete its file.
 
 ## ExecStatement
 ```luau

@@ -44,6 +44,7 @@ public:
 protected:
     void InitWidgets();
     void UpdateAuthSlaveFieldState();
+    void UpdateVolunteerFieldState();
 private:
     QFormLayout* mForm;
     QLineEdit* mHttpsPortInput;
@@ -61,5 +62,12 @@ private:
     QCheckBox* mAuthPasswordBasedInput;
     QComboBox* mAuthRegistrationInput;
     QLineEdit* mAuthTicketTtlInput;
+
+    QCheckBox* mAnnounceInput;
+    QCheckBox* mVolunteerInput;
+    QLineEdit* mVolunteerMastersInput;
+    QComboBox* mVolunteerTrustInput;
+    QLineEdit* mVolunteerMaxServersInput;
+    QLineEdit* mVolunteerMaxDbInput;
 };
 }

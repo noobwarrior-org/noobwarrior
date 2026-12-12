@@ -31,8 +31,8 @@ siteTarget = "emu"
 
 siteNavLeft = {
     { "/", "Home" },
-    { "/servers", "Servers" },
     { "/games", "Games" },
+    { "/servers", "Servers" },
     { "/catalog", "Catalog" },
     { "/users", "Users" },
     { "/develop", "Develop" },

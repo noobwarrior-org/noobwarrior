@@ -56,6 +56,8 @@ for _, g in ipairs(type(body.Games) == "table" and body.Games or {}) do
             if tonumber(id) and #playerIds < 200 then playerIds[#playerIds + 1] = math.floor(tonumber(id)) end
         end
         if not iconHash:match("^%x+$") or #iconHash ~= 64 then iconHash = "" end
+        local placeHash = text(g.PlaceHash, 64):lower()
+        if not placeHash:match("^%x+$") or #placeHash ~= 64 then placeHash = "" end
         games[#games + 1] = {
             UniverseId  = universeId,
             RootPlaceId = rootPlaceId,
@@ -64,6 +66,7 @@ for _, g in ipairs(type(body.Games) == "table" and body.Games or {}) do
             CreatorType = g.CreatorType == "Group" and "Group" or "User",
             Updated     = tonumber(g.Updated) or 0,
             IconHash    = iconHash,
+            PlaceHash   = placeHash,
             Players     = math.clamp(math.floor(tonumber(g.Players) or 0), 0, 100000),
             PlayerIds   = playerIds,
         }

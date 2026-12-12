@@ -55,7 +55,8 @@ local function RenderCard(row, mine)
     if row.Federated or (row.OriginDomain and not _G.MASTERSERVER_FEDERATION.IsLocalDomain(row.OriginDomain)) then
         uploader = tostring(row.UploaderIdentity or row.Uploader or (tostring(row.OriginDomain) .. " volunteer"))
     end
-    local typeLabel = (row.Type == "plugin") and "Plugin" or "Database"
+    local serverOnly = row.ServerOnly == true or tonumber(row.ServerOnly) == 1
+    local typeLabel = (row.Type == "plugin") and "Plugin" or (serverOnly and "Server-only game" or "Database")
     local desc = row.Description or ""
     if #desc > 160 then desc = desc:sub(1, 157) .. "..." end
     local origin = tostring(row.OriginDomain or _G.MASTERSERVER_DOMAIN())
@@ -76,15 +77,23 @@ local function RenderCard(row, mine)
     echo(string.format([[<a class="ws-card-name" href="%s">%s</a>]],
         _G.MASTERSERVER_HTML_ESCAPE(detailsUrl), _G.MASTERSERVER_HTML_ESCAPE(row.Name or "Untitled")))
     echo(string.format([[<p class="ws-card-meta">By %s &middot; %s%s</p>]],
-        _G.MASTERSERVER_HTML_ESCAPE(uploader), _G.MASTERSERVER_HTML_ESCAPE(_G.MASTERSERVER_HUMAN_SIZE(row.SizeBytes)),
+        _G.MASTERSERVER_HTML_ESCAPE(uploader),
+        serverOnly and "Hosted only" or _G.MASTERSERVER_HTML_ESCAPE(_G.MASTERSERVER_HUMAN_SIZE(row.SizeBytes)),
         (tonumber(row.Version) and tonumber(row.Version) > 1)
             and (" &middot; v" .. tostring(tonumber(row.Version))) or ""))
     if not desc:match("^%s*$") then
         echo(string.format([[<p class="ws-card-desc">%s</p>]], _G.MASTERSERVER_HTML_ESCAPE(desc)))
     end
     echo([[<div class="ws-card-actions">]])
-    echo(string.format([[<a class="ws-button" href="%s">Download</a>]],
-        _G.MASTERSERVER_HTML_ESCAPE(downloadUrl)))
+    if serverOnly then
+        local gameUrl = string.format("/games/%d/game%s", tonumber(row.PlaceId) or 0,
+            remote and string.format("?origin=%s&submission=%d", _G.MASTERSERVER_URL_ENCODE(origin), tonumber(row.Id) or 0)
+            or string.format("?submission=%d", tonumber(row.Id) or 0))
+        echo(string.format([[<a class="ws-button" href="%s">View game</a>]], _G.MASTERSERVER_HTML_ESCAPE(gameUrl)))
+    else
+        echo(string.format([[<a class="ws-button" href="%s">Download</a>]],
+            _G.MASTERSERVER_HTML_ESCAPE(downloadUrl)))
+    end
     if mine then
         echo(string.format(
             [[<form class="ws-delete-form" action="/v1/workshop/delete?id=%d" method="post" onsubmit="return confirm('Delete this submission?');"><button type="submit" class="ws-button ws-button-danger">Delete</button></form>]],
@@ -153,201 +162,241 @@ elseif viewType == "my-submissions" then
         echo([[<p class="server-list-empty">You must <a href="/login">log in</a> to see your submissions.</p>]])
     else
         local rows = _G.MASTERSERVER_DB:QueryTyped(
-            "SELECT Id, Name, Description, Type, SizeBytes, UploaderId, CreatedTimestamp " ..
+            "SELECT Id, Name, Description, Type, SizeBytes, UploaderId, CreatedTimestamp, PlaceId, ServerOnly " ..
             "FROM WorkshopSubmission WHERE UploaderId = ? ORDER BY CreatedTimestamp DESC;",
             _SESSION.User.Id)
         RenderList(rows, true, "You haven't uploaded anything yet. Get motivated and start uploading!")
     end
 
+elseif viewType == "list-server" then
+    local esc = _G.MASTERSERVER_HTML_ESCAPE
+    echo([[<h1>List a hosted game</h1>]])
+    local hosted, err = _G.MASTERSERVER_GAMES.FindOwnHostedGame(_SESSION.User, _GET["emu"], _GET["port"], _GET["place"])
+    if hosted == nil then
+        echo(string.format([[<p class="server-list-empty">%s</p>]], esc(err)))
+    else
+        echo([[<p>Your game gets a page on Games without uploading its database. Players can only join it while one of your servers is running it, and there is no Play Solo.</p>]])
+        if hosted.Existing then
+            echo(string.format([[<p>This updates your listing <a href="%s">%s</a> to the version your server is running now.</p>]],
+                esc(hosted.Existing.Url), esc(hosted.Existing.Name)))
+        end
+        echo(string.format([==[
+            <form class="container" action="/v1/workshop/list-server" method="post">
+                <input type="hidden" name="emu" value="%s">
+                <input type="hidden" name="port" value="%d">
+                <input type="hidden" name="place" value="%d">
+                <label for="ls-name"><b>Name</b></label>
+                <input type="text" id="ls-name" name="name" maxlength="100" value="%s" required>
+                <label for="ls-desc"><b>Description</b></label>
+                <textarea id="ls-desc" name="description" maxlength="4000">%s</textarea>
+                <label for="ls-max"><b>Max players</b></label>
+                <input type="number" id="ls-max" name="maxPlayers" min="1" max="200" value="%d">
+                <button type="submit">%s</button>
+            </form>]==],
+            esc(hosted.Ip), hosted.Port, hosted.PlaceId, esc(hosted.Name), esc(hosted.Description),
+            hosted.MaxPlayers, hosted.Existing and "Update listing" or "List on Games"))
+    end
+
 elseif viewType == "details" then
-    local id = _GET["id"]
+    local id = tonumber(_GET["id"])
     local origin = tostring(_GET["origin"] or "")
     local remote = origin ~= "" and not _G.MASTERSERVER_FEDERATION.IsLocalDomain(origin)
     local row, comments, mine, remoteBase
 
     if remote then
-        row = _G.MASTERSERVER_FEDERATION.FetchPeerWorkshopItem(origin, tonumber(id))
-        comments = type(row) == "table" and row.Comments or nil
+        row = _G.MASTERSERVER_FEDERATION.FetchPeerWorkshopItem(origin, id)
+        if type(row) ~= "table" then row = nil end
+        comments = row and type(row.Comments) == "table" and row.Comments or {}
         mine = false
         remoteBase = _G.MASTERSERVER_FEDERATION.ResolveBaseUrl(origin)
         if _G.MASTERSERVER_BLANK(remoteBase) then remoteBase = "https://" .. origin end
     else
-        local rows = _G.MASTERSERVER_DB:QueryTyped(
-            "SELECT Id, Name, Description, Type, SizeBytes, Hash, UploaderId, CreatedTimestamp, ThumbnailHash, " ..
-            "Version, EngineDate, PlaceId, MaxPlayers, ManifestSignature FROM WorkshopSubmission " ..
-            "WHERE Id = ? ORDER BY CreatedTimestamp DESC LIMIT 1;", id)
-        row = _G.MASTERSERVER_FIRST_ROW(rows)
+        row = _G.MASTERSERVER_FIRST_ROW(_G.MASTERSERVER_DB:QueryTyped(
+            "SELECT Id, Name, Description, Type, SizeBytes, Hash, UploaderId, CreatedTimestamp, UpdatedTimestamp, " ..
+            "ThumbnailHash, Version, EngineDate, PlaceId, MaxPlayers, ManifestSignature, ServerOnly FROM WorkshopSubmission " ..
+            "WHERE Id = ?;", id))
         if row then
             comments = _G.MASTERSERVER_DB:QueryTyped(
-                "SELECT Id, AuthorId, AuthorIdentity, Body, CreatedTimestamp FROM WorkshopComment " ..
-                "WHERE SubmissionId = ? ORDER BY CreatedTimestamp DESC;", tonumber(row.Id))
-            mine = _SESSION.User and _SESSION.User.Id == row.UploaderId
+                "SELECT Id, AuthorId, AuthorIdentity, Body, CreatedTimestamp, ParentId FROM WorkshopComment " ..
+                "WHERE SubmissionId = ? ORDER BY CreatedTimestamp DESC, Id DESC;", tonumber(row.Id)) or {}
+            mine = _SESSION.User ~= nil and _SESSION.User.Id == row.UploaderId
         end
     end
 
     if row then
-        local esc = _G.MASTERSERVER_HTML_ESCAPE
+        local esc, enc = _G.MASTERSERVER_HTML_ESCAPE, _G.MASTERSERVER_URL_ENCODE
         local submissionId = tonumber(row.Id) or 0
         local isPlugin = row.Type == "plugin"
-        local typeLabel = isPlugin and "Plugin" or "Database"
-        local uploader = remote and tostring(row.UploaderIdentity or row.Uploader or origin)
-            or _G.MASTERSERVER_RESOLVE_UPLOADER_NAME(row.UploaderId)
-        local sizeText = _G.MASTERSERVER_HUMAN_SIZE(row.SizeBytes)
-        local created = tonumber(row.UpdatedTimestamp) or tonumber(row.CreatedTimestamp)
-        local posted = created and os.date("%b %d, %Y @ %I:%M %p", created) or "Unknown"
+        local serverOnly = row.ServerOnly == true or tonumber(row.ServerOnly) == 1
+        local placeId = tonumber(row.PlaceId) or 0
+        local playable = not isPlugin and placeId > 0
+        local itemOrigin = remote and origin or _G.MASTERSERVER_DOMAIN()
+        local uploaderIdentity = remote and tostring(row.UploaderIdentity or origin)
+            or _G.MASTERSERVER_FULL_IDENTITY(_G.MASTERSERVER_RESOLVE_UPLOADER_NAME(row.UploaderId))
+        local uploaderName = remote and uploaderIdentity or _G.MASTERSERVER_RESOLVE_UPLOADER_NAME(row.UploaderId)
         local canManage = mine or (not remote and has_permission("workshop.moderate"))
         local hasThumb = remote and row.HasThumbnail or not _G.MASTERSERVER_BLANK(row.ThumbnailHash)
-        local thumbnailUrl = string.format("/v1/workshop/thumbnail?id=%d", submissionId)
-        local downloadUrl = string.format("/v1/workshop/download?id=%d", submissionId)
-        local detailsUrl = string.format("/workshop?type=details&id=%d", submissionId)
-        if remote then
-            thumbnailUrl = string.format("/v1/workshop/thumbnail?origin=%s&id=%d",
-                _G.MASTERSERVER_URL_ENCODE(origin), submissionId)
-            downloadUrl = remoteBase .. downloadUrl
-            detailsUrl = remoteBase .. detailsUrl
-        end
-
-        echo([[<div class="ws-details-container">]])
-        echo(string.format([[<h1 class="ws-details-title">%s</h1>]], esc(row.Name or "Untitled")))
-        if remote then
-            echo(string.format([[<p class="ws-origin-badge">Federated from <a href="%s">%s</a></p>]],
-                esc(remoteBase), esc(origin)))
-        end
-        echo([[<div class="ws-details">]])
-
-        echo([[<div class="ws-details-media">]])
-        if hasThumb then
-            echo(string.format(
-                [[<img class="ws-details-thumb" src="%s" alt="%s thumbnail">]],
-                esc(thumbnailUrl), esc(row.Name or "Submission")))
-        else
-            echo([[<img class="ws-details-thumb" src="/img/empty-database-wide.png" alt="Empty thumbnail">]])
-        end
-        echo([[</div>]])
-
-        echo([[<aside class="ws-details-side">]])
-        echo([[<img class="ws-details-icon" src="/img/empty-database-256x256.png">]])
-        echo(string.format([[<div class="ws-details-typebadge">%s</div>]], esc(typeLabel)))
-        echo([[<dl class="ws-details-meta">]])
-        echo(string.format([[<dt>Uploaded by</dt><dd>%s</dd>]], esc(uploader)))
-        echo(string.format([[<dt>File size</dt><dd>%s</dd>]], esc(sizeText)))
-        echo(string.format([[<dt>Posted</dt><dd>%s</dd>]], esc(posted)))
-        if tonumber(row.Version) then
-            echo(string.format([[<dt>Version</dt><dd>%d</dd>]], tonumber(row.Version)))
-        end
-        if tonumber(row.EngineDate) then
-            echo(string.format([[<dt>Compatibility date</dt><dd>%s</dd>]], os.date("!%Y-%m-%d", tonumber(row.EngineDate))))
-        end
-        if tonumber(row.PlaceId) then
-            echo(string.format([[<dt>Place ID</dt><dd>%d</dd>]], tonumber(row.PlaceId)))
-        end
-        echo([[</dl>]])
-        local itemOrigin = remote and origin or _G.MASTERSERVER_DOMAIN()
+        local originQs = remote and ("origin=" .. enc(origin) .. "&") or ""
+        local thumbnailUrl = string.format("/v1/workshop/thumbnail?%sid=%d", originQs, submissionId)
+        local downloadUrl = (remote and remoteBase or "") .. string.format("/v1/workshop/download?id=%d", submissionId)
+        local detailsUrl = string.format("/workshop?type=details&%sid=%d", originQs, submissionId)
         local itemHash = tostring(row.Hash or ""):lower()
         local hashQuery = (itemHash:match("^[0-9a-f]+$") and #itemHash == 64) and ("?hash=" .. itemHash) or ""
         local uriTarget = string.format("%d@%s%s", submissionId, itemOrigin, hashQuery)
-        local hasPlace = not isPlugin and (tonumber(row.PlaceId) or 0) > 0
-        if hasPlace then
-            echo(string.format(
-                [[<a class="ws-button ws-button-block" href="%s">Play</a>]],
-                esc("noobwarrior://play/" .. uriTarget)))
-            echo(string.format(
-                [[<a class="ws-button ws-button-block ws-button-secondary" href="%s">Play Solo</a>]],
-                esc("noobwarrior://play-solo/" .. uriTarget)))
-            echo(string.format(
-                [[<a class="ws-button ws-button-block ws-button-secondary" href="%s">Subscribe</a>]],
-                esc("noobwarrior://subscribe/" .. uriTarget)))
-            echo(string.format(
-                [[<a class="ws-button ws-button-block ws-button-secondary" href="%s">Download</a>]],
-                esc(downloadUrl)))
+        local gameUrl = playable and string.format("/games/%d/%s?%ssubmission=%d", placeId,
+            _G.MASTERSERVER_GAMES.Slug(row.Name), originQs, submissionId) or nil
+        local updated = tonumber(row.UpdatedTimestamp) or tonumber(row.CreatedTimestamp)
+        local function date(ts) ts = tonumber(ts); return (ts and ts > 0) and os.date("%m/%d/%Y", ts) or "-" end
+
+        local primary, note
+        if serverOnly then
+            primary = string.format([[<a class="gp-play-btn" href="%s">View game</a>]], esc(gameUrl or "/games"))
+            note = "Server-only: it can only be played on its hosts' servers."
+        elseif playable then
+            primary = string.format([[<a class="gp-play-btn" href="%s"><svg width="18" height="18" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M4 2.8v10.4L13 8z"/></svg> Play</a>]],
+                esc("noobwarrior://play/" .. uriTarget))
+            note = string.format([[Starts a server on demand &middot; <a href="%s">Play Solo</a> &middot; <a href="%s">Game page</a>]],
+                esc("noobwarrior://play-solo/" .. uriTarget), esc(gameUrl))
         else
-            echo(string.format(
-                [[<a class="ws-button ws-button-block" href="%s">Subscribe</a>]],
-                esc("noobwarrior://subscribe/" .. uriTarget)))
-            echo(string.format(
-                [[<a class="ws-button ws-button-block ws-button-secondary" href="%s">Download</a>]],
-                esc(downloadUrl)))
+            primary = string.format([[<a class="gp-play-btn" href="%s">Subscribe</a>]], esc("noobwarrior://subscribe/" .. uriTarget))
+            note = isPlugin and "Installs into your plugins folder." or "Downloads and mounts the database."
+        end
+
+        local actions = {}
+        if playable and not serverOnly then
+            actions[#actions + 1] = string.format([[<a class="gp-action-btn" href="%s">Subscribe</a>]], esc("noobwarrior://subscribe/" .. uriTarget))
         end
         if _SESSION.User and not mine and not remote and has_permission("report") then
-            echo(string.format(
-                [[<a class="ws-button ws-button-block ws-button-secondary" href="/report?type=workshop&id=%d&back=%%2Fworkshop%%3Ftype%%3Ddetails%%26id%%3D%d">Report</a>]],
-                submissionId, submissionId))
+            actions[#actions + 1] = string.format([[<a class="gp-action-btn" href="/report?type=workshop&id=%d&back=%s">Report</a>]],
+                submissionId, enc(detailsUrl))
         end
         if canManage then
-            echo(string.format(
-                [[<a class="ws-button ws-button-block ws-button-secondary" href="/workshop?type=edit&id=%d">Edit</a>]],
-                submissionId))
-            echo(string.format(
-                [[<form class="ws-delete-form" action="/v1/workshop/delete?id=%d" method="post" onsubmit="return confirm('Delete this submission?');"><button type="submit" class="ws-button ws-button-block ws-button-danger">Delete</button></form>]],
-                submissionId))
-        end
-        echo([[</aside>]])
-
-        echo([[</div>]]) -- .ws-details
-
-        local desc = row.Description or ""
-        echo([[<div class="ws-details-desc">]])
-        echo([[<h2>About</h2>]])
-        if not desc:match("^%s*$") then
-            echo(string.format([[<p>%s</p>]], esc(desc):gsub("\r?\n", "<br>")))
-        else
-            echo([[<p class="server-list-empty">No description was provided.</p>]])
-        end
-        echo([[</div>]])
-
-        local commentCount = (type(comments) == "table") and #comments or 0
-
-        echo([[<div class="ws-comments" id="comments">]])
-        echo(string.format([[<h2>Comments (%d)</h2>]], commentCount))
-
-        if _SESSION.User then
-            echo(string.format([[
-                <form class="ws-comment-form" action="/v1/workshop/comment" method="post">
-                    <input type="hidden" name="submissionId" value="%d">
-                    <input type="hidden" name="origin" value="%s">
-                    <textarea name="body" rows="3" maxlength="2000" placeholder="Leave a comment..." required></textarea>
-                    <button type="submit" class="ws-button">Post comment</button>
-                </form>]], submissionId, esc(remote and origin or "")))
-        else
-            echo([[<p class="server-list-empty">You must <a href="/login">log in</a> to leave a comment.</p>]])
+            actions[#actions + 1] = string.format([[<a class="gp-action-btn" href="/workshop?type=edit&id=%d">Edit</a>]], submissionId)
+            actions[#actions + 1] = string.format([[<form class="gp-inline-form" action="/v1/workshop/delete?id=%d" method="post" onsubmit="return confirm('Delete this submission?');"><button type="submit" class="gp-action-btn gp-action-danger">Delete</button></form>]], submissionId)
         end
 
-        if commentCount == 0 then
-            echo([[<p class="server-list-empty">No comments yet. Be the first!</p>]])
+        local stats = {
+            { "Type", isPlugin and "Plugin" or (serverOnly and "Server-only game" or "Database") },
+            { "Version", tostring(tonumber(row.Version) or 1) },
+            serverOnly and { "Availability", "Hosted only" } or { "Size", _G.MASTERSERVER_HUMAN_SIZE(row.SizeBytes) },
+            { "Posted", date(row.CreatedTimestamp) },
+            { "Updated", date(updated) },
+            { "Compatibility", tonumber(row.EngineDate) and os.date("!%m/%d/%Y", tonumber(row.EngineDate)) or "Any" },
+        }
+
+        echo([[<link rel="stylesheet" href="/css/game-preview.css"><div class="gp-page">]])
+        echo([[<div class="gp-hero"><div class="gp-stage">]])
+        echo(string.format([[<img id="gp-stage-img" src="%s" alt="%s" onerror="this.parentElement.classList.add('gp-stage-empty');this.remove();">]],
+            esc(hasThumb and thumbnailUrl
+                or ((playable and not serverOnly) and string.format("/v1/workshop/game-image?%sid=%d&type=PlaceThumbnail&item=%d", originQs, submissionId, placeId))
+                or "/img/empty-database-wide.png"), esc(row.Name or "")))
+        echo([[</div><div class="gp-side"><div class="gp-header"><div class="gp-header-text">]])
+        echo(string.format([[<h1>%s</h1>]], esc(row.Name or "Untitled")))
+        echo(string.format([[<p class="gp-byline">By <a href="%s">%s</a>%s</p>]],
+            esc(_G.MASTERSERVER_PROFILE_URL(uploaderIdentity)), esc(uploaderName),
+            remote and string.format([[ <span class="gp-muted">&middot; from <a href="%s">%s</a></span>]], esc(remoteBase), esc(origin)) or ""))
+        echo([[</div><div class="gp-header-icons">]])
+        if not serverOnly then
+            echo(string.format([[<a class="gp-icon-btn" href="%s" title="Download" aria-label="Download"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 2.5v7M5 6.5l3 3 3-3"/><path d="M2.5 10.5v2a1 1 0 0 0 1 1h9a1 1 0 0 0 1-1v-2"/></svg></a>]],
+                esc(downloadUrl)))
+        end
+        echo([[</div></div>]])
+        echo(string.format([[<div class="gp-play-area">%s<p class="gp-server-note">%s</p></div>]], primary, note))
+        if #actions > 0 then
+            echo([[<div class="gp-actions">]] .. table.concat(actions) .. [[</div>]])
+        end
+        echo([[</div></div>]]) -- .gp-side, .gp-hero
+
+        echo([[<div class="gp-panel"><h2 class="gp-section-label">Description</h2>]])
+        local desc = tostring(row.Description or "")
+        if desc:match("^%s*$") then
+            echo([[<p class="gp-description"><span class="gp-muted">No description was provided.</span></p>]])
         else
-            echo([[<div class="ws-comment-list">]])
-            for _, c in ipairs(comments) do
-                local authorIdentity = c.AuthorIdentity
-                local author
-                if _G.MASTERSERVER_BLANK(authorIdentity) then
-                    author = _G.MASTERSERVER_RESOLVE_UPLOADER_NAME(c.AuthorId)
-                    authorIdentity = _G.MASTERSERVER_FULL_IDENTITY(author)
-                else
-                    author = tostring(authorIdentity)
-                end
-                local when = c.CreatedTimestamp and os.date("%b %d, %Y @ %I:%M %p", tonumber(c.CreatedTimestamp)) or ""
-                local canDelete = not remote and _SESSION.User
-                    and (_SESSION.User.Id == c.AuthorId or mine or has_permission("workshop.moderate"))
-                echo([[<div class="ws-comment">]])
-                echo([[<div class="ws-comment-head">]])
-                echo(string.format([[<a class="ws-comment-author" href="%s">%s</a>]],
-                    esc(_G.MASTERSERVER_PROFILE_URL(authorIdentity)), esc(author)))
-                echo(string.format([[<span class="ws-comment-date">%s</span>]], esc(when)))
-                if canDelete then
-                    echo(string.format([[
-                        <form class="ws-comment-delete" action="/v1/workshop/comment-delete" method="post" onsubmit="return confirm('Delete this comment?');">
-                            <input type="hidden" name="commentId" value="%d">
-                            <button type="submit" title="Delete comment">&times;</button>
-                        </form>]], tonumber(c.Id) or 0))
-                end
-                echo([[</div>]])
-                echo(string.format([[<div class="ws-comment-body">%s</div>]], esc(c.Body or ""):gsub("\r?\n", "<br>")))
-                echo([[</div>]])
+            echo(string.format([[<p class="gp-description">%s</p>]], esc(desc)))
+        end
+        echo([[<div class="gp-stats-strip">]])
+        for _, s in ipairs(stats) do
+            echo(string.format([[<div class="gp-stat-cell"><span class="gp-stat-name">%s</span><span class="gp-stat-value">%s</span></div>]],
+                esc(s[1]), esc(s[2])))
+        end
+        echo([[</div><div class="gp-meta-footer">]])
+        echo(string.format([[<span>Submission ID: <code>%d</code></span>]], submissionId))
+        if placeId > 0 then echo(string.format([[<span>Place ID: <code>%d</code></span>]], placeId)) end
+        if #itemHash == 64 then
+            echo(string.format([[<span title="%s">SHA-256: <code>%s&hellip;</code></span>]], esc(itemHash), esc(itemHash:sub(1, 12))))
+        end
+        echo(string.format([[<span>Origin: %s</span>]], esc(itemOrigin)))
+        echo([[</div></div>]])
+
+        local tops, replies = {}, {}
+        for _, c in ipairs(type(comments) == "table" and comments or {}) do
+            local parent = tonumber(c.ParentId)
+            if parent then
+                replies[parent] = replies[parent] or {}
+                table.insert(replies[parent], 1, c)
+            else
+                tops[#tops + 1] = c
             end
+        end
+
+        local canComment = _SESSION.User ~= nil
+        local function hidden(parentId)
+            return string.format([[<input type="hidden" name="submissionId" value="%d"><input type="hidden" name="origin" value="%s">%s]],
+                submissionId, esc(remote and origin or ""),
+                parentId and string.format([[<input type="hidden" name="parentId" value="%d">]], parentId) or "")
+        end
+        local function renderComment(c, parentId)
+            local identity = c.AuthorIdentity
+            local localAuthor = not remote and (tonumber(c.AuthorId) or 0) > 0
+            local name
+            if localAuthor or _G.MASTERSERVER_BLANK(identity) then
+                name = c.Author or _G.MASTERSERVER_RESOLVE_UPLOADER_NAME(c.AuthorId)
+                if _G.MASTERSERVER_BLANK(identity) then identity = _G.MASTERSERVER_FULL_IDENTITY(name) end
+            else
+                name = tostring(identity)
+            end
+            local profileUrl = _G.MASTERSERVER_PROFILE_URL(identity)
+            local avatar = localAuthor and ("/fed/v1/headshot?handle=" .. enc(name)) or nil
+            local ts = tonumber(c.CreatedTimestamp) or 0
+            local acts = {}
+            if canComment then
+                acts[#acts + 1] = string.format([[<details class="gp-reply-box"><summary>Reply</summary><form class="gp-comment-form" action="/v1/workshop/comment" method="post">%s<textarea name="body" maxlength="2000" rows="2" placeholder="Reply to %s" required></textarea><div class="gp-comment-form-foot"><button type="submit">Reply</button></div></form></details>]],
+                    hidden(parentId or tonumber(c.Id)), esc(name))
+            end
+            if not remote and _SESSION.User and (_SESSION.User.Id == tonumber(c.AuthorId) or mine or has_permission("workshop.moderate")) then
+                acts[#acts + 1] = string.format([[<form class="gp-inline-form" action="/v1/workshop/comment-delete" method="post" onsubmit="return confirm('Delete this comment?');"><input type="hidden" name="commentId" value="%d"><button type="submit" class="gp-link-btn">Delete</button></form>]],
+                    tonumber(c.Id) or 0)
+            end
+            local nested = ""
+            if not parentId and replies[tonumber(c.Id)] then
+                local parts = {}
+                for _, r in ipairs(replies[tonumber(c.Id)]) do parts[#parts + 1] = renderComment(r, tonumber(c.Id)) end
+                nested = [[<div class="gp-replies">]] .. table.concat(parts) .. [[</div>]]
+            end
+            return string.format([[<article class="gp-comment%s"><a class="gp-comment-av" href="%s" aria-label="%s"><span>%s</span>%s</a><div class="gp-comment-main"><div class="gp-comment-head"><a href="%s">%s</a> <span class="gp-muted">&middot; <span title="%s">%s</span></span></div><div class="gp-comment-body">%s</div>%s%s</div></article>]],
+                parentId and " gp-comment-reply" or "", esc(profileUrl), esc(name), esc(name:sub(1, 1):upper()),
+                avatar and string.format([[<img src="%s" alt="" loading="lazy" onerror="this.remove()">]], esc(avatar)) or "",
+                esc(profileUrl), esc(name), esc(os.date("%b %d, %Y %I:%M %p", ts)), esc(os.date("%b %d, %Y", ts)),
+                (esc(c.Body or ""):gsub("\r?\n", "<br>")),
+                #acts > 0 and ([[<div class="gp-comment-actions">]] .. table.concat(acts) .. [[</div>]]) or "", nested)
+        end
+
+        echo(string.format([[<section class="gp-panel gp-subpanel" id="comments"><h2 class="gp-section-label">Comments%s</h2>]],
+            #tops > 0 and string.format([[ <span class="gp-muted">%d</span>]], #comments) or ""))
+        if canComment then
+            echo(string.format([[<form class="gp-comment-form gp-comment-new" action="/v1/workshop/comment" method="post">%s<textarea name="body" maxlength="2000" rows="2" placeholder="Say something about this %s" required></textarea><div class="gp-comment-form-foot"><button type="submit">Post</button></div></form>]],
+                hidden(nil), isPlugin and "plugin" or "submission"))
+        else
+            echo([[<p class="gp-muted"><a href="/login">Log in</a> to leave a comment.</p>]])
+        end
+        if #tops == 0 then
+            echo([[<p class="gp-empty">No comments yet.</p>]])
+        else
+            echo([[<div class="gp-comments">]])
+            for _, c in ipairs(tops) do echo(renderComment(c, nil)) end
             echo([[</div>]])
         end
-        echo([[</div>]])
-        echo([[</div>]]) -- .ws-details-container
+        echo([[</section></div>]])
     else
         echo([[<h1>Submission not found</h1>]])
         echo([[<p class="server-list-empty">This submission doesn't exist or has been removed. <a href="/workshop">Back to the workshop</a>.</p>]])
@@ -447,7 +496,7 @@ else
     end
 
     local sql = "SELECT Id, Name, Description, Type, SizeBytes, UploaderId, CreatedTimestamp, " ..
-        "Version, EngineDate, PlaceId FROM WorkshopSubmission"
+        "Version, EngineDate, PlaceId, ServerOnly FROM WorkshopSubmission"
     if #where > 0 then sql = sql .. " WHERE " .. table.concat(where, " AND ") end
     sql = sql .. " ORDER BY CreatedTimestamp DESC;"
 

@@ -12,6 +12,31 @@ if not ok or type(body) ~= "table" then
 end
 
 local user = _G.MASTERSERVER_RESOLVE_SESSION_USER(_COOKIE[".ROBLOSECURITY"])
+
+local game = body.PrivateServer ~= true and body.RequireVerified ~= true
+    and _G.MASTERSERVER_GAMES.Get(body.SubmissionId, body.OriginDomain) or nil
+if game and (body.ExpectedHash == nil or body.ExpectedHash == game.FileHash) then
+    local host = _G.MASTERSERVER_GAMES.BestLiveHost(game)
+    if host and user == nil and reg.GetKeyValue("master.auth.require_for_joining") ~= false then
+        http_response_code(401)
+        die(json.stringify({ Error = "you must be signed in to play on a volunteer server" }))
+    end
+    if host then
+        http_response_code(200)
+        die(json.stringify({
+            Status = "ready", Source = "community",
+            EmulatorIp = host.Ip, EmulatorPort = host.Port, GamePort = 0,
+            PlaceId = game.PlaceId, Hash = game.FileHash or "",
+            HostIdentity = host.HostIdentity ~= "" and host.HostIdentity or host.Name, HostVerified = false,
+            Players = host.Players, MaxPlayers = game.MaxPlayers,
+        }))
+    end
+    if game.ServerOnly then
+        http_response_code(503)
+        die(json.stringify({ Error = "no_servers_online" }))
+    end
+end
+
 local result, err, status = _G.MASTERSERVER_VOLUNTEER.RequestPlay(user, body)
 if result == nil then
     if tostring(err) == "no_volunteers_available" then

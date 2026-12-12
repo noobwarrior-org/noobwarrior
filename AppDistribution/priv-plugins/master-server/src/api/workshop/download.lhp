@@ -28,7 +28,7 @@ if origin ~= "" and not _G.MASTERSERVER_FEDERATION.IsLocalDomain(origin) then
 end
 
 local rows = _G.MASTERSERVER_DB:QueryTyped(
-    "SELECT Name, Filename, SizeBytes, Hash FROM WorkshopSubmission WHERE Id = ?;",
+    "SELECT Name, Filename, SizeBytes, Hash FROM WorkshopSubmission WHERE Id = ? AND ServerOnly = 0;",
     idParam
 )
 if rows == nil or rows[1] == nil then

@@ -25,7 +25,7 @@ if search ~= nil then
 end
 
 local sql = "SELECT Id, Name, Description, Type, Filename, SizeBytes, Hash, UploaderId, CreatedTimestamp, " ..
-    "Version, EngineDate, PlaceId, MaxPlayers, DependenciesJson, ManifestSignature, UpdatedTimestamp, ThumbnailHash " ..
+    "Version, EngineDate, PlaceId, MaxPlayers, DependenciesJson, ManifestSignature, UpdatedTimestamp, ThumbnailHash, PlaceHash, ServerOnly " ..
     "FROM WorkshopSubmission"
 if #where > 0 then sql = sql .. " WHERE " .. table.concat(where, " AND ") end
 sql = sql .. " ORDER BY UpdatedTimestamp DESC, CreatedTimestamp DESC LIMIT 500;"
@@ -62,6 +62,8 @@ for _, row in ipairs(rows) do
         Hash              = tostring(row.Hash or ""),
         EngineDate         = engineDate,
         PlaceId           = placeId,
+        PlaceHash         = _G.MASTERSERVER_GAMES.SubmissionPlaceHash(row),
+        ServerOnly        = tonumber(row.ServerOnly) == 1,
         MaxPlayers        = tonumber(row.MaxPlayers) or 16,
         Dependencies      = dependencies,
         UploaderId        = tonumber(row.UploaderId) or 0,

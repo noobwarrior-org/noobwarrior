@@ -82,6 +82,7 @@ public:
     inline sqlite3 *Get() { return mDb; }
 
     bool Fail();
+    void Close();
     bool ExecStatement(const std::string &stmtStr);
     bool SetPragma(const std::string &key, const std::string &val);
     

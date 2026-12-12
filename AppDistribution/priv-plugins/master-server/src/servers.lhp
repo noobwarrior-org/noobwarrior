@@ -87,6 +87,50 @@ if peerServers and #peerServers > 0 then
     end
     echo([[</tbody></table>]])
 end
+
+local hosted = {}
+for _, g in ipairs(_G.MASTERSERVER_FEDERATION.LocalGames() or {}) do hosted[#hosted + 1] = g end
+for _, g in ipairs(_G.MASTERSERVER_FEDERATION.AggregatePeerGames() or {}) do hosted[#hosted + 1] = g end
+table.sort(hosted, function(a, b) return (tonumber(a.Players) or 0) > (tonumber(b.Players) or 0) end)
+
+echo([[<h2>Hosted games</h2>]])
+if #hosted == 0 then
+    echo([[<p class="server-list-empty">No server emulators are listing games right now.</p>]])
+else
+    local byPlaceHash = {}
+    for _, game in ipairs(_G.MASTERSERVER_GAMES.List()) do
+        if game.PlaceHash and byPlaceHash[game.PlaceHash] == nil then byPlaceHash[game.PlaceHash] = game end
+    end
+    local esc, enc = _G.MASTERSERVER_HTML_ESCAPE, _G.MASTERSERVER_URL_ENCODE
+    local me = _SESSION.User and _G.MASTERSERVER_FULL_IDENTITY(_SESSION.User.Name):lower() or nil
+    echo([[<table class="server-list"><thead><tr>
+        <th>Game</th><th>Server Emulator</th><th>Source</th><th>Players</th><th></th>
+    </tr></thead><tbody>]])
+    for _, g in ipairs(hosted) do
+        local peer = not _G.MASTERSERVER_BLANK(g.PeerDomain) and tostring(g.PeerDomain) or nil
+        local base = peer and _G.MASTERSERVER_FEDERATION.ResolveBaseUrl(peer) or ""
+        if not (peer and _G.MASTERSERVER_BLANK(base)) then
+            local joinHref = base .. string.format("/join?emu=%s&port=%d&placeId=%d",
+                enc(tostring(g.EmulatorIp or "")), tonumber(g.EmulatorPort) or 0, tonumber(g.RootPlaceId) or 0)
+            local match = byPlaceHash[_G.MASTERSERVER_GAMES.ValidHash(g.PlaceHash) or ""]
+            local badge = match
+                and string.format([[ <a class="game-badge" href="%s">%s</a>]], esc(match.Url), match.ServerOnly and "Listed" or "Workshop")
+                or [[ <span class="game-badge">Custom</span>]]
+            if not match and not peer and me and g.HostIdentity and tostring(g.HostIdentity):lower() == me
+                and _G.MASTERSERVER_GAMES.ValidHash(g.PlaceHash) then
+                badge = badge .. string.format([[ <a class="game-badge" href="/workshop?type=list-server&amp;emu=%s&amp;port=%d&amp;place=%d">List on Games</a>]],
+                    esc(enc(tostring(g.EmulatorIp or ""))), tonumber(g.EmulatorPort) or 0, tonumber(g.RootPlaceId) or 0)
+            end
+            echo(string.format([[<tr><td>%s%s</td><td>%s</td><td>%s</td><td>%d</td><td><a class="join-button" href="%s">Join</a></td></tr>]],
+                esc(tostring(g.Name or "Untitled game")), badge,
+                esc(tostring(g.EmulatorName or "")),
+                esc(peer or _G.MASTERSERVER_DOMAIN()),
+                tonumber(g.Players) or 0,
+                esc(joinHref)))
+        end
+    end
+    echo([[</tbody></table>]])
+end
 ?>
 
 <?lua include("footer.lhp") ?>

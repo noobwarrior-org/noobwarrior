@@ -1,0 +1,20 @@
+<?lua
+-- ////////////////////////////////////////////////////////////////////////////////
+-- noobWarrior
+-- Plugin: Master Server
+-- File: api/fed/workshop_game.lhp
+-- Description: Public federation endpoint - the game page data inside one of this master's Workshop games
+-- Started by: Hattozo
+-- Started on: 12/12/2026
+-- ////////////////////////////////////////////////////////////////////////////////
+local game = _G.MASTERSERVER_GAMES.Get(_GET["id"], "")
+local view = game and _G.MASTERSERVER_GAMES.LocalView(game)
+header("Content-Type: application/json")
+if view == nil then
+    http_response_code(404)
+    die("{}")
+end
+view.DbFile, view.DbTitle = nil, nil
+http_response_code(200)
+die(json.stringify(view))
+?>

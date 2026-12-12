@@ -14,7 +14,7 @@ end
 
 local row = _G.MASTERSERVER_FIRST_ROW(_G.MASTERSERVER_DB:QueryTyped(
     "SELECT Id, Name, Description, Type, Filename, SizeBytes, Hash, UploaderId, CreatedTimestamp, " ..
-    "Version, EngineDate, PlaceId, MaxPlayers, DependenciesJson, ManifestSignature, UpdatedTimestamp, ThumbnailHash " ..
+    "Version, EngineDate, PlaceId, MaxPlayers, DependenciesJson, ManifestSignature, UpdatedTimestamp, ThumbnailHash, PlaceHash, ServerOnly " ..
     "FROM WorkshopSubmission WHERE Id = ?;", id))
 if row == nil then
     http_response_code(404)
@@ -33,7 +33,7 @@ end
 
 local comments = {}
 local commentRows = _G.MASTERSERVER_DB:QueryTyped(
-    "SELECT Id, AuthorId, AuthorIdentity, Body, CreatedTimestamp FROM WorkshopComment " ..
+    "SELECT Id, AuthorId, AuthorIdentity, Body, CreatedTimestamp, ParentId FROM WorkshopComment " ..
     "WHERE SubmissionId = ? ORDER BY CreatedTimestamp DESC;", id)
 if type(commentRows) == "table" then
     for _, c in ipairs(commentRows) do
@@ -49,6 +49,7 @@ if type(commentRows) == "table" then
             Author           = authorName,
             Body             = tostring(c.Body or ""),
             CreatedTimestamp = tonumber(c.CreatedTimestamp) or 0,
+            ParentId         = tonumber(c.ParentId),
         }
     end
 end
@@ -74,6 +75,8 @@ die(json.stringify({
     SizeBytes         = tonumber(row.SizeBytes) or 0,
     EngineDate         = engineDate,
     PlaceId           = placeId,
+    PlaceHash         = _G.MASTERSERVER_GAMES.SubmissionPlaceHash(row),
+    ServerOnly        = tonumber(row.ServerOnly) == 1,
     MaxPlayers        = tonumber(row.MaxPlayers) or 16,
     Dependencies      = dependencies,
     UploaderId        = tonumber(row.UploaderId) or 0,

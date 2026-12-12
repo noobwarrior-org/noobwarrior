@@ -9,6 +9,7 @@
 -- Started on: 12/3/2026
 -- ////////////////////////////////////////////////////////////////////////////////
 local list = _G.MASTERSERVER_FEDERATION.LocalGames()
+for _, g in ipairs(list) do g.PlayerIds = nil end
 header("Content-Type: application/json")
 http_response_code(200)
 if #list == 0 then

@@ -11,7 +11,7 @@ if _G.MASTERSERVER_BLANK(search) then search = nil end
 
 local columns = "SELECT Id, Name, Description, Type, Filename, SizeBytes, Hash, UploaderId, " ..
                 "CreatedTimestamp, ThumbnailHash, Version, EngineDate, PlaceId, MaxPlayers, " ..
-                "ManifestSignature, UpdatedTimestamp FROM WorkshopSubmission"
+                "ManifestSignature, UpdatedTimestamp, ServerOnly FROM WorkshopSubmission"
 local where, args = {}, {}
 
 if viewType == "mine" then
@@ -67,6 +67,7 @@ if scope ~= "federated" then
             Version          = version,
             EngineDate        = tonumber(row.EngineDate),
             PlaceId          = tonumber(row.PlaceId),
+            ServerOnly       = tonumber(row.ServerOnly) == 1,
             MaxPlayers       = tonumber(row.MaxPlayers) or 16,
             ManifestSignature = tostring(row.ManifestSignature or ""),
             OriginDomain     = _G.MASTERSERVER_DOMAIN(),

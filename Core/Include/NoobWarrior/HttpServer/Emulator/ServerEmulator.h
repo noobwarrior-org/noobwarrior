@@ -566,6 +566,8 @@ private:
         std::string CreatorType;
         int64_t Updated {0};
         std::string IconHash;
+        // AssetData.DataHash of the root place; the master matches it against Workshop uploads.
+        std::string PlaceHash;
         int64_t Players {0};
         std::vector<int64_t> PlayerIds; // the offline player goes by their account id on emu.auth.master
     };

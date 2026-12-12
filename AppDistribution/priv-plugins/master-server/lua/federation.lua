@@ -481,6 +481,51 @@ function fed.FetchPeerWorkshopItem(domain, id)
     return value
 end
 
+local peerGameViewCache, peerGameViewCount = {}, 0
+
+function fed.FetchPeerWorkshopGame(domain, id)
+    id = tonumber(id) or 0
+    if id <= 0 or blank(domain) or fed.IsLocalDomain(domain) or fed.IsBanned(domain)
+        or not fed.PeerAllows(domain, "AllowWorkshop") then
+        return nil
+    end
+    local key = tostring(domain):lower() .. ":" .. tostring(id)
+    local cached = peerGameViewCache[key]
+    if cached and os.time() - cached.Time < 60 then return cached.Value end
+    local base = fed.ResolveBaseUrl(domain)
+    if blank(base) then return nil end
+    local res = httpGet(base .. "/fed/v1/workshop/game?id=" .. tostring(id), 4)
+    local value = res and (not res.Status or res.Status < 400) and parseJson(res.Body) or nil
+    if type(value) ~= "table" then value = nil end
+    if peerGameViewCount >= 256 then peerGameViewCache, peerGameViewCount = {}, 0 end
+    if peerGameViewCache[key] == nil then peerGameViewCount = peerGameViewCount + 1 end
+    peerGameViewCache[key] = { Time = os.time(), Value = value }
+    return value
+end
+
+local peerGameImageCache, peerGameImageCount = {}, 0
+
+function fed.PeerWorkshopGameImage(domain, id, kind, itemId)
+    id, itemId = tonumber(id) or 0, tonumber(itemId) or 0
+    if id <= 0 or itemId <= 0 or blank(domain) or fed.IsLocalDomain(domain) or fed.IsBanned(domain)
+        or not fed.PeerAllows(domain, "AllowWorkshop") then
+        return nil
+    end
+    local key = string.format("%s:%d:%s:%d", tostring(domain):lower(), id, tostring(kind), itemId)
+    local cached = peerGameImageCache[key]
+    if cached and os.time() - cached.Time < 300 then return cached.Body end
+    local base = fed.ResolveBaseUrl(domain)
+    if blank(base) then return nil end
+    local res = httpGet(string.format("%s/fed/v1/workshop/image?id=%d&type=%s&item=%d",
+        base, id, _G.MASTERSERVER_URL_ENCODE(tostring(kind)), itemId), 4)
+    local body = res and (not res.Status or res.Status < 400) and not blank(res.Body) and res.Body or nil
+    if body and not _G.MASTERSERVER_ICON_TYPE(body) then body = nil end
+    if peerGameImageCount >= 512 then peerGameImageCache, peerGameImageCount = {}, 0 end
+    if peerGameImageCache[key] == nil then peerGameImageCount = peerGameImageCount + 1 end
+    peerGameImageCache[key] = { Time = os.time(), Body = body }
+    return body
+end
+
 local peerWorkshopThumbCache, peerWorkshopThumbCount = {}, 0
 
 function fed.PeerWorkshopThumbnail(domain, id)
@@ -550,11 +595,25 @@ function fed.VerifyWorkshopManifest(manifest)
     return true, canonical
 end
 
-local function workshopCommentCanonical(submissionId, body)
+-- Replies sign their parent too, so a relay can't move one under another comment.
+local function workshopCommentCanonical(submissionId, body, parentId)
+    if parentId then
+        return table.concat({ "workshop-comment-reply", tostring(submissionId), tostring(parentId), tostring(body) }, "\n")
+    end
     return table.concat({ "workshop-comment", tostring(submissionId), tostring(body) }, "\n")
 end
 
-function fed.SendWorkshopComment(fromUserId, fromUsername, originDomain, submissionId, body)
+-- The top-level comment a reply belongs under: replies to replies join their thread.
+function fed.WorkshopCommentThread(submissionId, parentId)
+    parentId = tonumber(parentId)
+    if not parentId then return nil end
+    local row = firstRow(db():QueryTyped(
+        "SELECT Id, ParentId FROM WorkshopComment WHERE Id = ? AND SubmissionId = ?;", parentId, submissionId))
+    if row == nil then return nil end
+    return tonumber(row.ParentId) or tonumber(row.Id)
+end
+
+function fed.SendWorkshopComment(fromUserId, fromUsername, originDomain, submissionId, body, parentId)
     if blank(originDomain) or fed.IsLocalDomain(originDomain) then
         return false, "not a remote submission"
     end
@@ -569,19 +628,20 @@ function fed.SendWorkshopComment(fromUserId, fromUsername, originDomain, submiss
 
     local actionId = hash.GenerateToken()
     local fromIdentity = _G.MASTERSERVER_FULL_IDENTITY(fromUsername)
-    local canonical = workshopCommentCanonical(submissionId, body)
+    parentId = tonumber(parentId)
+    local canonical = workshopCommentCanonical(submissionId, body, parentId)
     if not recordOutbound(actionId, fromUserId, fromUsername,
             "workshop:" .. originDomain .. "/" .. tostring(submissionId), canonical) then
         return false, "failed to record comment"
     end
     if not fed.QueueOutbound(originDomain, "/fed/v1/workshop/comment", actionId, fromIdentity,
-            canonical, { From = fromIdentity, SubmissionId = submissionId, Body = body }) then
+            canonical, { From = fromIdentity, SubmissionId = submissionId, Body = body, ParentId = parentId }) then
         return false, "failed to queue comment"
     end
     return true
 end
 
-function fed.ReceiveWorkshopComment(from, submissionId, body, actionId, signature, timestamp)
+function fed.ReceiveWorkshopComment(from, submissionId, body, actionId, signature, timestamp, parentId)
     if not fed.ParseIdentity(from) then return false, "malformed sender identity", false end
     if blank(actionId) then return false, "missing action id", false end
     if fed.ActionSeen(actionId) then return false, "duplicate comment", false end
@@ -603,13 +663,17 @@ function fed.ReceiveWorkshopComment(from, submissionId, body, actionId, signatur
         return false, "uploader has blocked that identity", false
     end
 
+    parentId = tonumber(parentId)
+    local thread = parentId and fed.WorkshopCommentThread(submissionId, parentId) or nil
+    if parentId and not thread then return false, "no such comment to reply to", false end
+
     local ok, err, retry = fed.VerifyRemoteAction(from, actionId,
-        workshopCommentCanonical(submissionId, body), signature, timestamp)
+        workshopCommentCanonical(submissionId, body, parentId), signature, timestamp)
     if not ok then return false, err, retry end
 
     if db():QueryTyped(
-        "INSERT INTO WorkshopComment (SubmissionId, AuthorId, AuthorIdentity, Body, ActionId) VALUES (?, 0, ?, ?, ?);",
-        submissionId, from, body, actionId) == false then
+        "INSERT INTO WorkshopComment (SubmissionId, AuthorId, AuthorIdentity, Body, ActionId, ParentId) VALUES (?, 0, ?, ?, ?, ?);",
+        submissionId, from, body, actionId, thread) == false then
         return false, "duplicate comment", false
     end
     fed.MarkActionSeen(actionId, "workshop-comment")
@@ -1516,7 +1580,11 @@ function fed.LocalGames()
                 CreatorType  = g.CreatorType,
                 Updated      = g.Updated,
                 IconHash     = g.IconHash,
+                PlaceHash    = g.PlaceHash,
                 Players      = g.Players or 0,
+                PlayerIds    = g.PlayerIds,
+                Version      = node.Version,
+                FirstSeen    = node.FirstSeen,
                 LastSeen     = node.LastSeen,
             }
         end

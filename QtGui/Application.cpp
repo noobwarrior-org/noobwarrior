@@ -1692,8 +1692,10 @@ void Application::HandleWorkshopUrl(const QUrl &link) {
                     const QString ip = QString::fromStdString(status.value("EmulatorIp", std::string{}));
                     const auto emulatorPort = status["EmulatorPort"].get<int64_t>();
                     const auto gamePort = status["GamePort"].get<int64_t>();
-                    if (ip.isEmpty() || emulatorPort <= 0 || emulatorPort > 65535 || gamePort <= 0 || gamePort > 65535 ||
-                        (requireVerified && !verified))
+                    // A community host picks or starts its own server, so it names no game port.
+                    const bool community = JsonText(status, "Source") == "community";
+                    if (ip.isEmpty() || emulatorPort <= 0 || emulatorPort > 65535 || gamePort > 65535 ||
+                        (gamePort <= 0 && !community) || (requireVerified && !verified))
                         return finish("The host does not meet the connection or verification requirements.");
 
                     const int running = ParseEraVersion(JsonText(status, "EngineVersion"));
@@ -1701,17 +1703,19 @@ void Application::HandleWorkshopUrl(const QUrl &link) {
                     const int webPort = QString::fromStdString(JsonText(status, "WebPort")).toInt();
                     const QUrl page(QString::fromStdString(playBase) + "/play/wasm");
                     QTimer::singleShot(0, qApp, [self, hostPtr, ip, emulatorPort, gamePort, placeId, host, verified,
-                                                  version, webPort, page]() {
+                                                  version, webPort, page, community]() {
                         if (!self || !hostPtr || !hostPtr->isVisible())
                             return;
                         hostPtr->close();
                         if (UseWorkshopBrowser(self->GetCore(), version, page, placeId, ip, webPort))
                             return;
-                        const QString attribution = QString("Hosted by %1 (%2).\nDataStore saves on volunteer servers are temporary.")
-                            .arg(host.isEmpty() ? QString("a community volunteer") : host,
-                                 verified ? "Verified Volunteer" : "Community Volunteer");
+                        const QString attribution = community
+                            ? QString("Hosted by %1.\nThis server keeps its own saves.").arg(host.isEmpty() ? QString("a community host") : host)
+                            : QString("Hosted by %1 (%2).\nDataStore saves on volunteer servers are temporary.")
+                                .arg(host.isEmpty() ? QString("a community volunteer") : host,
+                                     verified ? "Verified Volunteer" : "Community Volunteer");
                         self->JoinPlace(ip.toStdString(), static_cast<uint16_t>(emulatorPort), "",
-                            placeId, static_cast<uint16_t>(gamePort),
+                            placeId, gamePort > 0 ? std::optional<uint16_t>(static_cast<uint16_t>(gamePort)) : std::nullopt,
                             attribution);
                     });
                 }).detach();

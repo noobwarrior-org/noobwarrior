@@ -14,7 +14,7 @@ end
 _G.MASTERSERVER_FEDERATION.Tick()
 _G.MASTERSERVER_FEDERATION.AutoAccept(body.From, body.OriginBaseUrl)
 local done, err, retry = _G.MASTERSERVER_FEDERATION.ReceiveWorkshopComment(
-    body.From, body.SubmissionId, body.Body, body.ActionId, body.Signature, body.Timestamp)
+    body.From, body.SubmissionId, body.Body, body.ActionId, body.Signature, body.Timestamp, body.ParentId)
 if not done then
     if retry then
         header("Retry-After: 2")

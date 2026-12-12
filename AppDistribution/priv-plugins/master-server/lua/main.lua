@@ -384,6 +384,23 @@ end
 _G.MASTERSERVER_FEDERATION = require("plugin://master-server@noobwarrior.org/lua/federation.lua")
 _G.MASTERSERVER_FRIENDS = require("plugin://master-server@noobwarrior.org/lua/friends.lua")
 _G.MASTERSERVER_VOLUNTEER = require("plugin://master-server@noobwarrior.org/lua/volunteer.lua")
+_G.MASTERSERVER_GAMES = require("plugin://master-server@noobwarrior.org/lua/games.lua")
+
+-- Votes and comments on Workshop games: "Workshop" for this master's, "Workshop@<domain>" for a peer's.
+function _G.NW_GAME_TARGET_EXISTS(targetType, targetId)
+    if targetType == "Workshop" then
+        return _G.MASTERSERVER_GAMES.Get(targetId, "") ~= nil
+    end
+    local domain = tostring(targetType):match("^Workshop@([%w%.%-:]+)$")
+    local fed = _G.MASTERSERVER_FEDERATION
+    if domain == nil or fed.IsLocalDomain(domain) or fed.IsBanned(domain) or not fed.PeerAllows(domain, "AllowWorkshop") then
+        return false
+    end
+    for _, peer in ipairs(fed.GetPeers() or {}) do
+        if tostring(peer.Domain or ""):lower() == domain:lower() then return true end
+    end
+    return false
+end
 
 -- A one-button form for /v1/friends/<action>, returning to back afterwards.
 function _G.MASTERSERVER_FRIEND_BUTTON(action, username, label, back)
@@ -441,6 +458,7 @@ local sitemap = {
     ["/play/wasm"] = "/src/wasm_play.lhp",
     ["/login"] = "/src/login.lhp",
     ["/register"] = "/src/register.lhp",
+    ["/games"] = "/src/games.lhp",
     ["/workshop"] = "/src/workshop.lhp",
     ["/catalog"] = "/src/catalog.lhp",
     ["/avatar"] = "/src/avatar.lhp",
@@ -591,11 +609,13 @@ local sitemap = {
     ["/v1/workshop/delete"] = "/src/api/workshop/delete.lhp",
     ["/v1/workshop/set-thumbnail"] = "/src/api/workshop/set_thumbnail.lhp",
     ["/v1/workshop/thumbnail"] = "/src/api/workshop/thumbnail.lhp",
+    ["/v1/workshop/game-image"] = "/src/api/workshop/game_image.lhp",
     ["/v1/workshop/edit"] = "/src/api/workshop/edit.lhp",
     ["/v1/workshop/comment"] = "/src/api/workshop/comment.lhp",
     ["/v1/workshop/comment-delete"] = "/src/api/workshop/comment_delete.lhp",
     ["/v1/workshop/manifest"] = "/src/api/workshop/manifest.lhp",
     ["/v1/workshop/play"] = "/src/api/workshop/play.lhp",
+    ["/v1/workshop/list-server"] = "/src/api/workshop/list_server.lhp",
     ["/v1/workshop/play-status"] = "/src/api/workshop/play_status.lhp",
     ["/v1/volunteer/register"] = "/src/api/volunteer/register.lhp",
     ["/v1/volunteer/poll"] = "/src/api/volunteer/poll.lhp",
@@ -619,6 +639,8 @@ local sitemap = {
     ["/fed/v1/workshop"] = "/src/api/fed/workshop.lhp",
     ["/fed/v1/workshop/item"] = "/src/api/fed/workshop_item.lhp",
     ["/fed/v1/workshop/thumbnail"] = "/src/api/workshop/thumbnail.lhp",
+    ["/fed/v1/workshop/game"] = "/src/api/fed/workshop_game.lhp",
+    ["/fed/v1/workshop/image"] = "/src/api/fed/workshop_game_image.lhp",
     ["/fed/v1/workshop/comment"] = "/src/api/fed/workshop_comment.lhp",
     ["/fed/v1/statuses"] = "/src/api/fed/statuses.lhp",
     ["/fed/v1/status-reply"] = "/src/api/fed/status_reply.lhp"

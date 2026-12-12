@@ -37,7 +37,7 @@ if moderating and not has_permission("workshop.moderate") then
     die("You can only delete your own comments")
 end
 
-local deleted = _G.MASTERSERVER_DB:QueryTyped("DELETE FROM WorkshopComment WHERE Id = ?;", commentId)
+local deleted = _G.MASTERSERVER_DB:QueryTyped("DELETE FROM WorkshopComment WHERE Id = ? OR ParentId = ?;", commentId, commentId)
 if deleted == false then
     http_response_code(500)
     die("Failed to delete comment")

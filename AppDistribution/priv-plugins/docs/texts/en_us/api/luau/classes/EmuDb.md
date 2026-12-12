@@ -8,12 +8,14 @@ Methods that change data return a [SqlResponse](/api/luau/enums/SqlResponse). A 
 # Constructors
 ## EmuDb.new
 ```luau
-EmuDb.new(url: string, autocommit: boolean?): EmuDb
+EmuDb.new(url: string, autocommit: boolean?, readOnly: boolean?): EmuDb
 ```
 
 Opens the database at `url`, creating it if it doesn't exist, and upgrades it to the current format.
 
 `autocommit` is `false` unless you pass `true`. With it off, changes are held until you call [WriteChangesToDisk](#writechangestodisk), which suits a batch of edits. With it on, every change is written as it happens.
+
+Pass `true` for `readOnly` to open a file without changing it. A read-only open won't create the file or upgrade it, so opening a missing file or one in an older format fails. Open an older file once without `readOnly` to upgrade it. Check [Fail](/api/luau/classes/SqlDb#fail) after opening.
 
 # Static functions
 ## EmuDb.IsZstdCompressed

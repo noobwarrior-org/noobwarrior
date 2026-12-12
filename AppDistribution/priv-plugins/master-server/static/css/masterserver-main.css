@@ -494,3 +494,41 @@
 .forum-crumbs {
     margin-bottom: 8px;
 }
+/* Games directory */
+.game-card {
+    padding: 0 0 12px 0;
+    overflow: hidden;
+}
+
+.game-card > *:not(a:first-child) {
+    margin-left: 12px;
+    margin-right: 12px;
+}
+
+.game-card-thumb {
+    display: block;
+    width: 100%;
+    aspect-ratio: 16 / 9;
+    object-fit: cover;
+    background-color: var(--nw-surface-strong);
+    margin-bottom: 8px;
+}
+
+.game-card-live {
+    color: var(--nw-success, #3a9d4a);
+    font-weight: bold;
+}
+
+.games-tab-active {
+    font-weight: bold;
+    text-decoration: underline;
+}
+
+.game-badge {
+    display: inline-block;
+    font-size: 11px;
+    padding: 1px 6px;
+    border-radius: 4px;
+    background-color: var(--nw-surface-strong);
+    color: var(--nw-text-soft);
+}

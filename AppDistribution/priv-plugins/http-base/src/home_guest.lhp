@@ -167,7 +167,7 @@ if #featuredGames > 0 then
             <a class="nw-hpanel-more" href="%s">See More &rsaquo;</a>
         </div>
         <div class="nw-guest-game-grid">%s</div>
-    </section>]], isMaster and "/servers" or "/games", table.concat(gcards)))
+    </section>]], "/games", table.concat(gcards)))
 end
 
 if userCount == 0 then

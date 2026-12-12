@@ -226,6 +226,28 @@ UPDATE WorkshopSubmission SET ManifestSignature = NULL WHERE EngineEra IS NOT NU
 ALTER TABLE WorkshopSubmission DROP COLUMN EngineEra;
 ]]
     },
+    {
+        -- NULL: not computed yet. '': no root place in the file.
+        version = "v14",
+        sql = [[
+ALTER TABLE WorkshopSubmission ADD COLUMN PlaceHash TEXT;
+CREATE INDEX IF NOT EXISTS idx_workshopsubmission_placehash ON WorkshopSubmission(PlaceHash);
+]]
+    },
+    {
+        -- A listing with no file: only the hosts advertising its place hash can run it.
+        version = "v15",
+        sql = [[
+ALTER TABLE WorkshopSubmission ADD COLUMN ServerOnly INTEGER NOT NULL DEFAULT 0;
+]]
+    },
+    {
+        version = "v16",
+        sql = [[
+ALTER TABLE WorkshopComment ADD COLUMN ParentId INTEGER;
+CREATE INDEX IF NOT EXISTS idx_workshopcomment_parent ON WorkshopComment(ParentId);
+]]
+    },
 }
 
 local SCHEMA_MIGRATION = [[

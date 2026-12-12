@@ -3,7 +3,7 @@
 -- noobWarrior
 -- Plugin: Master Server
 -- File: game_preview.lhp
--- Description: Standalone game/place preview page (/games/:id/:name).
+-- Description: Game page (/games/:placeId/:name): a Workshop game, else a place in a mounted database.
 -- Started by: Hattozo
 -- Started on: 12/6/2026
 -- ////////////////////////////////////////////////////////////////////////////////
@@ -13,15 +13,107 @@ local function urlEncode(s)
     end))
 end
 
-local function slugify(s)
-    local slug = tostring(s or ""):gsub("[^%w]+", "-"):gsub("^%-+", ""):gsub("%-+$", "")
-    return slug ~= "" and slug or "unnamed"
+local id = tonumber(_PARAMS["id"])
+local G = _G.MASTERSERVER_GAMES
+local game = id and G.Resolve(id, _GET["submission"], _GET["origin"]) or nil
+
+local function redirectToSlug(name, query)
+    local expected = G.Slug(name)
+    if _PARAMS["name"] == expected then return end
+    local qs = {}
+    if query then qs[#qs + 1] = query end
+    if _GET["tab"] and _GET["tab"] ~= "" then qs[#qs + 1] = "tab=" .. urlEncode(_GET["tab"]) end
+    header("Location: /games/" .. tostring(id) .. "/" .. expected .. (#qs > 0 and ("?" .. table.concat(qs, "&")) or ""))
+    http_response_code(302)
+    die("")
 end
 
-local id = tonumber(_PARAMS["id"])
+if game then
+    redirectToSlug(game.Name, game.Query)
+    local esc = _G.MASTERSERVER_HTML_ESCAPE
+    local uriTarget = string.format("%d@%s%s", game.Id, game.OriginDomain,
+        game.FileHash and ("?hash=" .. game.FileHash) or "")
+    local imageQuery = string.format("/v1/workshop/game-image?id=%d%s", game.Id,
+        game.Remote and ("&origin=" .. urlEncode(game.OriginDomain)) or "")
+    local downloadUrl = string.format("/v1/workshop/download?id=%d", game.Id)
+    if game.ServerOnly then
+        downloadUrl = false
+    elseif game.Remote then
+        local base = _G.MASTERSERVER_FEDERATION.ResolveBaseUrl(game.OriginDomain)
+        downloadUrl = _G.MASTERSERVER_BLANK(base) and nil or (base .. downloadUrl)
+    end
+
+    local servers = {}
+    for _, s in ipairs(game.Servers) do
+        servers[#servers + 1] = {
+            Name = s.Name,
+            Address = s.PeerDomain and (s.HostIdentity ~= "" and s.HostIdentity or s.PeerDomain)
+                or (s.HostIdentity ~= "" and s.HostIdentity or s.HostName),
+            Version = s.Version,
+            FirstSeen = s.FirstSeen,
+            PlayerIds = s.PlayerIds,
+            Players = s.Players,
+            JoinUrl = s.JoinUrl,
+        }
+    end
+
+    previewView = G.View(game)
+    previewHooks = {
+        Query = game.Query or "",
+        TargetType = game.Remote and ("Workshop@" .. game.OriginDomain) or "Workshop",
+        TargetId = game.Id,
+        CreatorUrl = false,
+        ItemUrl = false,
+        NeedsLogin = false,
+        Servers = servers,
+        ExtraThumbs = game.HasThumbnail and { game.ThumbnailUrl } or nil,
+        DownloadUrl = downloadUrl,
+        DownloadLabel = "Download database",
+        ImageUrl = function(kind, itemId)
+            return string.format("%s&type=%s&item=%s", imageQuery, urlEncode(kind), urlEncode(itemId))
+        end,
+        JoinHtml = function(srv)
+            return string.format('<a class="gp-server-join" href="%s">Join</a>', esc(srv.JoinUrl))
+        end,
+        PlayHtml = game.ServerOnly and function(serverCount)
+            local best = G.BestLiveHost(game)
+            if best == nil then
+                return string.format([[<button type="button" class="gp-play-btn" disabled>Offline</button>
+                <p class="gp-closed-note">%s</p>]], serverCount > 0 and "Every server running this game is full."
+                    or "No servers are running this game right now. It can only be played on its hosts' servers.")
+            end
+            return string.format([[<a class="gp-play-btn" href="%s">
+                <svg width="18" height="18" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M4 2.8v10.4L13 8z"/></svg>
+                Play
+            </a>
+            <p class="gp-server-note">%d active server%s running &middot; Server-only</p>]],
+                esc(best.JoinUrl), serverCount, serverCount == 1 and "" or "s")
+        end or function(serverCount)
+            local note = serverCount > 0
+                and string.format("%d active server%s running", serverCount, serverCount == 1 and "" or "s")
+                or "Starts a server on demand"
+            return string.format([[<a class="gp-play-btn" href="%s">
+                <svg width="18" height="18" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M4 2.8v10.4L13 8z"/></svg>
+                Play
+            </a>
+            <p class="gp-server-note">%s &middot; <a href="%s">Play Solo</a></p>]],
+                esc("noobwarrior://play/" .. uriTarget), note, esc("noobwarrior://play-solo/" .. uriTarget))
+        end,
+        FooterHtml = string.format([[<span>Workshop: <a href="%s">%s</a> <span class="gp-muted">(v%d%s)</span></span>
+            <span>%s by %s</span>]],
+            esc(game.WorkshopUrl), esc(game.Name), game.Version,
+            game.Remote and (", " .. esc(game.OriginDomain)) or "",
+            game.ServerOnly and "Server-only, listed" or "Uploaded", esc(game.Creator)),
+    }
+    pageTitle = game.Name
+    include("header.lhp")
+    include("plugin://http-base@noobwarrior.org/src/game_preview.lhp")
+    include("footer.lhp")
+    return
+end
+
 local dbm = core.GetEmuDbManager()
 local db = nil
-
 if id and dbm then
     local reqDb = _GET["db"]
     if reqDb and reqDb ~= "" then
@@ -39,16 +131,7 @@ end
 
 local summary = (db and id) and db:GetAssetSummary(id) or nil
 if summary ~= nil then
-    local expectedSlug = slugify(summary.Name)
-    if _PARAMS["name"] ~= expectedSlug then
-        local qsParts = {}
-        if _GET["db"] and _GET["db"] ~= "" then qsParts[#qsParts + 1] = "db=" .. urlEncode(_GET["db"]) end
-        if _GET["tab"] and _GET["tab"] ~= "" then qsParts[#qsParts + 1] = "tab=" .. urlEncode(_GET["tab"]) end
-        local qs = #qsParts > 0 and ("?" .. table.concat(qsParts, "&")) or ""
-        header("Location: /games/" .. tostring(id) .. "/" .. expectedSlug .. qs)
-        http_response_code(302)
-        die("")
-    end
+    redirectToSlug(summary.Name, (_GET["db"] and _GET["db"] ~= "") and ("db=" .. urlEncode(_GET["db"])) or nil)
     pageTitle = summary.Name
 else
     pageTitle = "Game Preview"

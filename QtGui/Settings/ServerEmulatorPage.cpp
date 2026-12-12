@@ -29,6 +29,7 @@
 #include <NoobWarrior/NoobWarrior.h>
 #include <NoobWarrior/EmuDb/EmuDbManager.h>
 #include <NoobWarrior/HttpServer/Emulator/AuthUtil.h>
+#include <NoobWarrior/Lua/LuaState.h>
 
 #include <QLabel>
 #include <QMessageBox>
@@ -123,6 +124,49 @@ void ServerEmulatorPage::InitWidgets() {
         UpdateAuthSlaveFieldState();
     });
 
+    QFrame* hostingLine = new QFrame();
+    hostingLine->setFrameShape(QFrame::HLine);
+    hostingLine->setFrameShadow(QFrame::Sunken);
+    mForm->addRow(hostingLine);
+    mForm->addRow(new QLabel("<b>Hosting for others</b>"));
+
+    mAnnounceInput = new QCheckBox("List my hosted games publicly");
+    mForm->addRow(mAnnounceInput);
+    auto *announceInfo = new QLabel("Lists the games in your mounted databases, and your running servers, on the master server above. "
+        "Nothing is downloaded: only databases you mounted yourself are listed. A listed game that matches a Workshop game "
+        "also shows up on that game's page.");
+    announceInfo->setWordWrap(true);
+    mForm->addRow(announceInfo);
+
+    mVolunteerInput = new QCheckBox("Volunteer to host Workshop games on demand");
+    mForm->addRow(mVolunteerInput);
+    auto *volunteerInfo = new QLabel("Lets the master servers below ask this computer to download a signed Workshop game "
+        "and run a server for it when a player presses Play and nobody else is hosting it. Only turn this on if you are "
+        "comfortable running games other people uploaded.");
+    volunteerInfo->setWordWrap(true);
+    mForm->addRow(volunteerInfo);
+
+    mVolunteerMastersInput = new QLineEdit();
+    mVolunteerMastersInput->setPlaceholderText("https://master.example.com, https://other.example.com");
+    mForm->addRow("Accept jobs from", mVolunteerMastersInput);
+
+    mVolunteerTrustInput = new QComboBox();
+    mVolunteerTrustInput->addItem("Games uploaded to those masters", "master_only");
+    mVolunteerTrustInput->addItem("Only games their admins verified", "verified_only");
+    mVolunteerTrustInput->addItem("Games from masters they federate with", "federated");
+    mForm->addRow("Games to host", mVolunteerTrustInput);
+
+    mVolunteerMaxServersInput = new QLineEdit();
+    mVolunteerMaxServersInput->setValidator(new QIntValidator(1, 64, this));
+    mForm->addRow("Most servers at once", mVolunteerMaxServersInput);
+
+    mVolunteerMaxDbInput = new QLineEdit();
+    mVolunteerMaxDbInput->setValidator(new QIntValidator(1, 1048576, this));
+    mForm->addRow("Largest game (MB)", mVolunteerMaxDbInput);
+
+    connect(mAnnounceInput, &QCheckBox::toggled, this, [this]() { UpdateAuthSlaveFieldState(); });
+    connect(mVolunteerInput, &QCheckBox::toggled, this, [this]() { UpdateVolunteerFieldState(); });
+
     // The page is long, so keep it scrollable below the fixed title/description.
     auto* content = new QWidget();
     content->setLayout(mForm);
@@ -135,8 +179,17 @@ void ServerEmulatorPage::InitWidgets() {
 
 void ServerEmulatorPage::UpdateAuthSlaveFieldState() {
     bool slave = mAuthTypeInput->currentData().toString() == "slave";
-    mAuthMasterUrlInput->setEnabled(slave);
+    // Listing games publicly also goes to this master.
+    mAuthMasterUrlInput->setEnabled(slave || mAnnounceInput->isChecked());
     mAuthFederatedLoginInput->setEnabled(slave);
+}
+
+void ServerEmulatorPage::UpdateVolunteerFieldState() {
+    const bool on = mVolunteerInput->isChecked();
+    mVolunteerMastersInput->setEnabled(on);
+    mVolunteerTrustInput->setEnabled(on);
+    mVolunteerMaxServersInput->setEnabled(on);
+    mVolunteerMaxDbInput->setEnabled(on);
 }
 
 const QString ServerEmulatorPage::GetTitle() {
@@ -173,7 +226,22 @@ void ServerEmulatorPage::Deserialize(Registry* reg) {
     const int registrationIndex = mAuthRegistrationInput->findData(QString::fromStdString(AuthUtil::RegistrationMode(reg)));
     mAuthRegistrationInput->setCurrentIndex(registrationIndex >= 0 ? registrationIndex : mAuthRegistrationInput->findData("closed"));
     mAuthTicketTtlInput->setText(QString::number(reg->GetKeyValue<int64_t>("emu.auth.ticket_ttl").value_or(120)));
+
+    mAnnounceInput->setChecked(reg->GetKeyValue<bool>("emu.master.announce").value_or(false));
+    mVolunteerInput->setChecked(reg->GetKeyValue<bool>("emu.volunteer.enabled").value_or(false));
+    QStringList masters;
+    if (auto list = reg->GetKeyValue<sol::table>("emu.volunteer.masters"))
+        for (const auto &kv : *list)
+            if (kv.second.is<std::string>())
+                masters << QString::fromStdString(kv.second.as<std::string>());
+    mVolunteerMastersInput->setText(masters.join(", "));
+    const int trustIndex = mVolunteerTrustInput->findData(
+        QString::fromStdString(reg->GetKeyValue<std::string>("emu.volunteer.trust_mode").value_or("master_only")));
+    mVolunteerTrustInput->setCurrentIndex(trustIndex >= 0 ? trustIndex : 0);
+    mVolunteerMaxServersInput->setText(QString::number(reg->GetKeyValue<int64_t>("emu.volunteer.max_concurrent_servers").value_or(2)));
+    mVolunteerMaxDbInput->setText(QString::number(reg->GetKeyValue<int64_t>("emu.volunteer.max_db_size_mb").value_or(512)));
     UpdateAuthSlaveFieldState();
+    UpdateVolunteerFieldState();
 }
 
 void ServerEmulatorPage::Serialize(Registry* reg) {
@@ -216,4 +284,22 @@ void ServerEmulatorPage::Serialize(Registry* reg) {
     reg->SetKeyValue<std::string>("emu.auth.registration", mAuthRegistrationInput->currentData().toString().toStdString());
     if (!mAuthTicketTtlInput->text().isEmpty())
         reg->SetKeyValue<int64_t>("emu.auth.ticket_ttl", mAuthTicketTtlInput->text().toLongLong());
+
+    reg->SetKeyValue<bool>("emu.master.announce", mAnnounceInput->isChecked());
+    reg->SetKeyValue<bool>("emu.volunteer.enabled", mVolunteerInput->isChecked());
+    if (LuaState *lua = gApp->GetCore()->GetLuaState()) {
+        sol::table masters = lua->create_table();
+        int index = 1;
+        for (const QString &entry : mVolunteerMastersInput->text().split(',', Qt::SkipEmptyParts)) {
+            const QString trimmed = entry.trimmed();
+            if (!trimmed.isEmpty())
+                masters[index++] = trimmed.toStdString();
+        }
+        reg->SetKeyValue<sol::table>("emu.volunteer.masters", masters);
+    }
+    reg->SetKeyValue<std::string>("emu.volunteer.trust_mode", mVolunteerTrustInput->currentData().toString().toStdString());
+    if (!mVolunteerMaxServersInput->text().isEmpty())
+        reg->SetKeyValue<int64_t>("emu.volunteer.max_concurrent_servers", mVolunteerMaxServersInput->text().toLongLong());
+    if (!mVolunteerMaxDbInput->text().isEmpty())
+        reg->SetKeyValue<int64_t>("emu.volunteer.max_db_size_mb", mVolunteerMaxDbInput->text().toLongLong());
 }

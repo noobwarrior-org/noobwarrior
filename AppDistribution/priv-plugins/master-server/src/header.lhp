@@ -48,6 +48,7 @@ siteTarget = "master"
 
 siteNavLeft = {
     { "/", "Home" },
+    { "/games", "Games" },
     { "/servers", "Servers" },
     { "/workshop", "Workshop" },
     { "/catalog", "Catalog" },

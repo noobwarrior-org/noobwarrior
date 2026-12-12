@@ -343,7 +343,7 @@ local function renderPanelBody(panel)
             emptyMsg = "No favorited games yet."
         else
             list = ctx.LoadGames and ctx.LoadGames(8) or {}
-            moreHref = isMaster and "/servers" or "/games"
+            moreHref = "/games"
             emptyMsg = "No games available yet."
         end
         if #list == 0 then

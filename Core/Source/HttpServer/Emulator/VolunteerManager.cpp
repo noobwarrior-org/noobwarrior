@@ -363,6 +363,30 @@ bool VolunteerManager::RegisterHost(const std::string &masterUrl, const std::str
         });
     }
 
+    Core *core = mEmulator->GetCore();
+    nlohmann::json cached = nlohmann::json::array();
+    {
+        std::vector<std::pair<fs::file_time_type, std::string>> files;
+        std::error_code ec;
+        const fs::path directory = core->GetUserDataDir() / "cache" / "volunteer";
+        for (const auto &entry : fs::directory_iterator(directory, ec)) {
+            const std::string stem = entry.path().stem().string();
+            if (entry.path().extension() == ".nwdb" && IsHexString(stem, 64))
+                files.emplace_back(entry.last_write_time(ec), stem);
+        }
+        std::sort(files.begin(), files.end(), [](const auto &a, const auto &b) { return a.first > b.first; });
+        for (size_t i = 0; i < files.size() && i < 64; ++i)
+            cached.push_back(files[i].second);
+    }
+    const nlohmann::json running = OnEventLoop(core, [core]() {
+        nlohmann::json placeIds = nlohmann::json::array();
+        if (ServerEmulator *emulator = core->GetServerEmulator())
+            for (const RunningInstance &server : emulator->GetRunningGameServers())
+                if (server.PlaceId.has_value())
+                    placeIds.push_back(*server.PlaceId);
+        return placeIds;
+    });
+
     const int freeSlots = std::max(0, options.MaxConcurrent - static_cast<int>(mJobs.size()));
     nlohmann::json body = {
         {"Port", localPort},
@@ -374,6 +398,8 @@ bool VolunteerManager::RegisterHost(const std::string &masterUrl, const std::str
         {"MaxDbSizeMb", options.MaxDbSizeMb},
         {"Region", options.Region},
         {"ActiveJobs", active},
+        {"CachedHashes", cached},
+        {"RunningPlaceIds", running},
     };
 
     cpr::Response response = PostJson(masterUrl + "/v1/volunteer/register", token, body);
