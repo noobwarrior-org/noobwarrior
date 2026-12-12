@@ -128,8 +128,8 @@ if viewType == "upload" then
                 <label for="ws-place-id"><b>Place ID</b> <span style="color:var(--nw-text-faint);font-weight:normal;">(optional, for playable databases)</span></label>
                 <input type="number" id="ws-place-id" min="1" placeholder="Root place ID">
 
-                <label for="ws-engine-era"><b>Engine Era</b> <span style="color:var(--nw-text-faint);font-weight:normal;">(optional, e.g. 463, 574, 749)</span></label>
-                <input type="number" id="ws-engine-era" min="1" placeholder="Engine era">
+                <label for="ws-engine-date"><b>Compatibility date</b> <span style="color:var(--nw-text-faint);font-weight:normal;">(optional, defaults to the game's date)</span></label>
+                <input type="date" id="ws-engine-date">
 
                 <label for="ws-file"><b>File</b></label>
                 <input type="file" id="ws-file" required>
@@ -174,7 +174,7 @@ elseif viewType == "details" then
     else
         local rows = _G.MASTERSERVER_DB:QueryTyped(
             "SELECT Id, Name, Description, Type, SizeBytes, Hash, UploaderId, CreatedTimestamp, ThumbnailHash, " ..
-            "Version, EngineEra, PlaceId, MaxPlayers, ManifestSignature FROM WorkshopSubmission " ..
+            "Version, EngineDate, PlaceId, MaxPlayers, ManifestSignature FROM WorkshopSubmission " ..
             "WHERE Id = ? ORDER BY CreatedTimestamp DESC LIMIT 1;", id)
         row = _G.MASTERSERVER_FIRST_ROW(rows)
         if row then
@@ -235,8 +235,8 @@ elseif viewType == "details" then
         if tonumber(row.Version) then
             echo(string.format([[<dt>Version</dt><dd>%d</dd>]], tonumber(row.Version)))
         end
-        if tonumber(row.EngineEra) then
-            echo(string.format([[<dt>Engine era</dt><dd>%d</dd>]], tonumber(row.EngineEra)))
+        if tonumber(row.EngineDate) then
+            echo(string.format([[<dt>Compatibility date</dt><dd>%s</dd>]], os.date("!%Y-%m-%d", tonumber(row.EngineDate))))
         end
         if tonumber(row.PlaceId) then
             echo(string.format([[<dt>Place ID</dt><dd>%d</dd>]], tonumber(row.PlaceId)))
@@ -359,7 +359,7 @@ elseif viewType == "edit" then
     local row
     if id then
         local rows = _G.MASTERSERVER_DB:QueryTyped(
-            "SELECT Id, Name, Description, Type, UploaderId, ThumbnailHash, PlaceId, EngineEra FROM WorkshopSubmission WHERE Id = ?;", id)
+            "SELECT Id, Name, Description, Type, UploaderId, ThumbnailHash, PlaceId, EngineDate FROM WorkshopSubmission WHERE Id = ?;", id)
         row = _G.MASTERSERVER_FIRST_ROW(rows)
     end
 
@@ -400,10 +400,10 @@ elseif viewType == "edit" then
             [[<input type="number" id="ws-edit-place-id" name="placeId" min="1" placeholder="Root place ID" value="%s">]],
             tonumber(row.PlaceId) and tostring(tonumber(row.PlaceId)) or ""))
 
-        echo([[<label for="ws-edit-engine-era"><b>Engine Era</b> <span style="color:var(--nw-text-faint);font-weight:normal;">(optional, e.g. 463, 574, 749)</span></label>]])
+        echo([[<label for="ws-edit-engine-date"><b>Compatibility date</b> <span style="color:var(--nw-text-faint);font-weight:normal;">(optional, defaults to the game's date)</span></label>]])
         echo(string.format(
-            [[<input type="number" id="ws-edit-engine-era" name="engineEra" min="1" placeholder="Engine era" value="%s">]],
-            tonumber(row.EngineEra) and tostring(tonumber(row.EngineEra)) or ""))
+            [[<input type="date" id="ws-edit-engine-date" name="engineDate" value="%s">]],
+            tonumber(row.EngineDate) and os.date("!%Y-%m-%d", tonumber(row.EngineDate)) or ""))
 
         echo([[<button type="submit" class="ws-button">Save changes</button>]])
         echo([[</form>]])
@@ -447,7 +447,7 @@ else
     end
 
     local sql = "SELECT Id, Name, Description, Type, SizeBytes, UploaderId, CreatedTimestamp, " ..
-        "Version, EngineEra, PlaceId FROM WorkshopSubmission"
+        "Version, EngineDate, PlaceId FROM WorkshopSubmission"
     if #where > 0 then sql = sql .. " WHERE " .. table.concat(where, " AND ") end
     sql = sql .. " ORDER BY CreatedTimestamp DESC;"
 

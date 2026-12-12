@@ -83,10 +83,10 @@ bool IsHexString(const std::string &text, size_t expectedLen) {
 }
 
 std::string BuildWorkshopCanonical(int64_t id, int64_t version, const std::string &hash,
-                                   int64_t sizeBytes, int engineEra, int64_t placeId) {
+                                   int64_t sizeBytes, int64_t engineDate, int64_t placeId) {
     return std::format("nw-workshop1\n{}\n{}\n{}\n{}\n{}\n{}",
         id, version, hash, sizeBytes,
-        engineEra > 0 ? std::to_string(engineEra) : std::string{},
+        engineDate > 0 ? "date:" + std::to_string(engineDate) : std::string{},
         placeId > 0 ? std::to_string(placeId) : std::string{});
 }
 
@@ -154,7 +154,7 @@ Options ReadOptions(Core *core) {
         }
 
         for (const Engine &engine : core->GetInstalledEngines()) {
-            if (CanHostServer(engine)) {
+            if (CanHostServer(engine) && FindSupportedEngine(engine)) {
                 const int era = ParseEraVersion(engine.Version);
                 if (era > 0)
                     options.Eras.insert(era);
@@ -370,6 +370,7 @@ bool VolunteerManager::RegisterHost(const std::string &masterUrl, const std::str
         {"MaxSlots", options.MaxConcurrent},
         {"FreeSlots", freeSlots},
         {"SupportedEras", eras},
+        {"SupportsEngineDate", true},
         {"MaxDbSizeMb", options.MaxDbSizeMb},
         {"Region", options.Region},
         {"ActiveJobs", active},
@@ -436,8 +437,8 @@ void VolunteerManager::AcceptJob(const std::string &masterUrl, const std::string
     const int64_t version = payload.value("Version", static_cast<int64_t>(1));
     const int64_t sizeBytes = payload.value("SizeBytes", static_cast<int64_t>(0));
     const int64_t placeId = payload.value("PlaceId", static_cast<int64_t>(0));
-    const int engineEra = payload.contains("EngineEra") && payload["EngineEra"].is_number_integer()
-        ? payload["EngineEra"].get<int>() : 0;
+    const int64_t engineDate = payload.contains("EngineDate") && payload["EngineDate"].is_number_integer()
+        ? payload["EngineDate"].get<int64_t>() : 0;
 
     auto reject = [&](const char *reason) {
         if (Core *core = mEmulator->GetCore())
@@ -458,8 +459,8 @@ void VolunteerManager::AcceptJob(const std::string &masterUrl, const std::string
         reject("the database is larger than emu.volunteer.max_db_size_mb");
         return;
     }
-    if (engineEra > 0 && !options.Eras.contains(engineEra)) {
-        reject("the required engine era is not installed");
+    if (options.Eras.empty()) {
+        reject("no server engine is installed");
         return;
     }
     if (options.TrustMode == "master_only") {
@@ -477,7 +478,7 @@ void VolunteerManager::AcceptJob(const std::string &masterUrl, const std::string
         reject("that uploader is not in emu.volunteer.allowed_uploaders");
         return;
     }
-    const std::string expectedCanonical = BuildWorkshopCanonical(submissionId, version, hash, sizeBytes, engineEra, placeId);
+    const std::string expectedCanonical = BuildWorkshopCanonical(submissionId, version, hash, sizeBytes, engineDate, placeId);
     if (!canonical.empty() && canonical != expectedCanonical) {
         reject("the manifest fields do not match the signed payload");
         return;
@@ -536,7 +537,6 @@ void VolunteerManager::AcceptJob(const std::string &masterUrl, const std::string
     job.SubmissionId = submissionId;
     job.SizeBytes = sizeBytes;
     job.PlaceId = placeId;
-    job.EngineEra = engineEra;
     job.MaxPlayers = payload.value("MaxPlayers", 16);
     job.Dependencies = dependencies;
     job.Players = 0;
@@ -592,8 +592,7 @@ void VolunteerManager::AcceptJob(const std::string &masterUrl, const std::string
 
     mJobs[jobId] = job;
 
-    const std::optional<int> era = engineEra > 0 ? std::optional<int>(engineEra) : std::nullopt;
-    const auto started = OnEventLoop(core, [core, path = job.Path, placeId, era]() {
+    const auto started = OnEventLoop(core, [core, path = job.Path, placeId, engineDate]() {
         ServerEmulator *emulator = core->GetServerEmulator();
         if (emulator == nullptr)
             return std::pair<bool, std::string>{false, "server emulator is not running"};
@@ -604,7 +603,8 @@ void VolunteerManager::AcceptJob(const std::string &masterUrl, const std::string
         EmuDbManager *manager = core->GetEmuDbManager();
         if (manager == nullptr || manager->GetMountedDatabases().empty())
             return std::pair<bool, std::string>{false, "no master database is mounted"};
-        if (manager->GetDbFromFilePath(path) == nullptr) {
+        const bool mountedHere = manager->GetDbFromFilePath(path) == nullptr;
+        if (mountedHere) {
             const unsigned int priority = static_cast<unsigned int>(manager->GetMountedDatabases().size());
             const SqlDb::FailReason reason = manager->MountOwned(fs::path(path), priority,
                 EmuDbManager::MountInfo{"__volunteer__", "", true}, SqlDb::OpenMode::ReadOnly);
@@ -612,9 +612,15 @@ void VolunteerManager::AcceptJob(const std::string &masterUrl, const std::string
                 return std::pair<bool, std::string>{false, "could not mount the workshop database"};
         }
         std::string error;
-        if (!emulator->EnsureGameServer(placeId, &error, era, false))
-            return std::pair<bool, std::string>{false, error.empty() ? "could not start the game server" : error};
-        return std::pair<bool, std::string>{true, std::string{}};
+        const auto era = emulator->ChooseEraForPlace(placeId, engineDate);
+        auto *database = manager->GetDbFromFilePath(path);
+        if (!database || manager->GetFirstDbWhereItemExists(ItemType::Asset, placeId) != database)
+            error = "the starting place is missing or conflicts with another mounted game";
+        else if (emulator->EnsureGameServer(placeId, &error, era, false))
+            return std::pair<bool, std::string>{true, std::string{}};
+        if (mountedHere && database && manager->Unmount(database))
+            delete database;
+        return std::pair<bool, std::string>{false, error.empty() ? "could not start the game server" : error};
     });
 
     if (!started.first) {
@@ -634,6 +640,7 @@ void VolunteerManager::Report(const Job &job, const char *state, const std::stri
     nlohmann::json body = {
         {"JobId", job.JobId},
         {"State", state},
+        {"EngineVersion", job.EngineVersion},
         {"Players", job.Players},
         {"GamePort", job.GamePort},
     };
@@ -674,6 +681,7 @@ void VolunteerManager::ServiceJobs() {
 
         const int players = match->PlayerIds.has_value() ? static_cast<int>(match->PlayerIds->size()) : 0;
         if (!job.Ready) {
+            job.EngineVersion = match->Version;
             job.GamePort = static_cast<int>(*match->Port);
             job.Ready = true;
             job.IdleSince = 0;

@@ -12,13 +12,13 @@ if not ok or type(body) ~= "table" then
 end
 
 local user = _G.MASTERSERVER_RESOLVE_SESSION_USER(_COOKIE[".ROBLOSECURITY"])
-local result, err = _G.MASTERSERVER_VOLUNTEER.RequestPlay(user, body)
+local result, err, status = _G.MASTERSERVER_VOLUNTEER.RequestPlay(user, body)
 if result == nil then
     if tostring(err) == "no_volunteers_available" then
         http_response_code(503)
         die(json.stringify({ Error = "no_volunteers_available", Fallback = "play_solo" }))
     end
-    http_response_code(400)
+    http_response_code(status or 400)
     die(json.stringify({ Error = tostring(err or "could not start the game") }))
 end
 

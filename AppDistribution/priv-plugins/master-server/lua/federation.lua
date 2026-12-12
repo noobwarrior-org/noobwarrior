@@ -527,12 +527,8 @@ function fed.VerifyWorkshopManifest(manifest)
     if type(manifest) ~= "table" then return false, "bad manifest" end
     local domain = tostring(manifest.Domain or "")
     if blank(domain) then return false, "manifest has no domain" end
-    local canonical = table.concat({
-        "nw-workshop1", tostring(manifest.Id), tostring(manifest.Version), tostring(manifest.Hash),
-        tostring(manifest.SizeBytes),
-        manifest.EngineEra ~= nil and tostring(manifest.EngineEra) or "",
-        manifest.PlaceId ~= nil and tostring(manifest.PlaceId) or "",
-    }, "\n")
+    local canonical = _G.MASTERSERVER_WORKSHOP_MANIFEST_CANONICAL(
+        manifest.Id, manifest.Version, manifest.Hash, manifest.SizeBytes, manifest.EngineDate, manifest.PlaceId)
     if not blank(manifest.ManifestCanonical) and tostring(manifest.ManifestCanonical) ~= canonical then
         return false, "manifest fields do not match the signed payload"
     end

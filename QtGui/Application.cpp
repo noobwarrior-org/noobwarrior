@@ -28,6 +28,7 @@
 #include "Application.h"
 #include "LoadingDialog.h"
 #include "OnlineWindow/MasterServerStore.h"
+#include "OnlineWindow/MasterHttp.h"
 #include "OnlineWindow/ServerLoginDialog.h"
 #include "OnlineWindow/MasterLoginDialog.h"
 #include "ServerHost/ServerStatusWindow.h"
@@ -70,6 +71,7 @@
 #include <QStandardPaths>
 #include <QUrl>
 #include <QUrlQuery>
+#include <QDesktopServices>
 
 #include <curl/curl.h>
 #include <event.h>
@@ -729,6 +731,10 @@ void Application::LaunchPreparedEngine(EngineStartParameters params, bool placeP
 }
 
 void Application::ConnectToServer(const std::string &ip, uint16_t port) {
+    ConnectToServer(ip, port, std::nullopt);
+}
+
+void Application::ConnectToServer(const std::string &ip, uint16_t port, std::optional<JoinTarget> join) {
     auto *dialog = new LoadingDialog(nullptr);
     dialog->setAttribute(Qt::WA_DeleteOnClose);
     dialog->setModal(false);
@@ -746,7 +752,7 @@ void Application::ConnectToServer(const std::string &ip, uint16_t port) {
     // Ask the host whether it requires auth before doing anything else.
     std::string url = "https://" + ip + ":" + std::to_string(port) + "/emu/v1/auth-info";
     QPointer<Application> self(this);
-    std::thread([dialogPtr, cancelled, self, ip, port, url]() {
+    std::thread([dialogPtr, cancelled, self, ip, port, url, join]() {
         bool authEnabled = false, passwordBased = true, allowGuests = false;
         std::string title, tagline, authType = "master", authMasterUrl;
         cpr::Response res = cpr::Get(cpr::Url{url}, cpr::VerifySsl{false},
@@ -764,11 +770,11 @@ void Application::ConnectToServer(const std::string &ip, uint16_t port) {
                 tagline = b.value("tagline", std::string{});
             }
         }
-        QTimer::singleShot(0, qApp, [dialogPtr, cancelled, self, ip, port, authEnabled, passwordBased, allowGuests, authType, authMasterUrl, title, tagline]() {
+        QTimer::singleShot(0, qApp, [dialogPtr, cancelled, self, ip, port, authEnabled, passwordBased, allowGuests, authType, authMasterUrl, title, tagline, join]() {
             if (*cancelled || !self) return;
             self->PromptAndConnect(ip, port, authEnabled, passwordBased, allowGuests,
                                    QString::fromStdString(authType), QString::fromStdString(authMasterUrl),
-                                   QString::fromStdString(title), QString::fromStdString(tagline));
+                                   QString::fromStdString(title), QString::fromStdString(tagline), join);
             if (dialogPtr)
                 dialogPtr->close();
         });
@@ -778,9 +784,9 @@ void Application::ConnectToServer(const std::string &ip, uint16_t port) {
 void Application::PromptAndConnect(const std::string &ip, uint16_t port, bool authEnabled,
                                    bool passwordBased, bool allowGuests, const QString &authType,
                                    const QString &authMasterUrl, const QString &title,
-                                   const QString &tagline) {
+                                   const QString &tagline, std::optional<JoinTarget> join) {
     if (!authEnabled) {
-        DoConnect(ip, port, "");
+        DoConnect(ip, port, "", join);
         return;
     }
 
@@ -790,7 +796,7 @@ void Application::PromptAndConnect(const std::string &ip, uint16_t port, bool au
         if (Account *active = mCore->GetMasterKeychain()->GetActiveAccount();
             active != nullptr && !active->Token.empty() && !active->Url.empty()) {
             ConnectWithMaster(ip, port, QString::fromStdString(active->Url),
-                              QString::fromStdString(active->Token), authMasterUrl);
+                              QString::fromStdString(active->Token), authMasterUrl, join);
             return;
         }
 
@@ -798,7 +804,7 @@ void Application::PromptAndConnect(const std::string &ip, uint16_t port, bool au
         if (dlg.exec() != QDialog::Accepted)
             return; // cancelled
         if (dlg.SelectedMode() == MasterLoginDialog::Mode::Guest) {
-            DoConnect(ip, port, "");
+            DoConnect(ip, port, "", join);
             return;
         }
 
@@ -808,19 +814,19 @@ void Application::PromptAndConnect(const std::string &ip, uint16_t port, bool au
         std::string username = dlg.Username().toStdString();
         std::string password = dlg.Password().toStdString();
         std::string target = authMasterUrl.toStdString();
-        std::thread([self, core, ip, port, masterUrl, username, password, target]() {
+        std::thread([self, core, ip, port, masterUrl, username, password, target, join]() {
             bool ok = core->LoginToMaster(masterUrl, username, password);
             // LoginToMaster stores the fresh session on the now-active master account.
             Account *acc = ok ? core->GetMasterKeychain()->GetActiveAccount() : nullptr;
             std::string token = acc != nullptr ? acc->Token : "";
-            QTimer::singleShot(0, qApp, [self, ip, port, masterUrl, token, target]() {
+            QTimer::singleShot(0, qApp, [self, ip, port, masterUrl, token, target, join]() {
                 if (!self) return;
                 if (token.empty()) {
                     QMessageBox::critical(nullptr, "Sign in failed", "Your master server rejected those credentials.");
                     return;
                 }
                 self->ConnectWithMaster(ip, port, QString::fromStdString(masterUrl), QString::fromStdString(token),
-                                        QString::fromStdString(target));
+                                        QString::fromStdString(target), join);
             });
         }).detach();
         return;
@@ -831,31 +837,31 @@ void Application::PromptAndConnect(const std::string &ip, uint16_t port, bool au
     if (!cachedToken.empty()) {
         Core* core = mCore;
         QPointer<Application> self(this);
-        std::thread([self, core, ip, port, cachedToken, passwordBased, allowGuests, title, tagline]() {
+        std::thread([self, core, ip, port, cachedToken, passwordBased, allowGuests, title, tagline, join]() {
             bool valid = core->ValidateRemoteHostSession(ip, port, cachedToken);
             if (!valid)
                 core->ForgetRemoteHostLogin(ip, port); // stale: drop it so we don't loop on a dead token
-            QTimer::singleShot(0, qApp, [self, ip, port, valid, cachedToken, passwordBased, allowGuests, title, tagline]() {
+            QTimer::singleShot(0, qApp, [self, ip, port, valid, cachedToken, passwordBased, allowGuests, title, tagline, join]() {
                 if (!self) return;
                 if (valid)
-                    self->DoConnect(ip, port, cachedToken);
+                    self->DoConnect(ip, port, cachedToken, join);
                 else
-                    self->PromptMasterLogin(ip, port, passwordBased, allowGuests, title, tagline);
+                    self->PromptMasterLogin(ip, port, passwordBased, allowGuests, title, tagline, join);
             });
         }).detach();
         return;
     }
-    PromptMasterLogin(ip, port, passwordBased, allowGuests, title, tagline);
+    PromptMasterLogin(ip, port, passwordBased, allowGuests, title, tagline, join);
 }
 
 void Application::PromptMasterLogin(const std::string &ip, uint16_t port, bool passwordBased,
-                                    bool allowGuests, const QString &title, const QString &tagline) {
+                                    bool allowGuests, const QString &title, const QString &tagline, std::optional<JoinTarget> join) {
     // Log in directly against the host (master mode). On success LoginToRemoteHost caches the session.
     ServerLoginDialog dlg(nullptr, title, tagline, passwordBased, allowGuests);
     if (dlg.exec() != QDialog::Accepted)
         return; // cancelled
     if (dlg.SelectedMode() == ServerLoginDialog::Mode::Guest) {
-        DoConnect(ip, port, "");
+        DoConnect(ip, port, "", join);
         return;
     }
 
@@ -863,37 +869,37 @@ void Application::PromptMasterLogin(const std::string &ip, uint16_t port, bool p
     QPointer<Application> self(this);
     std::string username = dlg.Username().toStdString();
     std::string password = dlg.Password().toStdString();
-    std::thread([self, core, ip, port, username, password]() {
+    std::thread([self, core, ip, port, username, password, join]() {
         std::optional<std::string> token = core->LoginToRemoteHost(ip, port, username, password);
-        QTimer::singleShot(0, qApp, [self, ip, port, token]() {
+        QTimer::singleShot(0, qApp, [self, ip, port, token, join]() {
             if (!self) return;
             if (!token) {
                 QMessageBox::critical(nullptr, "Login Failed", "The server rejected those credentials.");
                 return;
             }
-            self->DoConnect(ip, port, *token);
+            self->DoConnect(ip, port, *token, join);
         });
     }).detach();
 }
 
 void Application::ConnectWithMaster(const std::string &ip, uint16_t port, const QString &masterUrl,
-                                    const QString &sessionToken, const QString &targetMasterUrl) {
+                                    const QString &sessionToken, const QString &targetMasterUrl, std::optional<JoinTarget> join) {
     Core* core = mCore;
     QPointer<Application> self(this);
     std::string master = masterUrl.toStdString();
     std::string token = sessionToken.toStdString();
     std::string target = targetMasterUrl.toStdString();
-    std::thread([self, core, ip, port, master, token, target]() {
+    std::thread([self, core, ip, port, master, token, target, join]() {
         std::string error;
         std::optional<std::string> voucher = core->MintJoinVoucher(master, token, target, &error);
-        QTimer::singleShot(0, qApp, [self, ip, port, voucher, error]() {
+        QTimer::singleShot(0, qApp, [self, ip, port, voucher, error, join]() {
             if (!self) return;
             if (!voucher) {
                 QMessageBox::critical(nullptr, "Join failed",
                     QString("Could not obtain a join voucher:\n\n%1").arg(QString::fromStdString(error)));
                 return;
             }
-            self->DoConnect(ip, port, *voucher);
+            self->DoConnect(ip, port, *voucher, join);
         });
     }).detach();
 }
@@ -979,7 +985,7 @@ std::string JsonText(const nlohmann::json &object, const char *key) {
 std::string WorkshopCanonical(const nlohmann::json &manifest) {
     return "nw-workshop1\n" + JsonText(manifest, "Id") + "\n" + JsonText(manifest, "Version") + "\n" +
         JsonText(manifest, "Hash") + "\n" + JsonText(manifest, "SizeBytes") + "\n" +
-        JsonText(manifest, "EngineEra") + "\n" + JsonText(manifest, "PlaceId");
+        (manifest.contains("EngineDate") ? "date:" + JsonText(manifest, "EngineDate") : JsonText(manifest, "EngineEra")) + "\n" + JsonText(manifest, "PlaceId");
 }
 
 QString Sha256File(const std::filesystem::path &path, QString *error) {
@@ -1003,6 +1009,29 @@ QString Sha256File(const std::filesystem::path &path, QString *error) {
     return QString::fromLatin1(digest.result().toHex());
 }
 
+// Only the highest-priority database can supply this place. Snapshot its
+// identity on the core loop, then hash the file on the download worker.
+struct SoloSource {
+    std::filesystem::path path;
+    std::filesystem::file_time_type modified;
+    bool operator==(const SoloSource &) const = default;
+};
+
+std::optional<SoloSource> MountedSoloSource(EmuDbManager *manager, int64_t placeId) {
+    auto *owner = manager ? manager->GetFirstDbWhereItemExists(ItemType::Asset, placeId) : nullptr;
+    if (!owner)
+        return std::nullopt;
+    const auto path = owner->GetFilePath();
+    std::error_code ec;
+    const auto modified = std::filesystem::last_write_time(path, ec);
+    // The main file alone cannot establish identity with pending SQLite changes.
+    auto wal = path;
+    wal += "-wal";
+    if (ec || owner->IsDirty() || std::filesystem::exists(wal, ec) || ec)
+        return SoloSource{};
+    return SoloSource{path, modified};
+}
+
 QString SafePathPart(const QString &text) {
     QString safe = text;
     for (QChar &c : safe) {
@@ -1010,6 +1039,68 @@ QString SafePathPart(const QString &text) {
             c = '_';
     }
     return safe;
+}
+
+// A server build and a desktop player are different installations. Decide
+// how to connect only once the host reports the running build.
+bool UseWorkshopBrowser(Core *core, int version, QUrl page, int64_t placeId,
+                        const QString &host = {}, int webPort = 0) {
+    for (const Engine &engine : core->GetInstalledEngines()) {
+        if (engine.Side == EngineSide::Client && engine.Os == EngineOs::Windows &&
+            (version <= 0 || ParseEraVersion(engine.Version) == version))
+            return false;
+    }
+    bool web = version <= 0;
+    for (size_t i = 0; i < kSupportedEngineCount; ++i) {
+        const auto &build = kSupportedEngines[i];
+        if (build.Os == EngineOs::Web && ParseEraVersion(build.Version) == version)
+            web = true;
+    }
+    if (!web || (host.isEmpty() && !core->GetWasmClientDir())) {
+        QMessageBox::critical(nullptr, "Workshop", web
+            ? "This game needs the WebClient. Studio can host the game but cannot play it."
+            : "No installed desktop player matches the running game server.");
+        return true;
+    }
+    QUrlQuery query;
+    query.addQueryItem("placeId", QString::number(placeId));
+    if (!host.isEmpty()) {
+        if (webPort <= 0 || webPort > 65535) {
+            QMessageBox::critical(nullptr, "Workshop", "Browser play requires a WebClient on the master and a host listed in its server directory.");
+            return true;
+        }
+        query.addQueryItem("emu", host);
+        query.addQueryItem("port", QString::number(webPort));
+    }
+    page.setQuery(query);
+    if (!QDesktopServices::openUrl(page))
+        QMessageBox::critical(nullptr, "Workshop", "Could not open the game in your browser.");
+    return true;
+}
+
+// Only touch the database manager on the core event loop. A launch can be
+// pending for some time before the server registers its port.
+void WatchSoloMount(Core *core, EmuDb *database, int64_t placeId) {
+    QTimer::singleShot(3000, qApp, [core, database, placeId]() {
+        core->RunOnEventLoop([core, database, placeId]() {
+            auto *manager = core->GetEmuDbManager();
+            const auto *info = manager ? manager->GetMountInfo(database) : nullptr;
+            if (!info || info->OwnerPluginId != "__workshop_solo__")
+                return;
+            if (auto *emu = core->GetServerEmulator()) {
+                const auto servers = emu->GetRunningGameServers();
+                if (emu->IsGameServerStarting(placeId) ||
+                    std::any_of(servers.begin(), servers.end(), [placeId](const RunningInstance &server) {
+                        return server.PlaceId == placeId;
+                    })) {
+                    WatchSoloMount(core, database, placeId);
+                    return;
+                }
+            }
+            if (manager->Unmount(database))
+                delete database;
+        });
+    });
 }
 
 void PruneSoloCache(const std::filesystem::path &directory, uint64_t maxBytes,
@@ -1052,10 +1143,10 @@ void PruneSoloCache(const std::filesystem::path &directory, uint64_t maxBytes,
 
 void RecordWorkshopSubscription(Core *core, const std::string &domain, int64_t id, const std::string &name,
                                 const std::string &type, int64_t version, const std::string &hash,
-                                const std::string &localFilename, std::optional<int> engineEra) {
+                                const std::string &localFilename, std::optional<int64_t> engineDate) {
     if (core == nullptr)
         return;
-    core->RunOnEventLoop([core, domain, id, name, type, version, hash, localFilename, engineEra]() {
+    core->RunOnEventLoop([core, domain, id, name, type, version, hash, localFilename, engineDate]() {
         LuaState *lua = core->GetLuaState();
         if (lua == nullptr)
             return;
@@ -1103,10 +1194,11 @@ void RecordWorkshopSubscription(Core *core, const std::string &domain, int64_t i
         entry["version"] = version;
         entry["hash"] = hash;
         entry["local_filename"] = localFilename;
-        if (engineEra.has_value())
-            entry["engine_era"] = *engineEra;
+        entry["engine_era"] = sol::lua_nil;
+        if (engineDate.has_value())
+            entry["engine_date"] = *engineDate;
         else
-            entry["engine_era"] = sol::lua_nil;
+            entry["engine_date"] = sol::lua_nil;
         bool autoUpdate = true;
         if (found) {
             sol::optional<bool> storedAutoUpdate = entry["auto_update"];
@@ -1196,9 +1288,7 @@ void Application::HandleLaunchUrl(const QString &url) {
     if (ticket.empty()) {
         // No ticket, as from a server whose website doesn't sign players in: connect the usual way,
         // with a saved login or a login prompt, and join the place at the end of it.
-        mJoinPlaceId = placeId;
-        mJoinServerPort = serverPort;
-        ConnectToServer(ip, static_cast<uint16_t>(port));
+        ConnectToServer(ip, static_cast<uint16_t>(port), JoinTarget{placeId, serverPort});
         return;
     }
 
@@ -1289,6 +1379,14 @@ void Application::HandleWorkshopUrl(const QUrl &link) {
         }
     }
 
+    const QUrl endpoint(base);
+    const bool local = endpoint.host() == "localhost" || endpoint.host() == "127.0.0.1" || endpoint.host() == "::1";
+    if (!endpoint.isValid() || endpoint.host().isEmpty() || !endpoint.userInfo().isEmpty() ||
+        (endpoint.scheme() != "https" && !(local && endpoint.scheme() == "http"))) {
+        QMessageBox::critical(nullptr, "Workshop", "Configure this master with an HTTPS address before launching.");
+        return;
+    }
+
     auto *dialog = new LoadingDialog(nullptr);
     dialog->setAttribute(Qt::WA_DeleteOnClose);
     dialog->setModal(false);
@@ -1299,25 +1397,27 @@ void Application::HandleWorkshopUrl(const QUrl &link) {
     QPointer<Application> self(this);
     Core *core = mCore;
 
-    std::thread([self, dialogPtr, core, mode, domain, idPart, requestedId, uriHash, base]() {
+    std::thread([self, dialogPtr, core, mode, domain, idPart, requestedId, uriHash, base, local]() {
         auto fail = [self, dialogPtr](const QString &message) {
             QTimer::singleShot(0, qApp, [self, dialogPtr, message]() {
-                if (dialogPtr)
-                    dialogPtr->close();
+                if (!self || !dialogPtr || !dialogPtr->isVisible()) return;
+                dialogPtr->close();
                 QMessageBox::critical(nullptr, "Workshop", message);
             });
         };
 
         cpr::Response infoResponse = cpr::Get(
             cpr::Url{(base + "/fed/v1/info").toStdString()},
-            cpr::ConnectTimeout{std::chrono::seconds(5)}, cpr::Timeout{std::chrono::seconds(12)}, cpr::VerifySsl{false});
-        if (infoResponse.error.code != cpr::ErrorCode::OK || infoResponse.status_code >= 400) {
+            cpr::ConnectTimeout{std::chrono::seconds(5)}, cpr::Timeout{std::chrono::seconds(12)}, cpr::VerifySsl{!local}, cpr::Redirect{false});
+        if (infoResponse.error.code != cpr::ErrorCode::OK || infoResponse.status_code != 200) {
             fail("Could not reach " + domain + ".");
             return;
         }
         nlohmann::json info = nlohmann::json::parse(infoResponse.text, nullptr, false);
         if (info.is_discarded() || !info.is_object() ||
-            QString::fromStdString(info.value("Domain", std::string{})).compare(domain, Qt::CaseInsensitive) != 0) {
+            QString::fromStdString(JsonText(info, "Domain")).compare(domain, Qt::CaseInsensitive) != 0 ||
+            !info["PublicKey"].is_string() || (info.contains("Name") && !info["Name"].is_string()) ||
+            (info.contains("Tagline") && !info["Tagline"].is_string())) {
             fail("That address did not identify itself as " + domain + ".");
             return;
         }
@@ -1325,20 +1425,30 @@ void Application::HandleWorkshopUrl(const QUrl &link) {
         const QString encodedId = QString::fromUtf8(QUrl::toPercentEncoding(idPart));
         cpr::Response manifestResponse = cpr::Get(
             cpr::Url{(base + "/v1/workshop/manifest?id=" + encodedId).toStdString()},
-            cpr::ConnectTimeout{std::chrono::seconds(5)}, cpr::Timeout{std::chrono::seconds(12)}, cpr::VerifySsl{false});
-        if (manifestResponse.error.code != cpr::ErrorCode::OK || manifestResponse.status_code >= 400) {
+            cpr::ConnectTimeout{std::chrono::seconds(5)}, cpr::Timeout{std::chrono::seconds(12)}, cpr::VerifySsl{!local}, cpr::Redirect{false});
+        if (manifestResponse.error.code != cpr::ErrorCode::OK || manifestResponse.status_code != 200) {
             fail("That master has no manifest for this workshop item.");
             return;
         }
         nlohmann::json manifest = nlohmann::json::parse(manifestResponse.text, nullptr, false);
-        if (manifest.is_discarded() || !manifest.is_object()) {
+        if (!manifest.is_object() || !manifest["Id"].is_number_integer() ||
+            !manifest["Hash"].is_string() || !manifest["Domain"].is_string() ||
+            !manifest["PublicKey"].is_string() || !manifest["ManifestSignature"].is_string() ||
+            (manifest.contains("ManifestCanonical") && !manifest["ManifestCanonical"].is_string()) ||
+            (manifest.contains("Version") && !manifest["Version"].is_number_integer()) ||
+            (manifest.contains("PlaceId") && !manifest["PlaceId"].is_number_integer()) ||
+            (manifest.contains("EngineDate") && (!manifest["EngineDate"].is_number_integer() ||
+                manifest["EngineDate"] <= 0 || manifest["EngineDate"] > 253402214400LL || manifest.contains("EngineEra"))) ||
+            (manifest.contains("EngineEra") && !manifest["EngineEra"].is_number_integer()) ||
+            (manifest.contains("Name") && !manifest["Name"].is_string()) ||
+            (manifest.contains("Type") && !manifest["Type"].is_string())) {
             fail("The master sent a manifest that could not be read.");
             return;
         }
 
         QTimer::singleShot(0, qApp, [self, dialogPtr, core, mode, domain, idPart, requestedId, uriHash,
-                                     base, info, manifest]() {
-            if (!self) {
+                                     base, info, manifest, local]() {
+            if (!self || !dialogPtr || !dialogPtr->isVisible()) {
                 if (dialogPtr)
                     dialogPtr->close();
                 return;
@@ -1371,8 +1481,6 @@ void Application::HandleWorkshopUrl(const QUrl &link) {
             }
 
             if (pinnedKey.isEmpty()) {
-                if (dialogPtr)
-                    dialogPtr->close();
                 QMessageBox box(QMessageBox::Question, "Trust this master?",
                     QString("Download \"%1\" from %2?\n\nOnly trust a master server you know. "
                             "Its signing key is remembered so a later download can be verified.")
@@ -1381,8 +1489,11 @@ void Application::HandleWorkshopUrl(const QUrl &link) {
                 auto *remember = new QCheckBox("Remember this master", &box);
                 remember->setChecked(true);
                 box.setCheckBox(remember);
-                if (box.exec() != QMessageBox::Yes)
+                if (box.exec() != QMessageBox::Yes || !dialogPtr || !dialogPtr->isVisible()) {
+                    if (dialogPtr)
+                        dialogPtr->close();
                     return;
+                }
                 pinnedKey = manifestKey;
                 if (remember->isChecked()) {
                     MasterServerEntry entry {};
@@ -1436,29 +1547,46 @@ void Application::HandleWorkshopUrl(const QUrl &link) {
             }
 
             const int64_t manifestId = manifest.value("Id", static_cast<int64_t>(0));
-            if (requestedId > 0 && manifestId != requestedId) {
+            if (manifestId <= 0 || (requestedId > 0 && manifestId != requestedId)) {
                 if (dialogPtr)
                     dialogPtr->close();
                 QMessageBox::critical(nullptr, "Workshop", "The master returned a manifest for a different item.");
                 return;
             }
 
-            std::optional<int> engineEra;
-            if (manifest.contains("EngineEra") && manifest["EngineEra"].is_number_integer())
-                engineEra = manifest["EngineEra"].get<int>();
+            std::optional<int64_t> engineDate;
+            if (manifest.contains("EngineDate"))
+                engineDate = manifest["EngineDate"].get<int64_t>();
             const int64_t placeId = manifest.value("PlaceId", static_cast<int64_t>(0));
             const int64_t manifestVersion = manifest.value("Version", static_cast<int64_t>(1));
 
-            if (mode == "play") {
-                if (dialogPtr)
-                    dialogPtr->close();
+            if (mode != "subscribe") {
+                if (placeId <= 0 || manifest.value("Type", "") == "plugin") {
+                    if (dialogPtr) dialogPtr->close();
+                    QMessageBox::critical(nullptr, "Workshop", "This item has no playable starting place.");
+                    return;
+                }
+                if (mode == "play-solo") {
+                    bool client = core->GetWasmClientDir().has_value();
+                    bool server = false;
+                    for (const Engine &engine : core->GetInstalledEngines()) {
+                        client |= engine.Side == EngineSide::Client && engine.Os == EngineOs::Windows;
+                        server |= FindSupportedEngine(engine) && (engine.Side == EngineSide::Server ||
+                            (engine.Side == EngineSide::Studio && ParseEraVersion(engine.Version) >= 574));
+                    }
+                    if (!client || !server) {
+                        if (dialogPtr) dialogPtr->close();
+                        QMessageBox::critical(nullptr, "Play Solo", !client
+                            ? "Install a desktop player or WebClient to play locally."
+                            : "Install a server engine or a compatible Studio build to host this game.");
+                        return;
+                    }
+                }
+            }
 
-                auto *hostDialog = new LoadingDialog(nullptr);
-                hostDialog->setAttribute(Qt::WA_DeleteOnClose);
-                hostDialog->setModal(false);
-                hostDialog->SetText("Finding a volunteer host...");
-                hostDialog->show();
-                QPointer<LoadingDialog> hostPtr(hostDialog);
+            if (mode == "play") {
+                const auto hostPtr = dialogPtr;
+                hostPtr->SetText("Finding a volunteer host...");
 
                 QString preference = "verified_first";
                 if (Registry *registry = core->GetRegistry()) {
@@ -1471,106 +1599,119 @@ void Application::HandleWorkshopUrl(const QUrl &link) {
                 const int64_t playId = manifestId;
                 const QString originDomain = domain;
 
-                std::thread([self, hostPtr, playBase, playId, originDomain, preferVerified, requireVerified]() {
+                const auto token = MasterHttp::SessionToken(base);
+                auto cancelled = std::make_shared<std::atomic_bool>(false);
+                connect(hostPtr.data(), &QObject::destroyed, [cancelled]() { cancelled->store(true); });
+                std::thread([self, hostPtr, playBase, playId, originDomain, preferVerified, requireVerified,
+                             token, local, cancelled, expectedHash, placeId, legacyVersion = manifest.value("EngineEra", 0)]() {
                     nlohmann::json playBody = {
                         {"SubmissionId", playId},
+                        {"ExpectedHash", expectedHash.toStdString()},
                         {"OriginDomain", originDomain.toStdString()},
                         {"PreferVerified", preferVerified},
                         {"RequireVerified", requireVerified},
                     };
 
-                    auto fallbackToSolo = [self, hostPtr, playId, originDomain]() {
-                        QTimer::singleShot(0, qApp, [self, hostPtr, playId, originDomain]() {
-                            if (hostPtr)
-                                hostPtr->close();
-                            if (!self)
+                    auto finish = [self, hostPtr, playId, originDomain, expectedHash](QString message, bool solo = false) {
+                        QTimer::singleShot(0, qApp, [=]() {
+                            if (!self || !hostPtr || !hostPtr->isVisible())
                                 return;
-                            if (QMessageBox::question(nullptr, "Play Workshop Game",
-                                    "No volunteer host is available for this game right now.\n\n"
-                                    "Download it and play solo on this computer?",
-                                    QMessageBox::Yes | QMessageBox::No, QMessageBox::Yes) != QMessageBox::Yes)
-                                return;
-                            self->HandleWorkshopUrl(QUrl(QString("noobwarrior://play-solo/%1@%2")
-                                .arg(playId).arg(originDomain)));
-                        });
-                    };
-
-                    auto fail = [self, hostPtr](const QString &message) {
-                        QTimer::singleShot(0, qApp, [self, hostPtr, message]() {
-                            if (hostPtr)
-                                hostPtr->close();
-                            if (self)
+                            hostPtr->close();
+                            if (!solo) {
                                 QMessageBox::critical(nullptr, "Play Workshop Game", message);
+                                return;
+                            }
+                            if (QMessageBox::question(nullptr, "Play Workshop Game",
+                                    message + "\n\nDownload it and play solo on this computer?") == QMessageBox::Yes && self)
+                                self->HandleWorkshopUrl(QUrl(QString("noobwarrior://play-solo/%1@%2?hash=%3")
+                                    .arg(playId).arg(originDomain, expectedHash)));
                         });
                     };
 
-                    cpr::Response response = cpr::Post(
-                        cpr::Url{playBase + "/v1/workshop/play"},
-                        cpr::Header{{"Content-Type", "application/json"}},
-                        cpr::Body{playBody.dump()},
-                        cpr::ConnectTimeout{std::chrono::seconds(5)}, cpr::Timeout{std::chrono::seconds(15)}, cpr::VerifySsl{false});
-                    if (response.error.code != cpr::ErrorCode::OK || response.status_code >= 400) {
-                        fallbackToSolo();
-                        return;
+                    cpr::Header headers{{"Content-Type", "application/json"}};
+                    if (!token.empty())
+                        headers["Cookie"] = ".ROBLOSECURITY=" + token;
+                    auto response = cpr::Post(cpr::Url{playBase + "/v1/workshop/play"}, headers,
+                        cpr::Body{playBody.dump()}, cpr::ConnectTimeout{5000}, cpr::Timeout{15000},
+                        cpr::VerifySsl{!local}, cpr::Redirect{false});
+                    nlohmann::json status;
+                    std::string job;
+                    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(90);
+                    while (!cancelled->load()) {
+                        if (response.error.code != cpr::ErrorCode::OK)
+                            return finish("Lost contact with the master. Check your connection and try again.");
+                        status = nlohmann::json::parse(response.text, nullptr, false);
+                        const auto error = JsonText(status, "Error");
+                        if (response.status_code == 401 || error == "you must be signed in to play on a volunteer server")
+                            return finish("Sign in to " + originDomain + " in the desktop app and try again.");
+                        if (response.status_code == 503 && error == "no_volunteers_available")
+                            return finish("No volunteer host is available right now.", true);
+                        if (response.status_code != 200)
+                            return finish(QString("The master rejected the request (HTTP %1). %2")
+                                .arg(response.status_code).arg(QString::fromStdString(error).left(256).toHtmlEscaped()));
+                        const auto state = JsonText(status, "Status");
+                        if (!job.empty() && JsonText(status, "JobId") != job)
+                            return finish("The master returned a different game session.");
+                        if (state == "ready")
+                            break;
+                        if (state == "failed" || state == "stopped")
+                            return finish("The host could not start the game. " +
+                                QString::fromStdString(error).left(256).toHtmlEscaped(), true);
+                        QString label;
+                        if (state == "pending" || state == "assigned" || (job.empty() && state == "starting"))
+                            label = "Waiting for the host...";
+                        else if (state == "downloading")
+                            label = "The host is downloading the game...";
+                        else if (state == "starting")
+                            label = "Starting the game server...";
+                        else
+                            return finish("The master returned an invalid game status.");
+                        job = JsonText(status, "JobId");
+                        if (job.empty())
+                            return finish("The master did not return a game session.");
+                        QTimer::singleShot(0, qApp, [hostPtr, label]() {
+                            if (hostPtr) hostPtr->SetText(label);
+                        });
+                        std::this_thread::sleep_for(std::chrono::seconds(2));
+                        if (cancelled->load()) return;
+                        if (std::chrono::steady_clock::now() >= deadline)
+                            return finish("The host took too long to start the game.", true);
+                        response = cpr::Get(cpr::Url{playBase + "/v1/workshop/play-status"},
+                            cpr::Parameters{{"job", job}}, cpr::ConnectTimeout{5000}, cpr::Timeout{10000},
+                            cpr::VerifySsl{!local}, cpr::Redirect{false});
                     }
-
-                    nlohmann::json status = nlohmann::json::parse(response.text, nullptr, false);
-                    if (status.is_discarded() || !status.is_object()) {
-                        fail("The master sent a reply that could not be read.");
-                        return;
-                    }
-
-                    std::string state = status.value("Status", std::string{});
-                    const std::string jobId = status.value("JobId", std::string{});
-                    if (state == "starting" && !jobId.empty()) {
-                        for (int attempt = 0; attempt < 45; ++attempt) {
-                            std::this_thread::sleep_for(std::chrono::seconds(2));
-                            cpr::Response poll = cpr::Get(
-                                cpr::Url{playBase + "/v1/workshop/play-status?job=" + jobId},
-                                cpr::ConnectTimeout{std::chrono::seconds(5)}, cpr::Timeout{std::chrono::seconds(10)}, cpr::VerifySsl{false});
-                            if (poll.error.code != cpr::ErrorCode::OK || poll.status_code >= 400)
-                                continue;
-                            nlohmann::json next = nlohmann::json::parse(poll.text, nullptr, false);
-                            if (next.is_discarded() || !next.is_object())
-                                continue;
-                            state = next.value("Status", std::string{});
-                            if (state == "ready") {
-                                status = next;
-                                break;
-                            }
-                            if (state == "failed" || state == "stopped") {
-                                fallbackToSolo();
-                                return;
-                            }
-                        }
-                    }
-
-                    if (state != "ready") {
-                        fallbackToSolo();
-                        return;
-                    }
+                    if (cancelled->load()) return;
+                    if (!status["HostIdentity"].is_string() || !status["HostVerified"].is_boolean() ||
+                        !status["EmulatorIp"].is_string() || !status["EmulatorPort"].is_number_integer() ||
+                        !status["GamePort"].is_number_integer() || JsonText(status, "PlaceId") != std::to_string(placeId) ||
+                        JsonText(status, "Hash") != expectedHash.toStdString())
+                        return finish("The master returned an invalid or mismatched game session.");
 
                     const QString host = QString::fromStdString(status.value("HostIdentity", std::string{}));
                     const bool verified = status.value("HostVerified", false);
                     const QString ip = QString::fromStdString(status.value("EmulatorIp", std::string{}));
-                    const int emulatorPort = status.value("EmulatorPort", 0);
-                    const int gamePort = status.value("GamePort", 0);
-                    const int64_t placeId = status.value("PlaceId", static_cast<int64_t>(0));
-                    if (ip.isEmpty() || emulatorPort <= 0 || emulatorPort > 65535 || placeId <= 0) {
-                        fallbackToSolo();
-                        return;
-                    }
+                    const auto emulatorPort = status["EmulatorPort"].get<int64_t>();
+                    const auto gamePort = status["GamePort"].get<int64_t>();
+                    if (ip.isEmpty() || emulatorPort <= 0 || emulatorPort > 65535 || gamePort <= 0 || gamePort > 65535 ||
+                        (requireVerified && !verified))
+                        return finish("The host does not meet the connection or verification requirements.");
 
-                    QTimer::singleShot(0, qApp, [self, hostPtr, ip, emulatorPort, gamePort, placeId, host, verified]() {
-                        if (hostPtr)
-                            hostPtr->close();
-                        if (!self)
+                    const int running = ParseEraVersion(JsonText(status, "EngineVersion"));
+                    const int version = running > 0 ? running : legacyVersion;
+                    const int webPort = QString::fromStdString(JsonText(status, "WebPort")).toInt();
+                    const QUrl page(QString::fromStdString(playBase) + "/play/wasm");
+                    QTimer::singleShot(0, qApp, [self, hostPtr, ip, emulatorPort, gamePort, placeId, host, verified,
+                                                  version, webPort, page]() {
+                        if (!self || !hostPtr || !hostPtr->isVisible())
+                            return;
+                        hostPtr->close();
+                        if (UseWorkshopBrowser(self->GetCore(), version, page, placeId, ip, webPort))
                             return;
                         const QString attribution = QString("Hosted by %1 (%2).\nDataStore saves on volunteer servers are temporary.")
                             .arg(host.isEmpty() ? QString("a community volunteer") : host,
                                  verified ? "Verified Volunteer" : "Community Volunteer");
                         self->JoinPlace(ip.toStdString(), static_cast<uint16_t>(emulatorPort), "",
-                            placeId, gamePort > 0 ? std::optional<uint16_t>(static_cast<uint16_t>(gamePort)) : std::nullopt,
+                            placeId, static_cast<uint16_t>(gamePort),
                             attribution);
                     });
                 }).detach();
@@ -1580,12 +1721,6 @@ void Application::HandleWorkshopUrl(const QUrl &link) {
             const bool subscribe = mode == "subscribe";
             const std::string manifestType = manifest.value("Type", std::string("database"));
             const bool isPlugin = manifestType == "plugin";
-            if (!subscribe && isPlugin) {
-                if (dialogPtr)
-                    dialogPtr->close();
-                QMessageBox::critical(nullptr, "Play Solo", "Plugins cannot be launched directly with Play Solo.");
-                return;
-            }
             uint64_t soloCacheMaxMb = 4096;
             if (Registry *registry = core->GetRegistry()) {
                 if (auto configured = registry->GetKeyValue<int64_t>("workshop.solo_cache_max_mb"))
@@ -1600,17 +1735,13 @@ void Application::HandleWorkshopUrl(const QUrl &link) {
                         std::to_string(manifestId) + ".nwdb"))
                 : userData / "cache" / "workshop_solo" / (expectedHash.toStdString() + ".nwdb");
 
-            auto *downloadDialog = new LoadingDialog(nullptr);
-            downloadDialog->setAttribute(Qt::WA_DeleteOnClose);
-            downloadDialog->setModal(false);
-            downloadDialog->SetText(subscribe ? ("Subscribing to " + name + "...") : ("Preparing " + name + "..."));
-            downloadDialog->DisableCancel(true);
-            downloadDialog->show();
-            QPointer<LoadingDialog> downloadPtr(downloadDialog);
+            const auto downloadPtr = dialogPtr;
+            downloadPtr->SetText(subscribe ? ("Subscribing to " + name + "...") : ("Preparing " + name + "..."));
+            downloadPtr->DisableCancel(true);
 
             std::thread([self, downloadPtr, core, mode, domain, name, expectedHash, manifestId,
-                         manifestVersion, manifestType, isPlugin, engineEra, placeId, subscribe,
-                         soloCacheMaxMb, base, target]() {
+                         manifestVersion, manifestType, isPlugin, engineDate, placeId, subscribe,
+                         soloCacheMaxMb, base, target, local]() {
                 auto fail = [self, downloadPtr](const QString &message) {
                     QTimer::singleShot(0, qApp, [self, downloadPtr, message]() {
                         if (downloadPtr)
@@ -1622,8 +1753,22 @@ void Application::HandleWorkshopUrl(const QUrl &link) {
                 std::error_code ec;
                 std::filesystem::create_directories(target.parent_path(), ec);
 
-                bool haveFile = false;
-                if (std::filesystem::is_regular_file(target, ec)) {
+                std::optional<SoloSource> reuse;
+                if (!subscribe) {
+                    auto source = std::make_shared<std::promise<std::optional<SoloSource>>>();
+                    auto result = source->get_future();
+                    core->RunOnEventLoop([core, placeId, source]() {
+                        source->set_value(MountedSoloSource(core->GetEmuDbManager(), placeId));
+                    });
+                    reuse = result.get();
+                    if (reuse && reuse->path.empty())
+                        return fail("The mounted game has pending changes or cannot be verified. Save and close it before playing solo.");
+                    if (reuse && Sha256File(reuse->path, nullptr) != expectedHash)
+                        return fail("A different copy of this game is mounted. Unmount it before playing the Workshop version.");
+                }
+
+                bool haveFile = reuse.has_value();
+                if (!haveFile && std::filesystem::is_regular_file(target, ec)) {
                     QString hashError;
                     haveFile = Sha256File(target, &hashError) == expectedHash;
                 }
@@ -1641,7 +1786,7 @@ void Application::HandleWorkshopUrl(const QUrl &link) {
                         std::to_string(manifestId);
                     QPointer<LoadingDialog> progressDialog = downloadPtr;
                     cpr::Response response = cpr::Download(output, cpr::Url{downloadUrl},
-                        cpr::ConnectTimeout{std::chrono::seconds(5)}, cpr::VerifySsl{false},
+                        cpr::ConnectTimeout{std::chrono::seconds(5)}, cpr::VerifySsl{!local}, cpr::Redirect{false},
                         cpr::ProgressCallback([progressDialog](cpr::cpr_pf_arg_t total,
                                                               cpr::cpr_pf_arg_t now,
                                                               cpr::cpr_pf_arg_t, cpr::cpr_pf_arg_t,
@@ -1657,9 +1802,9 @@ void Application::HandleWorkshopUrl(const QUrl &link) {
                         }));
                     output.close();
 
-                    if (response.error.code != cpr::ErrorCode::OK || response.status_code >= 400) {
+                    if (response.error.code != cpr::ErrorCode::OK || response.status_code != 200) {
                         std::filesystem::remove(partial, ec);
-                        fail("The download failed" + (response.status_code >= 400
+                        fail("The download failed" + (response.status_code != 200
                             ? QString(" (HTTP %1).").arg(response.status_code) : QString(".")));
                         return;
                     }
@@ -1687,13 +1832,13 @@ void Application::HandleWorkshopUrl(const QUrl &link) {
                     }
                 }
 
-                if (!subscribe) {
+                if (!subscribe && !reuse) {
                     PruneSoloCache(target.parent_path(), soloCacheMaxMb * 1024 * 1024, target);
                 }
 
                 QTimer::singleShot(0, qApp, [self, downloadPtr, core, mode, domain, name, expectedHash,
-                                             manifestId, manifestVersion, manifestType, isPlugin, engineEra,
-                                             placeId, subscribe, target]() {
+                                             manifestId, manifestVersion, manifestType, isPlugin, engineDate,
+                                             placeId, subscribe, target, reuse]() {
                     if (!self) {
                         if (downloadPtr)
                             downloadPtr->close();
@@ -1717,7 +1862,7 @@ void Application::HandleWorkshopUrl(const QUrl &link) {
                         RecordWorkshopSubscription(core,
                             domain.toStdString(), manifestId, name.toStdString(),
                             manifestType, manifestVersion, expectedHash.toStdString(),
-                            target.filename().string(), engineEra);
+                            target.filename().string(), engineDate);
                         if (downloadPtr)
                             downloadPtr->close();
                         QMessageBox::information(nullptr, "Workshop",
@@ -1725,35 +1870,6 @@ void Application::HandleWorkshopUrl(const QUrl &link) {
                                 ? ("\"" + name + "\" was downloaded and verified into your plugins folder.")
                                 : ("\"" + name + "\" was downloaded, verified and mounted."));
                         return;
-                    }
-
-                    if (placeId <= 0) {
-                        if (downloadPtr)
-                            downloadPtr->close();
-                        QMessageBox::critical(nullptr, "Play Solo",
-                            "This workshop item does not say which place to start. The uploader must set PlaceId.");
-                        return;
-                    }
-                    if (engineEra.has_value()) {
-                        bool installed = false;
-                        for (const Engine &engine : core->GetInstalledEngines()) {
-                            if (ParseEraVersion(engine.Version) != *engineEra)
-                                continue;
-                            if (engine.Side == EngineSide::Server ||
-                                (engine.Side == EngineSide::Studio && ParseEraVersion(engine.Version) >= 574)) {
-                                installed = true;
-                                break;
-                            }
-                        }
-                        if (!installed) {
-                            if (downloadPtr)
-                                downloadPtr->close();
-                            QMessageBox::critical(nullptr, "Play Solo",
-                                QString("This game needs engine era %1, which is not installed. "
-                                        "Install that engine in Settings > Engines and try again.")
-                                    .arg(*engineEra));
-                            return;
-                        }
                     }
 
                     if (downloadPtr)
@@ -1767,74 +1883,69 @@ void Application::HandleWorkshopUrl(const QUrl &link) {
 
                     auto promise = std::make_shared<std::promise<std::string>>();
                     auto future = promise->get_future();
-                    core->RunOnEventLoop([core, target, placeId, engineEra, promise]() {
+                    core->RunOnEventLoop([core, target, placeId, engineDate, promise, reuse]() {
                         EmuDbManager *manager = core->GetEmuDbManager();
-                        if (manager != nullptr && !manager->GetMountedDatabases().empty() &&
-                            manager->GetDbFromFilePath(target) == nullptr) {
-                            const unsigned int priority = static_cast<unsigned int>(
-                                manager->GetMountedDatabases().size());
-                            manager->MountOwned(target, priority,
-                                EmuDbManager::MountInfo{"__workshop_solo__", "", true},
-                                SqlDb::OpenMode::ReadOnly);
-                        }
-
                         ServerEmulator *emulator = core->GetServerEmulator();
-                        std::string launchError;
-                        const bool started = emulator != nullptr &&
-                            emulator->EnsureGameServer(placeId, &launchError, engineEra, true);
-                        std::string ticket;
-                        if (started) {
-                            Registry *registry = core->GetRegistry();
-                            const bool auth = registry != nullptr &&
-                                registry->GetKeyValue<bool>("emu.auth.enabled").value_or(false);
-                            if (auth && registry != nullptr) {
-                                const int64_t userId = registry->GetKeyValue<int64_t>("user.id").value_or(0);
-                                ticket = emulator->MintLaunchTicket(userId, placeId);
-                            }
+                        if (!manager || !emulator || manager->GetMountedDatabases().empty()) {
+                            promise->set_value("The local emulator needs a mounted master database.");
+                            return;
                         }
-                        promise->set_value(started ? ticket : ("\x01" + launchError));
+                        if (MountedSoloSource(manager, placeId) != reuse) {
+                            promise->set_value("The mounted game changed during verification. Try again.");
+                            return;
+                        }
+                        const bool mount = !reuse && !manager->GetDbFromFilePath(target);
+                        if (mount && manager->MountOwned(target, static_cast<unsigned int>(manager->GetMountedDatabases().size()),
+                                EmuDbManager::MountInfo{"__workshop_solo__", "", true},
+                                SqlDb::OpenMode::ReadOnly) != SqlDb::FailReason::None) {
+                            promise->set_value("Could not mount the downloaded game.");
+                            return;
+                        }
+                        auto *database = manager->GetDbFromFilePath(reuse ? reuse->path : target);
+                        std::string launchError;
+                        bool started = false;
+                        if (!database || manager->GetFirstDbWhereItemExists(ItemType::Asset, placeId) != database)
+                            launchError = "The Workshop database does not provide the starting place.";
+                        else
+                            started = emulator->EnsureGameServer(placeId, &launchError,
+                                emulator->ChooseEraForPlace(placeId, engineDate.value_or(0)), true);
+                        if (mount && database) {
+                            if (started)
+                                WatchSoloMount(core, database, placeId);
+                            else if (manager->Unmount(database))
+                                delete database;
+                        }
+                        promise->set_value(started ? std::string{} :
+                            (launchError.empty() ? "The emulator could not start the game." : launchError));
                     });
 
                     QPointer<Application> app(self);
                     std::thread([app, downloadPtr, core, future = std::move(future), httpsPort, placeId]() mutable {
-                        std::string ticket;
+                        std::string error;
                         try {
-                            ticket = future.get();
+                            error = future.get();
                         } catch (const std::future_error &) {
-                            return;
+                            error = "The emulator stopped responding.";
                         }
-                        auto fail = [app, downloadPtr](const QString &message) {
-                            QTimer::singleShot(0, qApp, [app, downloadPtr, message]() {
+                        if (!error.empty()) {
+                            QTimer::singleShot(0, qApp, [app, downloadPtr, error]() {
                                 if (downloadPtr)
                                     downloadPtr->close();
                                 if (app)
-                                    QMessageBox::critical(nullptr, "Play Solo", message);
+                                    QMessageBox::critical(nullptr, "Play Solo",
+                                        "Could not start a local server: " + QString::fromStdString(error));
                             });
-                        };
-                        if (!ticket.empty() && ticket.front() == '\x01') {
-                            fail("Could not start a local server: " + QString::fromStdString(ticket.substr(1)));
                             return;
-                        }
-
-                        std::string sessionToken = ticket;
-                        if (!sessionToken.empty()) {
-                            std::string redeemError;
-                            std::optional<std::string> redeemed =
-                                core->RedeemLaunchTicket("127.0.0.1", httpsPort, sessionToken, &redeemError);
-                            if (!redeemed) {
-                                fail("Could not sign in to the local server: " +
-                                    QString::fromStdString(redeemError));
-                                return;
-                            }
-                            sessionToken = *redeemed;
                         }
 
                         ServerEmulator *emulator = core->GetServerEmulator();
                         std::optional<uint16_t> gamePort;
+                        int running = 0;
                         for (int attempt = 0; attempt < 120 && !gamePort.has_value(); ++attempt) {
                             if (emulator != nullptr) {
                                 for (const RunningInstance &server : emulator->GetRunningGameServers()) {
                                     if (server.PlaceId == placeId && server.Port.has_value() && *server.Port != 0) {
+                                        running = ParseEraVersion(server.Version);
                                         gamePort = server.Port;
                                         break;
                                     }
@@ -1844,7 +1955,7 @@ void Application::HandleWorkshopUrl(const QUrl &link) {
                                 std::this_thread::sleep_for(std::chrono::seconds(1));
                         }
 
-                        QTimer::singleShot(0, qApp, [app, downloadPtr, httpsPort, placeId, gamePort, sessionToken]() {
+                        QTimer::singleShot(0, qApp, [app, downloadPtr, httpsPort, placeId, gamePort, running]() {
                             if (downloadPtr)
                                 downloadPtr->close();
                             if (!app)
@@ -1854,7 +1965,12 @@ void Application::HandleWorkshopUrl(const QUrl &link) {
                                     "The local game server did not finish starting. Try again.");
                                 return;
                             }
-                            app->JoinPlace("127.0.0.1", httpsPort, sessionToken, placeId);
+                            const auto port = app->GetCore()->GetRegistry()->GetKeyValue<uint16_t>("emu.http_port").value_or(8080);
+                            const QUrl page(QString("http://127.0.0.1:%1/play/wasm").arg(port));
+                            if (UseWorkshopBrowser(app->GetCore(), running, page, placeId))
+                                return;
+                            // The offline player ID is not an authenticated emulator account.
+                            app->ConnectToServer("127.0.0.1", httpsPort, JoinTarget{placeId, gamePort});
                         });
                     }).detach();
                 });
@@ -1893,13 +2009,10 @@ void Application::JoinPlace(const std::string &ip, uint16_t port, const std::str
     }, serverPort);
 }
 
-void Application::DoConnect(const std::string &ip, uint16_t port, const std::string &sessionToken) {
-    if (mJoinPlaceId) {
-        const int64_t placeId = *mJoinPlaceId;
-        const std::optional<uint16_t> serverPort = mJoinServerPort;
-        mJoinPlaceId.reset();
-        mJoinServerPort.reset();
-        JoinPlace(ip, port, sessionToken, placeId, serverPort);
+void Application::DoConnect(const std::string &ip, uint16_t port, const std::string &sessionToken,
+                            std::optional<JoinTarget> join) {
+    if (join) {
+        JoinPlace(ip, port, sessionToken, join->placeId, join->serverPort);
         return;
     }
     auto *dialog = new LoadingDialog(nullptr);

@@ -36,7 +36,7 @@ end
 
 local row = _G.MASTERSERVER_FIRST_ROW(_G.MASTERSERVER_DB:QueryTyped(
     "SELECT Id, Name, Description, Type, Filename, SizeBytes, Hash, UploaderId, CreatedTimestamp, " ..
-    "ThumbnailHash, Version, EngineEra, PlaceId, MaxPlayers, ManifestSignature, UpdatedTimestamp " ..
+    "ThumbnailHash, Version, EngineDate, PlaceId, MaxPlayers, ManifestSignature, UpdatedTimestamp " ..
     "FROM WorkshopSubmission WHERE Id = ?;", id))
 if row == nil then
     http_response_code(404)
@@ -87,7 +87,7 @@ die(json.stringify({
     UpdatedTimestamp = tonumber(row.UpdatedTimestamp) or tonumber(row.CreatedTimestamp) or 0,
     HasThumbnail     = not _G.MASTERSERVER_BLANK(row.ThumbnailHash),
     Version          = tonumber(row.Version) or 1,
-    EngineEra        = tonumber(row.EngineEra),
+    EngineDate        = tonumber(row.EngineDate),
     PlaceId          = tonumber(row.PlaceId),
     MaxPlayers       = tonumber(row.MaxPlayers) or 16,
     ManifestSignature = tostring(row.ManifestSignature or ""),

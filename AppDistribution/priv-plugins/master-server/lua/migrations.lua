@@ -216,6 +216,16 @@ ALTER TABLE WorkshopComment ADD COLUMN ActionId TEXT;
 CREATE UNIQUE INDEX IF NOT EXISTS idx_workshopcomment_action ON WorkshopComment(ActionId) WHERE ActionId IS NOT NULL;
 ]]
     },
+    {
+        version = "v13",
+        sql = [[
+ALTER TABLE WorkshopSubmission ADD COLUMN EngineDate INTEGER;
+-- A version number does not identify a calendar day. Fall back to the archived
+-- place's dates and regenerate the signature on the next manifest request.
+UPDATE WorkshopSubmission SET ManifestSignature = NULL WHERE EngineEra IS NOT NULL;
+ALTER TABLE WorkshopSubmission DROP COLUMN EngineEra;
+]]
+    },
 }
 
 local SCHEMA_MIGRATION = [[

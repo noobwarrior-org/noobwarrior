@@ -27,6 +27,8 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <chrono>
+#include <string_view>
 #include <fstream>
 #include <optional>
 #include <vector>
@@ -357,14 +359,57 @@ Machine ReadMachine(const std::filesystem::path &path) {
     }
 }
 
+// Reproducible builds may put a hash in the COFF timestamp. Read the
+// PKCS#9 signingTime attribute as a date hint only, never as proof of trust.
+static int64_t SigningTime(PeReader &pe, uint64_t peOffset) {
+    using namespace std::chrono;
+    const uint64_t optional = peOffset + 24;
+    uint16_t magic = 0, size = 0;
+    if (!pe.ReadInt(optional, magic) || !pe.ReadInt(optional - 4, size))
+        return 0;
+    const unsigned directories = magic == 0x10b ? 96 : magic == 0x20b ? 112 : 0;
+    if (!directories || size < directories + 5 * 8)
+        return 0;
+    // The certificate table (directory 4) uses an absolute file offset.
+    uint32_t count = 0, offset = 0, length = 0;
+    const auto entry = optional + directories + 4 * 8;
+    if (!pe.ReadInt(optional + directories - 4, count) || count < 5 ||
+        !pe.ReadInt(entry, offset) || !offset || !pe.ReadInt(entry + 4, length) ||
+        length < 8 || length > 1024 * 1024)
+        return 0;
+    std::string certificates(length, '\0');
+    if (!pe.ReadAt(offset, certificates.data(), length))
+        return 0;
+
+    // DER OID 1.2.840.113549.1.9.5, SET containing UTCTime YYMMDDhhmmssZ.
+    constexpr std::string_view prefix = "\x06\x09\x2a\x86\x48\x86\xf7\x0d\x01\x09\x05\x31\x0f\x17\x0d";
+    const auto pos = certificates.find(prefix);
+    if (pos == std::string::npos)
+        return 0;
+    const auto time = std::string_view(certificates).substr(pos + prefix.size(), 13);
+    if (time.size() != 13 || time.back() != 'Z' || time.find_first_not_of("0123456789") != 12)
+        return 0;
+    auto pair = [&](size_t i) -> unsigned { return (time[i] - '0') * 10 + time[i + 1] - '0'; };
+    const year_month_day date{year{2000 + static_cast<int>(pair(0))}, month{pair(2)}, day{pair(4)}};
+    if (!date.ok() || pair(0) >= 50 || pair(6) >= 24 || pair(8) >= 60 || pair(10) >= 60)
+        return 0;
+    return (sys_days{date} + hours{pair(6)} + minutes{pair(8)} + seconds{pair(10)}).time_since_epoch().count();
+}
+
 int64_t ReadBuildTime(const std::filesystem::path &path) {
     PeReader pe(path);
     if (!pe.IsOpen()) return 0;
     uint32_t peOffset = 0;
     if (!ReadPeOffset(pe, peOffset)) return 0;
+    if (auto signedAt = SigningTime(pe, peOffset))
+        return signedAt;
     // Machine (2 bytes) and NumberOfSections (2 bytes) come before TimeDateStamp.
     uint32_t stamp = 0;
     if (!pe.ReadInt(peOffset + 8, stamp)) return 0;
+    using namespace std::chrono;
+    const sys_seconds built{seconds{stamp}};
+    if (built < sys_days{year{2000}/January/1} || built > system_clock::now() + days{1})
+        return 0;
     return static_cast<int64_t>(stamp);
 }
 

@@ -351,18 +351,34 @@ local function loadOrGenerateFederationKeypair()
 end
 _G.MASTERSERVER_PRIVKEY, _G.MASTERSERVER_PUBKEY = loadOrGenerateFederationKeypair()
 
-function _G.MASTERSERVER_WORKSHOP_MANIFEST_CANONICAL(id, version, hash, sizeBytes, engineEra, placeId)
+-- HTML date inputs use ISO calendar dates. Store midnight UTC, independent of host timezone.
+function _G.MASTERSERVER_ENGINE_DATE(value)
+    if value == nil or value == "" then return nil end
+    if type(value) == "string" and value:match("^%d%d%d%d%-%d%d%-%d%d$") then
+        local row = _G.MASTERSERVER_FIRST_ROW(_G.MASTERSERVER_DB:QueryTyped(
+            "SELECT unixepoch(?) AS Stamp WHERE date(?, '+0 days') = ?;", value, value, value))
+        value = row and row.Stamp
+    end
+    local stamp = tonumber(value)
+    if not stamp or stamp < 86400 or stamp > 253402214400 or stamp % 86400 ~= 0 then
+        http_response_code(400)
+        die("Invalid compatibility date")
+    end
+    return stamp
+end
+
+function _G.MASTERSERVER_WORKSHOP_MANIFEST_CANONICAL(id, version, hash, sizeBytes, engineDate, placeId)
     return table.concat({
         "nw-workshop1", tostring(id), tostring(version), tostring(hash), tostring(sizeBytes),
-        engineEra ~= nil and tostring(engineEra) or "",
+        engineDate ~= nil and ("date:" .. tostring(engineDate)) or "",
         placeId ~= nil and tostring(placeId) or "",
     }, "\n")
 end
 
-function _G.MASTERSERVER_SIGN_WORKSHOP(id, version, hash, sizeBytes, engineEra, placeId)
+function _G.MASTERSERVER_SIGN_WORKSHOP(id, version, hash, sizeBytes, engineDate, placeId)
     if _G.MASTERSERVER_BLANK(_G.MASTERSERVER_PRIVKEY) then return "" end
     return crypto.Sign(_G.MASTERSERVER_PRIVKEY,
-        _G.MASTERSERVER_WORKSHOP_MANIFEST_CANONICAL(id, version, hash, sizeBytes, engineEra, placeId))
+        _G.MASTERSERVER_WORKSHOP_MANIFEST_CANONICAL(id, version, hash, sizeBytes, engineDate, placeId))
 end
 
 _G.MASTERSERVER_FEDERATION = require("plugin://master-server@noobwarrior.org/lua/federation.lua")

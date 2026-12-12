@@ -25,7 +25,7 @@ if search ~= nil then
 end
 
 local sql = "SELECT Id, Name, Description, Type, Filename, SizeBytes, Hash, UploaderId, CreatedTimestamp, " ..
-    "Version, EngineEra, PlaceId, MaxPlayers, DependenciesJson, ManifestSignature, UpdatedTimestamp, ThumbnailHash " ..
+    "Version, EngineDate, PlaceId, MaxPlayers, DependenciesJson, ManifestSignature, UpdatedTimestamp, ThumbnailHash " ..
     "FROM WorkshopSubmission"
 if #where > 0 then sql = sql .. " WHERE " .. table.concat(where, " AND ") end
 sql = sql .. " ORDER BY UpdatedTimestamp DESC, CreatedTimestamp DESC LIMIT 500;"
@@ -38,11 +38,11 @@ if type(rows) ~= "table" then rows = {} end
 local items = {}
 for _, row in ipairs(rows) do
     local version = tonumber(row.Version) or 1
-    local engineEra = tonumber(row.EngineEra)
+    local engineDate = tonumber(row.EngineDate)
     local placeId = tonumber(row.PlaceId)
     local signature = tostring(row.ManifestSignature or "")
     if signature == "" then
-        signature = _G.MASTERSERVER_SIGN_WORKSHOP(row.Id, version, row.Hash, row.SizeBytes, engineEra, placeId)
+        signature = _G.MASTERSERVER_SIGN_WORKSHOP(row.Id, version, row.Hash, row.SizeBytes, engineDate, placeId)
         _G.MASTERSERVER_DB:QueryTyped(
             "UPDATE WorkshopSubmission SET ManifestSignature = ? WHERE Id = ?;", signature, row.Id)
     end
@@ -60,7 +60,7 @@ for _, row in ipairs(rows) do
         Version           = version,
         SizeBytes         = tonumber(row.SizeBytes) or 0,
         Hash              = tostring(row.Hash or ""),
-        EngineEra         = engineEra,
+        EngineDate         = engineDate,
         PlaceId           = placeId,
         MaxPlayers        = tonumber(row.MaxPlayers) or 16,
         Dependencies      = dependencies,

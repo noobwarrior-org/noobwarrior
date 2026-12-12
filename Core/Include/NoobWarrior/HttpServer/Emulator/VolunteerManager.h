@@ -60,7 +60,7 @@ private:
         int64_t SubmissionId {0};
         int64_t SizeBytes {0};
         int64_t PlaceId {0};
-        int EngineEra {0};
+        std::string EngineVersion;
         int MaxPlayers {16};
         int GamePort {0};
         int Players {0};

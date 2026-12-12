@@ -42,6 +42,6 @@ Machine ReadMachine(const std::filesystem::path &path);
 // Empty if the file has no usable version resource.
 std::string ReadProductVersion(const std::filesystem::path &path);
 
-// When the linker built it, from the COFF header's TimeDateStamp. 0 if it can't be read.
+// Approximate build date from signing metadata or a plausible linker timestamp. Zero if unknown.
 int64_t ReadBuildTime(const std::filesystem::path &path);
 }

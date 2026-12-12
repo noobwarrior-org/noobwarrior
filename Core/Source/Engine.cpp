@@ -598,16 +598,16 @@ std::vector<Engine> Core::GetInstalledEngines() {
 
     for (const auto &entry : entries) {
         if (auto engine = InspectEngineDirectory(entry.path())) {
-            Out("Engine", "Detected engine in \"{}\": side={} arch={} version=\"{}\"",
+            /* Out("Engine", "Detected engine in \"{}\": side={} arch={} version=\"{}\"",
                 entry.path().filename().string(),
                 EngineSideAsString(engine->Side),
                 ArchitectureAsString(engine->Architecture),
-                engine->Version);
+                engine->Version); */
             engines.push_back(*engine);
-        } else {
+        } /* else {
             Out("Engine", "Skipping \"{}\" - no recognised Roblox executable found inside",
                 entry.path().filename().string());
-        }
+        }*/
     }
     return engines;
 }

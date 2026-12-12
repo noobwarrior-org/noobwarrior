@@ -61,20 +61,17 @@ local placeId = tonumber(_POST["placeId"])
 if placeId == nil or placeId <= 0 or math.floor(placeId) ~= placeId then
     placeId = nil
 end
-local engineEra = tonumber(_POST["engineEra"])
-if engineEra == nil or engineEra <= 0 or math.floor(engineEra) ~= engineEra then
-    engineEra = nil
-end
+local engineDate = _G.MASTERSERVER_ENGINE_DATE(_POST["engineDate"])
 
 local version = tonumber(existing.Version) or 1
 local signature = _G.MASTERSERVER_SIGN_WORKSHOP(
-    id, version, existing.Hash, existing.SizeBytes, engineEra, placeId)
+    id, version, existing.Hash, existing.SizeBytes, engineDate, placeId)
 
 local updated = _G.MASTERSERVER_DB:QueryTyped(
     "UPDATE WorkshopSubmission SET Name = ?, Description = ?, Type = ?, " ..
-    "PlaceId = NULLIF(?, 0), EngineEra = NULLIF(?, 0), ManifestSignature = ?, " ..
+    "PlaceId = NULLIF(?, 0), EngineDate = NULLIF(?, 0), ManifestSignature = ?, " ..
     "UpdatedTimestamp = unixepoch() WHERE Id = ?;",
-    name, description, kind, placeId or 0, engineEra or 0, signature, id)
+    name, description, kind, placeId or 0, engineDate or 0, signature, id)
 if updated == false then
     http_response_code(500)
     die("Failed to save changes")

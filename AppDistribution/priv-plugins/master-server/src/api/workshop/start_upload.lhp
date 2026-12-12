@@ -63,7 +63,7 @@ if submissionId then
     end
 end
 
-local engineEra = tonumber(body.EngineEra)
+local engineDate = _G.MASTERSERVER_ENGINE_DATE(body.EngineDate)
 local placeId = tonumber(body.PlaceId)
 local maxPlayers = tonumber(body.MaxPlayers)
 if maxPlayers and (maxPlayers < 1 or maxPlayers > 1000) then
@@ -103,7 +103,7 @@ _G.WORKSHOP_UPLOADS[uploadToken] = {
     Type          = kind,
     Filename      = filename,
     SubmissionId  = submissionId,
-    EngineEra     = engineEra,
+    EngineDate     = engineDate,
     PlaceId       = placeId,
     MaxPlayers    = maxPlayers,
     DependenciesJson = dependenciesJson,

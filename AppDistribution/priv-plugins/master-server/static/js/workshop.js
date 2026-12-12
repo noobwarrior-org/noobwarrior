@@ -52,9 +52,9 @@ function SetupSubmissionUploadSystem() {
         const kind = document.getElementById("ws-type").value;
         const description = document.getElementById("ws-desc").value;
         const placeIdInput = document.getElementById("ws-place-id");
-        const engineEraInput = document.getElementById("ws-engine-era");
+        const engineDateInput = document.getElementById("ws-engine-date");
         const placeIdVal = placeIdInput ? parseInt(placeIdInput.value, 10) : NaN;
-        const engineEraVal = engineEraInput ? parseInt(engineEraInput.value, 10) : NaN;
+        const engineDateVal = engineDateInput ? engineDateInput.value : "";
         const file = document.getElementById("ws-file").files[0];
         const thumbInput = document.getElementById("ws-thumb");
         const thumb = thumbInput ? thumbInput.files[0] : null;
@@ -76,7 +76,7 @@ function SetupSubmissionUploadSystem() {
                 Size: file.size,
             };
             if (Number.isInteger(placeIdVal) && placeIdVal > 0) startPayload.PlaceId = placeIdVal;
-            if (Number.isInteger(engineEraVal) && engineEraVal > 0) startPayload.EngineEra = engineEraVal;
+            if (engineDateVal) startPayload.EngineDate = engineDateVal;
             const start = await postJson("/v1/workshop/start-upload", startPayload);
             const uploadToken = start.UploadToken;
 

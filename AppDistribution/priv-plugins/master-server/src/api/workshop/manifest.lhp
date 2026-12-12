@@ -12,7 +12,7 @@ end
 
 local row = _G.MASTERSERVER_FIRST_ROW(_G.MASTERSERVER_DB:QueryTyped(
     "SELECT Id, Name, Description, Type, Filename, SizeBytes, Hash, UploaderId, CreatedTimestamp, " ..
-    "Version, EngineEra, PlaceId, MaxPlayers, DependenciesJson, ManifestSignature, UpdatedTimestamp " ..
+    "Version, EngineDate, PlaceId, MaxPlayers, DependenciesJson, ManifestSignature, UpdatedTimestamp " ..
     "FROM WorkshopSubmission WHERE Id = ?;", id))
 if row == nil then
     http_response_code(404)
@@ -20,11 +20,11 @@ if row == nil then
 end
 
 local version = tonumber(row.Version) or 1
-local engineEra = tonumber(row.EngineEra)
+local engineDate = tonumber(row.EngineDate)
 local placeId = tonumber(row.PlaceId)
 local signature = tostring(row.ManifestSignature or "")
 if signature == "" then
-    signature = _G.MASTERSERVER_SIGN_WORKSHOP(row.Id, version, row.Hash, row.SizeBytes, engineEra, placeId)
+    signature = _G.MASTERSERVER_SIGN_WORKSHOP(row.Id, version, row.Hash, row.SizeBytes, engineDate, placeId)
     _G.MASTERSERVER_DB:QueryTyped(
         "UPDATE WorkshopSubmission SET ManifestSignature = ? WHERE Id = ?;", signature, row.Id)
 end
@@ -48,7 +48,7 @@ die(json.stringify({
     Version            = version,
     Hash               = tostring(row.Hash or ""),
     SizeBytes          = tonumber(row.SizeBytes) or 0,
-    EngineEra          = engineEra,
+    EngineDate          = engineDate,
     PlaceId            = placeId,
     MaxPlayers         = tonumber(row.MaxPlayers) or 16,
     Dependencies       = dependencies,
@@ -58,7 +58,7 @@ die(json.stringify({
     UpdatedTimestamp   = tonumber(row.UpdatedTimestamp) or tonumber(row.CreatedTimestamp) or 0,
     ManifestSignature  = signature,
     ManifestCanonical  = _G.MASTERSERVER_WORKSHOP_MANIFEST_CANONICAL(
-        row.Id, version, row.Hash, row.SizeBytes, engineEra, placeId),
+        row.Id, version, row.Hash, row.SizeBytes, engineDate, placeId),
     PublicKey          = _G.MASTERSERVER_PUBKEY or "",
     DownloadUrl        = "/v1/workshop/download?id=" .. tostring(tonumber(row.Id) or 0),
 }))

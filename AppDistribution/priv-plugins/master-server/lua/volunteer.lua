@@ -90,10 +90,8 @@ local function hostEligible(host, job)
     if job.RequireVerified and not host.Verified then return false end
     if (tonumber(host.FreeSlots) or 0) <= 0 then return false end
     if (tonumber(host.MaxDbSizeMb) or 0) * 1024 * 1024 < (tonumber(job.SizeBytes) or 0) then return false end
-    if job.EngineEra ~= nil and type(host.SupportedEras) == "table"
-        and not host.SupportedEras[tonumber(job.EngineEra)] then
-        return false
-    end
+    if job.EngineDate and not host.SupportsEngineDate then return false end
+    if type(host.SupportedEras) == "table" and next(host.SupportedEras) == nil then return false end
     return true
 end
 
@@ -233,6 +231,7 @@ function volunteer.Register(user, body, remoteIp)
         MaxSlots = maxSlots,
         FreeSlots = freeSlots,
         SupportedEras = supported,
+        SupportsEngineDate = body.SupportsEngineDate == true,
         MaxDbSizeMb = math.max(0, tonumber(body.MaxDbSizeMb) or 512),
         Region = tostring(body.Region or ""),
         Verified = verified,
@@ -272,7 +271,7 @@ function volunteer.PublicJob(job)
         OriginDomain = job.OriginDomain,
         Hash = job.Hash,
         SizeBytes = job.SizeBytes,
-        EngineEra = job.EngineEra,
+        EngineDate = job.EngineDate,
         PlaceId = job.PlaceId,
         MaxPlayers = job.MaxPlayers,
         DownloadUrl = job.DownloadUrl,
@@ -311,6 +310,7 @@ function volunteer.Update(user, body)
         end
         job.State = "ready"
         job.GamePort = gamePort
+        job.EngineVersion = type(body.EngineVersion) == "string" and body.EngineVersion or nil
         job.Players = tonumber(body.Players) or 0
         job.ExpiresAt = os.time() + 3600
     elseif state == "failed" then
@@ -336,16 +336,16 @@ end
 local function localManifest(submissionId)
     local row = firstRow(db():QueryTyped(
         "SELECT Id, Name, Description, Type, Filename, SizeBytes, Hash, UploaderId, " ..
-        "Version, EngineEra, PlaceId, MaxPlayers, DependenciesJson, ManifestSignature, UpdatedTimestamp " ..
+        "Version, EngineDate, PlaceId, MaxPlayers, DependenciesJson, ManifestSignature, UpdatedTimestamp " ..
         "FROM WorkshopSubmission WHERE Id = ?;", submissionId))
     if row == nil then return nil, "submission not found" end
 
     local version = tonumber(row.Version) or 1
-    local engineEra = tonumber(row.EngineEra)
+    local engineDate = tonumber(row.EngineDate)
     local placeId = tonumber(row.PlaceId)
     local signature = tostring(row.ManifestSignature or "")
     if signature == "" then
-        signature = _G.MASTERSERVER_SIGN_WORKSHOP(row.Id, version, row.Hash, row.SizeBytes, engineEra, placeId)
+        signature = _G.MASTERSERVER_SIGN_WORKSHOP(row.Id, version, row.Hash, row.SizeBytes, engineDate, placeId)
         db():QueryTyped("UPDATE WorkshopSubmission SET ManifestSignature = ? WHERE Id = ?;", signature, row.Id)
     end
     local dependencies = nil
@@ -364,7 +364,7 @@ local function localManifest(submissionId)
         Version = version,
         Hash = tostring(row.Hash or ""),
         SizeBytes = tonumber(row.SizeBytes) or 0,
-        EngineEra = engineEra,
+        EngineDate = engineDate,
         PlaceId = placeId,
         MaxPlayers = tonumber(row.MaxPlayers) or 16,
         Dependencies = dependencies,
@@ -390,14 +390,24 @@ function volunteer.ResolveManifest(originDomain, submissionId)
     return manifest
 end
 
+-- The browser proxy accepts the announced HTTP port, not the native HTTPS port.
+local function browserPort(host)
+    if not core.HasWasmClient() then return nil end
+    for _, node in pairs(_G.EMU_SERVERS or {}) do
+        if node.Ip == host.Ip and tonumber(node.Port) == tonumber(host.Port) then
+            return node.Port
+        end
+    end
+end
+
 function volunteer.RequestPlay(user, body)
     volunteer.Tick()
     if not enabled() then return nil, "volunteer hosting is turned off on this master" end
     if user == nil and reg.GetKeyValue("master.auth.require_for_joining") ~= false then
-        return nil, "you must be signed in to play on a volunteer server"
+        return nil, "you must be signed in to play on a volunteer server", 401
     end
     if user == nil and body.PrivateServer == true then
-        return nil, "sign in to request a private volunteer server"
+        return nil, "sign in to request a private volunteer server", 401
     end
     local submissionId = tonumber(body.SubmissionId)
     if not submissionId then return nil, "missing SubmissionId" end
@@ -424,6 +434,9 @@ function volunteer.RequestPlay(user, body)
         or _G.MASTERSERVER_FEDERATION.PeerPublicKey(originDomain)
 
     local manifestHash = tostring(manifest.Hash or ""):lower()
+    if body.ExpectedHash ~= nil and body.ExpectedHash ~= manifestHash then
+        return nil, "The game has changed. Reopen it from the Workshop.", 409
+    end
     local maxPlayers = tonumber(manifest.MaxPlayers) or 16
     local requireVerified = body.RequireVerified == true
     local now = os.time()
@@ -443,8 +456,9 @@ function volunteer.RequestPlay(user, body)
         local best, bestScore
         for _, job in pairs(_G.VOLUNTEER_JOBS) do
             local host = _G.VOLUNTEER_POOL[job.HostIdentity]
-            if job.State == "ready" and job.Hash == manifestHash and (tonumber(job.Players) or 0) < (tonumber(job.MaxPlayers) or maxPlayers)
-                and (tonumber(job.EngineEra) or 0) == (tonumber(manifest.EngineEra) or 0)
+            if job.State == "ready" and job.Hash == manifestHash and job.PlaceId == tonumber(manifest.PlaceId)
+                and (tonumber(job.Players) or 0) < (tonumber(job.MaxPlayers) or maxPlayers)
+                and (tonumber(job.EngineDate) or 0) == (tonumber(manifest.EngineDate) or 0)
                 and host ~= nil and host.Reachable ~= false and (not requireVerified or host.Verified)
                 and (tonumber(job.ExpiresAt) or 0) > now then
                 local score = -(tonumber(job.Players) or 0)
@@ -459,8 +473,8 @@ function volunteer.RequestPlay(user, body)
             local host = _G.VOLUNTEER_POOL[best.HostIdentity]
             return {
                 Status = "ready", JobId = best.JobId, EmulatorIp = host.Ip,
-                EmulatorPort = host.HttpsPort or host.Port,
-                GamePort = best.GamePort, PlaceId = best.PlaceId, HostIdentity = best.HostIdentity,
+                EmulatorPort = host.HttpsPort or host.Port, WebPort = browserPort(host),
+                EngineVersion = best.EngineVersion, GamePort = best.GamePort, PlaceId = best.PlaceId, HostIdentity = best.HostIdentity,
                 HostVerified = host.Verified == true, Hash = best.Hash,
                 Players = best.Players or 0, MaxPlayers = best.MaxPlayers or maxPlayers,
             }
@@ -475,13 +489,13 @@ function volunteer.RequestPlay(user, body)
         Version = manifest.Version,
         Hash = manifestHash,
         SizeBytes = tonumber(manifest.SizeBytes) or 0,
-        EngineEra = tonumber(manifest.EngineEra),
+        EngineDate = tonumber(manifest.EngineDate),
         PlaceId = tonumber(manifest.PlaceId),
         MaxPlayers = maxPlayers,
         DownloadUrl = downloadUrl,
         ManifestSignature = manifest.ManifestSignature,
         ManifestCanonical = _G.MASTERSERVER_WORKSHOP_MANIFEST_CANONICAL(
-            manifest.Id, manifest.Version, manifest.Hash, manifest.SizeBytes, manifest.EngineEra, manifest.PlaceId),
+            manifest.Id, manifest.Version, manifest.Hash, manifest.SizeBytes, manifest.EngineDate, manifest.PlaceId),
         MasterPublicKey = masterPublicKey,
         UploaderIdentity = manifest.UploaderIdentity,
         Dependencies = manifest.Dependencies,
@@ -526,9 +540,11 @@ function volunteer.Status(jobId)
     if host ~= nil then
         response.EmulatorIp = host.Ip
         response.EmulatorPort = host.HttpsPort or host.Port
+        if job.State == "ready" then response.WebPort = browserPort(host) end
         response.HostIdentity = job.HostIdentity
         response.HostVerified = host.Verified == true
     end
+    response.EngineVersion = job.EngineVersion
     response.GamePort = job.GamePort
     return response
 end

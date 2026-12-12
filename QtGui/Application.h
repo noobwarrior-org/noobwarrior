@@ -76,18 +76,24 @@ private:
     Qt::ColorScheme ResolveColorScheme(const DeclaredStyle *style);
     void RequestColorScheme(Qt::ColorScheme requested);
 
+    // Keep the destination with this login attempt, including across asynchronous prompts.
+    struct JoinTarget {
+        int64_t placeId;
+        std::optional<uint16_t> serverPort;
+    };
+    void ConnectToServer(const std::string &ip, uint16_t port, std::optional<JoinTarget> join);
     // Connect helpers: ConnectToServer fetches the host's auth-info, PromptAndConnect shows the login
     // dialog when needed, DoConnect runs the actual connect with an optional session token.
     void PromptAndConnect(const std::string &ip, uint16_t port, bool authEnabled, bool passwordBased,
                           bool allowGuests, const QString &authType, const QString &authMasterUrl,
-                          const QString &title, const QString &tagline);
+                          const QString &title, const QString &tagline, std::optional<JoinTarget> join);
     // Slave-mode join: mints a federated join voucher on our home master, then connects.
     void ConnectWithMaster(const std::string &ip, uint16_t port, const QString &masterUrl,
-                           const QString &sessionToken, const QString &targetMasterUrl);
+                           const QString &sessionToken, const QString &targetMasterUrl, std::optional<JoinTarget> join);
     // Master-mode join: prompts for a login on the host itself (or guest), then connects.
     void PromptMasterLogin(const std::string &ip, uint16_t port, bool passwordBased, bool allowGuests,
-                           const QString &title, const QString &tagline);
-    void DoConnect(const std::string &ip, uint16_t port, const std::string &sessionToken);
+                           const QString &title, const QString &tagline, std::optional<JoinTarget> join);
+    void DoConnect(const std::string &ip, uint16_t port, const std::string &sessionToken, std::optional<JoinTarget> join);
     void LaunchPreparedEngine(EngineStartParameters params, bool placePrepared = false);
     // Joins one place: its running server, or a Player whose join starts one on demand.
     // serverPort picks one of its servers, from a website's per-server Join button.
@@ -118,9 +124,6 @@ private:
     std::string mAppliedStyleKey;
     Qt::ColorScheme mRequestedColorScheme { Qt::ColorScheme::Unknown };
     QLocalServer *mInstanceServer { nullptr };
-    // Set while a join link goes through the usual connect flow, so DoConnect joins this place.
-    std::optional<int64_t> mJoinPlaceId;
-    std::optional<uint16_t> mJoinServerPort;
     QPointer<LoadingDialog> mWineDialog;
     std::vector<std::function<void(bool)>> mWineWaiters;
     std::set<uint64_t> mSeenServerConsoles;

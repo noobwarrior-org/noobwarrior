@@ -67,7 +67,7 @@ if not vfs:WriteFile("/master/submissions/" .. digest .. ".nwdb", data) then
 end
 
 local existing = up.SubmissionId and _G.MASTERSERVER_FIRST_ROW(_G.MASTERSERVER_DB:QueryTyped(
-    "SELECT Id, UploaderId, Version, Hash, EngineEra, PlaceId, MaxPlayers, DependenciesJson " ..
+    "SELECT Id, UploaderId, Version, Hash, EngineDate, PlaceId, MaxPlayers, DependenciesJson " ..
     "FROM WorkshopSubmission WHERE Id = ?;", up.SubmissionId)) or nil
 if up.SubmissionId and existing == nil then
     _G.WORKSHOP_UPLOADS[uploadToken] = nil
@@ -81,7 +81,7 @@ if existing and tonumber(existing.UploaderId) ~= tonumber(up.UploaderId) then
 end
 
 local version = existing and (tonumber(existing.Version) or 1) + 1 or 1
-local engineEra = up.EngineEra or (existing and tonumber(existing.EngineEra)) or nil
+local engineDate = up.EngineDate or (existing and tonumber(existing.EngineDate)) or nil
 local placeId = up.PlaceId or (existing and tonumber(existing.PlaceId)) or nil
 local maxPlayers = up.MaxPlayers or (existing and tonumber(existing.MaxPlayers)) or 16
 local dependenciesJson = up.DependenciesJson or (existing and existing.DependenciesJson) or nil
@@ -91,10 +91,10 @@ if existing then
     submissionId = tonumber(existing.Id)
     local updated = _G.MASTERSERVER_DB:QueryTyped(
         "UPDATE WorkshopSubmission SET Name = ?, Description = ?, Type = ?, Filename = ?, SizeBytes = ?, " ..
-        "Hash = ?, Version = ?, EngineEra = NULLIF(?, 0), PlaceId = NULLIF(?, 0), MaxPlayers = ?, " ..
+        "Hash = ?, Version = ?, EngineDate = NULLIF(?, 0), PlaceId = NULLIF(?, 0), MaxPlayers = ?, " ..
         "DependenciesJson = NULLIF(?, ''), UpdatedTimestamp = unixepoch() WHERE Id = ?;",
         up.Name, up.Description, up.Type, up.Filename, up.ReceivedBytes,
-        digest, version, engineEra or 0, placeId or 0, maxPlayers, dependenciesJson or "", submissionId)
+        digest, version, engineDate or 0, placeId or 0, maxPlayers, dependenciesJson or "", submissionId)
     if updated == false then
         _G.WORKSHOP_UPLOADS[uploadToken] = nil
         http_response_code(500)
@@ -103,10 +103,10 @@ if existing then
 else
     local insertSuccess = _G.MASTERSERVER_DB:QueryTyped(
         "INSERT INTO WorkshopSubmission (UploaderId, Name, Description, Type, Filename, SizeBytes, Hash, " ..
-        "Version, EngineEra, PlaceId, MaxPlayers, DependenciesJson, UpdatedTimestamp) " ..
+        "Version, EngineDate, PlaceId, MaxPlayers, DependenciesJson, UpdatedTimestamp) " ..
         "VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULLIF(?, 0), NULLIF(?, 0), ?, NULLIF(?, ''), unixepoch());",
         up.UploaderId, up.Name, up.Description, up.Type, up.Filename, up.ReceivedBytes, digest,
-        version, engineEra or 0, placeId or 0, maxPlayers, dependenciesJson or "")
+        version, engineDate or 0, placeId or 0, maxPlayers, dependenciesJson or "")
     if insertSuccess == false then
         _G.WORKSHOP_UPLOADS[uploadToken] = nil
         http_response_code(500)
@@ -122,7 +122,7 @@ else
 end
 
 local manifestSignature = _G.MASTERSERVER_SIGN_WORKSHOP(
-    submissionId, version, digest, up.ReceivedBytes, engineEra, placeId)
+    submissionId, version, digest, up.ReceivedBytes, engineDate, placeId)
 _G.MASTERSERVER_DB:QueryTyped(
     "UPDATE WorkshopSubmission SET ManifestSignature = ? WHERE Id = ?;", manifestSignature, submissionId)
 
@@ -146,7 +146,7 @@ die(json.stringify({
     SizeBytes         = up.ReceivedBytes,
     Hash              = digest,
     Version           = version,
-    EngineEra         = engineEra,
+    EngineDate         = engineDate,
     PlaceId           = placeId,
     Updated           = existing ~= nil,
     ManifestSignature = manifestSignature,

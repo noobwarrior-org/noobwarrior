@@ -233,11 +233,8 @@ public:
      * many unused ones. See LaunchTicketHandler. */
     std::string MintLaunchTicket(int64_t userId, int64_t placeId);
 
-    /* The engine era a place's game servers run on: the EngineEra its place or universe pins, otherwise
-     * the oldest installed engine that can host servers and was built on or after the game's date
-     * (EngineDate, else the place's Updated date), or the newest one when none is that new. nullopt
-     * when nothing says, such as no installed engine with a readable build date. */
-    std::optional<int> ChooseEraForPlace(int64_t placeId);
+    // Resolve an optional Workshop date, then place/universe metadata, against installed server builds.
+    std::optional<int> ChooseEraForPlace(int64_t placeId, int64_t date = 0);
 
     static constexpr int64_t kRemoteIdBase = int64_t{1} << 52;
     static bool IsRemoteId(int64_t id) { return id >= kRemoteIdBase; }

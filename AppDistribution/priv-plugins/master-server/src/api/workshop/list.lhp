@@ -10,7 +10,7 @@ local search = _GET["q"]
 if _G.MASTERSERVER_BLANK(search) then search = nil end
 
 local columns = "SELECT Id, Name, Description, Type, Filename, SizeBytes, Hash, UploaderId, " ..
-                "CreatedTimestamp, ThumbnailHash, Version, EngineEra, PlaceId, MaxPlayers, " ..
+                "CreatedTimestamp, ThumbnailHash, Version, EngineDate, PlaceId, MaxPlayers, " ..
                 "ManifestSignature, UpdatedTimestamp FROM WorkshopSubmission"
 local where, args = {}, {}
 
@@ -65,7 +65,7 @@ if scope ~= "federated" then
             UpdatedTimestamp = tonumber(row.UpdatedTimestamp) or tonumber(row.CreatedTimestamp) or 0,
             HasThumbnail     = not _G.MASTERSERVER_BLANK(row.ThumbnailHash),
             Version          = version,
-            EngineEra        = tonumber(row.EngineEra),
+            EngineDate        = tonumber(row.EngineDate),
             PlaceId          = tonumber(row.PlaceId),
             MaxPlayers       = tonumber(row.MaxPlayers) or 16,
             ManifestSignature = tostring(row.ManifestSignature or ""),
