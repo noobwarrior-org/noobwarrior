@@ -40,7 +40,7 @@ function cpupload.file_name(raw, extensions)
     return nil
 end
 
-local MAX_UPLOAD_BYTES = 256 * 1024 * 1024
+local MAX_UPLOAD_BYTES = 10 * 1024 * 1024 * 1024
 
 function cpupload.require_post()
     if _SERVER.REQUEST_METHOD ~= "POST" then
@@ -51,7 +51,7 @@ function cpupload.require_post()
         cpupload.fail("The file is empty.")
     end
     if size > MAX_UPLOAD_BYTES then
-        cpupload.fail("The file is too large (maximum 256 MB).", 413)
+        cpupload.fail("The file is too large (maximum 10 GB).", 413)
     end
 end
 
