@@ -1,0 +1,102 @@
+<?lua
+-- ////////////////////////////////////////////////////////////////////////////////
+-- noobWarrior
+-- Plugin: HTTP Server Base
+-- File: api/registry/save.lhp
+-- Description: Sets or deletes one registry setting and writes registry.luau.
+-- Started by: Hattozo
+-- Started on: 12/12/2026
+-- ////////////////////////////////////////////////////////////////////////////////
+local function enc(s)
+    return (tostring(s):gsub("[^%w%-_%.~]", function(c)
+        return string.format("%%%02X", string.byte(c))
+    end))
+end
+local returnTo = _POST["return"] or "category=registry"
+if not returnTo:match("^category=registry[%w%-_%.~%%&=]*$") then
+    returnTo = "category=registry"
+end
+local function back(param, message)
+    header(string.format("Location: /control-panel?%s&%s=%s", returnTo, param, enc(message)))
+    http_response_code(302)
+    die("")
+end
+
+if _SERVER.REQUEST_METHOD ~= "POST" then
+    http_response_code(405)
+    die("Request method needs to be POST")
+end
+
+local key = _POST["key"] or ""
+local validKey = key ~= "" and #key <= 200
+for segment in (key .. "."):gmatch("([^%.]*)%.") do
+    if not segment:match("^[%a_][%w_]*$") then validKey = false end
+end
+if not validKey then
+    back("err", "Setting names are words made of letters, digits and underscores, joined by dots, like emu.http_port.")
+end
+
+local function isSecret(k)
+    local last = (k:match("([^%.]+)$") or k):lower()
+    for _, word in ipairs({ "password", "secret", "token", "private_key", "api_key" }) do
+        if last == word or last:sub(-#word - 1) == "_" .. word then return true end
+    end
+    return false
+end
+
+if _POST["action"] == "delete" then
+    if reg.GetKeyValue(key) == nil then
+        back("err", key .. " isn't set.")
+    end
+    reg.SetKeyValue(key, nil)
+    reg.Save()
+    audit("registry.edit", key, "Deleted " .. key .. ".")
+    back("msg", "Deleted " .. key .. ". Its default comes back the next time noobWarrior starts.")
+end
+
+local kind = _POST["type"]
+local raw = _POST["value"] or ""
+local value
+if kind == "boolean" then
+    if raw ~= "true" and raw ~= "false" then back("err", "Pick true or false.") end
+    value = raw == "true"
+elseif kind == "number" then
+    value = tonumber(raw)
+    if value == nil then back("err", "That isn't a number.") end
+    if value == math.floor(value) and math.abs(value) < 2^53 then value = math.floor(value) end
+elseif kind == "table" then
+    local ok, parsed = pcall(json.parse, raw)
+    if not ok or type(parsed) ~= "table" then
+        back("err", "That isn't valid JSON for a list or table, like [1, 2] or {\"name\": \"value\"}.")
+    end
+    value = parsed
+elseif kind == "string" then
+    if raw == "" and _POST["keep_if_empty"] == "1" then
+        back("msg", "Kept " .. key .. " as it was.")
+    end
+    value = raw
+else
+    back("err", "Unknown type.")
+end
+
+local existing = reg.GetKeyValue(key)
+if existing ~= nil and type(existing) == "table" and kind ~= "table" and next(existing) ~= nil then
+    back("err", key .. " holds other settings, so it can't be replaced with a single value.")
+end
+
+reg.SetKeyValue(key, value)
+if not reg.Save() then
+    back("err", "Changed " .. key .. ", but registry.luau couldn't be written. The change lasts until noobWarrior stops.")
+end
+
+local shown
+if isSecret(key) then
+    shown = "(hidden)"
+elseif kind == "table" then
+    shown = raw:sub(1, 200)
+else
+    shown = tostring(value)
+end
+audit("registry.edit", key, string.format("Set %s to %s.", key, shown))
+back("msg", string.format("Saved %s.", key))
+?>

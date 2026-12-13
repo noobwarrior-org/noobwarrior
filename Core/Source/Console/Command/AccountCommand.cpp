@@ -202,6 +202,7 @@ private:
                    "  delete <account>                     Deletes an account and signs it out.\n"
                    "  rank <account> <rank>                Gives an account a rank, by number or name (admin, mod...).\n"
                    "  password <account> [password]        Sets a new password, generating one if none is given.\n"
+                   "  password <account> --blank|--none    Gives a blank password, or takes it away so they can't log in.\n"
                    "  ban <account> [12h|7d|2w|permanent] [reason]\n"
                    "  unban <account>\n"
                    "  logout <account>                     Signs an account out everywhere.\n"
@@ -306,8 +307,9 @@ private:
         Statement stmt = mDb->PrepareStatement(
             "SELECT u.Id, u.Name, COALESCE(u.Rank, -1), "
             "EXISTS (SELECT 1 FROM UserBan b WHERE b.UserId = u.Id AND b.LiftedAt IS NULL "
-            "AND (b.ExpiresAt IS NULL OR b.ExpiresAt > unixepoch())) "
-            "FROM User u WHERE u.PasswordHash IS NOT NULL AND u.PasswordHash != '' ORDER BY u.Id ASC;");
+            "AND (b.ExpiresAt IS NULL OR b.ExpiresAt > unixepoch())), "
+            "(u.PasswordHash IS NULL OR u.PasswordHash = '') "
+            "FROM User u ORDER BY u.Id ASC;");
         int shown = 0;
         mCtx.Reply(std::format("\x1b[32m{:>8}  {:<24} {}\x1b[0m", "Id", "Name", "Rank"));
         while (stmt.Step() == SQLITE_ROW) {
@@ -318,8 +320,9 @@ private:
             int64_t rank = AuthUtil::EffectiveRank(mReg, stmt.GetInt64FromColumnIndex(0),
                                                    stored < kUserRankMin ? kUserRankDefault : stored);
             bool banned = stmt.GetIntFromColumnIndex(3) != 0;
-            mCtx.Reply(std::format("{:>8}  {:<24} {}{}", stmt.GetInt64FromColumnIndex(0), name, Describe(rank),
-                                   banned ? "  \x1b[31m[banned]\x1b[0m" : ""));
+            bool noPassword = stmt.GetIntFromColumnIndex(4) != 0;
+            mCtx.Reply(std::format("{:>8}  {:<24} {}{}{}", stmt.GetInt64FromColumnIndex(0), name, Describe(rank),
+                                   banned ? "  \x1b[31m[banned]\x1b[0m" : "", noPassword ? "  \x1b[33m[no password]\x1b[0m" : ""));
             shown++;
         }
         mCtx.Reply(std::format("{} account(s).", shown));
@@ -410,19 +413,33 @@ private:
     }
 
     void Password() {
-        if (!Require("control_panel.execute") || !NeedArgs(2, "password <account> [password]"))
+        if (!Require("control_panel.execute") || !NeedArgs(2, "password <account> [password|--blank|--none]"))
             return;
         std::optional<Target> t = Lookup(mCtx.Args[1]);
         if (!t.has_value() || !CanManage(*t))
             return;
         std::string password = mCtx.Args.size() > 2 ? mCtx.Args[2] : "-";
+        if (password == "--none") {
+            for (const char *sql : {"UPDATE User SET PasswordHash = NULL, PasswordSalt = NULL WHERE Id = ?;",
+                                    "DELETE FROM LoginSession WHERE UserId = ?;", "DELETE FROM AuthTicket WHERE UserId = ?;"}) {
+                Statement stmt = mDb->PrepareStatement(sql);
+                stmt.Bind(1, t->Id);
+                stmt.Step();
+            }
+            mDb->MarkDirty();
+            Audit("user.password", t->Name, std::format("Removed {}'s password.", t->Name));
+            return Ok("Removed " + t->Name + "'s password. They can't log in until they're given a new one.");
+        }
+        bool blank = password == "--blank";
         bool generated = password == "-";
-        if (generated)
+        if (blank)
+            password.clear();
+        else if (generated)
             password = AuthUtil::RandomHex(8);
         if (!AuthUtil::SetLocalAccountPassword(mDb, t->Id, password))
             return Fail("Couldn't set the password.");
-        Audit("user.password", t->Name, std::format("Reset {}'s password.", t->Name));
-        Ok("Set " + t->Name + "'s password and signed them out everywhere.");
+        Audit("user.password", t->Name, blank ? std::format("Gave {} a blank password.", t->Name) : std::format("Reset {}'s password.", t->Name));
+        Ok((blank ? "Gave " + t->Name + " a blank password" : "Set " + t->Name + "'s password") + " and signed them out everywhere.");
         if (generated)
             mCtx.Reply("Password: " + password);
     }

@@ -5,7 +5,7 @@
 -- noobWarrior
 -- Plugin: HTTP Server Base
 -- File: src/items.lhp
--- Description:
+-- Description: The control panel's Items section: browse, upload and open items to edit.
 -- Started by: Hattozo
 -- Started on: 6/26/2026
 -- ////////////////////////////////////////////////////////////////////////////////
@@ -103,6 +103,14 @@ local validType = {}
 for _, t in ipairs(ITEM_TYPES) do validType[t] = true end
 local itemType = validType[_GET["item"]] and _GET["item"] or "Asset"
 local isAsset = (itemType == "Asset")
+local canEdit = has_permission("items.edit")
+
+if _GET["edit"] ~= nil then
+    itemEditorAssetTypes = ASSET_TYPES
+    include("plugin://http-base@noobwarrior.org/src/item_editor.lhp")
+    echo("</div>")
+    return
+end
 
 for _, flash in ipairs({ { "msg", "ia-ok" }, { "err", "ia-err" } }) do
     if _GET[flash[1]] then
@@ -183,7 +191,7 @@ elseif itemType == "Pass" then
         <label class="ia-field"><span>Price in Robux</span><input type="number" name="priceInRobux" value="0"></label></div>]]
 end
 
-echo(string.format([[
+if has_permission("items.write") then echo(string.format([[
 <details class="ia-upload"><summary><span>Upload a new %s</span></summary>
 <form class="ia-form" action="/v1/items/upload" method="post" enctype="multipart/form-data">
     <input type="hidden" name="itemType" value="%s">
@@ -199,7 +207,7 @@ echo(string.format([[
     <div class="ia-form-actions">
         <button type="submit" class="ia-btn ia-btn-primary">Upload %s</button>
     </div>
-</form></details>]], esc(itemType), esc(itemType), dbOptions, esc(itemType), extraFields, esc(itemType)))
+</form></details>]], esc(itemType), esc(itemType), dbOptions, esc(itemType), extraFields, esc(itemType))) end
 
 local dbFilterOptions = { option("", "All databases", dbFilter == nil) }
 for _, db in ipairs(databases) do
@@ -297,6 +305,10 @@ for _, row in ipairs(rows) do
             urlEncode(row.id), slugify(row.name), urlEncode(row.dbFile))
     else
         previewUrl = string.format('/item/%s/%s?db=%s',
+            urlEncode(itemType), urlEncode(row.id), urlEncode(row.dbFile))
+    end
+    if canEdit then
+        previewUrl = string.format('/control-panel?category=items&item=%s&edit=%s&db=%s',
             urlEncode(itemType), urlEncode(row.id), urlEncode(row.dbFile))
     end
     local badge = ""

@@ -41,37 +41,37 @@ if brandTitle == "" or brandTitle == "noobWarrior Master Server" then
     brandTitle = "noobWarrior"
     brandSubtitle = "Master Server"
 end
+if reg.GetKeyValue("master.header.show_subtitle") == false then
+    brandSubtitle = nil
+end
 siteLogo = { Icon = "/master/icon", Title = brandTitle, Subtitle = brandSubtitle }
 siteStylesheets = { "/css/masterserver-main.css" }
 siteFooterProduct = "Master Server"
 siteTarget = "master"
 
-siteNavLeft = {
-    { "/", "Home" },
-    { "/games", "Games" },
-    { "/servers", "Servers" },
-    { "/workshop", "Workshop" },
-    { "/catalog", "Catalog" },
-    { "/forums", "Forums" },
-    { "/groups", "Groups" },
-    { "/avatar", "Avatar" },
-}
+local viewerRank = _SESSION.User and effective_rank(_SESSION.User.Id, _SESSION.User.Rank) or 0
+local navRight
+siteNavLeft, navRight = _G.NW_SITE_PAGES.NavLinks("master", viewerRank, _SESSION.User ~= nil)
+local showSettings = reg.GetKeyValue("master.header.show_settings") ~= false
 if _SESSION.User then
-    siteNavRight = {
-        { "/messages", "Messages" },
-        { "/settings", "Settings" },
-        { "/@" .. (_SESSION.User.Name or ""), _SESSION.User.DisplayName or _SESSION.User.Name },
-        { "/v1/logout", "Logout" }
-    }
+    siteNavRight = navRight
     if has_permission("access.control_panel") then
         table.insert(siteNavRight, 1, { "/control-panel", "Control Panel" })
     end
+    if showSettings then
+        siteNavRight[#siteNavRight + 1] = { "/settings", "Settings" }
+    end
+    siteNavRight[#siteNavRight + 1] = { "/@" .. (_SESSION.User.Name or ""), _SESSION.User.DisplayName or _SESSION.User.Name }
+    siteNavRight[#siteNavRight + 1] = { "/v1/logout", "Logout" }
 else
-    siteNavRight = {
-        { "/settings", "Settings" },
-        { "/login", "Login" },
-        { "/register", "Register" }
-    }
+    siteNavRight = {}
+    if showSettings then
+        siteNavRight[#siteNavRight + 1] = { "/settings", "Settings" }
+    end
+    siteNavRight[#siteNavRight + 1] = { "/login", "Login" }
+    if reg.GetKeyValue("master.header.show_register") ~= false and core.GetRegistrationMode() ~= "closed" then
+        siteNavRight[#siteNavRight + 1] = { "/register", "Register" }
+    end
 end
 
 include("plugin://http-base@noobwarrior.org/src/site_header.lhp")

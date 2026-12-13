@@ -1,0 +1,287 @@
+<?lua
+-- ////////////////////////////////////////////////////////////////////////////////
+-- noobWarrior
+-- Plugin: HTTP Server Base
+-- File: item_editor.lhp
+-- Description: Edits one item in a mounted database, section by section like QtGui's ItemDialog.
+--              Included by items.lhp, which sets itemEditorAssetTypes.
+-- Started by: Hattozo
+-- Started on: 12/12/2026
+-- ////////////////////////////////////////////////////////////////////////////////
+local schema = _G.NW_ITEM_SCHEMA
+
+local function esc(s)
+    if s == nil then return "" end
+    return (tostring(s):gsub("[&<>\"']", {
+        ["&"] = "&amp;", ["<"] = "&lt;", [">"] = "&gt;", ["\""] = "&quot;", ["'"] = "&#39;"
+    }))
+end
+
+local function urlEncode(s)
+    return (tostring(s):gsub("[^%w%-_%.~]", function(c)
+        return string.format("%%%02X", string.byte(c))
+    end))
+end
+
+local function slugify(s)
+    local slug = tostring(s or ""):gsub("[^%w]+", "-"):gsub("^%-+", ""):gsub("%-+$", "")
+    return slug ~= "" and slug or "unnamed"
+end
+
+local itemType = _GET["item"]
+local sections = schema.Types[itemType]
+local id = tonumber(_GET["edit"])
+local listUrl = "/control-panel?category=items&item=" .. urlEncode(itemType or "Asset")
+
+local function stop(message)
+    echo(string.format('<p class="ia-flash ia-err">%s</p><p><a class="ia-btn" href="%s">Back to the list</a></p>', esc(message), esc(listUrl)))
+end
+
+if not has_permission("items.edit") then
+    return stop("Your rank isn't high enough to edit items (emu.permissions.items.edit).")
+end
+if sections == nil or id == nil then
+    return stop("That isn't an item.")
+end
+
+local db
+for _, mounted in ipairs(core.GetEmuDbManager():GetMountedDatabases()) do
+    if mounted:GetFileName() == _GET["db"] then db = mounted end
+end
+if db == nil then
+    return stop("That database isn't mounted.")
+end
+
+local rows = db:QueryTyped(string.format('SELECT * FROM "%s" WHERE Id = ?;', itemType), id)
+local item = type(rows) == "table" and rows[1] or nil
+if item == nil then
+    return stop(string.format("There's no %s #%d in %s.", itemType, id, db:GetFileName()))
+end
+
+local readOnly = db:IsReadOnly()
+local lockedReason = nil
+if readOnly then
+    lockedReason = "This database is read-only, so its items can't be changed here."
+elseif itemType == "User" and id ~= _USER.Id and not can_manage_user(id, item.Rank) then
+    lockedReason = string.format("%s's rank is too high for you to edit this account.", tostring(item.Name))
+end
+
+for _, flash in ipairs({ { "msg", "ia-ok" }, { "err", "ia-err" } }) do
+    if _GET[flash[1]] then
+        echo(string.format('<p class="ia-flash %s">%s</p>', flash[2], esc(_GET[flash[1]])))
+    end
+end
+
+local columnCache = {}
+local function columns(tableName)
+    columnCache[tableName] = columnCache[tableName] or schema.Columns(db, tableName)
+    return columnCache[tableName]
+end
+
+local sideRows = {}
+local function sideRow(tableName)
+    if sideRows[tableName] == nil then
+        local r = db:QueryTyped(string.format('SELECT * FROM "%s" WHERE Id = ?;', tableName), id)
+        sideRows[tableName] = type(r) == "table" and r[1] or {}
+    end
+    return sideRows[tableName]
+end
+
+local function nameOf(refType, refId)
+    local r = db:QueryTyped(string.format('SELECT Name FROM "%s" WHERE Id = ?;', refType), refId)
+    return type(r) == "table" and r[1] and r[1].Name or nil
+end
+
+local function fieldName(tableName, col)
+    return "f_" .. (tableName or "main") .. "_" .. col
+end
+
+local function renderField(field, tableName, row)
+    local name = fieldName(tableName, field.Col)
+    local value = row[field.Col]
+    local input
+    if field.Kind == "textarea" then
+        input = string.format('<textarea name="%s" rows="4">%s</textarea>', name, esc(value))
+    elseif field.Kind == "bool" then
+        return string.format('<label class="ia-check"><input type="checkbox" name="%s" value="1"%s> %s</label>',
+            name, (tonumber(value) or 0) ~= 0 and " checked" or "", esc(field.Label))
+    elseif field.Kind == "int" or field.Kind == "number" then
+        input = string.format('<input type="number" name="%s" value="%s" step="%s"%s>', name,
+            value ~= nil and esc(value) or "", field.Kind == "int" and "1" or "any", field.Required and " required" or "")
+    elseif field.Kind == "datetime" or field.Kind == "date" then
+        input = string.format('<input type="%s" name="%s" value="%s">', field.Kind == "date" and "date" or "datetime-local",
+            name, schema.FormatUtc(value, field.Kind == "datetime"))
+    elseif field.Kind == "select" or field.Kind == "assettype" then
+        local opts, found = {}, false
+        if not field.Required then opts[#opts + 1] = '<option value="">Not set</option>' end
+        local list = field.Options
+        if field.Kind == "assettype" then
+            list = {}
+            for _, t in ipairs(itemEditorAssetTypes or {}) do list[#list + 1] = { Value = t[1], Label = t[2] } end
+        end
+        for _, o in ipairs(list) do
+            local selected = tonumber(value) == o.Value
+            found = found or selected
+            opts[#opts + 1] = string.format('<option value="%d"%s>%s</option>', o.Value, selected and " selected" or "", esc(o.Label))
+        end
+        if value ~= nil and not found then
+            opts[#opts + 1] = string.format('<option value="%s" selected>Other (%s)</option>', esc(value), esc(value))
+        end
+        input = string.format('<select name="%s">%s</select>', name, table.concat(opts))
+    else
+        input = string.format('<input type="text" name="%s" value="%s"%s%s>', name, esc(value),
+            field.Placeholder and (' placeholder="' .. esc(field.Placeholder) .. '"') or "", field.Required and " required" or "")
+    end
+
+    local extra = ""
+    if field.Ref and tonumber(value) then
+        local refName = nameOf(field.Ref, tonumber(value))
+        extra = refName and string.format('<small class="ia-ref">%s</small>', esc(refName))
+            or string.format('<small class="ia-ref ia-ref-missing">No %s #%s in this database</small>', esc(field.Ref), esc(value))
+    end
+    if field.Image then
+        extra = extra .. '<input type="file" name="icon_file" accept="image/png,image/jpeg,image/gif,image/bmp,image/webp" aria-label="Upload a new icon">'
+    end
+    if field.Note then
+        extra = extra .. '<small class="ia-note">' .. esc(field.Note) .. "</small>"
+    end
+    local label = field.Kind == "datetime" and (field.Label .. " (UTC)") or field.Label
+    return string.format('<label class="ia-field"><span>%s</span>%s%s</label>', esc(label), input, extra)
+end
+
+local function renderChecks(checks)
+    local current = {}
+    for _, r in ipairs(db:QueryTyped(string.format('SELECT "%s" AS V FROM "%s" WHERE Id = ?;', checks.Col, checks.Table), id) or {}) do
+        current[tonumber(r.V)] = true
+    end
+    local boxes = {}
+    for _, o in ipairs(checks.Options) do
+        boxes[#boxes + 1] = string.format('<label class="ia-check"><input type="checkbox" name="check_%s_%d" value="1"%s> %s</label>',
+            checks.Table, o.Value, current[o.Value] and " checked" or "", esc(o.Label))
+    end
+    return string.format('<div class="ia-field"><span>%s</span><div class="ia-check-grid">%s</div></div>', esc(checks.Label), table.concat(boxes))
+end
+
+local function renderList(list)
+    local ids, named = {}, {}
+    for _, r in ipairs(db:QueryTyped(string.format('SELECT "%s" AS V FROM "%s" WHERE Id = ? ORDER BY rowid;', list.Col, list.Table), id) or {}) do
+        ids[#ids + 1] = tostring(r.V)
+        local refName = nameOf(list.Ref, tonumber(r.V))
+        named[#named + 1] = string.format("<li><code>%s</code> %s</li>", esc(r.V), refName and esc(refName) or '<span class="ia-ref-missing">not in this database</span>')
+    end
+    return string.format([[<label class="ia-field"><span>%s</span>
+        <textarea name="list_%s" rows="%d" placeholder="One id per line">%s</textarea>
+        <small class="ia-note">One id per line. Commas and spaces work too.</small></label>%s]],
+        esc(list.Label), list.Table, math.min(12, math.max(3, #ids + 1)), esc(table.concat(ids, "\n")),
+        #named > 0 and ('<ul class="ia-ref-list">' .. table.concat(named) .. "</ul>") or "")
+end
+
+local function renderFiles()
+    local versions = db:QueryTyped("SELECT Version, DataHash FROM AssetData WHERE Id = ? ORDER BY Version DESC;", id) or {}
+    local out = {}
+    if #versions == 0 then
+        out[#out + 1] = '<p class="ia-note">This asset has no file yet.</p>'
+    else
+        out[#out + 1] = '<table class="ia-versions"><thead><tr><th>Version</th><th>Blob</th><th></th><th></th></tr></thead><tbody>'
+        for _, v in ipairs(versions) do
+            out[#out + 1] = string.format([[<tr><td>%d%s</td><td><code>%s</code></td>
+                <td><a href="/v1/items/data?id=%d&amp;version=%d&amp;db=%s">Download</a></td>
+                <td><label class="ia-check"><input type="checkbox" name="remove_version_%d" value="1"> Remove</label></td></tr>]],
+                v.Version, v == versions[1] and " (current)" or "", esc(tostring(v.DataHash or ""):sub(1, 16)),
+                id, v.Version, urlEncode(db:GetFileName()), v.Version)
+        end
+        out[#out + 1] = "</tbody></table>"
+    end
+    out[#out + 1] = '<label class="ia-field"><span>Upload a new version</span><input type="file" name="version_file"><small class="ia-note">It becomes the current version. Older ones stay unless you remove them.</small></label>'
+    return table.concat(out)
+end
+
+local visible = {}
+for _, section in ipairs(sections) do
+    if schema.Applies(section, item) then
+        local tableName = section.Table or itemType
+        local cols = columns(tableName)
+        local fields = {}
+        for _, field in ipairs(section.Fields or {}) do
+            if cols[field.Col] then fields[#fields + 1] = field end
+        end
+        if #fields > 0 or section.List or section.Files or section.Checks then
+            visible[#visible + 1] = { Section = section, Fields = fields }
+        end
+    end
+end
+
+local itemName = item.Name or (itemType .. " #" .. id)
+local viewUrl
+if itemType == "Asset" and tonumber(item.Type) == 9 then
+    viewUrl = string.format("/games/%d/%s?db=%s", id, slugify(itemName), urlEncode(db:GetFileName()))
+elseif itemType == "Asset" then
+    viewUrl = string.format("/library/%d/%s?db=%s", id, slugify(itemName), urlEncode(db:GetFileName()))
+elseif itemType == "User" then
+    viewUrl = string.format("/users/%d/profile", id)
+else
+    viewUrl = string.format("/item/%s/%d?db=%s", itemType, id, urlEncode(db:GetFileName()))
+end
+
+local nav = {}
+for i, v in ipairs(visible) do
+    nav[#nav + 1] = string.format('<a href="#ie-section-%d">%s</a>', i, esc(v.Section.Title))
+end
+nav[#nav + 1] = '<a href="#ie-danger">Delete</a>'
+
+echo(string.format([[<div class="ie-head">
+    <img class="ie-icon" src="/v1/items/icon?db=%s&amp;type=%s&amp;id=%d&amp;t=%d" alt="" onerror="this.remove()">
+    <div class="ie-title"><h2>%s</h2><span>%s #%d in %s</span></div>
+    <div class="ie-head-actions"><a class="ia-btn" href="%s">View on the site</a><a class="ia-btn ia-btn-ghost" href="%s">Back to the list</a></div>
+</div>]], urlEncode(db:GetFileName()), urlEncode(itemType), id, os.time(), esc(itemName), esc(itemType), id, esc(db:GetFileName()),
+    esc(viewUrl), esc(listUrl)))
+
+if lockedReason then
+    echo('<p class="ia-flash ia-err">' .. esc(lockedReason) .. "</p>")
+end
+if itemType == "User" then
+    echo('<p class="ia-note">Rank, password and bans are changed from the <a href="/control-panel?category=users&amp;q=' .. urlEncode(itemName) .. '">Users</a> section.</p>')
+end
+
+local body = {}
+for i, v in ipairs(visible) do
+    local section = v.Section
+    local tableName = section.Table
+    local row = tableName and sideRow(tableName) or item
+    local parts = {}
+    for _, field in ipairs(v.Fields) do
+        parts[#parts + 1] = renderField(field, tableName, row)
+    end
+    if section.Checks then parts[#parts + 1] = renderChecks(section.Checks) end
+    if section.List then parts[#parts + 1] = renderList(section.List) end
+    if section.Files then parts[#parts + 1] = renderFiles() end
+    body[#body + 1] = string.format('<section class="ie-section" id="ie-section-%d"><h3>%s</h3><div class="ie-fields">%s</div></section>',
+        i, esc(section.Title), table.concat(parts))
+end
+
+echo(string.format([[<div class="ie-layout">
+    <nav class="ie-nav">%s</nav>
+    <div class="ie-main">
+        <form class="ia-form ie-form" action="/v1/items/save" method="post" enctype="multipart/form-data">
+            <input type="hidden" name="itemType" value="%s">
+            <input type="hidden" name="id" value="%d">
+            <input type="hidden" name="database" value="%s">
+            <fieldset%s>
+                %s
+                <div class="ia-form-actions ie-save"><button type="submit" class="ia-btn ia-btn-primary">Save changes</button></div>
+            </fieldset>
+        </form>
+        <section class="ie-section ie-danger" id="ie-danger">
+            <h3>Delete</h3>
+            <form action="/v1/items/delete" method="post" onsubmit="return confirm('Delete this %s for good? Everything that belongs only to it goes too.')">
+                <input type="hidden" name="itemType" value="%s">
+                <input type="hidden" name="id" value="%d">
+                <input type="hidden" name="database" value="%s">
+                <p class="ia-note">Deletes the %s and everything that only belongs to it, like an asset's files. It can't be undone.</p>
+                <button type="submit" class="ia-btn"%s>Delete %s</button>
+            </form>
+        </section>
+    </div>
+</div>]], table.concat(nav), esc(itemType), id, esc(db:GetFileName()), lockedReason and " disabled" or "", table.concat(body),
+    esc(itemType), esc(itemType), id, esc(db:GetFileName()), esc(itemType), (lockedReason or (itemType == "User" and id == _USER.Id)) and " disabled" or "", esc(itemType)))
+?>

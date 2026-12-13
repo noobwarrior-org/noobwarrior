@@ -119,8 +119,9 @@ void LoginHandler::OnRequest(evhttp_request *req, void *userdata) {
     const std::string &username = userIt->second;
     const std::string &password = passIt->second;
 
-    if (username.empty() || password.empty()) {
-        evhttp_send_error(req, HTTP_BADREQUEST, "Username and password cannot be empty");
+    // An empty password is allowed: staff can give an account a blank one.
+    if (username.empty()) {
+        evhttp_send_error(req, HTTP_BADREQUEST, "Username cannot be empty");
         return;
     }
 

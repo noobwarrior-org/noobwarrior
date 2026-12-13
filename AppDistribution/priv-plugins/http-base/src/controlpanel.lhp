@@ -21,13 +21,16 @@ end
 local category_permissions = {
     general       = "control_panel.execute",
     registration  = "items.write",
-    items         = "items.write",
+    items         = { "items.write", "items.edit" },
     databases     = "items.write",
     plugins       = "items.write",
     forums        = "forums.structure",
     avatar        = "items.write",
     banners       = "items.write",
     styles        = "items.write",
+    pages         = "site.pages",
+    header        = "site.pages",
+    registry      = "control_panel.execute",
     email         = "control_panel.execute",
     taskscheduler = "control_panel.execute",
     filesystem    = "control_panel.execute",
@@ -37,7 +40,7 @@ local category_permissions = {
     invites       = "invites.manage",
     reports       = "ban",
     chat          = "chat.moderate",
-    users         = "ban",
+    users         = { "ban", "users.rank", "users.password", "users.signout" },
     bans          = "ban",
     emergency     = "emergency",
     ranks         = "control_panel.ranks",
@@ -46,6 +49,12 @@ local category_permissions = {
 local function may_open(category)
     local permission = category_permissions[category]
     if permission == nil then return true end
+    if type(permission) == "table" then
+        for _, p in ipairs(permission) do
+            if has_permission(p) then return true end
+        end
+        return false
+    end
     return has_permission(permission)
 end
 
@@ -71,6 +80,9 @@ local button_names = {
     ["avatar"] = "Avatar",
     ["banners"] = "Banners",
     ["styles"] = "Styles",
+    ["pages"] = "Pages",
+    ["header"] = "Header",
+    ["registry"] = "Registry",
     ["email"] = "Email",
     ["taskscheduler"] = "Task Scheduler",
     ["filesystem"] = "File System",
@@ -139,13 +151,16 @@ end
                             "forums",
                             "avatar",
                             "banners",
-                            "styles"
+                            "styles",
+                            "pages",
+                            "header"
                         }
                     },
                     {
                         Name = "System Administration",
                         Buttons = {
                             "email",
+                            "registry",
                             "taskscheduler",
                             "filesystem",
                             "shell",
@@ -287,6 +302,12 @@ end
             <?lua include("cp_chat.lhp") ?>
         <?lua elseif _GET["category"] == "styles" then ?>
             <?lua include("cp_styles.lhp") ?>
+        <?lua elseif _GET["category"] == "pages" then ?>
+            <?lua include("cp_pages.lhp") ?>
+        <?lua elseif _GET["category"] == "header" then ?>
+            <?lua include("cp_header.lhp") ?>
+        <?lua elseif _GET["category"] == "registry" then ?>
+            <?lua include("cp_registry.lhp") ?>
         <?lua elseif _GET["category"] == "banners" then ?>
             <?lua include("cp_banners.lhp") ?>
         <?lua elseif _GET["category"] == "registration" then ?>

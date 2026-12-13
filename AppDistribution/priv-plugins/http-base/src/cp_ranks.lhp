@@ -16,9 +16,6 @@ end
 local GROUPS = {
     { Title = "Access", Items = {
         { "connect_to_server", "Join game servers" },
-        { "access.home", "Open the Home page" },
-        { "access.servers", "Open the Servers page" },
-        { "access.library", "Open the Library" },
         { "access.control_panel", "Open the control panel" },
     } },
     { Title = "Game servers", Items = {
@@ -37,6 +34,8 @@ local GROUPS = {
     { Title = "Moderation", Items = {
         { "ban", "Ban and unban users" },
         { "users.rank", "Change other users' ranks" },
+        { "users.password", "Reset other users' passwords, or take them away" },
+        { "users.signout", "Sign other users out everywhere" },
         { "report", "Report posts and other users" },
         { "emergency", "Use the Emergency page: lockdowns, takedowns and purges", "Can take the site offline" },
         { "workshop.moderate", "Edit or delete other people's workshop uploads" },
@@ -64,10 +63,12 @@ local GROUPS = {
     } },
     { Title = "Administration", Items = {
         { "items.write", "Add and edit items, databases and plugins" },
+        { "items.edit", "Open any item to change or delete it" },
         { "items.download", "Download raw item and place files" },
         { "databases.download", "Download mounted database files", "The master database holds user accounts and sessions" },
         { "federation.manage", "Manage federation peers" },
-        { "control_panel.execute", "Use the Lua shell, file system and emergency controls", "Gives access to the host machine" },
+        { "site.pages", "Turn pages off, limit them to higher ranks and edit the header" },
+        { "control_panel.execute", "Use the Lua shell, file system, registry editor and emergency controls", "Gives access to the host machine" },
         { "control_panel.ranks", "Edit ranks and permissions", "Lets someone give themselves anything" },
     } },
 }

@@ -1,0 +1,57 @@
+<?lua
+-- ////////////////////////////////////////////////////////////////////////////////
+-- noobWarrior
+-- Plugin: HTTP Server Base
+-- File: api/site/pages.lhp
+-- Description: Saves who can open each page of a site.
+-- Started by: Hattozo
+-- Started on: 12/12/2026
+-- ////////////////////////////////////////////////////////////////////////////////
+local function enc(s)
+    return (tostring(s):gsub("[^%w%-_%.~]", function(c)
+        return string.format("%%%02X", string.byte(c))
+    end))
+end
+local function back(param, message)
+    header(string.format("Location: /control-panel?category=pages&%s=%s", param, enc(message)))
+    http_response_code(302)
+    die("")
+end
+
+if _SERVER.REQUEST_METHOD ~= "POST" then
+    http_response_code(405)
+    die("Request method needs to be POST")
+end
+
+local pages = _G.NW_SITE_PAGES
+local target = _POST["site"]
+if pages.Catalog[target] == nil then
+    back("err", "Unknown site.")
+end
+
+local changes = {}
+for _, page in ipairs(pages.Catalog[target]) do
+    local choice = _POST[page.Id]
+    if choice ~= nil then
+        local before = pages.Settings(target, page)
+        local enabled = choice ~= "off"
+        local rank = enabled and tonumber(choice) or before.MinRank
+        if rank == nil or rank < 0 or rank > 255 then
+            back("err", "Pick who can open " .. page.Name .. ".")
+        end
+        rank = math.floor(rank)
+        if enabled ~= before.Enabled or rank ~= before.MinRank then
+            reg.SetKeyValue(string.format("%s.pages.%s.enabled", target, page.Id), enabled)
+            reg.SetKeyValue(string.format("%s.pages.%s.min_rank", target, page.Id), rank)
+            changes[#changes + 1] = enabled and string.format("%s: rank %d and up", page.Name, rank) or (page.Name .. ": off")
+        end
+    end
+end
+
+if #changes == 0 then
+    back("msg", "Nothing changed.")
+end
+reg.Save()
+audit("site.pages", target, "Changed who can open pages. " .. table.concat(changes, "; ") .. ".")
+back("msg", "Saved. " .. table.concat(changes, "; ") .. ".")
+?>

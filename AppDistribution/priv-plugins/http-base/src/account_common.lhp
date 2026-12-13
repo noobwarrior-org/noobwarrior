@@ -50,12 +50,13 @@ function account.user_row(id)
 end
 
 -- Returns the raw token for the link. Any earlier token for the same purpose stops working.
-function account.make_token(userId, purpose, email)
+function account.make_token(userId, purpose, email, payload)
     local db = account.db()
     local raw = hash.GenerateToken()
+    local ttl = (purpose == "reset" or purpose == "password") and RESET_TTL or VERIFY_TTL
     db:QueryTyped("DELETE FROM EmailToken WHERE UserId = ? AND Purpose = ?;", userId, purpose)
-    db:QueryTyped("INSERT INTO EmailToken (TokenHash, UserId, Purpose, Email, ExpiresAt) VALUES (?, ?, ?, ?, ?);",
-        hash.Sha256(raw), userId, purpose, email or "", os.time() + (purpose == "reset" and RESET_TTL or VERIFY_TTL))
+    db:QueryTyped("INSERT INTO EmailToken (TokenHash, UserId, Purpose, Email, ExpiresAt, Payload) VALUES (?, ?, ?, ?, ?, ?);",
+        hash.Sha256(raw), userId, purpose, email or "", os.time() + ttl, payload or "")
     db:MarkDirty()
     return raw
 end
@@ -67,7 +68,7 @@ function account.find_token(raw, purpose, take)
     end
     local db = account.db()
     local digest = hash.Sha256(raw)
-    local rows = db:QueryTyped("SELECT UserId, Email, ExpiresAt FROM EmailToken WHERE TokenHash = ? AND Purpose = ?;", digest, purpose)
+    local rows = db:QueryTyped("SELECT UserId, Email, ExpiresAt, Payload FROM EmailToken WHERE TokenHash = ? AND Purpose = ?;", digest, purpose)
     local row = type(rows) == "table" and rows[1] or nil
     if row == nil then
         return nil
@@ -109,6 +110,31 @@ function account.send_reset(userId, name, email)
         subject = "Reset your password for " .. account.site_name(),
         text = string.format("Hi %s,\n\nSomebody asked to reset the password of your account on %s. To choose a new one, open this link:\n\n%s\n\n" ..
             "It works for an hour. If you didn't ask for this, you can ignore this email and your password stays the same.\n",
+            name, account.site_name(), link),
+    })
+end
+
+-- Self-service password changes, from emu.auth.allow_password_change.
+function account.password_change_allowed()
+    return reg.GetKeyValue("emu.auth.allow_password_change") ~= false
+end
+
+-- Whether a password change by this account waits for a link sent to its confirmed address.
+function account.password_change_needs_email(me)
+    return reg.GetKeyValue("emu.auth.password_change_email_confirm") ~= false
+        and account.email_ready() and (me.Email or "") ~= "" and tonumber(me.EmailVerified) == 1
+end
+
+-- The new password's hash and salt ride in the token's payload until the link is opened.
+function account.send_password_confirm(userId, name, email, hashed)
+    local token = account.make_token(userId, "password", email, hashed.hash .. ":" .. hashed.salt)
+    local link = account.link_base() .. "/confirm-password?token=" .. token
+    return core.SendEmail({
+        to = email,
+        subject = "Confirm your new password for " .. account.site_name(),
+        text = string.format("Hi %s,\n\nSomebody changed the password of your account on %s. To make the new password work, open this link:\n\n%s\n\n" ..
+            "It works for an hour. Until then your old password keeps working. If you didn't do this, ignore this email and change your password, " ..
+            "because somebody knows your current one.\n",
             name, account.site_name(), link),
     })
 end

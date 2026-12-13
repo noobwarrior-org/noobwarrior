@@ -1,0 +1,235 @@
+<?lua
+-- ////////////////////////////////////////////////////////////////////////////////
+-- noobWarrior
+-- Plugin: HTTP Server Base
+-- File: api/items/save.lhp
+-- Description: Saves the item editor's form: the item's own columns, its side tables, lists and files.
+-- Started by: Hattozo
+-- Started on: 12/12/2026
+-- ////////////////////////////////////////////////////////////////////////////////
+local schema = _G.NW_ITEM_SCHEMA
+
+local function enc(s)
+    return (tostring(s):gsub("[^%w%-_%.~]", function(c)
+        return string.format("%%%02X", string.byte(c))
+    end))
+end
+
+local itemType = _POST["itemType"]
+local sections = schema.Types[itemType or ""]
+local id = tonumber(_POST["id"])
+local dbName = _POST["database"] or ""
+
+local function back(param, message)
+    if sections == nil or id == nil then
+        header(string.format("Location: /control-panel?category=items&%s=%s", param, enc(message)))
+    else
+        header(string.format("Location: /control-panel?category=items&item=%s&edit=%d&db=%s&%s=%s",
+            enc(itemType), id, enc(dbName), param, enc(message)))
+    end
+    http_response_code(302)
+    die("")
+end
+local function fail(message) back("err", message) end
+
+if _SERVER.REQUEST_METHOD ~= "POST" then
+    http_response_code(405)
+    die("Request method needs to be POST")
+end
+if sections == nil or id == nil then
+    fail("That isn't an item.")
+end
+
+local db
+for _, mounted in ipairs(core.GetEmuDbManager():GetMountedDatabases()) do
+    if mounted:GetFileName() == dbName then db = mounted end
+end
+if db == nil then fail("That database isn't mounted.") end
+if db:IsReadOnly() then fail("This database is read-only.") end
+
+local rows = db:QueryTyped(string.format('SELECT * FROM "%s" WHERE Id = ?;', itemType), id)
+local item = type(rows) == "table" and rows[1] or nil
+if item == nil then fail("That item doesn't exist anymore.") end
+if itemType == "User" and id ~= _USER.Id and not can_manage_user(id, item.Rank) then
+    fail(string.format("%s's rank is too high for you to edit this account.", tostring(item.Name)))
+end
+
+local function parse(field, raw, notNull)
+    raw = raw or ""
+    if field.Kind == "bool" then
+        return raw == "1" and 1 or 0
+    end
+    if raw:match("^%s*$") then
+        if field.Required or notNull then
+            fail(field.Label .. " can't be empty.")
+        end
+        return nil
+    end
+    if field.Kind == "int" or field.Kind == "select" or field.Kind == "assettype" then
+        local n = tonumber(raw)
+        if n == nil or n ~= math.floor(n) then fail(field.Label .. " has to be a whole number.") end
+        return math.floor(n)
+    elseif field.Kind == "number" then
+        local n = tonumber(raw)
+        if n == nil then fail(field.Label .. " has to be a number.") end
+        return n
+    elseif field.Kind == "datetime" or field.Kind == "date" then
+        local t = schema.ParseUtc(raw)
+        if t == nil then fail(field.Label .. " isn't a date.") end
+        return t
+    end
+    if #raw > 100000 then fail(field.Label .. " is too long.") end
+    return raw
+end
+
+local function parseIds(text, label)
+    local ids, seen = {}, {}
+    for token in tostring(text or ""):gmatch("[^%s,;]+") do
+        local n = tonumber(token)
+        if n == nil or n ~= math.floor(n) then fail(label .. ": " .. token .. " isn't an id.") end
+        if not seen[n] then
+            seen[n] = true
+            ids[#ids + 1] = math.floor(n)
+        end
+        if #ids > 5000 then fail(label .. ": that's too many ids.") end
+    end
+    return ids
+end
+
+-- Each table gets a { column = value } map; JSON null stands in for NULL so the key isn't lost.
+local NULL = {}
+local updates, tableOrder = {}, {}
+local listWrites, checkWrites = {}, {}
+local wantsFiles = false
+
+for _, section in ipairs(sections) do
+    if schema.Applies(section, item) then
+        local tableName = section.Table or itemType
+        local cols = schema.Columns(db, tableName)
+        for _, field in ipairs(section.Fields or {}) do
+            if cols[field.Col] then
+                if updates[tableName] == nil then
+                    updates[tableName] = {}
+                    tableOrder[#tableOrder + 1] = tableName
+                end
+                local value = parse(field, _POST["f_" .. (section.Table or "main") .. "_" .. field.Col], cols[field.Col].NotNull)
+                updates[tableName][field.Col] = value == nil and NULL or value
+            end
+        end
+        if section.List then
+            listWrites[#listWrites + 1] = { List = section.List, Ids = parseIds(_POST["list_" .. section.List.Table], section.List.Label) }
+        end
+        if section.Checks then
+            local chosen = {}
+            for _, o in ipairs(section.Checks.Options) do
+                if _POST[string.format("check_%s_%d", section.Checks.Table, o.Value)] == "1" then chosen[#chosen + 1] = o.Value end
+            end
+            checkWrites[#checkWrites + 1] = { Checks = section.Checks, Values = chosen }
+        end
+        wantsFiles = wantsFiles or section.Files == true
+    end
+end
+
+local main = updates[itemType]
+if itemType == "User" and main and main.Name and main.Name ~= NULL and tostring(main.Name):lower() ~= tostring(item.Name or ""):lower() then
+    local taken = db:QueryTyped("SELECT 1 AS Taken FROM User WHERE Name = ? COLLATE NOCASE AND Id <> ?;", main.Name, id)
+    if type(taken) == "table" and taken[1] then fail("Someone else already has the username " .. main.Name .. ".") end
+end
+
+local function run(sql, ...)
+    if db:QueryTyped(sql, ...) == false then
+        fail("Saving failed: " .. tostring(db:GetLastErrorMsg()))
+    end
+end
+
+local function unwrap(v)
+    if v == NULL then return nil end
+    return v
+end
+
+-- Uploads a picture as a new Image asset and returns its id.
+local function uploadIcon(file)
+    local newId
+    for _ = 1, 20 do
+        newId = math.random(1, 2147483647)
+        if not db:DoesItemExist(ItemType.Asset, newId) then break end
+    end
+    local res = db:AddItem(ItemType.Asset, { Id = newId, Name = tostring(item.Name or itemType) .. " icon", Type = 1 })
+    if res ~= SqlResponse.Success then fail("The icon couldn't be saved as an Image asset.") end
+    if db:AttachDataToAsset(newId, 0, file.data) ~= SqlResponse.Success then fail("The icon's picture couldn't be stored.") end
+    return newId
+end
+
+local iconFile = _FILES["icon_file"]
+if iconFile and iconFile.data and #iconFile.data > 0 and main and main.ImageId ~= nil then
+    if #iconFile.data > 8 * 1024 * 1024 then fail("Keep the icon under 8 MB.") end
+    main.ImageId = uploadIcon(iconFile)
+end
+
+for _, tableName in ipairs(tableOrder) do
+    local values = updates[tableName]
+    -- An explicit count, because a nil value leaves a hole that # can't see past.
+    local names, args, count = {}, {}, 0
+    for col, value in pairs(values) do
+        count = count + 1
+        names[count] = col
+        args[count] = unwrap(value)
+    end
+    if count > 0 then
+        if tableName == itemType then
+            local sets = {}
+            for i, col in ipairs(names) do sets[i] = string.format('"%s" = ?', col) end
+            args[count + 1] = id
+            run(string.format('UPDATE "%s" SET %s WHERE Id = ?;', tableName, table.concat(sets, ", ")), table.unpack(args, 1, count + 1))
+        else
+            local quoted, marks, excluded = {}, {}, {}
+            for i, col in ipairs(names) do
+                quoted[i] = string.format('"%s"', col)
+                marks[i] = "?"
+                excluded[i] = string.format('"%s" = excluded."%s"', col, col)
+            end
+            run(string.format('INSERT INTO "%s" (Id, %s) VALUES (?, %s) ON CONFLICT(Id) DO UPDATE SET %s;',
+                tableName, table.concat(quoted, ", "), table.concat(marks, ", "), table.concat(excluded, ", ")),
+                id, table.unpack(args, 1, count))
+        end
+    end
+end
+
+for _, write in ipairs(checkWrites) do
+    run(string.format('DELETE FROM "%s" WHERE Id = ?;', write.Checks.Table), id)
+    for _, value in ipairs(write.Values) do
+        run(string.format('INSERT OR IGNORE INTO "%s" (Id, "%s") VALUES (?, ?);', write.Checks.Table, write.Checks.Col), id, value)
+    end
+end
+
+for _, write in ipairs(listWrites) do
+    run(string.format('DELETE FROM "%s" WHERE Id = ?;', write.List.Table), id)
+    for _, value in ipairs(write.Ids) do
+        run(string.format('INSERT OR IGNORE INTO "%s" (Id, "%s") VALUES (?, ?);', write.List.Table, write.List.Col), id, value)
+    end
+end
+
+local fileNotes = {}
+if wantsFiles then
+    for key, value in pairs(_POST) do
+        local version = tonumber(key:match("^remove_version_(%d+)$"))
+        if version and value == "1" then
+            db:DetachDataFromAsset(id, version)
+            fileNotes[#fileNotes + 1] = "removed version " .. version
+        end
+    end
+    local file = _FILES["version_file"]
+    if file and file.data and #file.data > 0 then
+        local res = db:AttachDataToAsset(id, 0, file.data)
+        if res ~= SqlResponse.Success then fail(string.format("The other changes were saved, but the new file couldn't be stored (code %d).", res)) end
+        fileNotes[#fileNotes + 1] = "added a new version"
+    end
+end
+
+db:MarkDirty()
+local name = main and main.Name and main.Name ~= NULL and main.Name or item.Name or ""
+local summary = string.format("Edited %s %s (#%d) in %s%s.", itemType, tostring(name), id, dbName,
+    #fileNotes > 0 and ("; " .. table.concat(fileNotes, ", ")) or "")
+audit("items.edit", string.format("%s #%d", itemType, id), summary)
+back("msg", "Saved.")
+?>

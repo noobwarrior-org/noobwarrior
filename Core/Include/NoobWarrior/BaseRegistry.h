@@ -57,6 +57,9 @@ public:
     std::string GetLuaError();
 
     void SetKeyComment(const char *key, const char *comment);
+    std::string GetKeyComment(const std::string &key);
+    // Every key holding a value, sorted. A table counts as one value unless all its keys are plain names.
+    std::vector<std::string> ListLeafKeys();
 
     std::optional<sol::object> RawGetKeyObject(const std::string &key);
     bool HasKey(const std::string &key);

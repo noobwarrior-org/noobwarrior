@@ -187,7 +187,7 @@ bool LocalAccountExists(EmuDb *master, const std::string &name);
 // (name taken, empty inputs, hash/insert error).
 std::optional<int64_t> CreateLocalAccount(EmuDb *master, const std::string &name,
                                           const std::string &password, const std::string &displayName = "");
-// Re-hashes the password and signs the account out everywhere.
+// Re-hashes the password and signs the account out everywhere. An empty password is allowed.
 bool SetLocalAccountPassword(EmuDb *master, int64_t id, const std::string &password);
 // Removes the account and its sessions/tickets. Returns false only if the DB is unusable.
 bool DeleteLocalAccount(EmuDb *master, int64_t id);

@@ -88,6 +88,7 @@ local sitemap = {
     ["/verify-email"] = "/src/account_page.lhp",
     ["/forgot-password"] = "/src/account_page.lhp",
     ["/reset-password"] = "/src/account_page.lhp",
+    ["/confirm-password"] = "/src/account_page.lhp",
     ["/v1/account/email"] = "plugin://http-base@noobwarrior.org/src/api/account/email.lhp",
     ["/v1/account/password"] = "plugin://http-base@noobwarrior.org/src/api/account/password.lhp",
     ["/v1/account/picture"] = "plugin://http-base@noobwarrior.org/src/api/account/picture.lhp",
@@ -119,6 +120,11 @@ local sitemap = {
     ["/v1/reports/close"] = { Page = "plugin://http-base@noobwarrior.org/src/api/reports/close.lhp", Permission = "ban" },
     ["/v1/moderation/ban"] = { Page = "plugin://http-base@noobwarrior.org/src/api/moderation/ban.lhp", Permission = "ban" },
     ["/v1/moderation/unban"] = { Page = "plugin://http-base@noobwarrior.org/src/api/moderation/unban.lhp", Permission = "ban" },
+    ["/v1/moderation/password"] = { Page = "plugin://http-base@noobwarrior.org/src/api/moderation/password.lhp", Permission = "users.password" },
+    ["/v1/moderation/signout"] = { Page = "plugin://http-base@noobwarrior.org/src/api/moderation/signout.lhp", Permission = "users.signout" },
+    ["/v1/registry/save"] = { Page = "plugin://http-base@noobwarrior.org/src/api/registry/save.lhp", Permission = "control_panel.execute" },
+    ["/v1/site/pages"] = { Page = "plugin://http-base@noobwarrior.org/src/api/site/pages.lhp", Permission = "site.pages" },
+    ["/v1/site/header"] = { Page = "plugin://http-base@noobwarrior.org/src/api/site/header.lhp", Permission = "site.pages" },
     ["/v1/moderation/set-rank"] = { Page = "plugin://http-base@noobwarrior.org/src/api/moderation/set_rank.lhp", Permission = "users.rank" },
     ["/v1/ranks/save"] = { Page = "plugin://http-base@noobwarrior.org/src/api/ranks/save.lhp", Permission = "control_panel.ranks" },
     ["/v1/ranks/delete"] = { Page = "plugin://http-base@noobwarrior.org/src/api/ranks/delete.lhp", Permission = "control_panel.ranks" },
@@ -126,6 +132,8 @@ local sitemap = {
 
     ["/v1/items/upload"] = { Page = "plugin://http-base@noobwarrior.org/src/api/items/upload.lhp", Permission = "items.write" },
     ["/v1/items/icon"] = { Page = "plugin://http-base@noobwarrior.org/src/api/items/icon.lhp", Permission = "items.write" },
+    ["/v1/items/save"] = { Page = "plugin://http-base@noobwarrior.org/src/api/items/save.lhp", Permission = "items.edit" },
+    ["/v1/items/delete"] = { Page = "plugin://http-base@noobwarrior.org/src/api/items/delete.lhp", Permission = "items.edit" },
     ["/v1/items/data"] = { Page = "plugin://http-base@noobwarrior.org/src/api/items/data.lhp", Permission = "items.download" },
     ["/v1/items/inventory"] = "plugin://http-base@noobwarrior.org/src/api/items/inventory.lhp",
     ["/v1/items/favorite"] = "plugin://http-base@noobwarrior.org/src/api/items/favorite.lhp",
@@ -161,4 +169,5 @@ local sitemap = {
 http_base.AttachToServer(emu, {
     Sitemap = sitemap,
     OfflinePage = "/src/offline.lhp",
+    Target = "emu",
 })

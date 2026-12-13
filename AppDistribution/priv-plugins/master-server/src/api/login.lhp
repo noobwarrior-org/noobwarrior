@@ -3,10 +3,12 @@ local username = _POST["username"]
 local password = _POST["password"]
 local remember = _POST["remember"]
 
-if not username or username:match("^%s*$") or not password or password:match("^%s*$") then
+-- An empty password is allowed: staff can give an account a blank one.
+if not username or username:match("^%s*$") then
     http_response_code(401)
-    die("Cannot contain blank username or password")
+    die("Cannot contain a blank username")
 end
+password = password or ""
 
 local masterDb = core.GetMasterDatabase()
 if masterDb == nil then
@@ -24,7 +26,8 @@ if not sqlRows or not sqlRows[1] then
 end
 
 local row = sqlRows[1]
-if not hash.VerifyPassword(password, row.PasswordHash, row.PasswordSalt) then
+if row.PasswordHash == nil or row.PasswordSalt == nil
+    or not hash.VerifyPassword(password, row.PasswordHash, row.PasswordSalt) then
     http_response_code(401)
     die("Invalid username or password")
 end

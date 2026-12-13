@@ -12,6 +12,8 @@ Changes are kept in memory until [reg.Save](/api/luau/libraries/reg/Save) runs o
 | [SetKeyValue](/api/luau/libraries/reg/SetKeyValue) | Sets a key's value. |
 | [SetKeyValueIfNotSet](/api/luau/libraries/reg/SetKeyValueIfNotSet) | Sets a key's value only if it has none yet. |
 | [SetKeyComment](/api/luau/libraries/reg/SetKeyComment) | Attaches a comment that is written above the key in `registry.luau`. |
+| [GetKeyComment](/api/luau/libraries/reg/GetKeyComment) | Reads the comment attached to a key. |
+| [ListKeys](/api/luau/libraries/reg/ListKeys) | Lists every key that holds a value. |
 | [Save](/api/luau/libraries/reg/Save) | Writes the registry to disk. |
 
 # Example

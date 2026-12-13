@@ -1,0 +1,66 @@
+<?lua
+-- ////////////////////////////////////////////////////////////////////////////////
+-- noobWarrior
+-- Plugin: HTTP Server Base
+-- File: cp_pages.lhp
+-- Description: The control panel's Pages section: turn pages off or limit them to higher ranks.
+-- Started by: Hattozo
+-- Started on: 12/12/2026
+-- ////////////////////////////////////////////////////////////////////////////////
+local function esc(v)
+    return (tostring(v or ""):gsub("[&<>\"']", {
+        ["&"] = "&amp;", ["<"] = "&lt;", [">"] = "&gt;", ["\""] = "&quot;", ["'"] = "&#39;"
+    }))
+end
+
+local pages = _G.NW_SITE_PAGES
+local target = siteTarget or "emu"
+
+if _GET["err"] then
+    echo('<p class="cp-flash cp-error">' .. esc(_GET["err"]) .. "</p>")
+end
+if _GET["msg"] then
+    echo('<p class="cp-flash">' .. esc(_GET["msg"]) .. "</p>")
+end
+
+local roles = reg.GetKeyValue("emu.roles") or {}
+table.sort(roles, function(a, b) return (a.rank or 0) < (b.rank or 0) end)
+
+local function accessOptions(settings)
+    local current = settings.Enabled and tostring(settings.MinRank) or "off"
+    local options = {}
+    local listed = false
+    for _, role in ipairs(roles) do
+        local r = tonumber(role.rank) or 0
+        local label = r == 0 and "Everyone, guests included" or string.format("%s (%d) and up", role.name or "Unnamed", r)
+        if tostring(r) == current then listed = true end
+        options[#options + 1] = string.format('<option value="%d"%s>%s</option>', r, tostring(r) == current and " selected" or "", esc(label))
+    end
+    if not listed and current ~= "off" then
+        options[#options + 1] = string.format('<option value="%s" selected>Rank %s and up</option>', current, current)
+    end
+    options[#options + 1] = string.format('<option value="off"%s>No one (turned off)</option>', current == "off" and " selected" or "")
+    return table.concat(options)
+end
+
+echo([[<p class="cp-note">Choose who can open each page of this site. A page someone can't open also leaves their header.
+The control panel, logging in and Settings can't be turned off here, so you can't lock yourself out.</p>]])
+
+local rows = {}
+for _, page in ipairs(pages.Catalog[target] or {}) do
+    local settings = pages.Settings(target, page)
+    local paths = {}
+    for _, p in ipairs(page.Paths) do paths[#paths + 1] = "<code>" .. esc(p) .. "</code>" end
+    rows[#rows + 1] = string.format([[<tr><td>%s<span class="cp-sub">%s</span></td><td><select name="%s" aria-label="Who can open %s">%s</select></td></tr>]],
+        esc(page.Name), table.concat(paths, " "), esc(page.Id), esc(page.Name), accessOptions(settings))
+end
+
+echo(string.format([[<form action="/v1/site/pages" method="post">
+    <input type="hidden" name="site" value="%s">
+    <div class="cp-table-wrap"><table class="cp-table">
+        <thead><tr><th>Page</th><th>Who can open it</th></tr></thead>
+        <tbody>%s</tbody>
+    </table></div>
+    <div class="cp-actions"><button type="submit">Save changes</button></div>
+</form>]], esc(target), table.concat(rows)))
+?>

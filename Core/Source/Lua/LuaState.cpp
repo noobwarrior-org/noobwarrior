@@ -470,6 +470,15 @@ int LuaState::Open() {
         Registry* reg = mCore->GetRegistry();
         reg->SetKeyComment(key.c_str(), comment.c_str());
     };
+    regLib["GetKeyComment"] = [this](std::string key) -> std::string {
+        return mCore->GetRegistry()->GetKeyComment(key);
+    };
+    regLib["ListKeys"] = [this]() -> sol::table {
+        sol::table out = create_table();
+        for (const std::string &key : mCore->GetRegistry()->ListLeafKeys())
+            out.add(key);
+        return out;
+    };
     set("reg", regLib);
 
     auto vfsType = new_usertype<VirtualFileSystem>("VirtualFileSystem");
@@ -556,6 +565,8 @@ int LuaState::Open() {
     sqlDbType["ExecStatement"] = &SqlDb::ExecStatement;
     sqlDbType["SetPragma"] = &SqlDb::SetPragma;
     sqlDbType["GetFileName"] = &SqlDb::GetFileName;
+    sqlDbType["IsReadOnly"] = &SqlDb::IsReadOnly;
+    sqlDbType["GetLastErrorMsg"] = &SqlDb::GetLastErrorMsg;
     sqlDbType["GetFilePath"] = [](SqlDb &db) -> std::string { return db.GetFilePath().string(); };
 
     // This method works similarly to https://wiki.facepunch.com/gmod/sql.Query

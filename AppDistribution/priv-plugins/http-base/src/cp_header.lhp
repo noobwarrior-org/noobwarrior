@@ -1,0 +1,110 @@
+<?lua
+-- ////////////////////////////////////////////////////////////////////////////////
+-- noobWarrior
+-- Plugin: HTTP Server Base
+-- File: cp_header.lhp
+-- Description: The control panel's Header section: which links the site's header shows.
+-- Started by: Hattozo
+-- Started on: 12/12/2026
+-- ////////////////////////////////////////////////////////////////////////////////
+local function esc(v)
+    return (tostring(v or ""):gsub("[&<>\"']", {
+        ["&"] = "&amp;", ["<"] = "&lt;", [">"] = "&gt;", ["\""] = "&quot;", ["'"] = "&#39;"
+    }))
+end
+
+local pages = _G.NW_SITE_PAGES
+local target = siteTarget or "emu"
+
+if _GET["err"] then
+    echo('<p class="cp-flash cp-error">' .. esc(_GET["err"]) .. "</p>")
+end
+if _GET["msg"] then
+    echo('<p class="cp-flash">' .. esc(_GET["msg"]) .. "</p>")
+end
+
+local roles = reg.GetKeyValue("emu.roles") or {}
+table.sort(roles, function(a, b) return (a.rank or 0) < (b.rank or 0) end)
+local function rankOptions(selected)
+    local options = {}
+    for _, role in ipairs(roles) do
+        local r = tonumber(role.rank) or 0
+        options[#options + 1] = string.format('<option value="%d"%s>%s</option>', r, r == selected and " selected" or "",
+            esc(r == 0 and "Everyone" or string.format("%s (%d) and up", role.name or "Unnamed", r)))
+    end
+    return table.concat(options)
+end
+
+local function check(name, checked, label, note)
+    return string.format([[<div><label class="cp-check"><input type="checkbox" name="%s" value="1"%s> %s</label>%s</div>]],
+        name, checked and " checked" or "", esc(label), note and ('<p class="cp-note" style="margin: 2px 0 0 26px;">' .. esc(note) .. "</p>") or "")
+end
+
+local pageChecks = {}
+for _, page in ipairs(pages.Catalog[target] or {}) do
+    if page.Nav then
+        local settings = pages.Settings(target, page)
+        local note = nil
+        if not settings.Enabled then
+            note = "This page is turned off on the Pages section, so its link won't show either way."
+        elseif settings.MinRank > 0 then
+            note = string.format("Only shown to rank %d and up, who can open the page.", settings.MinRank)
+        end
+        pageChecks[#pageChecks + 1] = check("page_" .. page.Id, settings.InHeader, page.Name, note)
+    end
+end
+
+local linkRows = {}
+for i, link in ipairs(reg.GetKeyValue(target .. ".header.links") or {}) do
+    if type(link) == "table" then
+        linkRows[#linkRows + 1] = string.format([[<tr>
+            <td><input type="text" name="link_name_%d" value="%s" maxlength="40" aria-label="Link text"></td>
+            <td><input type="text" name="link_url_%d" value="%s" maxlength="500" aria-label="Address"></td>
+            <td><select name="link_rank_%d" aria-label="Who sees it">%s</select></td>
+            <td><label class="cp-check"><input type="checkbox" name="link_remove_%d" value="1"> Remove</label></td>
+        </tr>]], i, esc(link.name), i, esc(link.url), i, rankOptions(tonumber(link.min_rank) or 0), i)
+    end
+end
+linkRows[#linkRows + 1] = string.format([[<tr>
+    <td><input type="text" name="link_name_new" maxlength="40" placeholder="Add a link" aria-label="New link text"></td>
+    <td><input type="text" name="link_url_new" maxlength="500" placeholder="/page or https://..." aria-label="New link address"></td>
+    <td><select name="link_rank_new" aria-label="Who sees it">%s</select></td>
+    <td></td>
+</tr>]], rankOptions(0))
+
+echo(string.format([[<form action="/v1/site/header" method="post">
+    <input type="hidden" name="site" value="%s">
+    <input type="hidden" name="link_count" value="%d">
+    <div class="cp-card">
+        <div class="cp-card-head"><strong>Logo</strong></div>
+        %s
+    </div>
+    <div class="cp-card">
+        <div class="cp-card-head"><strong>Page links</strong></div>
+        <p class="cp-note">Each link only shows to people who can open its page.</p>
+        %s
+    </div>
+    <div class="cp-card">
+        <div class="cp-card-head"><strong>Account links</strong></div>
+        <p class="cp-note">Login, Logout, your profile and the Control Panel link (for staff) always show.</p>
+        %s
+        %s
+    </div>
+    <div class="cp-card">
+        <div class="cp-card-head"><strong>Extra links</strong></div>
+        <p class="cp-note">Shown after the page links. An address can be a page on this site, like <code>/forums?category=1</code>, or a whole web address.</p>
+        <div class="cp-table-wrap"><table class="cp-table">
+            <thead><tr><th>Text</th><th>Address</th><th>Who sees it</th><th></th></tr></thead>
+            <tbody>%s</tbody>
+        </table></div>
+    </div>
+    <div class="cp-actions"><button type="submit">Save changes</button></div>
+</form>]], esc(target), #(reg.GetKeyValue(target .. ".header.links") or {}),
+    check("show_subtitle", reg.GetKeyValue(target .. ".header.show_subtitle") ~= false, "Show the line under the server's name",
+        "Only shows while the server still has its default name."),
+    table.concat(pageChecks),
+    check("show_settings", reg.GetKeyValue(target .. ".header.show_settings") ~= false, "Settings"),
+    check("show_register", reg.GetKeyValue(target .. ".header.show_register") ~= false, "Register",
+        "Shown to people who aren't logged in, and only while registration is open or invite only."),
+    table.concat(linkRows)))
+?>

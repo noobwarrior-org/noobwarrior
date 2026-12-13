@@ -1,0 +1,48 @@
+<?lua
+-- ////////////////////////////////////////////////////////////////////////////////
+-- noobWarrior
+-- Plugin: HTTP Server Base
+-- File: api/moderation/signout.lhp
+-- Description: Ends every login session an account has.
+-- Started by: Hattozo
+-- Started on: 12/12/2026
+-- ////////////////////////////////////////////////////////////////////////////////
+local function enc(s)
+    return (tostring(s):gsub("[^%w%-_%.~]", function(c)
+        return string.format("%%%02X", string.byte(c))
+    end))
+end
+local function back(param, message)
+    header(string.format("Location: /control-panel?category=users&%s=%s", param, enc(message)))
+    http_response_code(302)
+    die("")
+end
+
+if _SERVER.REQUEST_METHOD ~= "POST" then
+    http_response_code(405)
+    die("Request method needs to be POST")
+end
+
+local db = core.GetMasterDatabase()
+if db == nil then
+    back("err", "No master database is mounted.")
+end
+
+local userId = tonumber(_POST["userId"])
+local target = userId and db:QueryTyped("SELECT Id, Name, Rank FROM User WHERE Id = ?;", userId)
+target = target and target[1]
+if target == nil then
+    back("err", "That user doesn't exist.")
+end
+if not can_manage_user(target.Id, target.Rank) then
+    back("err", string.format("%s's rank is too high for you to do that.", target.Name))
+end
+
+local count = db:QueryTyped("SELECT COUNT(*) AS N FROM LoginSession WHERE UserId = ?;", target.Id)
+count = count and count[1] and tonumber(count[1].N) or 0
+db:QueryTyped("DELETE FROM LoginSession WHERE UserId = ?;", target.Id)
+db:QueryTyped("DELETE FROM AuthTicket WHERE UserId = ?;", target.Id)
+db:MarkDirty()
+audit("user.signout", target.Name, string.format("Signed %s out of %d session%s.", target.Name, count, count == 1 and "" or "s"))
+back("msg", string.format("Signed %s out of %d session%s.", target.Name, count, count == 1 and "" or "s"))
+?>

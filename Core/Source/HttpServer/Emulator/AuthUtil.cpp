@@ -597,7 +597,7 @@ std::optional<int64_t> CreateLocalAccount(EmuDb *master, const std::string &name
 }
 
 bool SetLocalAccountPassword(EmuDb *master, int64_t id, const std::string &password) {
-    if (master == nullptr || master->Fail() || password.empty())
+    if (master == nullptr || master->Fail())
         return false;
     std::vector<unsigned char> salt(kSaltLength);
     if (!RandomBytes(salt.data(), salt.size()))

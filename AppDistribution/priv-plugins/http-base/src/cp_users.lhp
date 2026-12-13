@@ -3,7 +3,7 @@
 -- noobWarrior
 -- Plugin: HTTP Server Base
 -- File: cp_users.lhp
--- Description: The control panel's Users section: find accounts, change their rank, ban them.
+-- Description: The control panel's Users section: find accounts, change their rank, ban them, reset passwords.
 -- Started by: Hattozo
 -- Started on: 12/5/2026
 -- ////////////////////////////////////////////////////////////////////////////////
@@ -25,6 +25,8 @@ local now = os.time()
 local myRank = effective_rank(_USER.Id, _USER.Rank)
 local canRank = has_permission("users.rank")
 local canBan = has_permission("ban")
+local canPassword = has_permission("users.password")
+local canSignOut = has_permission("users.signout")
 local query = _GET["q"] or ""
 local page = math.max(1, math.floor(tonumber(_GET["page"]) or 1))
 
@@ -51,9 +53,36 @@ if _GET["msg"] then
     echo('<p class="cp-flash">' .. esc(_GET["msg"]) .. "</p>")
 end
 
+local revealed = _SESSION.RevealedPassword
+if revealed then
+    _SESSION.RevealedPassword = nil
+    echo(string.format([[<div class="cp-card">
+        <div class="cp-card-head"><strong>%s's new password</strong></div>
+        <p><code>%s</code></p>
+        <p class="cp-note" style="margin: 0;">This is the only time it's shown. Pass it on to them, and they can change it from their Settings page.</p>
+    </div>]], esc(revealed.Name), esc(revealed.Password)))
+end
+
 if db == nil then
     echo('<p class="cp-empty">No master database is mounted.</p>')
     return
+end
+
+local passwordTarget = tonumber(_GET["password"])
+passwordTarget = passwordTarget and db:QueryTyped("SELECT Id, Name, Rank FROM User WHERE Id = ?;", passwordTarget)
+passwordTarget = passwordTarget and passwordTarget[1]
+if passwordTarget and canPassword and can_manage_user(passwordTarget.Id, passwordTarget.Rank) then
+    echo(string.format([[<div class="cp-card">
+        <div class="cp-card-head"><strong>Reset %s's password</strong></div>
+        <form action="/v1/moderation/password" method="post" class="cp-form" style="max-width: none;">
+            <input type="hidden" name="userId" value="%d">
+            <label class="cp-check"><input type="radio" name="mode" value="random" checked> Give them a random password, shown to you once</label>
+            <label class="cp-check"><input type="radio" name="mode" value="blank"> Give them a blank password, so they log in with the password box left empty</label>
+            <label class="cp-check"><input type="radio" name="mode" value="none"> Take their password away, so they can't log in at all</label>
+            <div class="cp-actions"><button type="submit">Reset password</button><a class="cp-link-btn" href="%s">Cancel</a></div>
+        </form>
+        <p class="cp-note" style="margin: 0;">Any of these signs them out everywhere straight away.</p>
+    </div>]], esc(passwordTarget.Name), passwordTarget.Id, esc(listUrl())))
 end
 
 local banTarget = tonumber(_GET["ban"])
@@ -88,7 +117,7 @@ echo(string.format([[<form class="cp-inline-form cp-search" action="/control-pan
 local pattern = "%" .. query:gsub("[%%_\\]", "\\%0") .. "%"
 local rows = db:QueryTyped([[
     SELECT u.Id, u.Name, u.DisplayName, u.JoinDate, u.Rank, b.Reason AS BanReason, b.ExpiresAt AS BanExpires,
-        (b.Id IS NOT NULL) AS Banned
+        (b.Id IS NOT NULL) AS Banned, (u.PasswordHash IS NULL OR u.PasswordHash = '') AS NoPassword
     FROM User u
     LEFT JOIN UserBan b ON b.Id = (
         SELECT Id FROM UserBan WHERE UserId = u.Id AND LiftedAt IS NULL AND (ExpiresAt IS NULL OR ExpiresAt > ?)
@@ -136,20 +165,30 @@ for _, row in ipairs(rows) do
     if tonumber(row.JoinDate) then details[#details + 1] = "joined " .. os.date("%b %d, %Y", tonumber(row.JoinDate)) end
 
     local status = ""
+    if row.NoPassword == 1 then
+        status = '<span class="cp-badge">No password</span> '
+    end
     if row.Banned == 1 then
         local length = row.BanExpires and ("until " .. os.date("%b %d, %Y %H:%M", tonumber(row.BanExpires))) or "permanently"
-        status = '<span class="cp-badge cp-warn">Banned</span> ' .. length
+        status = status .. '<span class="cp-badge cp-warn">Banned</span> ' .. length
         if (row.BanReason or "") ~= "" then status = status .. '<span class="cp-sub">' .. esc(row.BanReason) .. "</span>" end
     end
 
-    local action = ""
+    local actions = {}
     if canBan and manageable then
         if row.Banned == 1 then
-            action = string.format('<form action="/v1/moderation/unban" method="post"><input type="hidden" name="userId" value="%d"><button type="submit">Unban</button></form>', row.Id)
+            actions[#actions + 1] = string.format('<form action="/v1/moderation/unban" method="post"><input type="hidden" name="userId" value="%d"><button type="submit">Unban</button></form>', row.Id)
         else
-            action = string.format('<a class="cp-link-btn" href="%s">Ban</a>', esc(listUrl("&ban=" .. row.Id)))
+            actions[#actions + 1] = string.format('<a class="cp-link-btn" href="%s">Ban</a>', esc(listUrl("&ban=" .. row.Id)))
         end
     end
+    if canPassword and manageable then
+        actions[#actions + 1] = string.format('<a class="cp-link-btn" href="%s">Password</a>', esc(listUrl("&password=" .. row.Id)))
+    end
+    if canSignOut and manageable then
+        actions[#actions + 1] = string.format('<form action="/v1/moderation/signout" method="post"><input type="hidden" name="userId" value="%d"><button type="submit">Sign out</button></form>', row.Id)
+    end
+    local action = #actions > 0 and ('<div class="cp-actions">' .. table.concat(actions) .. "</div>") or ""
 
     echo(string.format("<tr><td>%s<span class=\"cp-sub\">%s</span></td><td>%s</td><td>%s</td><td>%s</td></tr>",
         who, table.concat(details, " &middot; "), rankCell(row, rank, manageable), status, action))

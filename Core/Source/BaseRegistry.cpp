@@ -25,7 +25,10 @@
 #include <NoobWarrior/BaseRegistry.h>
 #include <NoobWarrior/NoobWarrior.h>
 
+#include <algorithm>
+#include <cctype>
 #include <cstdio>
+#include <functional>
 #include <sstream>
 #include <utility>
 #include <vector>
@@ -232,6 +235,52 @@ void NoobWarrior::BaseRegistry::SetKeyComment(const char *key, const char *comme
     }
 
     mKeyComments[keyStr] = comment;
+}
+
+std::string NoobWarrior::BaseRegistry::GetKeyComment(const std::string &key) {
+    auto it = mKeyComments.find(key);
+    return it != mKeyComments.end() ? it->second : std::string();
+}
+
+static bool IsPlainName(const std::string &s) {
+    if (s.empty() || std::isdigit(static_cast<unsigned char>(s[0])))
+        return false;
+    return std::all_of(s.begin(), s.end(), [](unsigned char c) { return std::isalnum(c) || c == '_'; });
+}
+
+std::vector<std::string> NoobWarrior::BaseRegistry::ListLeafKeys() {
+    std::vector<std::string> keys;
+    std::function<void(const sol::table&, const std::string&)> walk = [&](const sol::table &tbl, const std::string &prefix) {
+        tbl.for_each([&](const sol::object &k, const sol::object &v) {
+            if (k.get_type() != sol::type::string)
+                return;
+            std::string path = prefix.empty() ? k.as<std::string>() : prefix + "." + k.as<std::string>();
+            if (v.get_type() != sol::type::table) {
+                keys.push_back(path);
+                return;
+            }
+            sol::table child = v.as<sol::table>();
+            bool plain = true;
+            bool empty = true;
+            child.for_each([&](const sol::object &ck, const sol::object &) {
+                empty = false;
+                if (ck.get_type() != sol::type::string || !IsPlainName(ck.as<std::string>()))
+                    plain = false;
+            });
+            if (empty) {
+                if (mKeyComments.contains(path))
+                    keys.push_back(path);
+            } else if (plain)
+                walk(child, path);
+            else
+                keys.push_back(path);
+        });
+    };
+    sol::object root = (*mLua)[mGlobalName];
+    if (root.get_type() == sol::type::table)
+        walk(root.as<sol::table>(), "");
+    std::sort(keys.begin(), keys.end());
+    return keys;
 }
 
 std::string NoobWarrior::BaseRegistry::ApplyKeyComments(const std::string &serialized) {

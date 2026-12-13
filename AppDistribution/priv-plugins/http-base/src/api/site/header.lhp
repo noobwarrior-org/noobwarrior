@@ -1,0 +1,81 @@
+<?lua
+-- ////////////////////////////////////////////////////////////////////////////////
+-- noobWarrior
+-- Plugin: HTTP Server Base
+-- File: api/site/header.lhp
+-- Description: Saves which links a site's header shows.
+-- Started by: Hattozo
+-- Started on: 12/12/2026
+-- ////////////////////////////////////////////////////////////////////////////////
+local function enc(s)
+    return (tostring(s):gsub("[^%w%-_%.~]", function(c)
+        return string.format("%%%02X", string.byte(c))
+    end))
+end
+local function back(param, message)
+    header(string.format("Location: /control-panel?category=header&%s=%s", param, enc(message)))
+    http_response_code(302)
+    die("")
+end
+
+if _SERVER.REQUEST_METHOD ~= "POST" then
+    http_response_code(405)
+    die("Request method needs to be POST")
+end
+
+local pages = _G.NW_SITE_PAGES
+local target = _POST["site"]
+if pages.Catalog[target] == nil then
+    back("err", "Unknown site.")
+end
+
+local function trim(s)
+    return (tostring(s or ""):gsub("%c", ""):gsub("^%s+", ""):gsub("%s+$", ""))
+end
+
+-- Relative addresses and http(s) only, so a link can't run script.
+local function validUrl(url)
+    return url:match("^/[^/\\]") ~= nil or url == "/" or url:lower():match("^https?://[%w%-%.]+") ~= nil
+end
+
+local function rankOf(value)
+    local rank = math.floor(tonumber(value) or 0)
+    return math.max(0, math.min(255, rank))
+end
+
+local links = {}
+local function addLink(name, url, rank)
+    name, url = trim(name), trim(url)
+    if name == "" and url == "" then return end
+    if name == "" or url == "" then
+        back("err", "A link needs both its text and its address.")
+    end
+    if #name > 40 then back("err", "Keep link text under 40 characters.") end
+    if #url > 500 or not validUrl(url) then
+        back("err", url .. " isn't an address the header can link to. Use a page on this site like /forums, or an http or https address.")
+    end
+    links[#links + 1] = { name = name, url = url, min_rank = rankOf(rank) }
+end
+
+local count = math.min(50, math.floor(tonumber(_POST["link_count"]) or 0))
+for i = 1, count do
+    if _POST["link_remove_" .. i] ~= "1" then
+        addLink(_POST["link_name_" .. i], _POST["link_url_" .. i], _POST["link_rank_" .. i])
+    end
+end
+addLink(_POST["link_name_new"], _POST["link_url_new"], _POST["link_rank_new"])
+
+for _, page in ipairs(pages.Catalog[target]) do
+    if page.Nav then
+        reg.SetKeyValue(string.format("%s.pages.%s.in_header", target, page.Id), _POST["page_" .. page.Id] == "1")
+    end
+end
+reg.SetKeyValue(target .. ".header.show_subtitle", _POST["show_subtitle"] == "1")
+reg.SetKeyValue(target .. ".header.show_settings", _POST["show_settings"] == "1")
+reg.SetKeyValue(target .. ".header.show_register", _POST["show_register"] == "1")
+reg.SetKeyValue(target .. ".header.links", links)
+reg.Save()
+
+audit("site.header", target, string.format("Changed the header: %d extra link%s.", #links, #links == 1 and "" or "s"))
+back("msg", "Saved the header.")
+?>

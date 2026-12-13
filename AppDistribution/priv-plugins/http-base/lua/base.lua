@@ -80,6 +80,8 @@ function _G.REPORT_TARGET(targetType, targetId, viewer)
     end
     return nil
 end
+local site_pages = require("plugin://http-base@noobwarrior.org/lua/site_pages.lua")
+require("plugin://http-base@noobwarrior.org/lua/item_schema.lua")
 local http_base = {}
 
 local SESSION_COOKIE = "NWSESSID"
@@ -377,6 +379,24 @@ function http_base.AttachToServer(srv, params)
                 end
                 sitemap_entry = { Page = params.OfflinePage }
             end
+            if params.Target and sitemap_entry.Page ~= params.OfflinePage then
+                local page = site_pages.Find(params.Target, uri_without_params)
+                local rank = current_user and not current_user.IsGuest and effective_rank(current_user.Id, current_user.Rank) or 0
+                local allowed, why = true, nil
+                if page then allowed, why = site_pages.CanView(params.Target, page, rank) end
+                if not allowed then
+                    req:AddHeader("Content-Type", "text/html")
+                    if why == "off" then
+                        req:SendError(404, "This page is turned off.")
+                    else
+                        req:SendError(403, current_user == nil
+                            and "You must be logged in to see this page."
+                            or "Your rank is not high enough to see this page.")
+                    end
+                    return
+                end
+            end
+
             local session_tbl = {}
             local session_id = nil
             local session_started = false

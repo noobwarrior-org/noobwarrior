@@ -59,7 +59,7 @@ if email ~= "" then
     remove = [[<details class="cp-adder"><summary>Remove this address</summary>
         <form action="/v1/account/email" method="post" class="cp-inline-form">
             <input type="hidden" name="action" value="remove">
-            <div class="cp-field"><label for="remove-pass">Your password</label><input id="remove-pass" type="password" name="password" required autocomplete="current-password"></div>
+            <div class="cp-field"><label for="remove-pass">Your password</label><input id="remove-pass" type="password" name="password" autocomplete="current-password"></div>
             <div class="cp-actions"><button type="submit">Remove</button></div>
         </form></details>]]
 end
@@ -73,7 +73,7 @@ echo(string.format([[<div class="cp-card acct-card">
         <form action="/v1/account/email" method="post" class="cp-inline-form">
             <input type="hidden" name="action" value="change">
             <div class="cp-field"><label for="new-email">%s</label><input id="new-email" type="email" name="email" required maxlength="254" autocomplete="email"></div>
-            <div class="cp-field"><label for="email-pass">Your password</label><input id="email-pass" type="password" name="password" required autocomplete="current-password"></div>
+            <div class="cp-field"><label for="email-pass">Your password</label><input id="email-pass" type="password" name="password" autocomplete="current-password"></div>
             <div class="cp-actions"><button type="submit">Save</button></div>
         </form>
         %s
@@ -142,15 +142,20 @@ if core.GetRegistrationMode() == "invite" and has_permission("invites.create") t
             .. table.concat(list) .. "</tbody></table></div>" .. invites.pager(page, total, PER_PAGE, "/settings?keys=1")) or ""))
 end
 
-echo([[<div class="cp-card acct-card">
+if account.password_change_allowed() then
+    local passwordNote = account.password_change_needs_email(me)
+        and ("We'll send a link to " .. esc(me.Email) .. " to confirm the change. Your new password works once you open it, and then you're signed out everywhere else.")
+        or "Changing it signs you out everywhere else."
+    echo(string.format([[<div class="cp-card acct-card">
     <div class="cp-card-head"><strong>Password</strong></div>
     <form action="/v1/account/password" method="post" class="cp-form">
-        <div class="cp-field"><label for="pw-current">Current password</label><input id="pw-current" type="password" name="current" required autocomplete="current-password"></div>
+        <div class="cp-field"><label for="pw-current">Current password</label><input id="pw-current" type="password" name="current" autocomplete="current-password"></div>
         <div class="cp-field"><label for="pw-new">New password</label><input id="pw-new" type="password" name="new" required maxlength="128" autocomplete="new-password"></div>
         <div class="cp-field"><label for="pw-confirm">New password again</label><input id="pw-confirm" type="password" name="confirm" required maxlength="128" autocomplete="new-password"></div>
-        <p class="cp-note">Changing it signs you out everywhere else.</p>
+        <p class="cp-note">%s</p>
         <div class="cp-actions"><button type="submit">Change password</button></div>
     </form>
-</div>
-<script src="/js/account.js"></script>]])
+</div>]], passwordNote))
+end
+echo([[<script src="/js/account.js"></script>]])
 ?>

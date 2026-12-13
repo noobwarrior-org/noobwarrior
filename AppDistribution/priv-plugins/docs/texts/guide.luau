@@ -54,6 +54,11 @@ return {
                 Title = "docs.server_guides.dedicated_server",
                 Fallback = "Running a dedicated server",
                 File = "003-server-guides/005-dedicated-server.md"
+            },
+            {
+                Title = "docs.server_guides.website",
+                Fallback = "Running your website",
+                File = "003-server-guides/006-website.md"
             }
         }
     },

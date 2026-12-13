@@ -75,6 +75,8 @@ account create alice                  # makes an account and prints a random pas
 account create alice hunter2 admin    # picks the password and rank
 account rank alice moderator
 account password alice                # sets a new random password and prints it
+account password alice --blank        # they log in with the password box left empty
+account password alice --none         # they can't log in until they get a new one
 account ban alice 7d spamming the forums
 account unban alice
 account info alice
@@ -86,7 +88,7 @@ You can give a rank by its number or by its name from `emu.roles`. The start of 
 
 A ban can last a number of hours (`12h`, or just `12`), days (`7d`) or weeks (`2w`), or `permanent`. With no length it's permanent. Everything after the length is the reason. Banning someone, or changing their password, signs them out everywhere. `account logout alice` does just that without banning them.
 
-Passwords with spaces in them can't be typed on the command line. Leave the password out and use the random one it prints.
+Passwords with spaces in them can't be typed on the command line. Leave the password out and use the random one it prints. `account list` marks accounts that have no password.
 
 Every change shows up in the control panel's audit log under the name "Shell".
 

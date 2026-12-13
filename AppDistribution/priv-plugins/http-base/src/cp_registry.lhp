@@ -1,0 +1,122 @@
+<?lua
+-- ////////////////////////////////////////////////////////////////////////////////
+-- noobWarrior
+-- Plugin: HTTP Server Base
+-- File: cp_registry.lhp
+-- Description: The control panel's Registry section: every setting in registry.luau, editable.
+-- Started by: Hattozo
+-- Started on: 12/12/2026
+-- ////////////////////////////////////////////////////////////////////////////////
+local function esc(v)
+    return (tostring(v or ""):gsub("[&<>\"']", {
+        ["&"] = "&amp;", ["<"] = "&lt;", [">"] = "&gt;", ["\""] = "&quot;", ["'"] = "&#39;"
+    }))
+end
+
+local function encodeUri(s)
+    return (tostring(s):gsub("[^%w%-_%.~]", function(c)
+        return string.format("%%%02X", string.byte(c))
+    end))
+end
+
+local function isSecret(key)
+    local last = (key:match("([^%.]+)$") or key):lower()
+    for _, word in ipairs({ "password", "secret", "token", "private_key", "api_key" }) do
+        if last == word or last:sub(-#word - 1) == "_" .. word then return true end
+    end
+    return false
+end
+
+local PAGE_SIZE = 100
+local query = _GET["q"] or ""
+local page = math.max(1, math.floor(tonumber(_GET["page"]) or 1))
+
+if _GET["err"] then
+    echo('<p class="cp-flash cp-error">' .. esc(_GET["err"]) .. "</p>")
+end
+if _GET["msg"] then
+    echo('<p class="cp-flash">' .. esc(_GET["msg"]) .. "</p>")
+end
+
+echo([[<p class="cp-note">Every setting noobWarrior keeps in <code>registry.luau</code>. Changes are saved to the file straight away.
+Some only take effect after a restart, which their description says. Deleting a setting puts back its default the next time noobWarrior starts.</p>]])
+
+echo(string.format([[<form class="cp-inline-form cp-search" action="/control-panel" method="get">
+    <input type="hidden" name="category" value="registry">
+    <input type="search" name="q" value="%s" placeholder="Search settings and descriptions" aria-label="Search settings">
+    <button type="submit">Search</button>
+</form>]], esc(query)))
+
+local needle = query:lower()
+local matches = {}
+for _, key in ipairs(reg.ListKeys()) do
+    if needle == "" or key:lower():find(needle, 1, true) or reg.GetKeyComment(key):lower():find(needle, 1, true) then
+        matches[#matches + 1] = key
+    end
+end
+
+local total = #matches
+local first = (page - 1) * PAGE_SIZE + 1
+if total == 0 then
+    echo('<p class="cp-empty">No settings match that search.</p>')
+end
+
+local returnTo = "category=registry" .. (query ~= "" and ("&q=" .. encodeUri(query)) or "") .. (page > 1 and ("&page=" .. page) or "")
+
+for i = first, math.min(total, first + PAGE_SIZE - 1) do
+    local key = matches[i]
+    local value = reg.GetKeyValue(key)
+    local kind = type(value)
+    local comment = reg.GetKeyComment(key)
+    local input
+    if kind == "boolean" then
+        input = string.format([[<select name="value" aria-label="Value"><option value="true"%s>true</option><option value="false"%s>false</option></select>]],
+            value and " selected" or "", value and "" or " selected")
+    elseif kind == "number" then
+        input = string.format([[<input type="number" step="any" name="value" value="%s" aria-label="Value">]], esc(tostring(value)))
+    elseif kind == "table" then
+        local ok, text = pcall(json.stringify, value)
+        input = string.format([[<textarea name="value" rows="%d" spellcheck="false" aria-label="Value as JSON">%s</textarea>]],
+            math.min(12, math.max(2, select(2, tostring(text):gsub(",", "")) + 1)), esc(ok and text or "{}"))
+    elseif isSecret(key) then
+        input = string.format([[<input type="password" name="value" autocomplete="new-password" placeholder="%s" aria-label="Value">
+            <input type="hidden" name="keep_if_empty" value="1">]], value ~= "" and "Hidden. Leave empty to keep it." or "Not set")
+    else
+        input = string.format([[<input type="text" name="value" value="%s" aria-label="Value">]], esc(tostring(value)))
+    end
+
+    echo(string.format([[<div class="cp-card">
+    <div class="cp-card-head"><code>%s</code> <span class="cp-badge">%s</span></div>
+    %s
+    <form action="/v1/registry/save" method="post" class="cp-inline-form">
+        <input type="hidden" name="key" value="%s">
+        <input type="hidden" name="type" value="%s">
+        <input type="hidden" name="return" value="%s">
+        <div class="cp-field">%s</div>
+        <div class="cp-actions"><button type="submit" name="action" value="save">Save</button><button type="submit" name="action" value="delete" onclick="return confirm('Delete this setting? Its default comes back the next time noobWarrior starts.')">Delete</button></div>
+    </form>
+</div>]], esc(key), kind == "table" and "list" or kind, comment ~= "" and ('<p class="cp-note">' .. esc(comment) .. "</p>") or "",
+        esc(key), kind, esc(returnTo), input))
+end
+
+if total > PAGE_SIZE then
+    local base = "/control-panel?category=registry" .. (query ~= "" and ("&q=" .. encodeUri(query)) or "")
+    echo('<div class="cp-actions">')
+    echo(string.format('<span class="cp-note">%d to %d of %d</span>', first, math.min(total, first + PAGE_SIZE - 1), total))
+    if page > 1 then echo(string.format('<a class="cp-link-btn" href="%s&page=%d">Previous</a>', esc(base), page - 1)) end
+    if first + PAGE_SIZE <= total then echo(string.format('<a class="cp-link-btn" href="%s&page=%d">Next</a>', esc(base), page + 1)) end
+    echo("</div>")
+end
+
+echo([[<details class="cp-adder"><summary>Add a setting</summary>
+<form action="/v1/registry/save" method="post" class="cp-form">
+    <input type="hidden" name="action" value="save">
+    <input type="hidden" name="return" value="category=registry">
+    <div class="cp-field"><label for="reg-new-key">Name</label><input id="reg-new-key" type="text" name="key" required placeholder="emu.example.setting" pattern="[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)*"></div>
+    <div class="cp-field"><label for="reg-new-type">Type</label><select id="reg-new-type" name="type">
+        <option value="string">Text</option><option value="number">Number</option><option value="boolean">true or false</option><option value="table">List or table, as JSON</option>
+    </select></div>
+    <div class="cp-field"><label for="reg-new-value">Value</label><input id="reg-new-value" type="text" name="value"></div>
+    <div class="cp-actions"><button type="submit">Add</button></div>
+</form></details>]])
+?>

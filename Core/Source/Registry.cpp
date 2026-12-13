@@ -499,6 +499,21 @@ RegistryResponse Registry::Open() {
     SetKeyValueIfNotSet("emu.permissions.users.rank", 200);
     SetKeyComment("emu.permissions.users.rank", "What rank is able to change other users' ranks? Only rank 255 can change the rank of someone at or above their own rank, or give out a rank at or above their own.");
 
+    SetKeyValueIfNotSet("emu.permissions.users.password", 200);
+    SetKeyComment("emu.permissions.users.password", "What rank is able to reset other users' passwords from the control panel's Users page: give them a random one, a blank one, or none at all so they can't log in? Only rank 255 can do it to someone at or above their own rank.");
+
+    SetKeyValueIfNotSet("emu.permissions.users.signout", 100);
+    SetKeyComment("emu.permissions.users.signout", "What rank is able to sign another user out everywhere from the control panel's Users page?");
+
+    SetKeyValueIfNotSet("emu.permissions.site.pages", 200);
+    SetKeyComment("emu.permissions.site.pages", "What rank is able to use the control panel's Pages and Header sections: turn pages off, limit them to higher ranks and choose what the header shows?");
+
+    SetKeyValueIfNotSet("emu.auth.allow_password_change", true);
+    SetKeyComment("emu.auth.allow_password_change", "If true, players can change their own password from their Settings page.");
+
+    SetKeyValueIfNotSet("emu.auth.password_change_email_confirm", true);
+    SetKeyComment("emu.auth.password_change_email_confirm", "If true, a player who changes their password and has a confirmed email address gets a link by email, and the new password only takes effect once they open it. Ignored when the server can't send email, or the player has no confirmed address: then the change takes effect straight away.");
+
     SetKeyValueIfNotSet("emu.permissions.forums.post", 1);
     SetKeyComment("emu.permissions.forums.post", "What rank is able to create forum threads and reply to them?");
 
@@ -525,6 +540,9 @@ RegistryResponse Registry::Open() {
 
     SetKeyValueIfNotSet("emu.permissions.items.write", 200);
     SetKeyComment("emu.permissions.items.write", "What rank is able to add or edit items (assets, badges, universes, users and so on) in the mounted databases through the website's control panel?");
+
+    SetKeyValueIfNotSet("emu.permissions.items.edit", 200);
+    SetKeyComment("emu.permissions.items.edit", "What rank is able to open any item in the control panel's Items section and change or delete it: its details, prices, statistics, lists of assets or places, and an asset's files? Accounts can only be edited below your own rank, and never their rank or password.");
 
     SetKeyValueIfNotSet("emu.permissions.items.download", 200);
     SetKeyComment("emu.permissions.items.download", "What rank is able to download raw item and place files from the website?");

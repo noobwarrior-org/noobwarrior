@@ -1,0 +1,64 @@
+<?lua
+-- ////////////////////////////////////////////////////////////////////////////////
+-- noobWarrior
+-- Plugin: HTTP Server Base
+-- File: api/items/delete.lhp
+-- Description: Deletes an item and everything that only belongs to it.
+-- Started by: Hattozo
+-- Started on: 12/12/2026
+-- ////////////////////////////////////////////////////////////////////////////////
+local function enc(s)
+    return (tostring(s):gsub("[^%w%-_%.~]", function(c)
+        return string.format("%%%02X", string.byte(c))
+    end))
+end
+
+local itemType = _POST["itemType"]
+local id = tonumber(_POST["id"])
+local dbName = _POST["database"] or ""
+
+local function back(param, message, toEditor)
+    if toEditor then
+        header(string.format("Location: /control-panel?category=items&item=%s&edit=%d&db=%s&%s=%s",
+            enc(itemType), id, enc(dbName), param, enc(message)))
+    else
+        header(string.format("Location: /control-panel?category=items&item=%s&%s=%s", enc(itemType or "Asset"), param, enc(message)))
+    end
+    http_response_code(302)
+    die("")
+end
+
+if _SERVER.REQUEST_METHOD ~= "POST" then
+    http_response_code(405)
+    die("Request method needs to be POST")
+end
+if _G.NW_ITEM_SCHEMA.Types[itemType or ""] == nil or id == nil then
+    back("err", "That isn't an item.")
+end
+
+local db
+for _, mounted in ipairs(core.GetEmuDbManager():GetMountedDatabases()) do
+    if mounted:GetFileName() == dbName then db = mounted end
+end
+if db == nil then back("err", "That database isn't mounted.") end
+if db:IsReadOnly() then back("err", "This database is read-only.", true) end
+
+local rows = db:QueryTyped(string.format('SELECT * FROM "%s" WHERE Id = ?;', itemType), id)
+local item = type(rows) == "table" and rows[1] or nil
+if item == nil then back("err", "That item doesn't exist anymore.") end
+if itemType == "User" then
+    if id == _USER.Id then back("err", "You can't delete your own account here.", true) end
+    if not can_manage_user(id, item.Rank) then
+        back("err", string.format("%s's rank is too high for you to delete this account.", tostring(item.Name)), true)
+    end
+end
+
+local res = db:DeleteItem(ItemType[itemType], id)
+if res ~= SqlResponse.Success then
+    back("err", string.format("Deleting failed (code %d).", res), true)
+end
+db:MarkDirty()
+local summary = string.format("Deleted %s %s (#%d) from %s.", itemType, tostring(item.Name or ""), id, dbName)
+audit("items.delete", string.format("%s #%d", itemType, id), summary)
+back("msg", summary)
+?>

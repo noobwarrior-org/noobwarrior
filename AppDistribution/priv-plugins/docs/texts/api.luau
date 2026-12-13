@@ -47,7 +47,7 @@ return {
                     library("lang", { "GetAvailableLanguages", "GetCode", "Has", "Translate" }),
                     library("lhp", { "Render", "RenderFile" }),
                     library("render", { "Asset", "Avatar", "File", "GetBackend" }),
-                    library("reg", { "GetKeyValue", "Save", "SetKeyComment", "SetKeyValue", "SetKeyValueIfNotSet" }),
+                    library("reg", { "GetKeyComment", "GetKeyValue", "ListKeys", "Save", "SetKeyComment", "SetKeyValue", "SetKeyValueIfNotSet" }),
                     library("serpent"),
                     library("url", {
                         "GetCwd", "GetDirectory", "GetFileName", "GetHostName", "GetProtocol",
