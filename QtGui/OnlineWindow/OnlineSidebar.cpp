@@ -77,6 +77,7 @@ QStandardItem *OnlineSidebar::AppendMaster(const QString &url, const QString &na
         masterRow->setToolTip(tooltip);
 
     masterRow->appendRow(MakeItem(":/images/silk/controller.png", "Servers", OnlineNodeKind::Servers, url));
+    masterRow->appendRow(MakeItem(":/images/silk/controller.png", "Games", OnlineNodeKind::Games, url));
     masterRow->appendRow(MakeItem(":/images/silk/report_user.png", "Profile", OnlineNodeKind::Profile, url));
     masterRow->appendRow(MakeItem(":/images/silk/package.png", "Workshop", OnlineNodeKind::Workshop, url));
 

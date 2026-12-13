@@ -35,8 +35,9 @@ _G.REPORT_REASONS = {
 }
 
 -- What a report points at: { Type, Id, UserId (nil for remote authors), Name, Excerpt, Url }, or nil.
--- Workshop items and feed statuses only exist on a master server.
-function _G.REPORT_TARGET(targetType, targetId)
+-- Workshop items and feed statuses only exist on a master server. A chat message is only described
+-- to a member of its conversation (viewer), or to staff, who pass false.
+function _G.REPORT_TARGET(targetType, targetId, viewer)
     local db = core.GetMasterDatabase()
     local mdb = _G.MASTERSERVER_DB
     targetId = tonumber(targetId)
@@ -65,6 +66,17 @@ function _G.REPORT_TARGET(targetType, targetId)
             userId = u and u.Id
         end
         return { Type = "status", Id = targetId, UserId = userId, Name = userId and name or r.AuthorIdentity, Excerpt = r.Body, Url = "/feed?status=" .. (r.ParentId or targetId) }
+    elseif targetType == "chat" and db then
+        local m = first(db:QueryTyped("SELECT ConversationId, SenderIdentity, SenderUserId, Body FROM ChatMessage WHERE Id = ?;", targetId))
+        if m == nil then return nil end
+        if viewer ~= false then
+            if type(viewer) ~= "table" or viewer.Id == nil then return nil end
+            local member = first(db:QueryTyped("SELECT 1 AS Ok FROM ChatMember WHERE ConversationId = ? AND UserId = ?;", m.ConversationId, viewer.Id))
+            if member == nil then return nil end
+        end
+        local sender = first(db:QueryTyped("SELECT Name FROM User WHERE Id = ?;", tonumber(m.SenderUserId) or 0))
+        return { Type = "chat", Id = targetId, UserId = tonumber(m.SenderUserId), Name = sender and sender.Name or tostring(m.SenderIdentity),
+            Excerpt = m.Body, Url = string.format("/control-panel?category=chat&conversation=%d&message=%d", m.ConversationId, targetId) }
     end
     return nil
 end
@@ -412,6 +424,8 @@ function http_base.AttachToServer(srv, params)
                         SERVER_NAME = req.Headers["Host"] or "",
                         HTTP_HOST = req.Headers["Host"] or "",
                         HTTP_USER_AGENT = req.Headers["User-Agent"] or "",
+                        HTTP_ORIGIN = req.Headers["Origin"] or "",
+                        HTTP_REFERER = req.Headers["Referer"] or "",
                         REQUEST_METHOD = req.Method or "GET",
                         REMOTE_ADDR = req.PeerIp or "",
                         HTTP_X_FORWARDED_FOR = req.Headers["X-Forwarded-For"] or "",
@@ -440,6 +454,10 @@ function http_base.AttachToServer(srv, params)
                     -- can be sent on the request once it has worked.
                     ["open_shell"] = function(ticket)
                         return req:OpenShell(tostring(ticket or ""))
+                    end,
+                    -- Turns this request into a live chat socket filed under key.
+                    ["open_chat_socket"] = function(key)
+                        return req:OpenChatSocket(tostring(key or ""))
                     end,
                     -- Sends a file from the file browser's "data" or "install" folder straight from disk.
                     -- Nothing can be sent on the request after it.

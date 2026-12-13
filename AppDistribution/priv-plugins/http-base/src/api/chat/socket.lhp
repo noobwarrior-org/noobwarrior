@@ -1,0 +1,21 @@
+<?lua
+-- ////////////////////////////////////////////////////////////////////////////////
+-- noobWarrior
+-- Plugin: HTTP Server Base
+-- File: api/chat/socket.lhp
+-- Description: Opens the signed-in user's live chat socket
+-- Started by: Hattozo
+-- Started on: 12/12/2026
+-- ////////////////////////////////////////////////////////////////////////////////
+local chat = require("plugin://http-base@noobwarrior.org/lua/chat.lua")
+if not chat.CanUse(_USER) then
+    http_response_code(403)
+    die("Chat isn't available.")
+end
+local opened, reason = open_chat_socket("user:" .. tostring(_USER.Id))
+if not opened then
+    header("Content-Type: text/plain")
+    http_response_code(403)
+    echo(reason)
+end
+?>

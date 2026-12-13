@@ -298,8 +298,6 @@ void ServerEmulator::SetupHandlers() {
     SetRequestHandler("/user-agreements/v1/agreements-resolution/Web", &mAppStubHandler, (void *)R"({"agreements":[]})");
     SetRequestHandler("/maintenance-status/v1/alerts/alert-info", &mAppStubHandler, (void *)R"({"alerts":[]})");
     SetRequestHandler("/product-experimentation-platform/v1/projects/1/values", &mAppStubHandler, (void *)R"({"values":[]})");
-    SetRequestHandler("/platform-chat-api/v1/metadata", &mAppStubHandler, (void *)R"({})");
-    SetRequestHandler("/platform-chat-api/v1/get-conversation-metadata", &mAppStubHandler, (void *)R"({})");
     SetRequestHandler("/browser-tracker-api/device/initialize", &mAppStubHandler, (void *)R"({})");
     SetRequestHandler("/user-blocking-api/v1/users/rcc/get-user-blocking-data", &mAppStubHandler,
         (void *)R"({"data":{"blockedUsersListIsComplete":true,"blockedByUsersListIsComplete":true,"reciprocalUserData":[]}})");

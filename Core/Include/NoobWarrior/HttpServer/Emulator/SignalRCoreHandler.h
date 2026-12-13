@@ -36,5 +36,6 @@ public:
 
 private:
     Registry *mRegistry;
+    bool mListening {false};
 };
 }

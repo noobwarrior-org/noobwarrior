@@ -9,6 +9,11 @@
 -- ////////////////////////////////////////////////////////////////////////////////
 ?>
             </div>
+            <?lua if _USER and _USER.Id and reg.GetKeyValue("emu.chat.enabled") ~= false then ?>
+                <link rel="stylesheet" href="/css/chat.css">
+                <div id="nw-chat" hidden data-avatar="<?lua echo(siteTarget == "master" and "/fed/v1/headshot?handle={name}" or "/emu-thumbnail?assetId={id}&amp;type=AvatarHeadShot") ?>"></div>
+                <script src="/js/chat.js" defer></script>
+            <?lua end ?>
             <div class="footer-band">
                 <div class="footer">
                     <p>Powered by <a href="https://noobwarrior.org">noobWarrior</a> <?lua echo(siteFooterProduct or "") ?></p>

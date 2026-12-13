@@ -377,6 +377,7 @@ target_sources(NoobWarrior.Core PRIVATE
     Source/Console/Command/LuaCommand.cpp
     Source/Shell/LineEditor.cpp
     Source/Shell/WebShell.cpp
+    Source/Chat/ChatHub.cpp
     Source/FileSystem/FileBrowser.cpp
     Source/TaskScheduler.cpp
     Source/Email/EmailSender.cpp

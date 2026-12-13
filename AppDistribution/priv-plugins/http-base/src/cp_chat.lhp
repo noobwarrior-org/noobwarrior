@@ -1,0 +1,154 @@
+<?lua
+-- ////////////////////////////////////////////////////////////////////////////////
+-- noobWarrior
+-- Plugin: HTTP Server Base
+-- File: cp_chat.lhp
+-- Description: The control panel's Chat section: read conversations, delete messages, mute people, close rooms.
+-- Started by: Hattozo
+-- Started on: 12/12/2026
+-- ////////////////////////////////////////////////////////////////////////////////
+local chat = require("plugin://http-base@noobwarrior.org/lua/chat.lua")
+local function esc(v)
+    return (tostring(v or ""):gsub("[&<>\"']", {
+        ["&"] = "&amp;", ["<"] = "&lt;", [">"] = "&gt;", ["\""] = "&quot;", ["'"] = "&#39;"
+    }))
+end
+local function enc(s)
+    return (tostring(s or ""):gsub("[^%w%-_%.~]", function(c) return string.format("%%%02X", string.byte(c)) end))
+end
+local function when(ts) return ts and os.date("%b %d, %Y %H:%M", tonumber(ts)) or "" end
+local function first(rows) return type(rows) == "table" and rows[1] or nil end
+
+if _GET["err"] then echo('<p class="cp-flash cp-error">' .. esc(_GET["err"]) .. "</p>") end
+if _GET["msg"] then echo('<p class="cp-flash">' .. esc(_GET["msg"]) .. "</p>") end
+
+local db = core.GetMasterDatabase()
+if db == nil then
+    echo('<p class="cp-empty">No master database is mounted.</p>')
+    return
+end
+if reg.GetKeyValue("emu.chat.enabled") == false then
+    echo('<p class="cp-note">Chat is turned off (emu.chat.enabled). Past conversations are still listed here.</p>')
+end
+
+local here = "/control-panel?category=chat"
+local function form(action, fields, label, confirmText, class)
+    local inputs = { string.format('<input type="hidden" name="action" value="%s"><input type="hidden" name="back" value="%s">', esc(action), esc(fields.back or here)) }
+    for k, v in pairs(fields) do
+        if k ~= "back" then inputs[#inputs + 1] = string.format('<input type="hidden" name="%s" value="%s">', esc(k), esc(v)) end
+    end
+    return string.format([[<form action="/v1/chat/moderate" method="post" style="display:inline"%s>%s<button type="submit" class="%s">%s</button></form>]],
+        confirmText and string.format([[ onsubmit="return confirm('%s');"]], esc(confirmText)) or "", table.concat(inputs), class or "cp-link-btn", esc(label))
+end
+
+local cid = tonumber(_GET["conversation"])
+if cid then
+    local c = chat.Conversation(cid)
+    if c == nil then
+        echo('<p class="cp-empty">That conversation no longer exists.</p>')
+        return
+    end
+    local members = chat.Members(cid)
+    local names = {}
+    for _, m in ipairs(members) do names[#names + 1] = chat.Describe(m.Identity, tonumber(m.UserId)).DisplayName end
+    local title = (c.Title and c.Title ~= "") and c.Title or table.concat(names, ", ")
+    if c.Kind ~= "room" then
+        audit("chat.read", title, string.format("Read the private %s conversation \"%s\" (#%d).", c.Kind == "direct" and "direct" or "group", title, cid))
+    end
+    local highlight = tonumber(_GET["message"])
+    local back = here .. "&conversation=" .. cid
+    echo(string.format('<p><a class="cp-link-btn" href="%s">&larr; All chats</a></p>', here))
+    echo(string.format("<h2>%s</h2>", esc(title)))
+    echo(string.format('<p class="cp-sub">%s &middot; %d member%s &middot; started %s%s</p>',
+        c.Kind == "direct" and "Direct message" or (c.Kind == "group" and "Group chat" or "Room"),
+        #members, #members == 1 and "" or "s", when(c.Created), tonumber(c.Closed) == 1 and " &middot; closed" or ""))
+    if c.Kind ~= "room" then
+        echo('<p class="cp-note">This is a private conversation. Opening it was written to the audit log.</p>')
+    else
+        echo('<div class="cp-actions">' .. form(tonumber(c.Closed) == 1 and "room-open" or "room-close", { conversation = cid, back = back },
+            tonumber(c.Closed) == 1 and "Reopen room" or "Close room") .. "</div>")
+    end
+    echo('<p class="cp-sub">Members: ' .. esc(table.concat(names, ", ")) .. "</p>")
+
+    local before = highlight and (highlight + 26) or tonumber(_GET["before"])
+    local messages = chat.Messages(cid, before, 100, true)
+    if #messages == 0 then
+        echo('<p class="cp-empty">No messages.</p>')
+        return
+    end
+    echo([[<div class="cp-table-wrap"><table class="cp-table"><thead><tr><th>When</th><th>From</th><th>Message</th><th></th></tr></thead><tbody>]])
+    for _, m in ipairs(messages) do
+        local raw = first(db:QueryTyped("SELECT Body, DeletedBy FROM ChatMessage WHERE Id = ?;", m.Id))
+        local body = esc(raw and raw.Body or ""):gsub("\n", "<br>")
+        local actions = {}
+        if m.Deleted then
+            body = '<span class="cp-badge">Deleted</span> <span class="cp-sub">by ' .. esc(raw and raw.DeletedBy or "") .. "</span><br>" .. body
+        else
+            actions[#actions + 1] = form("delete", { message = m.Id, back = back }, "Delete", "Delete this message?")
+        end
+        if m.Sender.UserId then
+            actions[#actions + 1] = string.format('<a class="cp-link-btn" href="%s&mute=%s">Mute</a>', here, enc(m.Sender.Name))
+        end
+        echo(string.format('<tr%s id="m%d"><td>%s</td><td>%s</td><td>%s</td><td>%s</td></tr>',
+            m.Id == highlight and ' style="outline:2px solid var(--nw-accent)"' or "", m.Id, when(m.Created),
+            esc(m.Sender.DisplayName), body, table.concat(actions, " ")))
+    end
+    echo("</tbody></table></div>")
+    echo(string.format('<p><a class="cp-link-btn" href="%s&before=%d">Older messages</a></p>', back, messages[1].Id))
+    return
+end
+
+-- Mute someone
+echo(string.format([[<h2>Mute from chat</h2>
+<form class="cp-form" action="/v1/chat/moderate" method="post">
+    <input type="hidden" name="action" value="mute"><input type="hidden" name="back" value="%s">
+    <label>Username <input type="text" name="user" value="%s" required></label>
+    <label>Minutes <input type="number" name="minutes" min="1" value="60" required></label>
+    <label>Reason <input type="text" name="reason" maxlength="500"></label>
+    <button type="submit">Mute</button>
+</form>]], here, esc(_GET["mute"] or "")))
+
+local muted = db:QueryTyped([[SELECT m.UserId, m.Until, m.Reason, u.Name, b.Name AS ByName FROM ChatMute m
+    JOIN User u ON u.Id = m.UserId LEFT JOIN User b ON b.Id = m.ById WHERE m.Until > ? ORDER BY m.Until;]], os.time()) or {}
+if #muted > 0 then
+    echo([[<h2>Muted</h2><div class="cp-table-wrap"><table class="cp-table"><thead><tr><th>User</th><th>Until</th><th>Reason</th><th>By</th><th></th></tr></thead><tbody>]])
+    for _, m in ipairs(muted) do
+        echo(string.format("<tr><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td></tr>", esc(m.Name), when(m.Until), esc(m.Reason), esc(m.ByName),
+            form("unmute", { user_id = m.UserId }, "Unmute")))
+    end
+    echo("</tbody></table></div>")
+end
+
+-- Find conversations
+local search = _GET["user"]
+echo(string.format([[<h2>Conversations</h2>
+<form class="cp-form" action="/control-panel" method="get">
+    <input type="hidden" name="category" value="chat">
+    <label>Involving user <input type="text" name="user" value="%s" placeholder="Username"></label>
+    <button type="submit">Search</button>
+</form>]], esc(search or "")))
+
+local rows
+if search and search ~= "" then
+    local u = first(db:QueryTyped("SELECT Id FROM User WHERE Name = ? COLLATE NOCASE;", search))
+    rows = u and db:QueryTyped([[SELECT c.* FROM ChatConversation c JOIN ChatMember m ON m.ConversationId = c.Id
+        WHERE m.UserId = ? ORDER BY c.LastMessageAt DESC LIMIT 200;]], u.Id) or {}
+else
+    rows = db:QueryTyped("SELECT * FROM ChatConversation WHERE Kind = 'room' ORDER BY Closed, Title COLLATE NOCASE LIMIT 200;") or {}
+    echo('<p class="cp-sub">Showing rooms. Search for a user to see their private conversations.</p>')
+end
+if #rows == 0 then
+    echo('<p class="cp-empty">Nothing found.</p>')
+    return
+end
+echo([[<div class="cp-table-wrap"><table class="cp-table"><thead><tr><th>Conversation</th><th>Kind</th><th>Members</th><th>Last message</th></tr></thead><tbody>]])
+for _, c in ipairs(rows) do
+    local members = chat.Members(c.Id)
+    local names = {}
+    for i, m in ipairs(members) do if i <= 4 then names[#names + 1] = chat.Describe(m.Identity, tonumber(m.UserId)).DisplayName end end
+    local title = (c.Title and c.Title ~= "") and c.Title or table.concat(names, ", ")
+    echo(string.format('<tr><td><a href="%s&conversation=%d">%s</a>%s</td><td>%s</td><td>%d</td><td>%s</td></tr>', here, c.Id, esc(title),
+        tonumber(c.Closed) == 1 and ' <span class="cp-badge">Closed</span>' or "", esc(c.Kind), #members, when(c.LastMessageAt)))
+end
+echo("</tbody></table></div>")
+?>

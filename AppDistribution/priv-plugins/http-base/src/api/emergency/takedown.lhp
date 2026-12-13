@@ -46,7 +46,7 @@ if targetId == nil then
 end
 
 local NOUN = { post = "post", workshop = "workshop upload", status = "status" }
-local target = _G.REPORT_TARGET(targetType, targetId)
+local target = _G.REPORT_TARGET(targetType, targetId, false)
 if target == nil then
     fail(string.format("There is no %s %d.", NOUN[targetType], targetId))
 end

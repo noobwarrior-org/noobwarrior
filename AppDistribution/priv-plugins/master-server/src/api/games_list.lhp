@@ -1,0 +1,36 @@
+<?lua
+-- ////////////////////////////////////////////////////////////////////////////////
+-- noobWarrior
+-- Plugin: Master Server
+-- File: api/games_list.lhp
+-- Description: The Games directory as JSON, for the desktop app's Online window
+-- Started by: Hattozo
+-- Started on: 12/12/2026
+-- ////////////////////////////////////////////////////////////////////////////////
+local list = _G.MASTERSERVER_GAMES.List({
+    Search = _GET["q"],
+    Sort = _GET["sort"] == "new" and "new" or "popular",
+    Limit = tonumber(_GET["limit"]) or 200,
+})
+local out = {}
+for _, g in ipairs(list) do
+    local servers = {}
+    for _, s in ipairs(g.Servers or {}) do
+        servers[#servers + 1] = {
+            Name = s.Name, HostIdentity = s.HostIdentity, PeerDomain = s.PeerDomain,
+            Players = s.Players, Ip = s.Ip, Port = s.Port, PlaceId = s.PlaceId, Version = s.Version,
+        }
+    end
+    out[#out + 1] = {
+        Id = g.Id, OriginDomain = g.OriginDomain, Remote = g.Remote, Name = g.Name,
+        Description = g.Description, Creator = g.Creator, PlaceId = g.PlaceId, ServerOnly = g.ServerOnly,
+        FileHash = g.FileHash, MaxPlayers = g.MaxPlayers, Version = g.Version, Updated = g.Updated,
+        Players = g.Players, ServerCount = g.ServerCount, Url = g.Url, WorkshopUrl = g.WorkshopUrl,
+        ThumbnailUrl = g.ThumbnailUrl, Servers = servers,
+    }
+end
+header("Content-Type: application/json")
+http_response_code(200)
+if #out == 0 then die("[]") end
+die(json.stringify(out))
+?>

@@ -116,8 +116,9 @@ void UserProfilesHandler::OnRequest(evhttp_request* req, void* userdata) {
 
     const nlohmann::json request = nlohmann::json::parse(
         inputData, inputData + inputSize, nullptr, false);
-    if (request.is_discarded() || !request.contains("userIds") ||
-        !request["userIds"].is_array()) {
+    // The app's GraphQL profile loader capitalizes the key; other callers don't.
+    const char *idsKey = request.is_object() && request.contains("UserIds") ? "UserIds" : "userIds";
+    if (request.is_discarded() || !request.contains(idsKey) || !request[idsKey].is_array()) {
         evhttp_send_error(req, HTTP_BADREQUEST, "Invalid request body");
         return;
     }
@@ -140,7 +141,7 @@ void UserProfilesHandler::OnRequest(evhttp_request* req, void* userdata) {
     nlohmann::json response;
     response["profileDetails"] = nlohmann::json::array();
     response["errors"] = nlohmann::json::array();
-    for (const nlohmann::json& userId : request["userIds"]) {
+    for (const nlohmann::json& userId : request[idsKey]) {
         const std::optional<int64_t> parsedUserId = ParseUserId(userId);
         if (!parsedUserId)
             continue;

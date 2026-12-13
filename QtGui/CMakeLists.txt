@@ -37,6 +37,7 @@ set(SOURCES
     OnlineWindow/ServerListWidget.cpp
     OnlineWindow/ProfilePage.cpp
     OnlineWindow/WorkshopPage.cpp
+    OnlineWindow/GamesPage.cpp
     OnlineWindow/MasterServerStore.cpp
     OnlineWindow/MasterHttp.cpp
     OnlineWindow/AddMasterServerDialog.cpp

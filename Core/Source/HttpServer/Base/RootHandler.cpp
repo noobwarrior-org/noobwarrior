@@ -29,6 +29,7 @@
 #include <NoobWarrior/HttpServer/Emulator/RenderHandler.h>
 #include <NoobWarrior/Render/RenderService.h>
 #include <NoobWarrior/Shell/WebShell.h>
+#include <NoobWarrior/Chat/ChatHub.h>
 #include <NoobWarrior/FileSystem/FileBrowser.h>
 
 #include <event2/buffer.h>
@@ -209,6 +210,8 @@ void RootHandler::OnRequest(evhttp_request* req, void *userdata) {
     headersTbl["Content-Type"] = evhttp_find_header(headers, "Content-Type");
     headersTbl["X-Forwarded-For"] = evhttp_find_header(headers, "X-Forwarded-For");
     headersTbl["X-Real-IP"] = evhttp_find_header(headers, "X-Real-IP");
+    headersTbl["Origin"] = evhttp_find_header(headers, "Origin");
+    headersTbl["Referer"] = evhttp_find_header(headers, "Referer");
     reqTbl["Headers"] = headersTbl;
 
     evhttp_cmd_type method = evhttp_request_get_command(req);
@@ -282,6 +285,28 @@ void RootHandler::OnRequest(evhttp_request* req, void *userdata) {
         case WebShell::OpenResult::BadTicket:
         default:
             return { false, "That shell ticket is wrong or has expired. Confirm your password again." };
+        }
+    };
+    // Turns the request into a live chat socket filed under key. The page checks who's asking first.
+    reqTbl["OpenChatSocket"] = [this, req, &sentReply, recorder, recording](sol::table self, std::string key) -> std::tuple<bool, std::string> {
+        if (sentReply)
+            return { false, "This request was already answered." };
+        if (key.empty())
+            return { false, "Missing chat key." };
+        switch (mServer->GetCore()->GetChatHub()->Open(req, key)) {
+        case ChatHub::OpenResult::Opened:
+            if (recording)
+                recorder->SetNote(req, "WebSocket upgrade");
+            sentReply = true;
+            return { true, "" };
+        case ChatHub::OpenResult::NotWebSocket:
+            sentReply = true;
+            return { false, "This address only takes WebSocket connections." };
+        case ChatHub::OpenResult::WrongOrigin:
+            return { false, "Chat can only be opened from this site's own pages." };
+        case ChatHub::OpenResult::TooMany:
+        default:
+            return { false, "Too many chat windows are open. Close one and try again." };
         }
     };
     // Sends a file from the file browser's folders straight from disk, so a big one never passes

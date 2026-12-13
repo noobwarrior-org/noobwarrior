@@ -74,6 +74,7 @@
 #include "migrations/v29.sql.inc.cpp"
 #include "migrations/v30.sql.inc.cpp"
 #include "migrations/v31.sql.inc.cpp"
+#include "migrations/v32.sql.inc.cpp"
 
 using namespace NoobWarrior;
 
@@ -346,6 +347,8 @@ bool EmuDb::MigrateToLatestVersion() {
 	MIGRATE(v30)
 	/* V31: added GameVote and GameComment for game likes, dislikes and comments */
 	MIGRATE(v31)
+	/* V32: added ChatConversation, ChatMember, ChatMessage and ChatMute for live chat */
+	MIGRATE(v32)
 
 	/* !!! When you append a MIGRATE() above, bump kLatestMigrationName below to match. It is what
 	   IsSchemaUpToDate() checks, and a read-only database is refused when it lacks that migration. !!! */
@@ -370,6 +373,8 @@ bool EmuDb::MigrateToLatestVersion() {
 
 // The newest migration this build knows about. Kept beside the MIGRATE() list in
 // MigrateToLatestVersion() so the two are edited together.
+// Deliberately still v31: v32 only adds chat tables, which are only read from the master database
+// (always writable), and bumping this would refuse every read-only v31 database such as Workshop uploads.
 static const char *kLatestMigrationName = "v31";
 
 bool EmuDb::IsSchemaUpToDate() {

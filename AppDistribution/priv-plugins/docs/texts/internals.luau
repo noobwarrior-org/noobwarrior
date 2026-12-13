@@ -15,6 +15,7 @@ return {
             page("server_emulator", "Server emulator", "server-emulator.md"),
             page("script_compilation", "Script replication", "script-compilation.md"),
             page("voice_chat", "Voice chat", "voice-chat.md"),
+            page("chat", "Chat", "chat.md"),
             page("authentication", "Authentication", "authentication.md"),
             page("emudb", "EmuDb", "emudb.md"),
             page("plugins", "Plugins", "plugins.md"),

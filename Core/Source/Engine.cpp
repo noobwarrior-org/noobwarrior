@@ -1958,8 +1958,28 @@ EngineLaunchResponse Core::LaunchEngineInner(
         return EngineLaunchResponse::NoValidExecutable;
     }
 
-    if (exe.filename() == "libroblox.so")
+    if (exe.filename() == "libroblox.so") {
+        // The app never redeems a launch ticket, so it signs in with the session its runtime is given:
+        // your login on the primary server, when that's this emulator.
+        const bool authEnabled = GetRegistry() != nullptr && GetRegistry()->GetKeyValue<bool>("emu.auth.enabled").value_or(false);
+        if (authEnabled && !params.SessionToken.has_value()) {
+            const std::string primary = GetRegistry()->GetKeyValue<std::string>("emu.primary_server").value_or("");
+            const std::string host = primary.empty() ? std::string() : ServerEmulator::UrlHost(primary);
+            uint16_t port = GetRegistry()->GetKeyValue<uint16_t>("emu.https_port").value_or(53640);
+            const size_t schemeEnd = primary.find("://");
+            const size_t colon = primary.rfind(':');
+            if (colon != std::string::npos && schemeEnd != std::string::npos && colon > schemeEnd + 2) {
+                try {
+                    port = static_cast<uint16_t>(std::stoi(primary.substr(colon + 1)));
+                } catch (...) {}
+            }
+            const std::string token = host.empty() ? std::string() : GetCachedRemoteHostToken(host, port);
+            EmuDb *master = GetEmuDbManager() ? GetEmuDbManager()->GetMasterDatabase() : nullptr;
+            if (!token.empty() && AuthUtil::ResolveSessionUser(master, token).has_value())
+                params.SessionToken = token;
+        }
         return LaunchAndroidEngine(engineDir, exe, params);
+    }
 
     ResolveHeadless(params, exe);
 

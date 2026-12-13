@@ -70,6 +70,7 @@
 namespace NoobWarrior {
 class SshServer;
 class WebShell;
+class ChatHub;
 class TaskScheduler;
 namespace Render { class RenderService; }
 class EmailSender;
@@ -212,6 +213,7 @@ public:
     // nullptr in builds without SSH, like Android's.
     SshServer *GetSshServer();
     WebShell *GetWebShell();
+    ChatHub *GetChatHub();
     TaskScheduler *GetTaskScheduler();
     Render::RenderService *GetRenderService();
     EmailSender *GetEmailSender();
@@ -419,6 +421,7 @@ private:
     ServerEmulator*                 mServerEmulator;
     SshServer*                      mSshServer { nullptr };
     WebShell*                       mWebShell { nullptr };
+    ChatHub*                        mChatHub { nullptr };
     TaskScheduler*                  mTaskScheduler { nullptr };
     Render::RenderService*          mRenderService { nullptr };
     EmailSender*                    mEmailSender { nullptr };

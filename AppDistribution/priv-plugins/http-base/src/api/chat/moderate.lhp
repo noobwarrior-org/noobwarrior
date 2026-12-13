@@ -1,0 +1,56 @@
+<?lua
+-- ////////////////////////////////////////////////////////////////////////////////
+-- noobWarrior
+-- Plugin: HTTP Server Base
+-- File: api/chat/moderate.lhp
+-- Description: The control panel's chat actions: delete a message, mute, unmute, close or reopen a room.
+-- Started by: Hattozo
+-- Started on: 12/12/2026
+-- ////////////////////////////////////////////////////////////////////////////////
+local chat = require("plugin://http-base@noobwarrior.org/lua/chat.lua")
+local function enc(s)
+    return (tostring(s or ""):gsub("[^%w%-_%.~]", function(c) return string.format("%%%02X", string.byte(c)) end))
+end
+local back = _POST["back"]
+if type(back) ~= "string" or back:sub(1, 1) ~= "/" or back:sub(1, 2) == "//" or back:find("[%c]") then
+    back = "/control-panel?category=chat"
+end
+local function done(key, text)
+    header("Location: " .. back .. (back:find("?", 1, true) and "&" or "?") .. key .. "=" .. enc(text))
+    http_response_code(302)
+    die("")
+end
+if _SERVER.REQUEST_METHOD ~= "POST" then http_response_code(405); die("Use POST.") end
+local db = core.GetMasterDatabase()
+local action = tostring(_POST["action"] or "")
+
+if action == "delete" then
+    local m, err = chat.Delete(_USER, _POST["message"], true)
+    if not m then done("err", err) end
+    local sender = chat.Describe(m.SenderIdentity, tonumber(m.SenderUserId))
+    audit("chat.moderate", sender.Name, string.format("Deleted a chat message by %s.", sender.Name))
+    done("msg", "Message deleted.")
+elseif action == "mute" then
+    local u = db:QueryTyped("SELECT Id, Name, Rank FROM User WHERE Name = ? COLLATE NOCASE;", tostring(_POST["user"] or ""))
+    u = type(u) == "table" and u[1] or nil
+    if not u then done("err", "There's no user by that name.") end
+    if not can_manage_user(u.Id, u.Rank) then done("err", "You can't mute someone at or above your rank.") end
+    local minutes = math.max(1, math.floor(tonumber(_POST["minutes"]) or 60))
+    chat.Mute(_USER, u.Id, minutes, _POST["reason"])
+    audit("chat.moderate", u.Name, string.format("Muted %s from chat for %d minute%s.", u.Name, minutes, minutes == 1 and "" or "s"))
+    done("msg", u.Name .. " is muted.")
+elseif action == "unmute" then
+    local u = db:QueryTyped("SELECT Name FROM User WHERE Id = ?;", tonumber(_POST["user_id"]) or 0)
+    u = type(u) == "table" and u[1] or nil
+    chat.Unmute(_POST["user_id"])
+    audit("chat.moderate", u and u.Name or "", string.format("Unmuted %s from chat.", u and u.Name or "someone"))
+    done("msg", "Unmuted.")
+elseif action == "room-close" or action == "room-open" then
+    local ok, err = chat.SetRoomClosed(_USER, _POST["conversation"], action == "room-close")
+    if not ok then done("err", err) end
+    local c = chat.Conversation(_POST["conversation"])
+    audit("chat.moderate", c and c.Title or "", string.format("%s the chat room \"%s\".", action == "room-close" and "Closed" or "Reopened", c and c.Title or ""))
+    done("msg", action == "room-close" and "Room closed." or "Room reopened.")
+end
+done("err", "Unknown action.")
+?>

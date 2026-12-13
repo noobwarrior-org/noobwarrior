@@ -13,7 +13,7 @@ local function enc(s)
     end))
 end
 
-local TYPES = { post = true, user = true, workshop = true, status = true }
+local TYPES = { post = true, user = true, workshop = true, status = true, chat = true }
 local targetType = TYPES[_POST["type"] or ""] and _POST["type"] or "post"
 local targetId = tonumber(_POST["id"])
 local back = _POST["back"] or ""
@@ -48,7 +48,7 @@ if #details > 1000 then
     fail("Keep the details under 1000 characters.")
 end
 
-local target = _G.REPORT_TARGET(targetType, targetId)
+local target = _G.REPORT_TARGET(targetType, targetId, _USER)
 if target == nil then
     fail("That no longer exists.")
 end

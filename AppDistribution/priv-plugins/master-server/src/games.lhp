@@ -3,79 +3,114 @@
 -- noobWarrior
 -- Plugin: Master Server
 -- File: games.lhp
--- Description: Games directory
+-- Description: Games directory, drawn like the emulator's Games page
 -- Started by: Hattozo
 -- Started on: 12/12/2026
 -- ////////////////////////////////////////////////////////////////////////////////
 pageTitle = "Games"
 include("header.lhp")
+include("plugin://http-base@noobwarrior.org/src/games_common.lhp")
+local esc = games.esc
 
-local esc = _G.MASTERSERVER_HTML_ESCAPE
-local enc = _G.MASTERSERVER_URL_ENCODE
-local search = _GET["q"]
-if _G.MASTERSERVER_BLANK(search) then search = nil end
-local sort = _GET["sort"] == "new" and "new" or "popular"
-
-local function sortHref(value)
-    local href = "/games?sort=" .. value
-    if search then href = href .. "&q=" .. enc(search) end
-    return href
+local SORTS = {
+    { "popular", "Popular" },
+    { "updated", "Recently updated" },
+    { "name", "Name" },
+}
+local sort = _GET["sort"] == "new" and "updated" or "popular"
+for _, s in ipairs(SORTS) do
+    if _GET["sort"] == s[1] then sort = s[1] end
 end
-?>
+local query = tostring(_GET["q"] or ""):gsub("^%s+", ""):gsub("%s+$", "")
 
-<h1>Games</h1>
-<p>Games published to the Workshop here and on federated masters. Join a live server, or play solo when none is online.</p>
-
-<ul class="navbar">
-    <div class="navbar-left">
-        <li><a href="<?lua echo(esc(sortHref("popular"))) ?>"<?lua if sort == "popular" then echo(' class="games-tab-active"') end ?>>Popular</a></li>
-        <li><a href="<?lua echo(esc(sortHref("new"))) ?>"<?lua if sort == "new" then echo(' class="games-tab-active"') end ?>>New</a></li>
-    </div>
-    <div class="navbar-right">
-        <form action="/games" method="get">
-            <input type="hidden" name="sort" value="<?lua echo(sort) ?>">
-            <input type="search" name="q" placeholder="Search games..." value="<?lua echo(esc(search or "")) ?>">
-            <button type="submit">Search</button>
-        </form>
-    </div>
-</ul>
-<br>
-
-<?lua
-local list = _G.MASTERSERVER_GAMES.List({ Search = search, Sort = sort })
-
-if #list == 0 then
-    if search then
-        echo([[<p class="server-list-empty">No games match your search.</p>]])
+local all = _G.MASTERSERVER_GAMES.List({})
+local total = #all
+local list = all
+if query ~= "" then
+    local needle = query:lower()
+    list = {}
+    for _, g in ipairs(all) do
+        if g.Name:lower():find(needle, 1, true) then list[#list + 1] = g end
+    end
+end
+table.sort(list, function(a, b)
+    if sort == "name" then
+        return a.Name:lower() < b.Name:lower()
+    elseif sort == "updated" then
+        if a.Updated ~= b.Updated then return a.Updated > b.Updated end
     else
-        echo([[<p class="server-list-empty">No games yet. Upload a database with a starting place to the <a href="/workshop?type=upload">Workshop</a> and it shows up here.</p>]])
+        if a.Players ~= b.Players then return a.Players > b.Players end
+        if a.ServerCount ~= b.ServerCount then return a.ServerCount > b.ServerCount end
+        if a.Updated ~= b.Updated then return a.Updated > b.Updated end
     end
-else
-    echo([[<div class="workshop-grid">]])
-    for _, g in ipairs(list) do
-        local thumb = g.ThumbnailUrl or "/img/empty-database-wide.png"
-        local status
-        if g.ServerCount > 0 then
-            status = string.format([[<span class="game-card-live">%d playing</span> &middot; %d server%s]],
-                g.Players, g.ServerCount, g.ServerCount == 1 and "" or "s")
-        elseif g.ServerOnly then
-            status = "Offline &middot; Server-only"
-        else
-            status = "No servers online &middot; Play Solo"
-        end
-        echo([[<div class="workshop-submission-card game-card">]])
-        echo(string.format([[<a href="%s"><img class="game-card-thumb" src="%s" alt="" loading="lazy" onerror="this.src='/img/empty-database-wide.png'"></a>]],
-            esc(g.Url), esc(thumb)))
-        if g.Remote then
-            echo(string.format([[<div class="ws-origin-badge">%s</div>]], esc(g.OriginDomain)))
-        end
-        echo(string.format([[<a class="ws-card-name" href="%s">%s</a>]], esc(g.Url), esc(g.Name)))
-        echo(string.format([[<p class="ws-card-meta">By %s</p>]], esc(g.Creator)))
-        echo(string.format([[<p class="ws-card-meta">%s</p>]], status))
-        echo([[</div>]])
-    end
-    echo([[</div>]])
-end
-?>
+    return a.Name:lower() < b.Name:lower()
+end)
 
-<?lua include("footer.lhp") ?>
+local PER_PAGE = 24
+local pages = math.max(1, math.ceil(#list / PER_PAGE))
+local page = math.min(pages, math.max(1, math.floor(tonumber(_GET["page"]) or 1)))
+local queryArg = query ~= "" and ("&amp;q=" .. esc(games.enc(query))) or ""
+
+local sortLinks = {}
+for _, s in ipairs(SORTS) do
+    sortLinks[#sortLinks + 1] = string.format('<a class="cp-link-btn%s" href="/games?sort=%s%s">%s</a>',
+        s[1] == sort and " cp-current" or "", s[1], queryArg, s[2])
+end
+
+-- The place's own icon from the uploaded file, then the listing's thumbnail, then the letter tile.
+local function picture(g)
+    local icon = not g.ServerOnly and string.format("/v1/workshop/game-image?id=%d%s&type=Asset&item=%d", g.Id,
+        g.Remote and ("&origin=" .. games.enc(g.OriginDomain)) or "", g.PlaceId) or nil
+    local thumb = g.HasThumbnail and g.ThumbnailUrl or nil
+    local src, fallback = icon or thumb, icon and thumb or nil
+    if not src then return "" end
+    return string.format([[<img src="%s" alt="" loading="lazy"%s onerror="if(this.dataset.next){this.src=this.dataset.next;this.dataset.next=''}else{this.remove()}">]],
+        esc(src), fallback and string.format(' data-next="%s"', esc(fallback)) or "")
+end
+
+local cards = {}
+for i = (page - 1) * PER_PAGE + 1, math.min(#list, page * PER_PAGE) do
+    local g = list[i]
+    local live
+    if g.Players > 0 then
+        live = string.format('<span class="gl-live"><span class="gl-dot"></span>%s playing</span>', games.number(g.Players))
+    elseif g.ServerCount > 0 then
+        live = string.format('<span class="gl-live gl-live-idle"><span class="gl-dot"></span>%d server%s up</span>',
+            g.ServerCount, g.ServerCount == 1 and "" or "s")
+    elseif g.ServerOnly then
+        live = '<span class="gl-muted">Offline</span>'
+    else
+        live = '<span class="gl-muted">No servers</span>'
+    end
+    cards[#cards + 1] = string.format([[<a class="gl-card" href="%s">
+    <span class="gl-thumb">%s%s</span>
+    <span class="gl-body">
+        <span class="gl-title">%s</span>
+        <span class="gl-muted">By %s</span>
+        %s
+    </span>
+</a>]], esc(g.Url), games.tile(g.Name), picture(g), esc(g.Name), esc(g.Creator), live)
+end
+
+echo(string.format([[<link rel="stylesheet" href="/css/games.css">
+<div class="gl-head">
+    <h1>Games</h1>
+    <form class="gl-search" method="get" action="/games">
+        <input type="hidden" name="sort" value="%s">
+        <input type="search" name="q" value="%s" placeholder="Search games" aria-label="Search games">
+        <button type="submit">Search</button>
+    </form>
+</div>
+<div class="gl-toolbar">%s <span class="gl-muted">%s</span></div>]], sort, esc(query), table.concat(sortLinks, " "),
+    query ~= "" and string.format("%d of %d games match", #list, total) or string.format("%d game%s", total, total == 1 and "" or "s")))
+
+if #cards == 0 then
+    echo(query ~= "" and '<p class="gl-empty">No games have a name like that.</p>'
+        or '<p class="gl-empty">No games yet. Upload a database with a starting place to the <a href="/workshop?type=upload">Workshop</a> and it shows up here.</p>')
+else
+    echo('<div class="gl-grid">' .. table.concat(cards) .. "</div>")
+    echo(games.pager(page, pages, "/games?sort=" .. sort .. queryArg))
+end
+
+include("footer.lhp")
+?>

@@ -35,7 +35,7 @@ if not has_permission("report") then
 end
 
 local targetType = _GET["type"] or "post"
-local target = _G.REPORT_TARGET(targetType, _GET["id"])
+local target = _G.REPORT_TARGET(targetType, _GET["id"], _USER)
 
 if _GET["err"] then
     echo('<p class="cp-flash cp-error">' .. esc(_GET["err"]) .. "</p>")
@@ -51,6 +51,7 @@ local INTRO = {
     user = "the account <strong>%s</strong>",
     workshop = "this workshop upload by <strong>%s</strong>",
     status = "this status by <strong>%s</strong>",
+    chat = "this chat message by <strong>%s</strong>",
 }
 echo(string.format("<p>You're reporting " .. INTRO[target.Type] .. ".</p>", esc(target.Name)))
 if (target.Excerpt or "") ~= "" then

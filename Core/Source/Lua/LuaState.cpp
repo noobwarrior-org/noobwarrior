@@ -36,6 +36,7 @@
 #include <NoobWarrior/HttpServer/Emulator/AvatarAppearance.h>
 #include <NoobWarrior/HttpServer/Emulator/AuthUtil.h>
 #include <NoobWarrior/Shell/WebShell.h>
+#include <NoobWarrior/Chat/ChatHub.h>
 #include <NoobWarrior/FileSystem/FileBrowser.h>
 #include <NoobWarrior/TaskScheduler.h>
 #include <NoobWarrior/Email/EmailSender.h>
@@ -1546,6 +1547,33 @@ int LuaState::Open() {
         result["IsFederated"] = user->isFederated;
         return result;
     });
+    // The local account the app on this machine acts as: the local player with auth off, otherwise who
+    // the emulator last launched (ResolveJoiningUser's loopback case). Guests and master accounts give nil.
+    coreLib.set_function("LaunchUser", [this](sol::this_state state) -> sol::object {
+        ServerEmulator *emu = mCore->GetServerEmulator();
+        EmuDbManager *mgr = mCore->GetEmuDbManager();
+        if (emu == nullptr || mgr == nullptr)
+            return sol::lua_nil;
+        Registry *reg = mCore->GetRegistry();
+        std::optional<AuthUtil::SessionUser> launch;
+        if (reg != nullptr && !reg->GetKeyValue<bool>("emu.auth.enabled").value_or(false))
+            launch = AuthUtil::LocalPlayer(mCore);
+        else
+            launch = emu->GetCurrentLaunchUser();
+        if (!launch || launch->isGuest || launch->isFederated)
+            return sol::lua_nil;
+        std::optional<AuthUtil::SessionUser> user = AuthUtil::GetAccount(mgr->GetMasterDatabase(), launch->id);
+        if (!user)
+            return sol::lua_nil;
+        sol::table result = sol::state_view(state).create_table();
+        result["Id"] = user->id;
+        result["Name"] = user->name;
+        result["DisplayName"] = user->displayName;
+        result["Rank"] = user->rank;
+        result["IsGuest"] = false;
+        result["IsFederated"] = false;
+        return result;
+    });
     coreLib.set_function("HasPermission", [this](sol::object session, const std::string &permission) -> bool {
         int64_t userId = 0;
         int64_t rank = kUserRankGuest;
@@ -1603,6 +1631,16 @@ int LuaState::Open() {
                 break;
         }
         return { console.GetFailedCount() == 0, out.str() };
+    });
+    coreLib.set_function("ChatPush", [this](std::string key, std::string text) -> int64_t {
+        return mCore->GetChatHub() ? static_cast<int64_t>(mCore->GetChatHub()->Push(key, text)) : 0;
+    });
+    coreLib.set_function("ChatSocketCount", [this](std::string key) -> int64_t {
+        return mCore->GetChatHub() ? static_cast<int64_t>(mCore->GetChatHub()->Count(key)) : 0;
+    });
+    coreLib.set_function("ChatCloseSockets", [this](std::string key) {
+        if (mCore->GetChatHub())
+            mCore->GetChatHub()->Close(key);
     });
     coreLib.set_function("OpenShellSession", [this](sol::this_state state, sol::optional<int64_t> userId) -> std::tuple<sol::object, sol::object> {
         std::optional<int64_t> accountId = userId.has_value() ? std::optional<int64_t>(*userId) : std::nullopt;

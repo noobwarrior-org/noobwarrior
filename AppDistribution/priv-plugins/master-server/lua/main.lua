@@ -385,6 +385,7 @@ _G.MASTERSERVER_FEDERATION = require("plugin://master-server@noobwarrior.org/lua
 _G.MASTERSERVER_FRIENDS = require("plugin://master-server@noobwarrior.org/lua/friends.lua")
 _G.MASTERSERVER_VOLUNTEER = require("plugin://master-server@noobwarrior.org/lua/volunteer.lua")
 _G.MASTERSERVER_GAMES = require("plugin://master-server@noobwarrior.org/lua/games.lua")
+_G.NW_CHAT_FEDERATION = require("plugin://master-server@noobwarrior.org/lua/chat_federation.lua")
 
 -- Votes and comments on Workshop games: "Workshop" for this master's, "Workshop@<domain>" for a peer's.
 function _G.NW_GAME_TARGET_EXISTS(targetType, targetId)
@@ -492,6 +493,7 @@ local sitemap = {
     ["/v1/emu-games"] = "/src/api/emu-games.lhp",
     ["/v1/emu-game-icon"] = "/src/api/emu-game-icon.lhp",
     ["/v1/games"] = "/src/api/games.lhp",
+    ["/v1/games/list"] = "/src/api/games_list.lhp",
     ["/v1/messages/send"] = "/src/api/messages/send.lhp",
     ["/v1/friends"] = "/src/api/friends/list.lhp",
     ["/v1/friends/request"] = "/src/api/friends/request.lhp",
@@ -525,6 +527,11 @@ local sitemap = {
     ["/v1/plugins/set"] = { Page = "plugin://http-base@noobwarrior.org/src/api/plugins/set.lhp", Permission = "control_panel.execute" },
     ["/v1/plugins/icon"] = { Page = "plugin://http-base@noobwarrior.org/src/api/plugins/icon.lhp", Permission = "items.write" },
     ["/v1/reports/create"] = { Page = "plugin://http-base@noobwarrior.org/src/api/reports/create.lhp", Permission = "report" },
+    ["/v1/chat/state"] = "plugin://http-base@noobwarrior.org/src/api/chat/state.lhp",
+    ["/v1/chat/messages"] = { Page = "plugin://http-base@noobwarrior.org/src/api/chat/messages.lhp", Permission = "chat.use" },
+    ["/v1/chat/action"] = { Page = "plugin://http-base@noobwarrior.org/src/api/chat/action.lhp", Permission = "chat.use" },
+    ["/v1/chat/socket"] = { Page = "plugin://http-base@noobwarrior.org/src/api/chat/socket.lhp", Permission = "chat.use" },
+    ["/v1/chat/moderate"] = { Page = "plugin://http-base@noobwarrior.org/src/api/chat/moderate.lhp", Permission = "chat.moderate" },
     ["/v1/emergency/lockdown"] = { Page = "plugin://http-base@noobwarrior.org/src/api/emergency/lockdown.lhp", Permission = "emergency" },
     ["/v1/emergency/takedown"] = { Page = "plugin://http-base@noobwarrior.org/src/api/emergency/takedown.lhp", Permission = "emergency" },
     ["/v1/emergency/purge"] = { Page = "plugin://http-base@noobwarrior.org/src/api/emergency/purge.lhp", Permission = "emergency" },
@@ -630,6 +637,7 @@ local sitemap = {
     ["/fed/v1/thumbnail"] = "/src/api/fed/thumbnail.lhp",
     ["/fed/v1/asset"] = "/src/api/fed/asset.lhp",
     ["/fed/v1/inbox"] = "/src/api/fed/inbox.lhp",
+    ["/fed/v1/chat"] = "/src/api/fed/chat.lhp",
     ["/fed/v1/servers"] = "/src/api/servers.lhp",
     ["/fed/v1/games"] = "/src/api/fed/games.lhp",
     ["/fed/v1/game-icon"] = "/src/api/fed/game_icon.lhp",

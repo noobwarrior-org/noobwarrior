@@ -24,8 +24,14 @@
 // Description: SignalR Core WebSocket transport used by recent voice-chat clients.
 // (Disclaimer: Assisted by GPT 5.6 Sol)
 #include <NoobWarrior/HttpServer/Emulator/SignalRCoreHandler.h>
+#include <NoobWarrior/HttpServer/Emulator/AuthUtil.h>
+#include <NoobWarrior/HttpServer/Emulator/ServerEmulator.h>
+#include <NoobWarrior/Chat/ChatHub.h>
+#include <NoobWarrior/EmuDb/EmuDbManager.h>
 #include <NoobWarrior/NoobWarrior.h>
 #include <NoobWarrior/Registry.h>
+
+#include <nlohmann/json.hpp>
 
 #include <event2/buffer.h>
 #include <event2/bufferevent.h>
@@ -36,6 +42,8 @@
 #include <algorithm>
 #include <cctype>
 #include <string>
+#include <unordered_map>
+#include <unordered_set>
 
 using namespace NoobWarrior;
 
@@ -46,7 +54,45 @@ struct SignalRConnection {
     bool HandshakeComplete {false};
     bool MessagePack {false};
     bool VerboseLogging {false};
+    int64_t UserId {0};
+    int64_t Sequence {0};
 };
+
+// Signed-in app connections by user id, so chat pushes for "rbx:user:<id>" reach them.
+std::unordered_map<int64_t, std::unordered_set<SignalRConnection *>> gUserConnections;
+
+void SendNotification(SignalRConnection *connection, const std::string &ns, const std::string &detail) {
+    if (!connection->HandshakeComplete || connection->MessagePack)
+        return;
+    const nlohmann::json frame = {
+        {"type", 1}, {"target", "notification"},
+        {"arguments", {ns, detail, ++connection->Sequence}}
+    };
+    const std::string text = frame.dump() + '\x1e';
+    evws_send_text(connection->WebSocket, text.c_str());
+}
+
+void OnChatPush(const std::string &key, const std::string &text) {
+    constexpr std::string_view prefix = "rbx:user:";
+    if (!key.starts_with(prefix))
+        return;
+    int64_t userId = 0;
+    try {
+        userId = std::stoll(key.substr(prefix.size()));
+    } catch (...) {
+        return;
+    }
+    auto found = gUserConnections.find(userId);
+    if (found == gUserConnections.end())
+        return;
+    const nlohmann::json event = nlohmann::json::parse(text, nullptr, false);
+    if (!event.is_object() || !event.contains("Namespace") || !event.contains("Detail"))
+        return;
+    const std::string ns = event["Namespace"].get<std::string>();
+    const std::string detail = event["Detail"].is_string() ? event["Detail"].get<std::string>() : event["Detail"].dump();
+    for (SignalRConnection *connection : found->second)
+        SendNotification(connection, ns, detail);
+}
 
 void SendPing(SignalRConnection *connection) {
     if (connection->MessagePack) {
@@ -104,6 +150,14 @@ void OnMessage(evws_connection *webSocket, int type, const unsigned char *data,
 
 void OnClose(evws_connection *, void *arg) {
     auto *connection = static_cast<SignalRConnection *>(arg);
+    if (connection->UserId != 0) {
+        auto found = gUserConnections.find(connection->UserId);
+        if (found != gUserConnections.end()) {
+            found->second.erase(connection);
+            if (found->second.empty())
+                gUserConnections.erase(found);
+        }
+    }
     if (connection->PingTimer != nullptr) {
         event_del(connection->PingTimer);
         event_free(connection->PingTimer);
@@ -137,6 +191,26 @@ void SignalRCoreHandler::OnRequest(evhttp_request *req, void *userdata) {
         return;
     }
 
+    if (!mListening && mCore->GetChatHub() != nullptr) {
+        mCore->GetChatHub()->AddListener(OnChatPush);
+        mListening = true;
+    }
+
+    const char *cookie = evhttp_find_header(evhttp_request_get_input_headers(req), "Cookie");
+    const int64_t ttlSeconds = mRegistry != nullptr
+        ? mRegistry->GetKeyValue<int64_t>("emu.auth.session_ttl_days").value_or(30) * 86400 : 0;
+    std::optional<AuthUtil::SessionUser> user = cookie == nullptr ? std::nullopt : AuthUtil::ResolveSessionUser(
+        mCore->GetEmuDbManager()->GetMasterDatabase(), AuthUtil::ExtractCookieValue(cookie, ".ROBLOSECURITY"), ttlSeconds);
+    // Same fallback as the app's other endpoints, but never for a browser: those always send Origin.
+    if (!user && evhttp_find_header(evhttp_request_get_input_headers(req), "Origin") == nullptr) {
+        if (ServerEmulator *emu = mCore->GetServerEmulator()) {
+            const bool authEnabled = mRegistry != nullptr && mRegistry->GetKeyValue<bool>("emu.auth.enabled").value_or(false);
+            user = authEnabled ? emu->ResolveJoiningUser(req) : std::optional(AuthUtil::LocalPlayer(mCore));
+            if (user && user->isFederated)
+                user.reset();
+        }
+    }
+
     auto *connection = new SignalRConnection();
     connection->VerboseLogging = mRegistry != nullptr &&
         mRegistry->GetKeyValue<bool>("debug.log_voice_transport").value_or(false);
@@ -145,6 +219,10 @@ void SignalRCoreHandler::OnRequest(evhttp_request *req, void *userdata) {
         delete connection;
         mCore->Out("SignalRCoreHandler", "Failed to upgrade SignalR request to WebSocket");
         return;
+    }
+    if (user.has_value() && user->id > 0 && !user->isGuest) {
+        connection->UserId = user->id;
+        gUserConnections[user->id].insert(connection);
     }
 
     evws_connection_set_closecb(connection->WebSocket, OnClose, connection);

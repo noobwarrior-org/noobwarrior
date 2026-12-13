@@ -505,6 +505,21 @@ RegistryResponse Registry::Open() {
     SetKeyValueIfNotSet("emu.permissions.forums.moderate", 100);
     SetKeyComment("emu.permissions.forums.moderate", "What rank is able to edit or delete somebody else's forum post? Editing and deleting your own post only requires emu.permissions.forums.post.");
 
+    SetKeyValueIfNotSet("emu.permissions.chat.use", 1);
+    SetKeyComment("emu.permissions.chat.use", "What rank is able to use chat: direct messages with friends, group chats and chat rooms?");
+
+    SetKeyValueIfNotSet("emu.permissions.chat.rooms", 200);
+    SetKeyComment("emu.permissions.chat.rooms", "What rank is able to create, edit and close the chat rooms everyone can join?");
+
+    SetKeyValueIfNotSet("emu.permissions.chat.moderate", 100);
+    SetKeyComment("emu.permissions.chat.moderate", "What rank is able to read any conversation, including private ones, delete messages and mute people from chat? Every time a moderator opens a private conversation it is written to the audit log.");
+
+    SetKeyValueIfNotSet("emu.chat.enabled", true);
+    SetKeyComment("emu.chat.enabled", "If true, the website has live chat: direct messages with friends, group chats and chat rooms. Chats are not end-to-end encrypted and moderators can read them, which every conversation says.");
+
+    SetKeyValueIfNotSet<int64_t>("emu.chat.retention_days", 0);
+    SetKeyComment("emu.chat.retention_days", "Chat messages older than this many days are deleted, except ones somebody has reported. 0 keeps them forever.");
+
     SetKeyValueIfNotSet("emu.permissions.forums.structure", 200);
     SetKeyComment("emu.permissions.forums.structure", "What rank is able to create, rename and delete the forum categories and forums themselves?");
 

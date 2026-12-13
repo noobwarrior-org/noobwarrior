@@ -60,7 +60,7 @@ local canBan = has_permission("ban")
 for _, r in ipairs(rows) do
     local name = esc(r.TargetName)
     local targetUserId = (tonumber(r.TargetUserId) or 0) ~= 0 and r.TargetUserId or nil
-    local title = ({ post = "Post by ", user = "Account ", workshop = "Workshop upload by ", status = "Status by " })[r.TargetType] or ""
+    local title = ({ post = "Post by ", user = "Account ", workshop = "Workshop upload by ", status = "Status by ", chat = "Chat message by " })[r.TargetType] or ""
     title = title .. name
 
     local meta = { "Reported by " .. esc(r.ReporterName ~= "" and r.ReporterName or "unknown"), os.date("%b %d, %Y %H:%M", tonumber(r.CreatedAt) or 0) }
@@ -82,8 +82,8 @@ for _, r in ipairs(rows) do
 
     local links = {}
     if r.TargetType ~= "user" then
-        local current = _G.REPORT_TARGET(r.TargetType, r.TargetId)
-        local noun = ({ post = "post", workshop = "upload", status = "status" })[r.TargetType] or "item"
+        local current = _G.REPORT_TARGET(r.TargetType, r.TargetId, false)
+        local noun = ({ post = "post", workshop = "upload", status = "status", chat = "conversation" })[r.TargetType] or "item"
         if current and current.Url then
             links[#links + 1] = string.format('<a class="cp-link-btn" href="%s">View %s</a>', esc(current.Url), noun)
         elseif current == nil then

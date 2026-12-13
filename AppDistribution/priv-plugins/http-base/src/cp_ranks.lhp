@@ -29,6 +29,11 @@ local GROUPS = {
         { "forums.moderate", "Edit or delete other people's forum posts and feed statuses" },
         { "forums.structure", "Manage forum categories and forums" },
     } },
+    { Title = "Chat", Items = {
+        { "chat.use", "Chat with friends, in groups and in rooms" },
+        { "chat.rooms", "Create, edit and close chat rooms" },
+        { "chat.moderate", "Read any chat, delete messages and mute people from chat", "Can read private conversations" },
+    } },
     { Title = "Moderation", Items = {
         { "ban", "Ban and unban users" },
         { "users.rank", "Change other users' ranks" },

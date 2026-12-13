@@ -29,13 +29,14 @@
 
 namespace NoobWarrior {
 // What a selected sidebar row points at. Each master server contributes one MasterRoot row with a
-// Servers/Profile/Workshop child under it; the window keeps one page per kind.
+// Servers/Games/Profile/Workshop child under it; the window keeps one page per kind.
 enum class OnlineNodeKind {
     None,
     Favorites,
     Recents,
     MasterRoot,
     Servers,
+    Games,
     Profile,
     Workshop
 };

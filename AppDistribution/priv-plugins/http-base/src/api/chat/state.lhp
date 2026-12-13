@@ -1,0 +1,19 @@
+<?lua
+-- ////////////////////////////////////////////////////////////////////////////////
+-- noobWarrior
+-- Plugin: HTTP Server Base
+-- File: api/chat/state.lhp
+-- Description: Everything the chat bar shows when it loads
+-- Started by: Hattozo
+-- Started on: 12/12/2026
+-- ////////////////////////////////////////////////////////////////////////////////
+local chat = require("plugin://http-base@noobwarrior.org/lua/chat.lua")
+header("Content-Type: application/json")
+header("Cache-Control: no-store")
+if not chat.CanUse(_USER) then
+    http_response_code(200)
+    die(json.stringify({ Enabled = false, SignedIn = _USER ~= nil and _USER.Id ~= nil }))
+end
+http_response_code(200)
+die(json.stringify(chat.State(_USER)))
+?>

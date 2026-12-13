@@ -23,6 +23,7 @@
 // Started on: 11/6/2025
 // Description: Window that contains features that the master server can present
 #pragma once
+#include "GamesPage.h"
 #include "OnlineSidebar.h"
 #include "ProfilePage.h"
 #include "ServerInformationSidebar.h"
@@ -58,6 +59,7 @@ private:
 
     QStackedWidget *mPages { nullptr };
     ServerListWidget *mServerList { nullptr };
+    GamesPage *mGamesPage { nullptr };
     ProfilePage *mProfilePage { nullptr };
     WorkshopPage *mWorkshopPage { nullptr };
     QWidget *mPlaceholderPage { nullptr };

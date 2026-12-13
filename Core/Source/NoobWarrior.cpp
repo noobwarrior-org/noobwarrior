@@ -32,6 +32,7 @@
 #include <NoobWarrior/PluginManager.h>
 #include <NoobWarrior/FileSystem/VirtualFileSystem.h>
 #include <NoobWarrior/Shell/WebShell.h>
+#include <NoobWarrior/Chat/ChatHub.h>
 #include <NoobWarrior/TaskScheduler.h>
 #include <NoobWarrior/Render/RenderService.h>
 #include <NoobWarrior/Email/EmailSender.h>
@@ -217,6 +218,7 @@ Core::Core(Init init) :
         StartServerEmulator();
 
     mWebShell = new WebShell(this);
+    mChatHub = new ChatHub(this);
     mTaskScheduler = new TaskScheduler(this);
 
 #ifdef NOOBWARRIOR_SSH_SERVER
@@ -253,6 +255,7 @@ Core::~Core() {
     // Their consoles hold commands that plugins registered, so they go before the plugins and Lua do.
     NOOBWARRIOR_FREE_PTR(mTaskScheduler)
     NOOBWARRIOR_FREE_PTR(mWebShell)
+    NOOBWARRIOR_FREE_PTR(mChatHub)
 #ifdef NOOBWARRIOR_SSH_SERVER
     NOOBWARRIOR_FREE_PTR(mSshServer)
 #endif
@@ -369,6 +372,10 @@ SshServer *Core::GetSshServer() {
 
 WebShell *Core::GetWebShell() {
     return mWebShell;
+}
+
+ChatHub *Core::GetChatHub() {
+    return mChatHub;
 }
 
 TaskScheduler *Core::GetTaskScheduler() {

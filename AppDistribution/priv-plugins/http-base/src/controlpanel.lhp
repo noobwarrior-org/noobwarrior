@@ -36,6 +36,7 @@ local category_permissions = {
     auditlog      = "ban",
     invites       = "invites.manage",
     reports       = "ban",
+    chat          = "chat.moderate",
     users         = "ban",
     bans          = "ban",
     emergency     = "emergency",
@@ -78,6 +79,7 @@ local button_names = {
     ["auditlog"] = "Audit Log",
     ["invites"] = "Invites",
     ["reports"] = "Reports",
+    ["chat"] = "Chat",
     ["users"] = "Users",
     ["bans"] = "Bans",
     ["ranks"] = "Ranks",
@@ -157,6 +159,7 @@ end
                             "invites",
                             "auditlog",
                             "reports",
+                            "chat",
                             "bans",
                             "ranks",
                             "emergency"
@@ -280,6 +283,8 @@ end
             <?lua include("cp_auditlog.lhp") ?>
         <?lua elseif _GET["category"] == "reports" then ?>
             <?lua include("cp_reports.lhp") ?>
+        <?lua elseif _GET["category"] == "chat" then ?>
+            <?lua include("cp_chat.lhp") ?>
         <?lua elseif _GET["category"] == "styles" then ?>
             <?lua include("cp_styles.lhp") ?>
         <?lua elseif _GET["category"] == "banners" then ?>

@@ -58,6 +58,12 @@ local sitemap = {
 
     ["/report"] = "/src/report.lhp",
     ["/v1/reports/create"] = { Page = "plugin://http-base@noobwarrior.org/src/api/reports/create.lhp", Permission = "report" },
+    ["/v1/chat/state"] = "plugin://http-base@noobwarrior.org/src/api/chat/state.lhp",
+    ["/v1/chat/messages"] = { Page = "plugin://http-base@noobwarrior.org/src/api/chat/messages.lhp", Permission = "chat.use" },
+    ["/v1/chat/action"] = { Page = "plugin://http-base@noobwarrior.org/src/api/chat/action.lhp", Permission = "chat.use" },
+    ["/v1/chat/socket"] = { Page = "plugin://http-base@noobwarrior.org/src/api/chat/socket.lhp", Permission = "chat.use" },
+    ["/v1/chat/moderate"] = { Page = "plugin://http-base@noobwarrior.org/src/api/chat/moderate.lhp", Permission = "chat.moderate" },
+    ["/platform-chat-api/:version/:action"] = "plugin://http-base@noobwarrior.org/src/api/chat/roblox.lhp",
     ["/v1/emergency/lockdown"] = { Page = "plugin://http-base@noobwarrior.org/src/api/emergency/lockdown.lhp", Permission = "emergency" },
     ["/v1/emergency/takedown"] = { Page = "plugin://http-base@noobwarrior.org/src/api/emergency/takedown.lhp", Permission = "emergency" },
     ["/v1/emergency/purge"] = { Page = "plugin://http-base@noobwarrior.org/src/api/emergency/purge.lhp", Permission = "emergency" },

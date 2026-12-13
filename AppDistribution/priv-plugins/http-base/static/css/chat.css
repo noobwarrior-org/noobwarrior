@@ -1,0 +1,349 @@
+#nw-chat {
+    position: fixed;
+    right: 16px;
+    bottom: 0;
+    z-index: 1000;
+    font-size: 14px;
+    color: var(--nw-text);
+}
+
+.nwc-tab {
+    display: flex;
+    align-items: center;
+    gap: 0.5em;
+    margin-left: auto;
+    padding: 0.5em 1em;
+    border: 1px solid var(--nw-border);
+    border-bottom: none;
+    border-radius: 6px 6px 0 0;
+    background: var(--nw-surface);
+    color: var(--nw-text);
+    font: inherit;
+    cursor: pointer;
+}
+
+.nwc-tab:hover {
+    background: var(--nw-hover);
+}
+
+.nwc-badge {
+    min-width: 1.4em;
+    padding: 0 0.4em;
+    border-radius: 999px;
+    background: var(--nw-accent);
+    color: var(--nw-on-accent);
+    font-size: 0.8em;
+    text-align: center;
+}
+
+.nwc-panel {
+    display: flex;
+    flex-direction: column;
+    width: 340px;
+    height: 480px;
+    max-height: calc(100vh - 40px);
+    border: 1px solid var(--nw-border);
+    border-bottom: none;
+    border-radius: 6px 6px 0 0;
+    background: var(--nw-surface);
+    box-shadow: 0 -2px 12px rgba(0, 0, 0, 0.15);
+}
+
+.nwc-head {
+    display: flex;
+    align-items: center;
+    gap: 0.5em;
+    padding: 0.5em 0.75em;
+    border-bottom: 1px solid var(--nw-divider);
+}
+
+.nwc-head h3 {
+    flex: 1;
+    margin: 0;
+    overflow: hidden;
+    font-size: 1em;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+}
+
+.nwc-icon {
+    padding: 0.1em 0.45em;
+    border: 1px solid transparent;
+    border-radius: 3px;
+    background: none;
+    color: var(--nw-text-muted);
+    font: inherit;
+    cursor: pointer;
+}
+
+.nwc-icon:hover {
+    border-color: var(--nw-input-border);
+    color: var(--nw-text);
+}
+
+.nwc-tabs {
+    display: flex;
+    border-bottom: 1px solid var(--nw-divider);
+}
+
+.nwc-tabs button {
+    flex: 1;
+    padding: 0.45em;
+    border: none;
+    border-bottom: 2px solid transparent;
+    background: none;
+    color: var(--nw-text-muted);
+    font: inherit;
+    cursor: pointer;
+}
+
+.nwc-tabs button.active {
+    border-bottom-color: var(--nw-accent);
+    color: var(--nw-text);
+}
+
+.nwc-list {
+    flex: 1;
+    overflow-y: auto;
+}
+
+.nwc-row {
+    display: flex;
+    align-items: center;
+    gap: 0.6em;
+    width: 100%;
+    padding: 0.55em 0.75em;
+    border: none;
+    border-bottom: 1px solid var(--nw-divider);
+    background: none;
+    color: inherit;
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+}
+
+.nwc-row:hover {
+    background: var(--nw-hover);
+}
+
+.nwc-row-main {
+    flex: 1;
+    min-width: 0;
+}
+
+.nwc-row-title,
+.nwc-row-sub {
+    display: block;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+}
+
+.nwc-row-sub {
+    color: var(--nw-text-muted);
+    font-size: 0.85em;
+}
+
+.nwc-empty {
+    padding: 1.5em 1em;
+    color: var(--nw-text-muted);
+    text-align: center;
+}
+
+.nwc-warning {
+    padding: 0.4em 0.75em;
+    border-bottom: 1px solid var(--nw-divider);
+    background: var(--nw-surface-sunken, var(--nw-inset));
+    color: var(--nw-text-muted);
+    font-size: 0.8em;
+}
+
+.nwc-messages {
+    flex: 1;
+    overflow-y: auto;
+    padding: 0.5em 0.75em;
+}
+
+.nwc-msg {
+    display: flex;
+    gap: 0.55em;
+    margin-top: 0.6em;
+}
+
+.nwc-msg.continued {
+    margin-top: 0.1em;
+}
+
+.nwc-msg-av {
+    flex: 0 0 32px;
+    text-decoration: none;
+}
+
+.nwc-msg-content {
+    flex: 1;
+    min-width: 0;
+}
+
+.nwc-msg-line {
+    display: flex;
+    align-items: flex-start;
+    gap: 0.4em;
+}
+
+.nwc-msg-line .nwc-msg-body {
+    flex: 1;
+    min-width: 0;
+}
+
+.nwc-av {
+    box-sizing: border-box;
+    position: relative;
+    display: inline-flex;
+    flex: 0 0 auto;
+    align-items: center;
+    justify-content: center;
+    width: 32px;
+    height: 32px;
+    overflow: hidden;
+    border: 1px solid var(--nw-border);
+    border-radius: 50%;
+    background: var(--nw-surface-sunken, var(--nw-inset));
+    color: var(--nw-text-muted);
+    font-weight: bold;
+}
+
+.nwc-av img {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    background: var(--nw-surface-sunken, var(--nw-inset));
+}
+
+.nwc-faces {
+    box-sizing: border-box;
+    display: grid;
+    flex: 0 0 32px;
+    grid-template-columns: 1fr 1fr;
+    grid-template-rows: 1fr 1fr;
+    width: 32px;
+    height: 32px;
+    overflow: hidden;
+    border: 1px solid var(--nw-border);
+    border-radius: 50%;
+    background: var(--nw-surface-sunken, var(--nw-inset));
+}
+
+.nwc-faces .nwc-av-small {
+    width: 100%;
+    height: 100%;
+    border: none;
+    border-radius: 0;
+    font-size: 8px;
+}
+
+.nwc-faces-2 > *,
+.nwc-faces-3 > :first-child {
+    grid-row: 1 / span 2;
+}
+
+.nwc-msg-head {
+    display: flex;
+    align-items: baseline;
+    gap: 0.5em;
+    font-size: 0.8em;
+    color: var(--nw-text-muted);
+}
+
+.nwc-msg-head a {
+    color: var(--nw-text);
+    font-weight: bold;
+    text-decoration: none;
+}
+
+.nwc-msg-actions {
+    flex: 0 0 auto;
+    visibility: hidden;
+}
+
+.nwc-msg:hover .nwc-msg-actions {
+    visibility: visible;
+}
+
+.nwc-msg-actions button {
+    padding: 0 0.3em;
+    border: none;
+    background: none;
+    color: var(--nw-text-muted);
+    font: inherit;
+    cursor: pointer;
+}
+
+.nwc-msg-actions button:hover {
+    color: var(--nw-danger-text);
+    text-decoration: underline;
+}
+
+.nwc-msg-body {
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+}
+
+.nwc-msg.mine .nwc-msg-body {
+    color: var(--nw-text);
+}
+
+.nwc-compose {
+    display: flex;
+    gap: 0.4em;
+    padding: 0.5em;
+    border-top: 1px solid var(--nw-divider);
+}
+
+.nwc-compose textarea {
+    flex: 1;
+    min-height: 2.2em;
+    max-height: 7em;
+    resize: none;
+    font: inherit;
+}
+
+.nwc-compose button,
+.nwc-form button {
+    padding: 0.3em 0.9em;
+    border: 1px solid var(--nw-input-border);
+    border-radius: 3px;
+    background: var(--nw-accent);
+    color: var(--nw-on-accent);
+    font: inherit;
+    cursor: pointer;
+}
+
+.nwc-form {
+    display: flex;
+    flex-direction: column;
+    gap: 0.5em;
+    padding: 0.75em;
+}
+
+.nwc-form input[type="text"] {
+    font: inherit;
+}
+
+.nwc-check {
+    display: flex;
+    align-items: center;
+    gap: 0.5em;
+}
+
+.nwc-error {
+    padding: 0.3em 0.75em;
+    color: var(--nw-danger-text);
+    font-size: 0.85em;
+}
+
+.nwc-actions {
+    padding: 0.5em 0.75em;
+    border-bottom: 1px solid var(--nw-divider);
+}

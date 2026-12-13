@@ -1,0 +1,70 @@
+<?lua
+-- ////////////////////////////////////////////////////////////////////////////////
+-- noobWarrior
+-- Plugin: HTTP Server Base
+-- File: api/chat/action.lhp
+-- Description: Everything the chat bar changes: send, read, delete, direct messages, groups and rooms
+-- Started by: Hattozo
+-- Started on: 12/12/2026
+-- ////////////////////////////////////////////////////////////////////////////////
+local chat = require("plugin://http-base@noobwarrior.org/lua/chat.lua")
+header("Content-Type: application/json")
+header("Cache-Control: no-store")
+
+local function reply(code, body)
+    http_response_code(code)
+    die(json.stringify(body))
+end
+
+if _SERVER.REQUEST_METHOD ~= "POST" then reply(405, { Error = "Use POST." }) end
+if not chat.CanUse(_USER) then reply(403, { Error = "Chat isn't available." }) end
+-- A JSON body can't come from a plain cross-site form.
+local ok, body = pcall(json.parse, _RAW_POST or "")
+if not ok or type(body) ~= "table" then reply(400, { Error = "Malformed JSON." }) end
+
+local action = tostring(body.Action or "")
+local cid = tonumber(body.ConversationId)
+local result, err
+
+if action == "send" then
+    result, err = chat.Send(_USER, cid, body.Body)
+    if result then reply(200, { Message = result }) end
+elseif action == "read" then
+    chat.MarkRead(_USER, cid, body.MessageId)
+    reply(200, { Ok = true })
+elseif action == "delete" then
+    result, err = chat.Delete(_USER, body.MessageId, false)
+elseif action == "direct" then
+    result, err = chat.OpenDirect(_USER, body.With)
+    if result then reply(200, { ConversationId = result }) end
+elseif action == "group" then
+    result, err = chat.CreateGroup(_USER, body.Title, body.Members)
+    if result then reply(200, { ConversationId = result }) end
+elseif action == "add" then
+    result, err = chat.AddToGroup(_USER, cid, body.Members)
+elseif action == "leave" then
+    result, err = chat.Leave(_USER, cid)
+elseif action == "rename" then
+    result, err = chat.Rename(_USER, cid, body.Title)
+elseif action == "room-create" then
+    result, err = chat.CreateRoom(_USER, body.Title, body.Description)
+    if result then
+        audit("chat.rooms", tostring(body.Title or ""), string.format("Created the chat room \"%s\".", tostring(body.Title or "")))
+        reply(200, { ConversationId = result })
+    end
+elseif action == "room-join" then
+    result, err = chat.JoinRoom(_USER, cid)
+elseif action == "room-close" or action == "room-open" then
+    result, err = chat.SetRoomClosed(_USER, cid, action == "room-close")
+    if result then
+        local c = chat.Conversation(cid)
+        audit("chat.rooms", tostring(c and c.Title or cid), string.format("%s the chat room \"%s\".",
+            action == "room-close" and "Closed" or "Reopened", tostring(c and c.Title or cid)))
+    end
+else
+    reply(400, { Error = "Unknown action." })
+end
+
+if result == nil then reply(400, { Error = tostring(err or "That didn't work.") }) end
+reply(200, { Ok = true })
+?>

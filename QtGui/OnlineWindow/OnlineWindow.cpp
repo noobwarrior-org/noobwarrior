@@ -59,6 +59,7 @@ void OnlineWindow::InitWidgets() {
     mPages = new QStackedWidget(this);
 
     mServerList = new ServerListWidget(mPages);
+    mGamesPage = new GamesPage(mPages);
     mProfilePage = new ProfilePage(mPages);
     mWorkshopPage = new WorkshopPage(mPages);
 
@@ -70,6 +71,7 @@ void OnlineWindow::InitWidgets() {
     placeholderLayout->addWidget(mPlaceholderLabel);
 
     mPages->addWidget(mServerList);
+    mPages->addWidget(mGamesPage);
     mPages->addWidget(mProfilePage);
     mPages->addWidget(mWorkshopPage);
     mPages->addWidget(mPlaceholderPage);
@@ -101,6 +103,8 @@ void OnlineWindow::InitWidgets() {
     connect(mServerList, &ServerListWidget::StatusChanged, this,
             [this](const QString &status) { statusBar()->showMessage(status); });
     connect(mProfilePage, &ProfilePage::StatusChanged, this,
+            [this](const QString &status) { statusBar()->showMessage(status); });
+    connect(mGamesPage, &GamesPage::StatusChanged, this,
             [this](const QString &status) { statusBar()->showMessage(status); });
     connect(mWorkshopPage, &WorkshopPage::StatusChanged, this,
             [this](const QString &status) { statusBar()->showMessage(status); });
@@ -138,6 +142,10 @@ void OnlineWindow::ShowNode(OnlineNodeKind kind, const QString &masterUrl) {
         mServerList->SetMaster(masterUrl);
         mPages->setCurrentWidget(mServerList);
         break;
+    case OnlineNodeKind::Games:
+        mGamesPage->SetMaster(masterUrl);
+        mPages->setCurrentWidget(mGamesPage);
+        break;
     case OnlineNodeKind::Profile:
         mProfilePage->SetMaster(masterUrl);
         mProfilePage->ViewSelf();
@@ -158,12 +166,12 @@ void OnlineWindow::ShowNode(OnlineNodeKind kind, const QString &masterUrl) {
         break;
     default:
         mPlaceholderLabel->setText("Add a master server from the toolbar or by right-clicking the\n"
-                                   "sidebar, then pick Servers, Profile or Workshop under it.");
+                                   "sidebar, then pick Servers, Games, Profile or Workshop under it.");
         mPages->setCurrentWidget(mPlaceholderPage);
         break;
     }
 
-    mRefreshAction->setEnabled(kind == OnlineNodeKind::Servers || kind == OnlineNodeKind::Profile ||
+    mRefreshAction->setEnabled(kind == OnlineNodeKind::Servers || kind == OnlineNodeKind::Games || kind == OnlineNodeKind::Profile ||
                                kind == OnlineNodeKind::Workshop);
 }
 
@@ -171,6 +179,9 @@ void OnlineWindow::RefreshCurrentPage() {
     switch (mCurrentKind) {
     case OnlineNodeKind::Servers:
         mServerList->Refresh();
+        break;
+    case OnlineNodeKind::Games:
+        mGamesPage->Reload();
         break;
     case OnlineNodeKind::Profile:
         mProfilePage->Reload();

@@ -1,0 +1,42 @@
+<?lua
+-- ////////////////////////////////////////////////////////////////////////////////
+-- noobWarrior
+-- Plugin: HTTP Server Base
+-- File: api/chat/roblox.lhp
+-- Description: apis.roblox.com/platform-chat-api for the Roblox app
+-- Started by: Hattozo
+-- Started on: 12/12/2026
+-- ////////////////////////////////////////////////////////////////////////////////
+local api = require("plugin://http-base@noobwarrior.org/lua/chat_roblox.lua")
+header("Content-Type: application/json")
+header("Cache-Control: no-store")
+
+local version = tostring(_PARAMS["version"] or "")
+local action = tostring(_PARAMS["action"] or "")
+local user = _USER
+-- The app launched from this machine may carry an old cookie. Like the emulator's own app endpoints, treat
+-- it as the account it was launched as. Browsers always add Origin or Referer, so web pages can't use this.
+local addr = tostring(_SERVER.REMOTE_ADDR or "")
+if user == nil and (addr == "127.0.0.1" or addr == "::1" or addr == "::ffff:127.0.0.1")
+    and _SERVER.HTTP_ORIGIN == "" and _SERVER.HTTP_REFERER == "" then
+    user = core.LaunchUser()
+end
+if user == nil and action ~= "metadata" then
+    http_response_code(401)
+    die(json.stringify({ errors = { { code = 0, message = "Authorization has been denied for this request." } } }))
+end
+
+local body = {}
+if _SERVER.REQUEST_METHOD == "POST" then
+    local ok, parsed = pcall(json.parse, _RAW_POST or "")
+    if not ok or type(parsed) ~= "table" then
+        http_response_code(400)
+        die(json.stringify({ errors = { { message = "Malformed JSON." } } }))
+    end
+    body = parsed
+end
+
+local status, out = api.Handle(version, action, user, _SERVER.REQUEST_METHOD, body, _GET)
+http_response_code(status)
+die(json.stringify(out))
+?>
