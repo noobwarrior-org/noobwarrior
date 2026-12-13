@@ -32,7 +32,8 @@ local subject = tostring(_POST["subject"] or ""):gsub("%c", " "):gsub("^%s+", ""
 local body = tostring(_POST["body"] or ""):gsub("\r\n", "\n"):gsub("^%s+", ""):gsub("%s+$", "")
 
 local function fail(msg)
-    header("Location: /messages?err=" .. profile.enc(msg) .. "&to=" .. profile.enc(toName))
+    header("Location: /messages?compose=1&err=" .. profile.enc(msg) .. "&to=" .. profile.enc(toName)
+        .. "&subject=" .. profile.enc(subject) .. "&body=" .. profile.enc(body:sub(1, 1500)))
     http_response_code(302)
     die("")
 end
@@ -50,7 +51,7 @@ db:QueryTyped(
     tonumber(_USER.Id), tonumber(target.Id), subject, body)
 db:MarkDirty()
 
-header("Location: /messages?msg=" .. profile.enc("Message sent to " .. tostring(target.Name)))
+header("Location: /messages?tab=sent&msg=" .. profile.enc("Message sent to " .. tostring(target.Name) .. "."))
 http_response_code(302)
 die("")
 ?>

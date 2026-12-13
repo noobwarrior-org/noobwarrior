@@ -1,0 +1,257 @@
+<?lua
+-- ////////////////////////////////////////////////////////////////////////////////
+-- noobWarrior
+-- Plugin: HTTP Server Base
+-- File: forums_shared.lhp
+-- Description: How both sites draw their forums, and the local forums' data. A site passes forumSite:
+--              { UserUrl(id, name), AvatarUrl(id, name), EditUrl(postId) or nil, ReplyForm(threadId) }.
+-- Started by: Hattozo
+-- Started on: 12/13/2026
+-- ////////////////////////////////////////////////////////////////////////////////
+forumui = {}
+forumui.THREADS_PER_PAGE = 25
+forumui.POSTS_PER_PAGE = 10
+
+local function esc(v)
+    return (tostring(v or ""):gsub("[&<>\"']", {
+        ["&"] = "&amp;", ["<"] = "&lt;", [">"] = "&gt;", ["\""] = "&quot;", ["'"] = "&#39;"
+    }))
+end
+forumui.esc = esc
+
+function forumui.date(t)
+    t = tonumber(t)
+    if t == nil then return "" end
+    return os.date("%b %d, %Y at %I:%M %p", t)
+end
+
+function forumui.ago(t)
+    t = tonumber(t)
+    if t == nil then return "" end
+    local s = os.time() - t
+    if s < 60 then return "just now" end
+    if s < 3600 then return string.format("%d min ago", s // 60) end
+    if s < 86400 then return string.format("%d h ago", s // 3600) end
+    if s < 86400 * 7 then return string.format("%d days ago", s // 86400) end
+    return os.date("%b %d, %Y", t)
+end
+
+function forumui.avatar(url, name, size)
+    local initial = esc((tostring(name or "?"):match("[%w]") or "?"):upper())
+    return string.format('<span class="fr-av%s"><span>%s</span>%s</span>', size and (" fr-av-" .. size) or "", initial,
+        url and string.format('<img src="%s" alt="" loading="lazy" onerror="this.remove()">', esc(url)) or "")
+end
+
+function forumui.who(person)
+    if person == nil then return "" end
+    return person.Url and string.format('<a href="%s">%s</a>', esc(person.Url), esc(person.Name)) or esc(person.Name)
+end
+
+function forumui.pager(baseUrl, page, totalPages)
+    if totalPages <= 1 then return "" end
+    local parts = {}
+    local function link(p, label)
+        parts[#parts + 1] = p == page and string.format('<span class="fr-page fr-page-cur">%s</span>', label)
+            or string.format('<a class="fr-page" href="%spage=%d">%s</a>', esc(baseUrl), p, label)
+    end
+    if page > 1 then link(page - 1, "&lsaquo; Previous") end
+    local first, last = math.max(1, page - 3), math.min(totalPages, page + 3)
+    if first > 1 then link(1, "1") if first > 2 then parts[#parts + 1] = '<span class="fr-gap">&hellip;</span>' end end
+    for p = first, last do link(p, tostring(p)) end
+    if last < totalPages then
+        if last < totalPages - 1 then parts[#parts + 1] = '<span class="fr-gap">&hellip;</span>' end
+        link(totalPages, tostring(totalPages))
+    end
+    if page < totalPages then link(page + 1, "Next &rsaquo;") end
+    return '<nav class="fr-pager">' .. table.concat(parts) .. "</nav>"
+end
+
+function forumui.head(crumbs, title, description, tools)
+    local trail = {}
+    for _, c in ipairs(crumbs or {}) do
+        trail[#trail + 1] = c[2] and string.format('<a href="%s">%s</a>', esc(c[2]), esc(c[1])) or esc(c[1])
+    end
+    echo(string.format([[<link rel="stylesheet" href="/css/forum-ui.css"><div class="fr-head">
+        %s<div class="fr-title"><div><h1>%s</h1>%s</div>%s</div></div>]],
+        #trail > 0 and ('<nav class="fr-crumbs">' .. table.concat(trail, '<span>&rsaquo;</span>') .. "</nav>") or "",
+        title, description and description ~= "" and ('<p>' .. esc(description) .. "</p>") or "",
+        tools and ('<div class="fr-tools">' .. tools .. "</div>") or ""))
+end
+
+-- categories: { { Name, Forums = { { Href, Name, Description, ThreadCount, PostCount, Last = { Created, Person } } } } }
+function forumui.index(categories, emptyText)
+    if #categories == 0 then
+        echo('<p class="fr-empty">' .. esc(emptyText or "There are no forums yet.") .. "</p>")
+        return
+    end
+    for _, cat in ipairs(categories) do
+        local rows = {}
+        for _, f in ipairs(cat.Forums or {}) do
+            local last = f.Last and f.Last.Created and string.format('%s<div><span>%s</span><small>%s</small></div>',
+                forumui.avatar(f.Last.Person and f.Last.Person.Avatar, f.Last.Person and f.Last.Person.Name, "sm"),
+                forumui.who(f.Last.Person), esc(forumui.ago(f.Last.Created))) or '<span class="fr-muted">No posts yet</span>'
+            rows[#rows + 1] = string.format([[<li class="fr-row">
+                <span class="nw-icon fr-icon" style="--icon: url(/img/lucide/messages-square.svg)" aria-hidden="true"></span>
+                <div class="fr-main"><a class="fr-name" href="%s">%s</a>%s</div>
+                <div class="fr-stat"><b>%d</b><small>threads</small></div>
+                <div class="fr-stat"><b>%d</b><small>posts</small></div>
+                <div class="fr-last">%s</div>
+            </li>]], esc(f.Href), esc(f.Name), (f.Description or "") ~= "" and ('<small>' .. esc(f.Description) .. "</small>") or "",
+                tonumber(f.ThreadCount) or 0, tonumber(f.PostCount) or 0, last)
+        end
+        echo(string.format('<section class="fr-card"><h2 class="fr-card-head">%s</h2><ul class="fr-list">%s</ul></section>',
+            esc(cat.Name), #rows > 0 and table.concat(rows) or '<li class="fr-empty">No forums in this category.</li>'))
+    end
+end
+
+-- threads: { { Href, Subject, Person, Created, Replies, Views, Last = { Created, Person } } }
+function forumui.threads(threads)
+    if #threads == 0 then
+        echo('<section class="fr-card"><p class="fr-empty">No threads yet. Start the first one!</p></section>')
+        return
+    end
+    local rows = {}
+    for _, t in ipairs(threads) do
+        local last = t.Last and t.Last.Created and string.format('<div><span>%s</span><small>%s</small></div>',
+            forumui.who(t.Last.Person), esc(forumui.ago(t.Last.Created))) or ""
+        rows[#rows + 1] = string.format([[<li class="fr-row">
+            %s
+            <div class="fr-main"><a class="fr-name" href="%s">%s</a><small>by %s%s</small></div>
+            <div class="fr-stat"><b>%d</b><small>replies</small></div>
+            %s
+            <div class="fr-last">%s</div>
+        </li>]], forumui.avatar(t.Person and t.Person.Avatar, t.Person and t.Person.Name), esc(t.Href), esc(t.Subject),
+            forumui.who(t.Person), t.Created and (", " .. esc(forumui.ago(t.Created))) or "", tonumber(t.Replies) or 0,
+            t.Views and string.format('<div class="fr-stat"><b>%d</b><small>views</small></div>', tonumber(t.Views) or 0) or "", last)
+    end
+    echo('<section class="fr-card"><ul class="fr-list">' .. table.concat(rows) .. "</ul></section>")
+end
+
+-- posts: { { Id, Person = { Name, Url, Avatar, Rank, PostCount, Joined }, Created, Edited, Content, Actions } }
+function forumui.posts(posts)
+    for _, p in ipairs(posts) do
+        local person = p.Person or {}
+        local facts = {}
+        if person.Rank then facts[#facts + 1] = '<span class="fr-rank">' .. esc(person.Rank) .. "</span>" end
+        if person.PostCount then facts[#facts + 1] = string.format("<small>%d post%s</small>", person.PostCount, person.PostCount == 1 and "" or "s") end
+        if person.Joined then facts[#facts + 1] = "<small>Joined " .. esc(os.date("%b %Y", tonumber(person.Joined))) .. "</small>" end
+        echo(string.format([[<article class="fr-post"%s>
+            <aside class="fr-author">%s<div class="fr-author-name">%s</div>%s</aside>
+            <div class="fr-post-main">
+                <header><span>%s</span>%s</header>
+                <div class="fr-body">%s</div>
+                %s
+            </div>
+        </article>]], p.Id and string.format(' id="post-%s"', esc(p.Id)) or "",
+            forumui.avatar(person.Avatar, person.Name, "lg"), forumui.who(person), table.concat(facts),
+            esc(forumui.date(p.Created)), p.Edited and ('<small class="fr-muted">edited ' .. esc(forumui.ago(p.Edited)) .. "</small>") or "",
+            (esc(p.Content):gsub("\n", "<br>")), p.Actions and ('<footer class="fr-actions">' .. p.Actions .. "</footer>") or ""))
+    end
+end
+
+-- Local forums, which both sites keep in the master database. ---------------------------------------
+
+local function db() return core.GetMasterDatabase() end
+local function first(rows) return type(rows) == "table" and rows[1] or nil end
+
+local roleCache
+local function roleName(rank)
+    if roleCache == nil then
+        roleCache = {}
+        for _, role in ipairs(reg.GetKeyValue("emu.roles") or {}) do roleCache[tonumber(role.rank)] = role.name end
+    end
+    return roleCache[rank]
+end
+
+local function localPerson(id, name, displayName)
+    local display = (displayName or "") ~= "" and displayName or name
+    return { Name = tostring(display or "Deleted account"), Url = id and forumSite.UserUrl(id, name) or nil,
+        Avatar = id and forumSite.AvatarUrl(id, name) or nil }
+end
+
+function forumui.localIndex()
+    local categories = {}
+    for _, cat in ipairs(db() and db():Query("SELECT Id, Name FROM ForumCategory ORDER BY SortOrder DESC;") or {}) do
+        local forums = {}
+        for _, f in ipairs(db():QueryTyped("SELECT Id, Name, Description FROM Forum WHERE CategoryId = ? ORDER BY SortOrder DESC;", cat.Id) or {}) do
+            local stats = first(db():QueryTyped([[SELECT (SELECT COUNT(*) FROM ForumThread WHERE ForumId = ?) AS Threads,
+                (SELECT COUNT(*) FROM ForumPost p JOIN ForumThread t ON p.ThreadId = t.Id WHERE t.ForumId = ?) AS Posts;]], f.Id, f.Id)) or {}
+            local last = first(db():QueryTyped([[SELECT p.Created, u.Id, u.Name, u.DisplayName FROM ForumPost p
+                JOIN ForumThread t ON p.ThreadId = t.Id LEFT JOIN User u ON p.Poster = u.Id
+                WHERE t.ForumId = ? ORDER BY p.Created DESC, p.Id DESC LIMIT 1;]], f.Id))
+            forums[#forums + 1] = { Href = "/forums?forum=" .. f.Id, Name = f.Name, Description = f.Description,
+                ThreadCount = stats.Threads, PostCount = stats.Posts,
+                Last = last and { Created = last.Created, Person = localPerson(last.Id, last.Name, last.DisplayName) } or nil }
+        end
+        categories[#categories + 1] = { Name = cat.Name, Forums = forums }
+    end
+    return categories
+end
+
+function forumui.localForum(forumId, page)
+    local forum = first(db():QueryTyped("SELECT Id, Name, Description FROM Forum WHERE Id = ?;", forumId))
+    if forum == nil then return nil end
+    local total = tonumber((first(db():QueryTyped("SELECT COUNT(*) AS N FROM ForumThread WHERE ForumId = ?;", forumId)) or {}).N) or 0
+    local pages = math.max(1, math.ceil(total / forumui.THREADS_PER_PAGE))
+    page = math.min(pages, math.max(1, page))
+    local rows = db():QueryTyped([[SELECT t.Id, t.Subject, t.Views, t.Created, u.Id AS PosterId, u.Name AS PosterName, u.DisplayName AS PosterDisplay,
+            (SELECT COUNT(*) FROM ForumPost p WHERE p.ThreadId = t.Id) AS PostCount,
+            (SELECT MAX(p.Created) FROM ForumPost p WHERE p.ThreadId = t.Id) AS LastCreated,
+            (SELECT p.Poster FROM ForumPost p WHERE p.ThreadId = t.Id ORDER BY p.Created DESC, p.Id DESC LIMIT 1) AS LastPoster
+        FROM ForumThread t LEFT JOIN User u ON t.Poster = u.Id WHERE t.ForumId = ?
+        ORDER BY LastCreated DESC, t.Id DESC LIMIT ? OFFSET ?;]], forumId, forumui.THREADS_PER_PAGE, (page - 1) * forumui.THREADS_PER_PAGE) or {}
+    local threads = {}
+    for _, t in ipairs(rows) do
+        local lastUser = t.LastPoster and first(db():QueryTyped("SELECT Id, Name, DisplayName FROM User WHERE Id = ?;", t.LastPoster))
+        threads[#threads + 1] = { Href = "/forums?thread=" .. t.Id, Subject = t.Subject, Created = t.Created, Views = t.Views,
+            Person = localPerson(t.PosterId, t.PosterName, t.PosterDisplay), Replies = math.max(0, (tonumber(t.PostCount) or 1) - 1),
+            Last = t.LastCreated and { Created = t.LastCreated, Person = lastUser and localPerson(lastUser.Id, lastUser.Name, lastUser.DisplayName) } or nil }
+    end
+    return { Forum = forum, Threads = threads, Page = page, Pages = pages }
+end
+
+-- Posts with their authors filled in. canModerate and me decide which actions each post gets.
+function forumui.localThread(threadId, page)
+    local thread = first(db():QueryTyped("SELECT Id, Subject, ForumId FROM ForumThread WHERE Id = ?;", threadId))
+    if thread == nil then return nil end
+    local forum = first(db():QueryTyped("SELECT Id, Name FROM Forum WHERE Id = ?;", thread.ForumId))
+    local total = tonumber((first(db():QueryTyped("SELECT COUNT(*) AS N FROM ForumPost WHERE ThreadId = ?;", threadId)) or {}).N) or 0
+    local pages = math.max(1, math.ceil(total / forumui.POSTS_PER_PAGE))
+    page = math.min(pages, math.max(1, page))
+    local rows = db():QueryTyped([[SELECT p.Id, p.Created, p.Edited, p.Content, u.Id AS PosterId, u.Name, u.DisplayName, u.JoinDate, u.Rank,
+            (SELECT COUNT(*) FROM ForumPost x WHERE x.Poster = p.Poster) AS PostCount
+        FROM ForumPost p LEFT JOIN User u ON p.Poster = u.Id WHERE p.ThreadId = ?
+        ORDER BY p.Created ASC, p.Id ASC LIMIT ? OFFSET ?;]], threadId, forumui.POSTS_PER_PAGE, (page - 1) * forumui.POSTS_PER_PAGE) or {}
+    local posts = {}
+    for _, p in ipairs(rows) do
+        local person = localPerson(p.PosterId, p.Name, p.DisplayName)
+        if p.PosterId then
+            person.PostCount = tonumber(p.PostCount)
+            person.Joined = p.JoinDate
+            person.Rank = roleName(effective_rank(p.PosterId, p.Rank))
+        end
+        posts[#posts + 1] = { Id = p.Id, PosterId = p.PosterId, Person = person, Created = p.Created, Edited = p.Edited, Content = p.Content }
+    end
+    return { Thread = thread, Forum = forum, Posts = posts, Page = page, Pages = pages }
+end
+
+-- The edit, delete and report links for a local post.
+function forumui.localActions(post, threadId, page)
+    local me = _USER
+    if me == nil or me.Id == nil then return nil end
+    local links = {}
+    local own = tonumber(me.Id) == tonumber(post.PosterId)
+    if own or has_permission("forums.moderate") then
+        if forumSite.EditUrl then
+            links[#links + 1] = string.format('<a href="%s">Edit</a>', esc(forumSite.EditUrl(post.Id)))
+        end
+        links[#links + 1] = string.format([[<form action="/v1/forums/delete-post" method="post" onsubmit="return confirm('Delete this post?');">
+            <input type="hidden" name="postId" value="%d"><button type="submit">Delete</button></form>]], post.Id)
+    end
+    if not own and has_permission("report") then
+        links[#links + 1] = string.format('<a href="/report?type=post&amp;id=%d&amp;back=%s">Report</a>', post.Id,
+            esc("/forums?thread=" .. threadId .. "%26page=" .. page .. "%23post-" .. post.Id))
+    end
+    return #links > 0 and table.concat(links) or nil
+end
+?>

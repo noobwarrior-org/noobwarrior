@@ -1317,3 +1317,21 @@ a.cp-link-btn.cp-current {
 #shell-login[hidden] {
     display: none;
 }
+
+/* Lucide icons (static/img/lucide), drawn as a mask so they take the text colour. Set --icon to the file. */
+.nw-icon {
+    display: inline-block;
+    flex: none;
+    width: 1.1em;
+    height: 1.1em;
+    vertical-align: -0.18em;
+    background-color: currentColor;
+    -webkit-mask: var(--icon) center / contain no-repeat;
+    mask: var(--icon) center / contain no-repeat;
+}
+
+.sidebar a.cp-nav-link {
+    display: flex;
+    align-items: center;
+    gap: 0.5em;
+}

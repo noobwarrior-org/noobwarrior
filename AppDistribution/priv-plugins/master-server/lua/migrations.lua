@@ -248,6 +248,16 @@ ALTER TABLE WorkshopComment ADD COLUMN ParentId INTEGER;
 CREATE INDEX IF NOT EXISTS idx_workshopcomment_parent ON WorkshopComment(ParentId);
 ]]
     },
+    {
+        -- Subjects stay on this server: they aren't part of the signed message other masters receive.
+        version = "v17",
+        sql = [[
+ALTER TABLE Message ADD COLUMN Subject TEXT;
+ALTER TABLE Message ADD COLUMN FromUserId INTEGER;
+ALTER TABLE Message ADD COLUMN ArchivedFlag INTEGER NOT NULL DEFAULT 0;
+CREATE INDEX IF NOT EXISTS idx_message_from ON Message(FromUserId);
+]]
+    },
 }
 
 local SCHEMA_MIGRATION = [[

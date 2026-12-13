@@ -152,6 +152,7 @@ local node = {
     LastSeen     = now,
     Reachable    = (not verifyReachable) or (sameEndpoint and existing.Reachable == true),
     LastProbe    = sameEndpoint and existing.LastProbe or 0,
+    LatencyMs    = sameEndpoint and existing.LatencyMs or nil,
     ProbeInflight = sameEndpoint and existing.ProbeInflight or false,
     Servers      = servers,
 }
@@ -175,6 +176,7 @@ function _G.MASTERSERVER_PROBE_EMULATOR(serverKey)
     current.LastProbe = os.time()
 
     local probeUrl = probeBase .. "/emu/v1/auth-info"
+    local started = core.Milliseconds()
     local client = NetClient.new()
     client:SetTimeout(4)
     client:SetConnectTimeout(2)
@@ -192,6 +194,7 @@ function _G.MASTERSERVER_PROBE_EMULATOR(serverKey)
         end
         if latest.InstanceId == current.InstanceId then
             latest.Reachable = reachable
+            latest.LatencyMs = reachable and math.floor(core.Milliseconds() - started) or nil
         end
     end)
 end

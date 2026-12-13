@@ -1,0 +1,227 @@
+<?lua
+-- ////////////////////////////////////////////////////////////////////////////////
+-- noobWarrior
+-- Plugin: HTTP Server Base
+-- File: cp_overview.lhp
+-- Description: The control panel's Overview: what's happening on the server, showing more to higher ranks.
+-- Started by: Hattozo
+-- Started on: 12/12/2026
+-- ////////////////////////////////////////////////////////////////////////////////
+local function esc(v)
+    return (tostring(v or ""):gsub("[&<>\"']", {
+        ["&"] = "&amp;", ["<"] = "&lt;", [">"] = "&gt;", ["\""] = "&quot;", ["'"] = "&#39;"
+    }))
+end
+
+local function enc(s)
+    return (tostring(s):gsub("[^%w%-_%.~]", function(c)
+        return string.format("%%%02X", string.byte(c))
+    end))
+end
+
+local function bytes(n)
+    n = tonumber(n)
+    if n == nil then return "?" end
+    local units, i = { "B", "KB", "MB", "GB", "TB" }, 1
+    while n >= 1024 and i < #units do n = n / 1024; i = i + 1 end
+    return string.format(i == 1 and "%d %s" or "%.1f %s", n, units[i])
+end
+
+local function duration(seconds)
+    seconds = math.max(0, math.floor(tonumber(seconds) or 0))
+    local d, h, m = seconds // 86400, (seconds % 86400) // 3600, (seconds % 3600) // 60
+    if d > 0 then return string.format("%dd %dh", d, h) end
+    if h > 0 then return string.format("%dh %dm", h, m) end
+    return string.format("%dm", m)
+end
+
+local function ago(t)
+    t = tonumber(t)
+    if t == nil then return "" end
+    local s = os.time() - t
+    if s < 60 then return "just now" end
+    if s < 3600 then return string.format("%d min ago", s // 60) end
+    if s < 86400 then return string.format("%d h ago", s // 3600) end
+    if s < 86400 * 30 then return string.format("%d days ago", s // 86400) end
+    return os.date("%b %d, %Y", t)
+end
+
+local function count(db, sql, ...)
+    local rows = db and db:QueryTyped(sql, ...)
+    return type(rows) == "table" and rows[1] and tonumber(rows[1].N) or 0
+end
+
+local function meter(used, total, label)
+    if used == nil or total == nil or total <= 0 then return "" end
+    local pct = math.max(0, math.min(100, used / total * 100))
+    return string.format([[<div class="ov-meter"><div class="ov-meter-label"><span>%s</span><span>%s</span></div>
+        <div class="ov-meter-bar"><span class="%s" style="width: %.1f%%"></span></div></div>]],
+        esc(label), string.format("%s of %s", bytes(used), bytes(total)), pct >= 90 and "ov-hot" or (pct >= 70 and "ov-warm" or ""), pct)
+end
+
+local db = core.GetMasterDatabase()
+local now = os.time()
+local myRank = effective_rank(_USER.Id, _USER.Rank)
+local canModerate = has_permission("ban")
+local canStatus = has_permission("control_panel.status")
+
+local roleName = "Rank " .. myRank
+for _, role in ipairs(reg.GetKeyValue("emu.roles") or {}) do
+    if tonumber(role.rank) == myRank then roleName = role.name end
+end
+
+local servers = {}
+local players = 0
+local okServers, list = pcall(function() return emu:GetRunningGameServers() end)
+if okServers and type(list) == "table" then
+    for _, s in ipairs(list) do
+        servers[#servers + 1] = s
+        players = players + (type(s.PlayerIds) == "table" and #s.PlayerIds or 0)
+    end
+end
+table.sort(servers, function(a, b)
+    return (type(a.PlayerIds) == "table" and #a.PlayerIds or 0) > (type(b.PlayerIds) == "table" and #b.PlayerIds or 0)
+end)
+
+local status = core.GetServerStatus()
+local lockdown = tostring(reg.GetKeyValue("lockdown.mode") or "off")
+local registration = core.GetRegistrationMode()
+
+local pills = {}
+pills[#pills + 1] = status.EmulatorRunning and '<span class="ov-pill ov-good">Emulator running</span>' or '<span class="ov-pill ov-bad">Emulator stopped</span>'
+if lockdown ~= "off" then
+    pills[#pills + 1] = string.format('<a class="ov-pill ov-bad" href="/control-panel?category=emergency">Lockdown: %s</a>', esc(lockdown))
+end
+pills[#pills + 1] = string.format('<span class="ov-pill">Registration %s</span>', esc(registration == "invite" and "invite only" or registration))
+if reg.GetKeyValue("lockdown.pause_signups") == true then
+    pills[#pills + 1] = '<span class="ov-pill ov-warn">Sign-ups paused</span>'
+end
+
+echo(string.format([[<link rel="stylesheet" href="/css/overview.css">
+<div class="ov">
+<div class="ov-hello">
+    <div><h2>Welcome back, %s</h2><span>You're %s (%d).</span></div>
+    <div class="ov-pills">%s</div>
+</div>]], esc(_USER.DisplayName or _USER.Name), esc(roleName), myRank, table.concat(pills)))
+
+local tiles = {
+    { "Players in game", players, nil },
+    { "Game servers", #servers, nil },
+}
+if db then
+    tiles[#tiles + 1] = { "Accounts", count(db, "SELECT COUNT(*) AS N FROM User WHERE PasswordHash IS NOT NULL;"), canModerate and "/control-panel?category=users" or nil }
+    tiles[#tiles + 1] = { "New this week", count(db, "SELECT COUNT(*) AS N FROM User WHERE JoinDate >= ?;", now - 7 * 86400), nil }
+    tiles[#tiles + 1] = { "Active in the last hour", count(db, "SELECT COUNT(DISTINCT UserId) AS N FROM LoginSession WHERE LastUsedTimestamp >= ?;", now - 3600), nil }
+    if canModerate then
+        tiles[#tiles + 1] = { "Open reports", count(db, "SELECT COUNT(*) AS N FROM Report WHERE Status = 'open';"), "/control-panel?category=reports" }
+    end
+end
+local tileHtml = {}
+for _, t in ipairs(tiles) do
+    local inner = string.format('<span class="ov-num">%s</span><span class="ov-label">%s</span>', esc(t[2]), esc(t[1]))
+    tileHtml[#tileHtml + 1] = t[3] and string.format('<a class="ov-tile" href="%s">%s</a>', esc(t[3]), inner)
+        or ('<div class="ov-tile">' .. inner .. "</div>")
+end
+echo('<div class="ov-tiles">' .. table.concat(tileHtml) .. "</div>")
+
+echo('<div class="ov-grid">')
+
+if canStatus then
+    local load = ""
+    if status.Load1 then
+        local per = status.CpuCount > 0 and status.Load1 / status.CpuCount or status.Load1
+        load = string.format([[<div class="ov-meter"><div class="ov-meter-label"><span>CPU load</span><span>%.2f, %.2f, %.2f on %d core%s</span></div>
+            <div class="ov-meter-bar"><span class="%s" style="width: %.1f%%"></span></div></div>]],
+            status.Load1, status.Load5, status.Load15, status.CpuCount, status.CpuCount == 1 and "" or "s",
+            per >= 0.9 and "ov-hot" or (per >= 0.7 and "ov-warm" or ""), math.min(100, per * 100))
+    end
+    local memory = status.MemoryTotal and status.MemoryAvailable
+        and meter(status.MemoryTotal - status.MemoryAvailable, status.MemoryTotal, "System memory") or ""
+    local disk = status.DiskTotal and status.DiskAvailable
+        and meter(status.DiskTotal - status.DiskAvailable, status.DiskTotal, "Disk (user data)") or ""
+    echo(string.format([[<section class="ov-card">
+        <h3>Server</h3>
+        <dl class="ov-facts">
+            <dt>Up for</dt><dd>%s</dd>
+            <dt>noobWarrior</dt><dd>%s</dd>
+            %s
+            <dt>Engine processes</dt><dd>%d%s</dd>
+        </dl>
+        %s%s%s
+    </section>]], duration(status.Uptime), esc(core.GetVersion()),
+        status.ProcessMemory and string.format("<dt>Memory used</dt><dd>%s</dd>", bytes(status.ProcessMemory)) or "",
+        status.Processes, status.PreparingPlaces > 0 and string.format(", %d place%s preparing", status.PreparingPlaces, status.PreparingPlaces == 1 and "" or "s") or "",
+        load, memory, disk))
+end
+
+do
+    local rows = {}
+    local dbm = core.GetEmuDbManager()
+    for i, s in ipairs(servers) do
+        if i > 6 then break end
+        local name = s.PlaceId and dbm:GetItemName(ItemType.Asset, s.PlaceId) or nil
+        local n = type(s.PlayerIds) == "table" and #s.PlayerIds or nil
+        rows[#rows + 1] = string.format('<li><span><a href="/games/%s">%s</a><small>%s%s</small></span><b>%s</b></li>',
+            esc(s.PlaceId or 0), esc(name or ("Place " .. tostring(s.PlaceId or "?"))), esc(s.Version or ""),
+            s.FirstSeen and (" &middot; up " .. duration(now - s.FirstSeen)) or "",
+            n and string.format("%d player%s", n, n == 1 and "" or "s") or "starting")
+    end
+    echo(string.format('<section class="ov-card"><h3>Game servers</h3>%s</section>',
+        #rows > 0 and ('<ul class="ov-list">' .. table.concat(rows) .. "</ul>") or '<p class="ov-empty">No game servers are running.</p>'))
+end
+
+if canModerate and db then
+    local recent = db:QueryTyped("SELECT Id, Name, DisplayName, JoinDate, Rank FROM User WHERE PasswordHash IS NOT NULL ORDER BY JoinDate DESC, Id DESC LIMIT 8;") or {}
+    local rows = {}
+    for _, u in ipairs(recent) do
+        local avatar = siteTarget == "master" and ("/fed/v1/headshot?handle=" .. enc(u.Name))
+            or string.format("/emu-thumbnail?assetId=%d&type=AvatarHeadShot", u.Id)
+        rows[#rows + 1] = string.format([[<li><img src="%s" alt="" loading="lazy" onerror="this.style.visibility='hidden'">
+            <span><a href="/control-panel?category=users&amp;q=%s">%s</a><small>%s</small></span><small>%s</small></li>]],
+            esc(avatar), enc(u.Name), esc(u.Name), esc((u.DisplayName or "") ~= u.Name and u.DisplayName or ""), esc(ago(u.JoinDate)))
+    end
+    echo(string.format('<section class="ov-card"><h3>Recently signed up</h3>%s</section>',
+        #rows > 0 and ('<ul class="ov-list ov-people">' .. table.concat(rows) .. "</ul>") or '<p class="ov-empty">Nobody has signed up yet.</p>'))
+
+    local reports = db:QueryTyped("SELECT Id, CreatedAt, TargetType, TargetName, Reason FROM Report WHERE Status = 'open' ORDER BY CreatedAt DESC LIMIT 5;") or {}
+    rows = {}
+    for _, r in ipairs(reports) do
+        rows[#rows + 1] = string.format('<li><span>%s <b>%s</b><small>%s</small></span><small>%s</small></li>',
+            esc(r.TargetType), esc(r.TargetName or ""), esc(r.Reason or ""), esc(ago(r.CreatedAt)))
+    end
+    echo(string.format('<section class="ov-card"><h3><a href="/control-panel?category=reports">Open reports</a></h3>%s</section>',
+        #rows > 0 and ('<ul class="ov-list">' .. table.concat(rows) .. "</ul>") or '<p class="ov-empty">Nothing to review.</p>'))
+
+    local events = db:QueryTyped("SELECT CreatedAt, ActorName, Summary FROM AuditLog ORDER BY Id DESC LIMIT 8;") or {}
+    rows = {}
+    for _, e in ipairs(events) do
+        rows[#rows + 1] = string.format('<li><span>%s<small>%s</small></span><small>%s</small></li>',
+            esc(e.Summary or ""), esc(e.ActorName ~= "" and ("by " .. e.ActorName) or ""), esc(ago(e.CreatedAt)))
+    end
+    echo(string.format('<section class="ov-card ov-wide"><h3><a href="/control-panel?category=auditlog">Recent staff activity</a></h3>%s</section>',
+        #rows > 0 and ('<ul class="ov-list">' .. table.concat(rows) .. "</ul>") or '<p class="ov-empty">Nothing yet.</p>'))
+end
+
+local shortcuts = {}
+for _, s in ipairs({
+    { "users", "Users", { "ban", "users.rank", "users.password", "users.signout" } },
+    { "reports", "Reports", { "ban" } },
+    { "items", "Items", { "items.write", "items.edit" } },
+    { "pages", "Pages", { "site.pages" } },
+    { "registry", "Registry", { "control_panel.execute" } },
+    { "logs", "Logs", { "control_panel.execute" } },
+    { "emergency", "Emergency", { "emergency" } },
+}) do
+    for _, p in ipairs(s[3]) do
+        if has_permission(p) then
+            shortcuts[#shortcuts + 1] = string.format('<a class="cp-link-btn" href="/control-panel?category=%s">%s</a>', s[1], s[2])
+            break
+        end
+    end
+end
+if #shortcuts > 0 then
+    echo('<section class="ov-card ov-wide"><h3>Shortcuts</h3><div class="cp-actions">' .. table.concat(shortcuts) .. "</div></section>")
+end
+
+echo("</div></div>")
+?>

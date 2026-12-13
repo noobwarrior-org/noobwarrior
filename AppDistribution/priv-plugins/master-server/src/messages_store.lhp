@@ -1,0 +1,123 @@
+<?lua
+-- ////////////////////////////////////////////////////////////////////////////////
+-- noobWarrior
+-- Plugin: Master Server
+-- File: messages_store.lhp
+-- Description: Where this site's messages live, for http-base's Messages page. Received messages are in
+--              Message; messages sent to other servers are the "dm" entries of OutboundMessage.
+-- Started by: Hattozo
+-- Started on: 12/13/2026
+-- ////////////////////////////////////////////////////////////////////////////////
+local fed = _G.MASTERSERVER_FEDERATION
+local function db() return _G.MASTERSERVER_DB end
+local function first(rows) return type(rows) == "table" and rows[1] or nil end
+
+-- "dm\nrecipient\nbody", the signed form an outbound message is kept in.
+local function outboundBody(canonical)
+    return (tostring(canonical or ""):match("^dm\n[^\n]*\n(.*)$")) or ""
+end
+
+local function person(identity)
+    identity = tostring(identity or "")
+    local name, domain = fed.ParseIdentity(identity)
+    local isLocal = name ~= nil and fed.IsLocalDomain(domain)
+    local label = isLocal and name or identity
+    local localName = isLocal and name or (name == nil and identity or nil)
+    return {
+        Label = label,
+        Url = _G.MASTERSERVER_PROFILE_URL(localName and _G.MASTERSERVER_FULL_IDENTITY(localName) or identity),
+        Avatar = localName and ("/fed/v1/headshot?handle=" .. _G.MASTERSERVER_URL_ENCODE(localName)) or nil,
+        ReplyTo = isLocal and name or identity,
+    }
+end
+
+local function shapeReceived(row)
+    local from = person(row.FromIdentity)
+    return {
+        Key = "m" .. row.Id, Box = tonumber(row.ArchivedFlag) == 1 and "archive" or "inbox",
+        OtherLabel = from.Label, OtherUrl = from.Url, Avatar = from.Avatar, ReplyTo = from.ReplyTo,
+        Subject = row.Subject, Body = row.Body, Created = row.CreatedTimestamp, Unread = tonumber(row.ReadFlag) == 0,
+    }
+end
+
+local function shapeSent(row)
+    local to = person(row.ToIdentity)
+    return {
+        Key = row.Src .. row.Id, Box = "sent",
+        OtherLabel = to.Label, OtherUrl = to.Url, Avatar = to.Avatar,
+        Subject = row.Subject, Body = row.Src == "o" and outboundBody(row.Body) or row.Body, Created = row.CreatedTimestamp,
+    }
+end
+
+local SENT = [[SELECT 'm' AS Src, Id, ToUsername AS ToIdentity, Subject, Body, CreatedTimestamp FROM Message WHERE FromUserId = ?
+    UNION ALL
+    SELECT 'o' AS Src, Id, ToIdentity, NULL AS Subject, Body, CreatedTimestamp FROM OutboundMessage
+        WHERE FromUserId = ? AND substr(Body, 1, 3) = 'dm' || char(10)]]
+
+messagesStore = {
+    sendUrl = "/v1/messages/send",
+    actionUrl = "/v1/messages/action",
+    recipientPlaceholder = "Username, or username@domain for another server",
+    composeNote = "You can message anyone on this server, or someone on another master server as <code>name@domain</code>. Subjects are only kept for people on this server.",
+}
+
+function messagesStore.unread(me)
+    local r = first(db():QueryTyped("SELECT COUNT(*) AS N FROM Message WHERE ToUserId = ? AND ReadFlag = 0 AND ArchivedFlag = 0;", me))
+    return r and tonumber(r.N) or 0
+end
+
+function messagesStore.count(box, me)
+    local r
+    if box == "sent" then
+        r = first(db():QueryTyped("SELECT COUNT(*) AS N FROM (" .. SENT .. ");", me, me))
+    else
+        r = first(db():QueryTyped("SELECT COUNT(*) AS N FROM Message WHERE ToUserId = ? AND ArchivedFlag = ?;", me, box == "archive" and 1 or 0))
+    end
+    return r and tonumber(r.N) or 0
+end
+
+function messagesStore.list(box, me, limit, offset)
+    local out = {}
+    if box == "sent" then
+        for _, row in ipairs(db():QueryTyped(SENT .. " ORDER BY CreatedTimestamp DESC LIMIT ? OFFSET ?;", me, me, limit, offset) or {}) do
+            out[#out + 1] = shapeSent(row)
+        end
+    else
+        for _, row in ipairs(db():QueryTyped("SELECT * FROM Message WHERE ToUserId = ? AND ArchivedFlag = ? ORDER BY CreatedTimestamp DESC, Id DESC LIMIT ? OFFSET ?;",
+            me, box == "archive" and 1 or 0, limit, offset) or {}) do
+            out[#out + 1] = shapeReceived(row)
+        end
+    end
+    return out
+end
+
+function messagesStore.get(key, me)
+    local src, id = tostring(key or ""):match("^([mo])(%d+)$")
+    id = tonumber(id)
+    if id == nil then return nil end
+    if src == "o" then
+        local row = first(db():QueryTyped("SELECT 'o' AS Src, Id, ToIdentity, NULL AS Subject, Body, CreatedTimestamp FROM OutboundMessage WHERE Id = ? AND FromUserId = ? AND substr(Body, 1, 3) = 'dm' || char(10);", id, me))
+        return row and shapeSent(row) or nil
+    end
+    local row = first(db():QueryTyped("SELECT * FROM Message WHERE Id = ? AND (ToUserId = ? OR FromUserId = ?);", id, me, me))
+    if row == nil then return nil end
+    if tonumber(row.ToUserId) == tonumber(me) then return shapeReceived(row) end
+    row.Src, row.ToIdentity = "m", row.ToUsername
+    return shapeSent(row)
+end
+
+function messagesStore.set(key, me, action)
+    local id = tonumber(tostring(key or ""):match("^m(%d+)$"))
+    if id == nil then return false end
+    if first(db():QueryTyped("SELECT 1 AS Ok FROM Message WHERE Id = ? AND ToUserId = ?;", id, me)) == nil then return false end
+    local sql = ({
+        read = "UPDATE Message SET ReadFlag = 1 WHERE Id = ?;",
+        unread = "UPDATE Message SET ReadFlag = 0 WHERE Id = ?;",
+        archive = "UPDATE Message SET ArchivedFlag = 1 WHERE Id = ?;",
+        unarchive = "UPDATE Message SET ArchivedFlag = 0 WHERE Id = ?;",
+    })[action]
+    if sql == nil then return false end
+    db():QueryTyped(sql, id)
+    return true
+end
+?>

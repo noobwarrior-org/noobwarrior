@@ -564,8 +564,13 @@ function http_base.AttachToServer(srv, params)
                 if buffer.len(data) == 0 then
                     error("Failed to read binary data from "..uri_without_params)
                 end
-                local mimeType = file_extension_map[http_base.GetFileExtension(uri_without_params)]
+                local extension = http_base.GetFileExtension(uri_without_params)
+                local mimeType = file_extension_map[extension]
                 req:AddHeader("Content-Type", mimeType == nil and "application/octet-stream" or mimeType)
+                -- Stylesheets and scripts change with every update, and browsers otherwise keep a stale copy.
+                if extension == "css" or extension == "js" then
+                    req:AddHeader("Cache-Control", "no-cache")
+                end
                 req:SendReply(200, nil, data)
             else
                 print("File", uri_without_params, "doesn't exist!")

@@ -229,11 +229,17 @@ for i, v in ipairs(visible) do
 end
 nav[#nav + 1] = '<a href="#ie-danger">Delete</a>'
 
+local iconUrl = string.format("/v1/items/icon?db=%s&type=%s&id=%d&t=%d", urlEncode(db:GetFileName()), urlEncode(itemType), id, os.time())
+if itemType == "User" then
+    iconUrl = siteTarget == "master" and ("/fed/v1/headshot?handle=" .. urlEncode(itemName))
+        or string.format("/emu-thumbnail?assetId=%d&type=AvatarHeadShot", id)
+end
+
 echo(string.format([[<div class="ie-head">
-    <img class="ie-icon" src="/v1/items/icon?db=%s&amp;type=%s&amp;id=%d&amp;t=%d" alt="" onerror="this.remove()">
+    <img class="ie-icon" src="%s" alt="" onerror="this.remove()">
     <div class="ie-title"><h2>%s</h2><span>%s #%d in %s</span></div>
     <div class="ie-head-actions"><a class="ia-btn" href="%s">View on the site</a><a class="ia-btn ia-btn-ghost" href="%s">Back to the list</a></div>
-</div>]], urlEncode(db:GetFileName()), urlEncode(itemType), id, os.time(), esc(itemName), esc(itemType), id, esc(db:GetFileName()),
+</div>]], esc(iconUrl), esc(itemName), esc(itemType), id, esc(db:GetFileName()),
     esc(viewUrl), esc(listUrl)))
 
 if lockedReason then

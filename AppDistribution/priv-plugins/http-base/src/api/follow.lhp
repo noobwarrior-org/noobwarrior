@@ -1,0 +1,33 @@
+<?lua
+-- ////////////////////////////////////////////////////////////////////////////////
+-- noobWarrior
+-- Plugin: HTTP Server Base
+-- File: api/follow.lhp
+-- Description: Follows or unfollows an account on this server.
+-- Started by: Hattozo
+-- Started on: 12/13/2026
+-- ////////////////////////////////////////////////////////////////////////////////
+include("plugin://http-base@noobwarrior.org/src/follows_common.lhp")
+
+local back = tostring(_POST["back"] or "/")
+if back:sub(1, 1) ~= "/" or back:sub(1, 2) == "//" then back = "/" end
+
+if _SERVER.REQUEST_METHOD ~= "POST" then
+    http_response_code(405)
+    die("Request method needs to be POST")
+end
+if not (_USER and _USER.Id) then
+    header("Location: /login")
+    http_response_code(302)
+    die("")
+end
+
+local other = tonumber(_POST["userId"])
+local exists = other and core.GetMasterDatabase():QueryTyped("SELECT 1 AS Ok FROM User WHERE Id = ?;", other)
+if other and other ~= tonumber(_USER.Id) and type(exists) == "table" and exists[1] then
+    follows.set(_USER.Id, other, _POST["action"] ~= "unfollow")
+end
+header("Location: " .. back)
+http_response_code(302)
+die("")
+?>

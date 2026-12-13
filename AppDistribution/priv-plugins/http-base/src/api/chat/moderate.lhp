@@ -45,6 +45,12 @@ elseif action == "unmute" then
     chat.Unmute(_POST["user_id"])
     audit("chat.moderate", u and u.Name or "", string.format("Unmuted %s from chat.", u and u.Name or "someone"))
     done("msg", "Unmuted.")
+elseif action == "room-pin" or action == "room-unpin" then
+    local ok, err = chat.SetRoomPinned(_USER, _POST["conversation"], action == "room-pin")
+    if not ok then done("err", err) end
+    local c = chat.Conversation(_POST["conversation"])
+    audit("chat.rooms", c and c.Title or "", string.format("%s the chat room \"%s\".", action == "room-pin" and "Pinned" or "Unpinned", c and c.Title or ""))
+    done("msg", action == "room-pin" and "Room pinned." or "Room unpinned.")
 elseif action == "room-close" or action == "room-open" then
     local ok, err = chat.SetRoomClosed(_USER, _POST["conversation"], action == "room-close")
     if not ok then done("err", err) end

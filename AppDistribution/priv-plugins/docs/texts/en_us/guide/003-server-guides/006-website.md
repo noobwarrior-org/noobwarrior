@@ -1,7 +1,14 @@
 # Running your website
-The emulator and the master server each have a website, and most of what you'll do to run it happens in its control panel. This page covers resetting people's passwords, editing items, deciding which pages exist and who sees them, editing the header, and changing any setting from the browser.
+The emulator and the master server each have a website, and most of what you'll do to run it happens in its control panel. This page covers the Overview, resetting people's passwords, editing items, pinning chat rooms, deciding which pages exist and who sees them, editing the header, and changing any setting from the browser.
 
 Both sites work the same way. Settings for the emulator's site start with `emu.` and the master server's with `master.`, so the two can look different even when they run on the same machine.
+
+# Overview
+The control panel opens on **Overview**, a summary of what's happening on the server. Everyone who can open the control panel sees the basics: whether the emulator is running, lockdown and registration status, how many players are in game, the game servers that are running, and how many accounts there are.
+
+Higher ranks see more. Moderators also get the open reports, the newest accounts and recent staff activity from the audit log. Anyone with `emu.permissions.control_panel.status` (Administrator by default) also sees how busy the machine is: how long noobWarrior has been running, CPU load, memory and free disk space. Load and memory can't be measured on every system, and anything that can't is left out.
+
+The server's name, tagline, icon and favicon (the little picture in the browser tab) are in **Branding**, under Server Settings. Without a favicon, the icon is used instead.
 
 # Passwords
 ## Resetting someone's password
@@ -68,12 +75,24 @@ Items in a read-only database can be looked at but not changed. For accounts, th
 
 Editing needs `emu.permissions.items.edit` (Administrator by default), and uploading new items still needs `emu.permissions.items.write`.
 
+# The home feed
+Above the feed on the home page, players can choose whose posts they see: **Everyone**, their **Friends**, people they **Follow**, people in their **Groups**, or on a master server **This server**, which leaves out posts from federated servers. Their choice is remembered on that browser. Anyone can follow an account from its profile.
+
+You choose what new visitors see with `emu.feed.default_filter` (and `master.feed.default_filter` for the master server), and which of the choices exist with `emu.feed.filters`. Take every choice but one out of that list and the choices disappear.
+
+# Pinned chat rooms
+Staff with `emu.permissions.chat.rooms` can pin a chat room, either with **Pin** at the top of the room in the chat panel or from the control panel's **Chat** section. A pinned room is listed first in everyone's Rooms tab and at the top of their Chats tab, even if they haven't joined it yet, so it's a good place for announcements.
+
+Whoever made a group chat or a room can rename it, and give a room a description, from **Edit** at the top of the chat. They can also remove people from a group chat. Staff can do the same to any chat: `emu.permissions.chat.moderate` for group chats, and `emu.permissions.chat.rooms` or `emu.permissions.chat.moderate` for rooms.
+
 # The registry
 Everything noobWarrior can be configured with lives in `registry.luau` in its data folder. **Registry**, under System Administration, shows all of it with each setting's description, so you can change things without opening the file or restarting.
 
-Search by name or by words in the description. A setting that's true or false gets a dropdown, a number gets a number box, and lists like `emu.roles` are edited as JSON. Settings that look like passwords, secrets or tokens are never shown. Leave one empty to keep it as it is, or type a new value to replace it.
+It's laid out like a registry editor. The tree on the left holds the groups settings are filed under, like `emu` and inside it `auth`, and clicking one shows its settings on the right with their descriptions. The bar at the top shows where you are, and each part of it goes back to that group. Searching by name or by words in a description lists every match across the whole registry instead.
 
-Saving writes the file at once. Some settings, like ports, only take effect after a restart, and their description says so. **Delete** removes a setting, and noobWarrior puts back its default the next time it starts, which makes it the easiest way to undo a change you're unsure about. **Add a setting**, at the bottom, is for settings that don't exist yet, such as ones a plugin reads but never writes a default for.
+A setting that's true or false gets a dropdown, a number gets a number box, and lists like `emu.roles` are edited as JSON. The colored badge beside each name shows its type. Settings that look like passwords, secrets or tokens are never shown. Leave one empty to keep it as it is, or type a new value to replace it.
+
+Saving writes the file at once. Some settings, like ports, only take effect after a restart, and their description says so. The **×** button deletes a setting, and noobWarrior puts back its default the next time it starts, which makes it the easiest way to undo a change you're unsure about. **Add a setting here**, at the bottom, starts the name with the group you're in. It's for settings that don't exist yet, such as ones a plugin reads but never writes a default for.
 
 This is host access: a wrong value can stop the server from starting or lock people out. That's why it needs `emu.permissions.control_panel.execute`, which only rank 255 has by default.
 

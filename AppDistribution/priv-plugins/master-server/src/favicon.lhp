@@ -1,0 +1,11 @@
+<?lua
+-- ////////////////////////////////////////////////////////////////////////////////
+-- noobWarrior
+-- File: favicon.lhp
+-- Description: Serves this site's favicon, set from the control panel's Branding section.
+-- Started by: Hattozo
+-- Started on: 12/13/2026
+-- ////////////////////////////////////////////////////////////////////////////////
+include("plugin://http-base@noobwarrior.org/src/favicon_common.lhp")
+favicon.serve("master", "/master/icon")
+?>

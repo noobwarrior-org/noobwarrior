@@ -1340,7 +1340,8 @@ local function dmCanonical(toUsername, body)
     return table.concat({ "dm", tostring(toUsername):lower(), tostring(body) }, "\n")
 end
 
-function fed.SendMessage(fromUserId, fromUsername, toIdentity, body)
+-- subject is only kept for messages to this server's own accounts.
+function fed.SendMessage(fromUserId, fromUsername, toIdentity, body, subject)
     local toUser, toDomain = fed.ParseIdentity(toIdentity)
     if not toUser then toUser, toDomain = tostring(toIdentity), _G.MASTERSERVER_DOMAIN() end
     if blank(body) then return false, "message body is empty" end
@@ -1354,8 +1355,8 @@ function fed.SendMessage(fromUserId, fromUsername, toIdentity, body)
             return false, "that user is not accepting messages from you"
         end
         db():QueryTyped(
-            "INSERT INTO Message (FromIdentity, ToUserId, ToUsername, Body, Verified) VALUES (?, ?, ?, ?, 1);",
-            fromIdentity, recipient.Id, recipient.Name, body)
+            "INSERT INTO Message (FromIdentity, ToUserId, ToUsername, Body, Verified, Subject, FromUserId) VALUES (?, ?, ?, ?, 1, NULLIF(?, ''), ?);",
+            fromIdentity, recipient.Id, recipient.Name, body, tostring(subject or ""), fromUserId)
         return true
     end
     if fed.PeerAllows(toDomain, "AllowMessaging") == false then

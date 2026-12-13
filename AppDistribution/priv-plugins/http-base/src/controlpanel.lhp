@@ -19,7 +19,7 @@ if not has_permission("access.control_panel") then
 end
 
 local category_permissions = {
-    general       = "control_panel.execute",
+    branding      = "control_panel.execute",
     registration  = "items.write",
     items         = { "items.write", "items.edit" },
     databases     = "items.write",
@@ -58,20 +58,17 @@ local function may_open(category)
     return has_permission(permission)
 end
 
-if _GET["category"] == nil then
-    local category = "general"
-    if not may_open(category) then
-        -- The general category has pretty high permissions, so most staff won't be able to open it.
-        -- Redirect here because this is the first category with the lowest permission
-        category = "users"
-    end
-    header("Location: /control-panel?category="..category)
+if _GET["category"] == nil or _GET["category"] == "general" then
+    local query = _SERVER.QUERY_STRING or ""
+    local rest = _GET["category"] == "general" and query:gsub("^category=general&?", ""):gsub("&category=general", "") or ""
+    header("Location: /control-panel?category=" .. (_GET["category"] == "general" and "branding" or "overview") .. (rest ~= "" and ("&" .. rest) or ""))
     http_response_code(302)
     return
 end
 
 local button_names = {
-    ["general"] = "General",
+    ["overview"] = "Overview",
+    ["branding"] = "Branding",
     ["registration"] = "Registration",
     ["items"] = "Items",
     ["databases"] = "Databases",
@@ -106,6 +103,17 @@ if cpExtraSections then
     end
 end
 
+-- Lucide icon file names, in static/img/lucide.
+local button_icons = {
+    overview = "layout-dashboard", branding = "palette", registration = "user-plus", items = "package",
+    databases = "database", plugins = "puzzle", forums = "messages-square", avatar = "person-standing",
+    banners = "megaphone", styles = "paintbrush", pages = "file-text", header = "panel-top",
+    email = "mail", registry = "folder-tree", taskscheduler = "calendar-clock", filesystem = "hard-drive",
+    shell = "square-terminal", logs = "scroll-text", users = "users", invites = "ticket",
+    auditlog = "history", reports = "flag", chat = "message-circle", bans = "ban", ranks = "shield",
+    emergency = "siren", about = "info", federation = "network",
+}
+
 local function SetupSidebar(categories)
     for _, category in categories do
         local areThereAnyButtons = false
@@ -121,10 +129,13 @@ local function SetupSidebar(categories)
         for i, buttonName in category.Buttons do
             if not may_open(buttonName) then
                 -- skip: hiding the link is only cosmetic, the body check below is the real gate
-            elseif buttonName ~= "emergency" then
-                echo(string.format("<a href=\"control-panel?category=%s\" class=\"%s\">%s</a>", buttonName, _GET["category"] == buttonName and "active" or "", button_names[buttonName]))
             else
-                echo(string.format("<a href=\"control-panel?category=%s\" class=\"%s\" style=\"color: var(--nw-error);\">%s</a>", buttonName, _GET["category"] == buttonName and "active" or "", button_names[buttonName]))
+                local icon = button_icons[buttonName]
+                echo(string.format('<a href="control-panel?category=%s" class="cp-nav-link%s"%s>%s%s</a>', buttonName,
+                    _GET["category"] == buttonName and " active" or "",
+                    buttonName == "emergency" and ' style="color: var(--nw-error);"' or "",
+                    icon and string.format('<span class="nw-icon" style="--icon: url(/img/lucide/%s.svg)" aria-hidden="true"></span>', icon) or "",
+                    button_names[buttonName]))
             end
         end
         if areThereAnyButtons then
@@ -141,9 +152,14 @@ end
             <?lua
                 local sidebarCats = {
                     {
+                        Buttons = {
+                            "overview"
+                        }
+                    },
+                    {
                         Name = "Server Settings",
                         Buttons = {
-                            "general",
+                            "branding",
                             "registration",
                             "items",
                             "databases",
@@ -231,8 +247,9 @@ end
                 return
             end
         ?>
-        <?lua if _GET["category"] == "general" then ?>
-            <!-- General -->
+        <?lua if _GET["category"] == "overview" then ?>
+            <?lua include("cp_overview.lhp") ?>
+        <?lua elseif _GET["category"] == "branding" then ?>
             <?lua
             local general = cpGeneral
             local gesc = function(v)
@@ -240,7 +257,7 @@ end
             end
 
             if general == nil or general.SaveUrl == nil then
-                echo("<p>This server does not expose its general settings here.</p>")
+                echo("<p>This server does not expose its branding settings here.</p>")
             else
                 local prefix = general.Prefix or "emu"
                 if _GET["err"] then
@@ -253,9 +270,10 @@ end
                 local title = reg.GetKeyValue(prefix .. ".branding.title") or ""
                 local tagline = reg.GetKeyValue(prefix .. ".branding.tagline") or ""
                 local iconSet = tostring(reg.GetKeyValue(prefix .. ".branding.icon") or "") ~= ""
+                local faviconSet = tostring(reg.GetKeyValue(prefix .. ".branding.favicon") or "") ~= ""
 
                 echo(string.format([[
-                    <p class="cp-note">This category contains the first things you would think of when setting up a server, like a name and tagline.</p>
+                    <p class="cp-note">Your server's name, tagline, icon and favicon.</p>
                     <form class="cp-form" action="%s" method="post" enctype="multipart/form-data">
                         <div class="cp-field">
                             <label for="branding-title">Name</label>
@@ -275,11 +293,22 @@ end
                             <p class="cp-note">PNG, JPEG, GIF, BMP or WebP, up to 4 MB. A square image looks best.</p>
                             %s
                         </div>
+                        <div class="cp-field">
+                            <label for="branding-favicon">Favicon</label>
+                            <div class="cp-icon-row">
+                                <img class="cp-icon-preview" src="/favicon.ico?v=%d" alt="Current favicon" style="width: 32px; height: 32px;">
+                                <input type="file" id="branding-favicon" name="favicon" accept="image/x-icon,image/vnd.microsoft.icon,image/png,image/gif,image/jpeg,image/webp">
+                            </div>
+                            <p class="cp-note">The small picture in the browser tab. ICO, PNG, GIF, JPEG or WebP, up to 1 MB; 32 by 32 or 64 by 64 looks sharpest. Without one, the icon above is used.</p>
+                            %s
+                        </div>
                         <div class="cp-actions"><button type="submit">Save changes</button></div>
                     </form>
                 ]], gesc(general.SaveUrl), gesc(title), gesc(tagline),
                     gesc(general.IconUrl or "/emu/icon"), os.time(),
-                    iconSet and [[<label class="cp-check"><input type="checkbox" name="removeIcon" value="1"> Remove the current icon</label>]] or ""))
+                    iconSet and [[<label class="cp-check"><input type="checkbox" name="removeIcon" value="1"> Remove the current icon</label>]] or "",
+                    os.time(),
+                    faviconSet and [[<label class="cp-check"><input type="checkbox" name="removeFavicon" value="1"> Remove the favicon</label>]] or ""))
             end
             ?>
         <?lua elseif _GET["category"] == "items" then ?>

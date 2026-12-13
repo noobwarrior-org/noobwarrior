@@ -3,134 +3,230 @@
 -- noobWarrior
 -- Plugin: Master Server
 -- File: servers.lhp
--- Description:
+-- Description: The server browser: game servers running on the emulators that announce to this master and
+--              its peers, and the games those emulators list.
 -- Started by: Hattozo
 -- Started on: 6/25/2026
 -- ////////////////////////////////////////////////////////////////////////////////
 pageTitle = "Servers"
 include("header.lhp")
-?>
 
-<h1>Game Servers</h1>
-<p>Running game servers hosted across noobWarrior server emulators. Pick one to join.</p>
+local esc, enc = _G.MASTERSERVER_HTML_ESCAPE, _G.MASTERSERVER_URL_ENCODE
+local fed = _G.MASTERSERVER_FEDERATION
+local now = os.time()
 
-<?lua
+local function duration(seconds)
+    seconds = math.max(0, math.floor(tonumber(seconds) or 0))
+    local d, h, m = seconds // 86400, (seconds % 86400) // 3600, (seconds % 3600) // 60
+    if d > 0 then return string.format("%dd %dh", d, h) end
+    if h > 0 then return string.format("%dh %dm", h, m) end
+    return string.format("%dm", math.max(1, m))
+end
+
+local function hostPart(ip)
+    ip = tostring(ip or "")
+    if ip:find(":", 1, true) and ip:sub(1, 1) ~= "[" then return "[" .. ip .. "]" end
+    return ip
+end
+
+-- Hosted games know their icon; a running server finds its game's icon through the same emulator and place.
+local localGames = fed.LocalGames() or {}
+local peerGames = fed.AggregatePeerGames() or {}
+local iconFor = {}
+local function gameKey(ip, port, placeId) return tostring(ip) .. "|" .. tostring(port) .. "|" .. tostring(placeId) end
+local function iconUrl(g)
+    if g.IconHash == nil or g.IconHash == "" then return nil end
+    if not _G.MASTERSERVER_BLANK(g.PeerDomain) then
+        return "/fed/v1/game-icon?hash=" .. enc(g.IconHash) .. "&domain=" .. enc(g.PeerDomain)
+    end
+    return "/v1/emu-game-icon?hash=" .. enc(g.IconHash)
+end
+for _, g in ipairs(localGames) do iconFor[gameKey(g.EmulatorIp, g.EmulatorPort, g.RootPlaceId)] = iconUrl(g) end
+for _, g in ipairs(peerGames) do iconFor[gameKey(g.EmulatorIp, g.EmulatorPort, g.RootPlaceId)] = iconUrl(g) end
+
 _G.MASTERSERVER_SWEEP_EMU_SERVERS()
-
-local rows = {}
+local running = {}
 for _, node in pairs(_G.EMU_SERVERS) do
     for _, s in pairs(node.Servers or {}) do
-        rows[#rows + 1] = { node = node, srv = s }
+        running[#running + 1] = {
+            Game = _G.MASTERSERVER_RESOLVE_PLACE_NAME(s.PlaceId), PlaceId = s.PlaceId,
+            Icon = iconFor[gameKey(node.Ip, node.Port, s.PlaceId)],
+            Emulator = (node.Name ~= nil and node.Name ~= "") and node.Name or (node.Ip .. ":" .. tostring(node.Port)),
+            Host = node.HostName ~= "" and node.HostName or nil, Ip = node.Ip, Port = node.Port,
+            Players = tonumber(s.Players), Version = s.Version, Since = s.FirstSeen,
+            Reachable = node.Reachable, LatencyMs = node.LatencyMs,
+            Join = string.format("/join?emu=%s&port=%d&placeId=%s&serverId=%d", enc(node.Ip), tonumber(node.Port) or 0,
+                enc(tostring(s.PlaceId or "")), tonumber(s.Pid) or 0),
+            Wasm = core.HasWasmClient() and tonumber(s.PlaceId) and tonumber(s.PlaceId) > 0
+                and string.format("/play/wasm?emu=%s&port=%d&placeId=%s", enc(node.Ip), tonumber(node.Port) or 0, enc(tostring(s.PlaceId))) or nil,
+        }
     end
 end
+for _, s in ipairs(fed.AggregatePeerServers() or {}) do
+    running[#running + 1] = {
+        Game = _G.MASTERSERVER_RESOLVE_PLACE_NAME(s.PlaceId), PlaceId = s.PlaceId,
+        Icon = iconFor[gameKey(s.EmulatorIp, s.EmulatorPort, s.PlaceId)],
+        Emulator = (s.EmulatorName ~= nil and s.EmulatorName ~= "") and s.EmulatorName or "Unnamed emulator",
+        Ip = s.EmulatorIp, Port = s.EmulatorPort, Peer = s.PeerDomain,
+        Players = tonumber(s.Players), Version = s.Version,
+        Join = tostring(s.PeerBaseUrl or "") .. string.format("/join?emu=%s&port=%d&placeId=%s&serverId=%d",
+            enc(tostring(s.EmulatorIp or "")), tonumber(s.EmulatorPort) or 0, enc(tostring(s.PlaceId or "")), tonumber(s.ServerId) or 0),
+    }
+end
+table.sort(running, function(a, b) return (a.Players or 0) > (b.Players or 0) end)
 
--- Show the busiest/most recently seen first
-table.sort(rows, function(a, b)
-    return (a.srv.LastSeen or 0) > (b.srv.LastSeen or 0)
-end)
+local totalPlayers = 0
+for _, r in ipairs(running) do totalPlayers = totalPlayers + (r.Players or 0) end
 
-if #rows == 0 then
-    echo([[<p class="server-list-empty">No game servers are online right now.</p>]])
+-- Without a game icon, the emulator's own icon; a browser on an https page won't load it from http and shows the letter.
+local function icon(url, name, r)
+    local initial = esc((tostring(name or "?"):match("[%w]") or "?"):upper())
+    url = url or (r.Ip and string.format("http://%s:%d/emu/icon", hostPart(r.Ip), tonumber(r.Port) or 0)) or nil
+    return string.format('<span class="sv-icon"><span>%s</span>%s</span>', initial,
+        url and string.format('<img src="%s" alt="" loading="lazy" onerror="this.remove()">', esc(url)) or "")
+end
+
+local function pingCell(r)
+    if r.Ip == nil then return '<span class="sv-ping">-</span>' end
+    return string.format('<span class="sv-ping" data-host="%s" data-port="%d"%s>%s</span>', esc(hostPart(r.Ip)), tonumber(r.Port) or 0,
+        r.LatencyMs and string.format(' data-master-ms="%d"', r.LatencyMs) or "",
+        r.LatencyMs and string.format("%d ms", r.LatencyMs) or "-")
+end
+
+local function row(r, hosted)
+    local facts = {}
+    local function fact(label, value) if value ~= nil and value ~= "" then facts[#facts + 1] = string.format("<dt>%s</dt><dd>%s</dd>", label, value) end end
+    fact("Emulator", esc(r.Emulator))
+    fact("Address", r.Ip and esc(hostPart(r.Ip) .. ":" .. tostring(r.Port)) or nil)
+    fact("Hosted by", r.Host and esc(r.Host) or nil)
+    fact("Listed on", esc(r.Peer or _G.MASTERSERVER_DOMAIN()))
+    fact("Engine", r.Version and r.Version ~= "" and esc(r.Version) or nil)
+    fact("Place id", r.PlaceId and esc(r.PlaceId) or nil)
+    fact("Running for", r.Since and duration(now - r.Since) or nil)
+    if r.Reachable == false then fact("Status", '<span class="sv-bad">This master couldn\'t reach it lately</span>') end
+    local badges = r.Badges or ""
+    if r.Peer then badges = badges .. ' <span class="sv-badge">via ' .. esc(r.Peer) .. "</span>" end
+    return string.format([[<li class="sv-row">
+        <details>
+            <summary>
+                %s
+                <span class="sv-main"><span class="sv-game">%s%s</span><small>%s%s</small></span>
+                %s
+                <span class="sv-players"><b>%s</b><small>players</small></span>
+                <a class="sv-btn sv-btn-primary" href="%s" onclick="event.stopPropagation()">Join</a>
+                <span class="sv-chevron" aria-hidden="true"></span>
+            </summary>
+            <div class="sv-details"><dl>%s</dl>%s</div>
+        </details>
+    </li>]], icon(r.Icon, r.Game, r), esc(r.Game), badges, esc(r.Emulator), r.Host and (" &middot; hosted by " .. esc(r.Host)) or "",
+        pingCell(r), r.Players and tostring(r.Players) or "?", esc(r.Join), table.concat(facts),
+        r.Wasm and string.format('<div class="sv-actions"><a class="sv-btn" href="%s">Play in browser</a></div>', esc(r.Wasm)) or "")
+end
+?>
+<link rel="stylesheet" href="/css/servers.css">
+<div class="sv-page">
+    <div class="sv-head">
+        <div>
+            <h1>Servers</h1>
+            <p>Game servers running on the noobWarrior server emulators that announce themselves here and on federated master servers.</p>
+        </div>
+        <div class="sv-totals">
+            <span><b><?lua echo(tostring(#running)) ?></b> server<?lua echo(#running == 1 and "" or "s") ?></span>
+            <span><b><?lua echo(tostring(totalPlayers)) ?></b> player<?lua echo(totalPlayers == 1 and "" or "s") ?></span>
+        </div>
+    </div>
+
+    <h2 class="sv-section">Running now</h2>
+<?lua
+if #running == 0 then
+    echo('<section class="sv-card"><p class="sv-empty">No game servers are running right now. Games below can still be joined: their emulator starts a server when someone does.</p></section>')
 else
-    echo([[<table class="server-list"><thead><tr>
-        <th>Game</th><th>Server Emulator</th><th>Version</th><th>Players</th><th></th>
-    </tr></thead><tbody>]])
-    for _, r in ipairs(rows) do
-        local placeId = r.srv.PlaceId
-        local gameName = _G.MASTERSERVER_RESOLVE_PLACE_NAME(placeId)
-        local emuName = (r.node.Name ~= nil and r.node.Name ~= "") and r.node.Name
-            or (r.node.Ip .. ":" .. tostring(r.node.Port))
-        local players = string.format("%d", r.srv.Players or 0)
-        local wasmBtn = ""
-        if core.HasWasmClient() and tonumber(placeId) and tonumber(placeId) > 0 then
-            wasmBtn = string.format(' <a class="join-button" href="/play/wasm?emu=%s&amp;port=%d&amp;placeId=%s">Play in Browser</a>',
-                _G.MASTERSERVER_URL_ENCODE(r.node.Ip), tonumber(r.node.Port) or 0,
-                _G.MASTERSERVER_URL_ENCODE(tostring(placeId or "")))
-        end
-        echo(string.format([[<tr>
-            <td>%s</td>
-            <td>%s</td>
-            <td>%s</td>
-            <td>%s</td>
-            <td><a class="join-button" href="/join?emu=%s&amp;port=%d&amp;placeId=%s&amp;serverId=%d">Join</a>%s</td>
-        </tr>]],
-            _G.MASTERSERVER_HTML_ESCAPE(gameName),
-            _G.MASTERSERVER_HTML_ESCAPE(emuName),
-            _G.MASTERSERVER_HTML_ESCAPE(r.srv.Version or ""),
-            players,
-            _G.MASTERSERVER_URL_ENCODE(r.node.Ip), tonumber(r.node.Port) or 0,
-            _G.MASTERSERVER_URL_ENCODE(tostring(placeId or "")), tonumber(r.srv.Pid) or 0,
-            wasmBtn))
-    end
-    echo("</tbody></table>")
-end
-
--- Running game servers pulled from peered master servers (cached briefly)
-local peerServers = _G.MASTERSERVER_FEDERATION.AggregatePeerServers()
-if peerServers and #peerServers > 0 then
-    echo([[<h2>From federated servers</h2>]])
-    echo([[<table class="server-list"><thead><tr>
-        <th>Game</th><th>Server Emulator</th><th>Source</th><th>Version</th><th></th>
-    </tr></thead><tbody>]])
-    for _, s in ipairs(peerServers) do
-        local gameName = _G.MASTERSERVER_RESOLVE_PLACE_NAME(s.PlaceId)
-        local emuName = (s.EmulatorName ~= nil and s.EmulatorName ~= "") and s.EmulatorName or "?"
-        local peerBase = tostring(s.PeerBaseUrl or "")
-        local joinHref = peerBase .. "/join?emu=" .. _G.MASTERSERVER_URL_ENCODE(tostring(s.EmulatorIp or "")) ..
-            "&amp;port=" .. tostring(tonumber(s.EmulatorPort) or 0) ..
-            "&amp;placeId=" .. _G.MASTERSERVER_URL_ENCODE(tostring(s.PlaceId or "")) ..
-            "&amp;serverId=" .. tostring(tonumber(s.ServerId) or 0)
-        echo(string.format(
-            [[<tr><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td><a class="join-button" href="%s">Join</a></td></tr>]],
-            _G.MASTERSERVER_HTML_ESCAPE(gameName), _G.MASTERSERVER_HTML_ESCAPE(emuName), _G.MASTERSERVER_HTML_ESCAPE(tostring(s.PeerDomain or "")),
-            _G.MASTERSERVER_HTML_ESCAPE(tostring(s.Version or "")), _G.MASTERSERVER_HTML_ESCAPE(joinHref)))
-    end
-    echo([[</tbody></table>]])
+    local rows = {}
+    for _, r in ipairs(running) do rows[#rows + 1] = row(r) end
+    echo('<section class="sv-card"><div class="sv-list-head"><span>Game</span><span>Ping</span><span>Players</span></div><ul class="sv-list">' .. table.concat(rows) .. "</ul></section>")
 end
 
 local hosted = {}
-for _, g in ipairs(_G.MASTERSERVER_FEDERATION.LocalGames() or {}) do hosted[#hosted + 1] = g end
-for _, g in ipairs(_G.MASTERSERVER_FEDERATION.AggregatePeerGames() or {}) do hosted[#hosted + 1] = g end
+for _, g in ipairs(localGames) do hosted[#hosted + 1] = g end
+for _, g in ipairs(peerGames) do hosted[#hosted + 1] = g end
 table.sort(hosted, function(a, b) return (tonumber(a.Players) or 0) > (tonumber(b.Players) or 0) end)
 
-echo([[<h2>Hosted games</h2>]])
-if #hosted == 0 then
-    echo([[<p class="server-list-empty">No server emulators are listing games right now.</p>]])
-else
-    local byPlaceHash = {}
-    for _, game in ipairs(_G.MASTERSERVER_GAMES.List()) do
-        if game.PlaceHash and byPlaceHash[game.PlaceHash] == nil then byPlaceHash[game.PlaceHash] = game end
-    end
-    local esc, enc = _G.MASTERSERVER_HTML_ESCAPE, _G.MASTERSERVER_URL_ENCODE
-    local me = _SESSION.User and _G.MASTERSERVER_FULL_IDENTITY(_SESSION.User.Name):lower() or nil
-    echo([[<table class="server-list"><thead><tr>
-        <th>Game</th><th>Server Emulator</th><th>Source</th><th>Players</th><th></th>
-    </tr></thead><tbody>]])
-    for _, g in ipairs(hosted) do
-        local peer = not _G.MASTERSERVER_BLANK(g.PeerDomain) and tostring(g.PeerDomain) or nil
-        local base = peer and _G.MASTERSERVER_FEDERATION.ResolveBaseUrl(peer) or ""
-        if not (peer and _G.MASTERSERVER_BLANK(base)) then
-            local joinHref = base .. string.format("/join?emu=%s&port=%d&placeId=%d",
-                enc(tostring(g.EmulatorIp or "")), tonumber(g.EmulatorPort) or 0, tonumber(g.RootPlaceId) or 0)
-            local match = byPlaceHash[_G.MASTERSERVER_GAMES.ValidHash(g.PlaceHash) or ""]
-            local badge = match
-                and string.format([[ <a class="game-badge" href="%s">%s</a>]], esc(match.Url), match.ServerOnly and "Listed" or "Workshop")
-                or [[ <span class="game-badge">Custom</span>]]
-            if not match and not peer and me and g.HostIdentity and tostring(g.HostIdentity):lower() == me
-                and _G.MASTERSERVER_GAMES.ValidHash(g.PlaceHash) then
-                badge = badge .. string.format([[ <a class="game-badge" href="/workshop?type=list-server&amp;emu=%s&amp;port=%d&amp;place=%d">List on Games</a>]],
-                    esc(enc(tostring(g.EmulatorIp or ""))), tonumber(g.EmulatorPort) or 0, tonumber(g.RootPlaceId) or 0)
-            end
-            echo(string.format([[<tr><td>%s%s</td><td>%s</td><td>%s</td><td>%d</td><td><a class="join-button" href="%s">Join</a></td></tr>]],
-                esc(tostring(g.Name or "Untitled game")), badge,
-                esc(tostring(g.EmulatorName or "")),
-                esc(peer or _G.MASTERSERVER_DOMAIN()),
-                tonumber(g.Players) or 0,
-                esc(joinHref)))
+echo('<h2 class="sv-section">Hosted games</h2>')
+local byPlaceHash = {}
+for _, game in ipairs(_G.MASTERSERVER_GAMES.List()) do
+    if game.PlaceHash and byPlaceHash[game.PlaceHash] == nil then byPlaceHash[game.PlaceHash] = game end
+end
+local me = _SESSION.User and _G.MASTERSERVER_FULL_IDENTITY(_SESSION.User.Name):lower() or nil
+local rows = {}
+for _, g in ipairs(hosted) do
+    local peer = not _G.MASTERSERVER_BLANK(g.PeerDomain) and tostring(g.PeerDomain) or nil
+    local base = peer and fed.ResolveBaseUrl(peer) or ""
+    if not (peer and _G.MASTERSERVER_BLANK(base)) then
+        local match = byPlaceHash[_G.MASTERSERVER_GAMES.ValidHash(g.PlaceHash) or ""]
+        local badges = match and string.format(' <a class="sv-badge" href="%s">%s</a>', esc(match.Url), match.ServerOnly and "Listed" or "Workshop")
+            or ' <span class="sv-badge">Custom</span>'
+        if not match and not peer and me and g.HostIdentity and tostring(g.HostIdentity):lower() == me and _G.MASTERSERVER_GAMES.ValidHash(g.PlaceHash) then
+            badges = badges .. string.format(' <a class="sv-badge" href="/workshop?type=list-server&amp;emu=%s&amp;port=%d&amp;place=%d">List on Games</a>',
+                esc(enc(tostring(g.EmulatorIp or ""))), tonumber(g.EmulatorPort) or 0, tonumber(g.RootPlaceId) or 0)
         end
+        local node
+        if not peer then
+            for _, n in pairs(_G.EMU_SERVERS) do
+                if n.Ip == g.EmulatorIp and tonumber(n.Port) == tonumber(g.EmulatorPort) then node = n end
+            end
+        end
+        rows[#rows + 1] = row({
+            Game = tostring(g.Name or "Untitled game"), PlaceId = g.RootPlaceId, Icon = iconUrl(g), Badges = badges,
+            Emulator = tostring(g.EmulatorName or ""), Host = (g.HostName or "") ~= "" and g.HostName or nil,
+            Ip = g.EmulatorIp, Port = g.EmulatorPort, Peer = peer, Players = tonumber(g.Players) or 0,
+            LatencyMs = node and node.LatencyMs or nil,
+            Join = base .. string.format("/join?emu=%s&port=%d&placeId=%d", enc(tostring(g.EmulatorIp or "")), tonumber(g.EmulatorPort) or 0, tonumber(g.RootPlaceId) or 0),
+        })
     end
-    echo([[</tbody></table>]])
+end
+if #rows == 0 then
+    echo('<section class="sv-card"><p class="sv-empty">No server emulators are listing games right now.</p></section>')
+else
+    echo('<section class="sv-card"><div class="sv-list-head"><span>Game</span><span>Ping</span><span>Players</span></div><ul class="sv-list">' .. table.concat(rows) .. "</ul></section>")
 end
 ?>
-
+    <p class="sv-note" id="sv-ping-note"></p>
+</div>
+<script>
+(() => {
+    const cells = [...document.querySelectorAll(".sv-ping[data-host]")];
+    const note = document.getElementById("sv-ping-note");
+    const paint = (cell, ms, fromMaster) => {
+        cell.textContent = ms === null ? "-" : Math.round(ms) + " ms";
+        cell.className = "sv-ping " + (ms === null ? "" : ms < 80 ? "sv-good" : ms < 180 ? "sv-ok" : "sv-slow");
+        cell.title = fromMaster ? "Measured from this master server" : "Measured from your browser";
+    };
+    for (const cell of cells) paint(cell, cell.dataset.masterMs ? Number(cell.dataset.masterMs) : null, true);
+    // A page served over https can't fetch a plain http emulator, so there only the master's measurement is shown.
+    if (location.protocol !== "http:") {
+        if (cells.length) note.textContent = "Ping is measured from this master server, not from you.";
+        return;
+    }
+    const byEndpoint = new Map();
+    for (const cell of cells) {
+        const key = cell.dataset.host + ":" + cell.dataset.port;
+        if (!byEndpoint.has(key)) byEndpoint.set(key, []);
+        byEndpoint.get(key).push(cell);
+    }
+    for (const [endpoint, group] of byEndpoint) {
+        (async () => {
+            let best = null;
+            for (let i = 0; i < 3; i++) {
+                const started = performance.now();
+                try {
+                    await fetch("http://" + endpoint + "/emu/v1/auth-info?ping=" + Date.now(), { mode: "no-cors", cache: "no-store" });
+                    const ms = performance.now() - started;
+                    best = best === null ? ms : Math.min(best, ms);
+                } catch { break; }
+            }
+            if (best !== null) for (const cell of group) paint(cell, best, false);
+        })();
+    }
+})();
+</script>
 <?lua include("footer.lhp") ?>

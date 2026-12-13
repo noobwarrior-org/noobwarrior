@@ -1046,3 +1046,30 @@ a.nw-home-feed-time:hover {
         margin-top: 0.45em;
     }
 }
+
+.nw-home-feed-tabs {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+    margin: 4px 0 10px;
+    border-bottom: 1px solid var(--nw-border);
+}
+
+.nw-home-feed-tab {
+    padding: 5px 12px;
+    color: var(--nw-text-muted);
+    text-decoration: none;
+    border-bottom: 2px solid transparent;
+    margin-bottom: -1px;
+    font-size: 0.92em;
+}
+
+.nw-home-feed-tab:hover {
+    color: var(--nw-text);
+}
+
+.nw-home-feed-tab.active {
+    color: var(--nw-text);
+    font-weight: 600;
+    border-bottom-color: var(--nw-accent, var(--nw-info));
+}

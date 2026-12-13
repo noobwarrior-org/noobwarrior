@@ -3,195 +3,178 @@
 -- noobWarrior
 -- Plugin: Master Server
 -- File: forums.lhp
--- Description: this is unholy
+-- Description: This server's forums and its federated peers' forums, drawn by http-base's forums_shared.lhp.
 -- Started by: Hattozo
 -- Started on: 6/25/2026
 -- ////////////////////////////////////////////////////////////////////////////////
-pageTitle = "Forums"
+local fed = _G.MASTERSERVER_FEDERATION
+local enc = _G.MASTERSERVER_URL_ENCODE
+local function blank(s) return s == nil or tostring(s):match("^%s*$") ~= nil end
+
+local peer = not blank(_GET["peer"]) and _GET["peer"] or nil
+local threadId = tonumber(_GET["thread"])
+local forumId = tonumber(_GET["forum"])
+local page = math.max(1, math.floor(tonumber(_GET["page"]) or 1))
+
+forumSite = {
+    UserUrl = function(_, name) return _G.MASTERSERVER_PROFILE_URL(_G.MASTERSERVER_FULL_IDENTITY(name)) end,
+    AvatarUrl = function(_, name) return "/fed/v1/headshot?handle=" .. enc(name) end,
+}
+include("plugin://http-base@noobwarrior.org/src/forums_shared.lhp")
+local esc = forumui.esc
+
+local function peerBase(domain)
+    local row = _G.MASTERSERVER_FIRST_ROW(_G.MASTERSERVER_DB:QueryTyped("SELECT BaseUrl FROM Peer WHERE Domain = ?;", domain))
+    return row and tostring(row.BaseUrl or ""):gsub("/+$", "") or nil
+end
+
+-- Someone posting on a peer: their profile there, and their headshot from that server.
+local function peerPerson(domain, base, userName, displayName)
+    local identity = userName and (userName:find("@") and userName or (userName .. "@" .. domain)) or nil
+    return { Name = tostring(displayName or userName or "Unknown"),
+        Url = identity and _G.MASTERSERVER_PROFILE_URL(identity) or nil,
+        Avatar = (base and userName and not userName:find("@")) and (base .. "/fed/v1/headshot?handle=" .. enc(userName)) or nil }
+end
+
+local function peerTree(domain)
+    for _, entry in ipairs(fed.AggregatePeerForums() or {}) do
+        if entry.Peer.Domain == domain then return entry end
+    end
+end
+
+local function peerCategories(entry)
+    local base = entry.Peer.BaseUrl and tostring(entry.Peer.BaseUrl):gsub("/+$", "") or peerBase(entry.Peer.Domain)
+    local categories = {}
+    for _, cat in ipairs((entry.Tree and entry.Tree.Categories) or {}) do
+        local forums = {}
+        for _, f in ipairs(cat.Forums or {}) do
+            local posts = tonumber(f.PostCount)
+            if posts == nil then
+                posts = 0
+                for _, t in ipairs(f.Threads or {}) do posts = posts + (tonumber(t.PostCount) or 0) end
+            end
+            forums[#forums + 1] = { Href = "/forums?peer=" .. enc(entry.Peer.Domain) .. "&forum=" .. f.Id, Name = f.Name, Description = f.Description,
+                ThreadCount = tonumber(f.ThreadCount) or #(f.Threads or {}), PostCount = posts,
+                Last = f.LastPost and f.LastPost.Created and { Created = f.LastPost.Created,
+                    Person = peerPerson(entry.Peer.Domain, base, f.LastPost.PosterUserName, f.LastPost.PosterName) } or nil }
+        end
+        categories[#categories + 1] = { Name = cat.Name, Forums = forums }
+    end
+    return categories
+end
+
+local localData
+if threadId and not peer then
+    localData = forumui.localThread(threadId, page)
+    pageTitle = localData and localData.Thread.Subject or "Forums"
+elseif forumId and not peer then
+    localData = forumui.localForum(forumId, page)
+    pageTitle = localData and localData.Forum.Name or "Forums"
+else
+    pageTitle = "Forums"
+end
 include("header.lhp")
 
-local esc = _G.MASTERSERVER_HTML_ESCAPE
-local enc = _G.MASTERSERVER_URL_ENCODE
-local function fdate(ts)
-    ts = tonumber(ts)
-    if not ts then return "-" end
-    return os.date("%b %d, %Y @ %I:%M %p", ts)
-end
-local function isPeer(p) return p ~= nil and not p:match("^%s*$") end
-
-local peer       = isPeer(_GET["peer"]) and _GET["peer"] or nil
-local threadId   = tonumber(_GET["thread"])
-local forumId    = tonumber(_GET["forum"])
-local loggedIn   = _SESSION.User ~= nil
-
-local function threadHref(peerDomain, tid)
-    return (peerDomain and ("/forums?peer=" .. enc(peerDomain) .. "&thread=") or "/forums?thread=") .. (tonumber(tid) or 0)
-end
-local function forumHref(peerDomain, fid)
-    return (peerDomain and ("/forums?peer=" .. enc(peerDomain) .. "&forum=") or "/forums?forum=") .. (tonumber(fid) or 0)
-end
-
-local function posterLink(peerDomain, userName, displayName)
-    local identity = userName
-    if peerDomain and userName and not userName:find("@") then
-        identity = userName .. "@" .. peerDomain
-    end
-    return string.format("<a href=\"%s\">%s</a>",
-        _G.MASTERSERVER_PROFILE_URL(identity or displayName), esc(displayName))
-end
-
-local function findForum(tree, id)
-    for _, cat in ipairs((tree and tree.Categories) or {}) do
-        for _, f in ipairs(cat.Forums or {}) do
-            if tonumber(f.Id) == id then return f, cat end
-        end
-    end
-end
-
-local function peerTree(peerDomain)
-    for _, entry in ipairs(_G.MASTERSERVER_FEDERATION.AggregatePeerForums() or {}) do
-        if entry.Peer.Domain == peerDomain then return entry.Tree end
-    end
-end
-
-local function replyForm(peerDomain, tid)
+local loggedIn = _USER and _USER.Id
+local function replyForm(tid, peerDomain)
     if not loggedIn then
-        echo("<p class=\"server-list-empty\"><a href=\"/login\">Log in</a> to reply.</p>")
+        echo('<p class="fr-muted"><a href="/login">Log in</a> to reply.</p>')
         return
     end
-    echo(string.format([[<div class="msg-compose"><form action="/v1/forums/post" method="post">
-            <input type="hidden" name="type" value="reply">
-            <input type="hidden" name="threadId" value="%d">
-            <input type="hidden" name="peer" value="%s">
-            <textarea name="content" rows="5" placeholder="Write your reply..." required></textarea>
-            <button type="submit" class="ws-button">Reply</button>
-        </form></div>]], tid, esc(peerDomain or "")))
+    echo(string.format([[<form class="fr-card fr-reply" action="/v1/forums/post" method="post">
+        <h3>Reply</h3>
+        <input type="hidden" name="type" value="reply"><input type="hidden" name="threadId" value="%d"><input type="hidden" name="peer" value="%s">
+        <textarea name="content" rows="5" placeholder="Write your reply..." required></textarea>
+        <div><button type="submit" class="fr-btn fr-btn-primary">Post reply</button></div></form>]], tid, esc(peerDomain or "")))
 end
 
-local function newThreadButton(peerDomain, forum)
-    if not loggedIn then return end
-    local href = "/forums/new-thread?forum=" .. (tonumber(forum.Id) or 0)
-        .. (peerDomain and ("&peer=" .. enc(peerDomain)) or "")
-    echo(string.format("<a href=\"%s\">New Thread</a>", href))
-end
-
-if threadId then
-    -- thread view
-    local data = peer and _G.MASTERSERVER_FEDERATION.FetchPeerThread(peer, threadId)
-        or _G.MASTERSERVER_FEDERATION.LocalForumTree(threadId)
-    if not data or not data.Thread then
-        echo("<p><a href=\"/forums\">&laquo; Back to forums</a></p>")
-        echo("<p class=\"server-list-empty\">That thread could not be loaded.</p>")
+if threadId and not peer then
+    if localData == nil then
+        http_response_code(404)
+        forumui.head({ { "Forums", "/forums" } }, "Thread not found")
+        echo('<p class="fr-empty">That thread doesn\'t exist.</p>')
     else
-        echo(string.format("<p class=\"forum-crumbs\"><a href=\"/forums\">Forums</a> &raquo; <a href=\"%s\">Back to forum</a></p>",
-            forumHref(peer, data.Thread.ForumId)))
-        echo("<h1>" .. esc(data.Thread.Subject) .. (peer and (" <small>@ " .. esc(peer) .. "</small>") or "") .. "</h1>")
-        echo("<table class=\"forum-index\"><thead><tr><th style=\"width:200px;\">Author</th><th>Post</th></tr></thead><tbody>")
-        local me = _USER
-        for _, p in ipairs(data.Posts or {}) do
-            local links = {}
-            if not peer and me and p.Id then
-                if me.Id == p.PosterId or has_permission("forums.moderate") then
-                    links[#links + 1] = string.format([[<form action="/v1/forums/delete-post" method="post" onsubmit="return confirm('Delete this post?');" style="display:inline"><input type="hidden" name="postId" value="%d"><button type="submit">delete</button></form>]], p.Id)
-                end
-                if me.Id ~= p.PosterId and has_permission("report") then
-                    links[#links + 1] = string.format('<a href="/report?type=post&amp;id=%d&amp;back=%s">report</a>', p.Id,
-                        esc("/forums?thread=" .. threadId .. "%23post-" .. p.Id))
-                end
-            end
-            echo(string.format("<tr%s><td>%s<br><small>%s</small></td><td class=\"forum-post-cell\">%s%s</td></tr>",
-                p.Id and not peer and string.format(' id="post-%d"', p.Id) or "",
-                posterLink(peer, p.PosterUserName, p.PosterName), fdate(p.Created), (esc(p.Content):gsub("\n", "<br>")),
-                #links > 0 and ('<div class="forum-post-actions">' .. table.concat(links, " | ") .. "</div>") or ""))
+        core.GetMasterDatabase():QueryTyped("UPDATE ForumThread SET Views = Views + 1 WHERE Id = ?;", threadId)
+        forumui.head({ { "Forums", "/forums" }, { localData.Forum and localData.Forum.Name or "Forum", "/forums?forum=" .. localData.Thread.ForumId } },
+            esc(localData.Thread.Subject))
+        local base = string.format("/forums?thread=%d&", threadId)
+        echo(forumui.pager(base, localData.Page, localData.Pages))
+        for _, p in ipairs(localData.Posts) do p.Actions = forumui.localActions(p, threadId, localData.Page) end
+        forumui.posts(localData.Posts)
+        echo(forumui.pager(base, localData.Page, localData.Pages))
+        replyForm(threadId, nil)
+    end
+elseif threadId then
+    local data = fed.FetchPeerThread(peer, threadId)
+    if not data or not data.Thread then
+        forumui.head({ { "Forums", "/forums" }, { peer } }, "Thread not found")
+        echo('<p class="fr-empty">That thread could not be loaded from ' .. esc(peer) .. ".</p>")
+    else
+        local base = peerBase(peer)
+        local all = data.Posts or {}
+        local pages = math.max(1, math.ceil(#all / forumui.POSTS_PER_PAGE))
+        page = math.min(page, pages)
+        local posts = {}
+        for i = (page - 1) * forumui.POSTS_PER_PAGE + 1, math.min(#all, page * forumui.POSTS_PER_PAGE) do
+            local p = all[i]
+            posts[#posts + 1] = { Id = p.Id, Created = p.Created, Content = p.Content, Person = peerPerson(peer, base, p.PosterUserName, p.PosterName) }
         end
-        echo("</tbody></table>")
-        replyForm(peer, threadId)
+        forumui.head({ { "Forums", "/forums" }, { peer }, { "Forum", "/forums?peer=" .. enc(peer) .. "&forum=" .. tostring(data.Thread.ForumId) } },
+            esc(data.Thread.Subject), "A thread on " .. peer .. ".")
+        local pagerBase = string.format("/forums?peer=%s&thread=%d&", enc(peer), threadId)
+        echo(forumui.pager(pagerBase, page, pages))
+        forumui.posts(posts)
+        echo(forumui.pager(pagerBase, page, pages))
+        replyForm(threadId, peer)
+    end
+elseif forumId and not peer then
+    if localData == nil then
+        http_response_code(404)
+        forumui.head({ { "Forums", "/forums" } }, "Forum not found")
+        echo('<p class="fr-empty">That forum doesn\'t exist.</p>')
+    else
+        forumui.head({ { "Forums", "/forums" } }, esc(localData.Forum.Name), localData.Forum.Description,
+            loggedIn and string.format('<a class="fr-btn fr-btn-primary" href="/forums/new-thread?forum=%d">New thread</a>', forumId) or nil)
+        forumui.threads(localData.Threads)
+        echo(forumui.pager(string.format("/forums?forum=%d&", forumId), localData.Page, localData.Pages))
     end
 elseif forumId then
-    -- forum view
-    local tree = peer and peerTree(peer) or _G.MASTERSERVER_FEDERATION.LocalForumTree()
-    local forum = findForum(tree, forumId)
-    echo("<p class=\"forum-crumbs\"><a href=\"/forums\">Forums</a>"
-        .. (peer and (" &raquo; <small>@ " .. esc(peer) .. "</small>") or "") .. "</p>")
-    if not forum then
-        echo("<h1>Forums</h1><p class=\"server-list-empty\">That forum could not be loaded.</p>")
+    local entry = peerTree(peer)
+    local forum
+    for _, cat in ipairs((entry and entry.Tree and entry.Tree.Categories) or {}) do
+        for _, f in ipairs(cat.Forums or {}) do
+            if tonumber(f.Id) == forumId then forum = f end
+        end
+    end
+    if forum == nil then
+        forumui.head({ { "Forums", "/forums" }, { peer } }, "Forum not found")
+        echo('<p class="fr-empty">That forum could not be loaded from ' .. esc(peer) .. ".</p>")
     else
-        echo("<h1>" .. esc(forum.Name) .. "</h1>")
-        if forum.Description and forum.Description ~= "" then
-            echo("<p>" .. esc(forum.Description) .. "</p>")
+        local base = entry.Peer.BaseUrl and tostring(entry.Peer.BaseUrl):gsub("/+$", "") or peerBase(peer)
+        local threads = {}
+        for _, t in ipairs(forum.Threads or {}) do
+            threads[#threads + 1] = { Href = "/forums?peer=" .. enc(peer) .. "&thread=" .. t.Id, Subject = t.Subject,
+                Person = peerPerson(peer, base, t.PosterUserName, t.PosterName), Replies = math.max(0, (tonumber(t.PostCount) or 1) - 1) }
         end
-        newThreadButton(peer, forum)
-        echo("<table class=\"forum-index\"><thead><tr><th>Thread</th><th>Started By</th><th>Posts</th></tr></thead><tbody>")
-        if forum.Threads == nil or #forum.Threads == 0 then
-            echo("<tr><td colspan=\"3\">No threads yet.</td></tr>")
-        else
-            for _, t in ipairs(forum.Threads) do
-                echo(string.format("<tr><td><a href=\"%s\">%s</a></td><td>%s</td><td>%d</td></tr>",
-                    threadHref(peer, t.Id), esc(t.Subject),
-                    posterLink(peer, t.PosterUserName, t.PosterName), tonumber(t.PostCount) or 0))
-            end
-        end
-        echo("</tbody></table>")
+        forumui.head({ { "Forums", "/forums" }, { entry.Peer.Name or peer } }, esc(forum.Name), forum.Description,
+            loggedIn and string.format('<a class="fr-btn fr-btn-primary" href="/forums/new-thread?forum=%d&amp;peer=%s">New thread</a>', forumId, esc(enc(peer))) or nil)
+        forumui.threads(threads)
     end
 else
-    -- index view
-    local function postCountOf(f)
-        local pc = tonumber(f.PostCount)
-        if pc then
-            return pc
-        end
-        pc = 0
-        for _, t in ipairs(f.Threads or {}) do
-            pc = pc + (tonumber(t.PostCount) or 0)
-        end
-        return pc
+    forumui.head({}, "Forums")
+    echo('<h2 class="fr-section">This server</h2>')
+    forumui.index(forumui.localIndex(), "There are no forums on this server yet.")
+
+    echo('<h2 class="fr-section">Other servers <small>Forums on the master servers this one federates with</small></h2>')
+    local agg = fed.AggregatePeerForums() or {}
+    if #agg == 0 then
+        echo('<section class="fr-card"><p class="fr-empty">No federated servers, or none could be reached.</p></section>')
     end
-
-    local function renderTable(tree, peerDomain)
-        echo("<table class=\"forum-index\"><thead><tr>"
-            .. "<th colspan=\"2\">Forum</th><th>Threads</th><th>Posts</th><th>Last Post</th>"
-            .. "</tr></thead><tbody>")
-        for _, cat in ipairs((tree and tree.Categories) or {}) do
-            echo("<tr class=\"forum-category\"><td colspan=\"5\"><b>" .. esc(cat.Name) .. "</b></td></tr>")
-            for _, f in ipairs(cat.Forums or {}) do
-                local threadCount = tonumber(f.ThreadCount) or (f.Threads and #f.Threads) or 0
-                local lastPost = "No posts yet"
-                if f.LastPost and f.LastPost.Created then
-                    lastPost = fdate(f.LastPost.Created) .. "<br><small>by "
-                        .. posterLink(peerDomain, f.LastPost.PosterUserName, f.LastPost.PosterName) .. "</small>"
-                end
-                echo(string.format([[<tr>
-                        <td class="forum-icon-cell"><img class="forum-icon" src="/img/folder.png" alt=""></td>
-                        <td><a href="%s">%s</a><br><small>%s</small></td>
-                        <td>%d</td><td>%d</td><td>%s</td>
-                    </tr>]], forumHref(peerDomain, f.Id), esc(f.Name), esc(f.Description or ""),
-                    threadCount, postCountOf(f), lastPost))
-            end
-        end
-        echo("</tbody></table>")
-    end
-
-    echo("<h1>Forums</h1>")
-
-    echo("<h2>Your server</h2>")
-    local localTree = _G.MASTERSERVER_FEDERATION.LocalForumTree()
-    if localTree == nil or localTree.Categories == nil or #localTree.Categories == 0 then
-        echo("<p class=\"server-list-empty\">No forums on this server yet.</p>")
-    else
-        renderTable(localTree, nil)
-    end
-
-    echo("<hr><h2>Global</h2><p>Forums from the global noobWarrior network!</p>")
-    local agg = _G.MASTERSERVER_FEDERATION.AggregatePeerForums()
-    if agg == nil or #agg == 0 then
-        echo("<p class=\"server-list-empty\">No federated peers, or none reachable.</p>")
-    else
-        for _, entry in ipairs(agg) do
-            echo("<h3>" .. esc(entry.Peer.Name or entry.Peer.Domain) .. " <small>(" .. esc(entry.Peer.Domain) .. ")</small></h3>")
-            renderTable(entry.Tree, entry.Peer.Domain)
-        end
+    for _, entry in ipairs(agg) do
+        echo(string.format('<h3 class="fr-section">%s <small>%s</small></h3>', esc(entry.Peer.Name or entry.Peer.Domain), esc(entry.Peer.Domain)))
+        forumui.index(peerCategories(entry), "This server has no forums.")
     end
 end
-?>
 
-<?lua include("footer.lhp") ?>
+include("footer.lhp")
+?>

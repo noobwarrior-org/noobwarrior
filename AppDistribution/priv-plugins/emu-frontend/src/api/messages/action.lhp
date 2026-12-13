@@ -1,0 +1,12 @@
+<?lua
+-- ////////////////////////////////////////////////////////////////////////////////
+-- noobWarrior
+-- Plugin: Server Emulator Frontend
+-- File: api/messages/action.lhp
+-- Description: Archives or marks messages, through http-base's shared handler.
+-- Started by: Hattozo
+-- Started on: 12/13/2026
+-- ////////////////////////////////////////////////////////////////////////////////
+include("../../messages_store.lhp")
+include("plugin://http-base@noobwarrior.org/src/api/messages/action.lhp")
+?>

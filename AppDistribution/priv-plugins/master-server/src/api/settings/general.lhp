@@ -8,7 +8,7 @@
 -- Started on: 9/18/2026
 -- ////////////////////////////////////////////////////////////////////////////////
 local function back(param, message)
-    header(string.format("Location: /control-panel?category=general&%s=%s", param, _G.MASTERSERVER_URL_ENCODE(message)))
+    header(string.format("Location: /control-panel?category=branding&%s=%s", param, _G.MASTERSERVER_URL_ENCODE(message)))
     http_response_code(302)
     die("")
 end
@@ -78,6 +78,15 @@ if file and file.data and #file.data > 0 then
 
     reg.SetKeyValue("master.branding.icon", "data://" .. path)
     messages[#messages + 1] = "Icon updated."
+end
+
+include("plugin://http-base@noobwarrior.org/src/favicon_common.lhp")
+local faviconMessage, faviconError = favicon.save("master", ICON_DIR)
+if faviconError then
+    fail(faviconError)
+end
+if faviconMessage then
+    messages[#messages + 1] = faviconMessage
 end
 
 reg.Save()

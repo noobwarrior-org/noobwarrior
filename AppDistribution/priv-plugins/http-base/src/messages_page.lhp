@@ -1,0 +1,159 @@
+<?lua
+-- ////////////////////////////////////////////////////////////////////////////////
+-- noobWarrior
+-- Plugin: HTTP Server Base
+-- File: messages_page.lhp
+-- Description: The Messages page both sites share: Inbox, Sent and Archive, reading and composing.
+--              The site sets messagesStore, which knows where its messages are kept.
+-- Started by: Hattozo
+-- Started on: 12/13/2026
+-- ////////////////////////////////////////////////////////////////////////////////
+local store = messagesStore
+local PER_PAGE = 20
+
+local function esc(v)
+    return (tostring(v or ""):gsub("[&<>\"']", {
+        ["&"] = "&amp;", ["<"] = "&lt;", [">"] = "&gt;", ["\""] = "&quot;", ["'"] = "&#39;"
+    }))
+end
+
+local function enc(s)
+    return (tostring(s):gsub("[^%w%-_%.~]", function(c)
+        return string.format("%%%02X", string.byte(c))
+    end))
+end
+
+local function when(t)
+    t = tonumber(t)
+    if t == nil then return "" end
+    if os.date("%Y-%m-%d", t) == os.date("%Y-%m-%d") then return os.date("%I:%M %p", t) end
+    if os.date("%Y", t) == os.date("%Y") then return os.date("%b %d", t) end
+    return os.date("%b %d, %Y", t)
+end
+
+local function avatar(url, name)
+    local initial = esc((tostring(name or "?"):match("[%w]") or "?"):upper())
+    if url == nil then return '<span class="msg-av"><span>' .. initial .. "</span></span>" end
+    return string.format('<span class="msg-av"><span>%s</span><img src="%s" alt="" loading="lazy" onerror="this.remove()"></span>', initial, esc(url))
+end
+
+echo('<link rel="stylesheet" href="/css/messages.css"><div class="msg-page">')
+
+if not (_USER and _USER.Id) then
+    echo('<h1>Messages</h1><p class="msg-empty">You need to <a href="/login">log in</a> to read your messages.</p></div>')
+    return
+end
+local me = _USER.Id
+
+local tab = ({ inbox = "inbox", sent = "sent", archive = "archive" })[_GET["tab"] or ""] or "inbox"
+local viewing = _GET["view"] and store.get(_GET["view"], me) or nil
+if viewing then tab = viewing.Box end
+local unread = store.unread(me)
+
+echo(string.format([[<div class="msg-head"><h1>Messages</h1><a class="msg-btn msg-btn-primary" href="/messages?compose=1">Compose</a></div>]]))
+if _GET["msg"] then echo('<p class="cp-flash">' .. esc(_GET["msg"]) .. "</p>") end
+if _GET["err"] then echo('<p class="cp-flash cp-error">' .. esc(_GET["err"]) .. "</p>") end
+
+local tabs = {}
+for _, t in ipairs({ { "inbox", "Inbox" }, { "sent", "Sent" }, { "archive", "Archive" } }) do
+    local label = t[2]
+    if t[1] == "inbox" and unread > 0 then label = label .. string.format(' <span class="msg-count">%d</span>', unread) end
+    tabs[#tabs + 1] = string.format('<a class="msg-tab%s" href="/messages?tab=%s">%s</a>',
+        (tab == t[1] and _GET["compose"] == nil) and " active" or "", t[1], label)
+end
+echo('<nav class="msg-tabs">' .. table.concat(tabs) .. "</nav>")
+
+if _GET["compose"] then
+    echo(string.format([[<form class="msg-panel msg-compose" action="%s" method="post">
+        <label><span>To</span><input type="text" name="to" value="%s" placeholder="%s" required maxlength="200"></label>
+        <label><span>Subject</span><input type="text" name="subject" value="%s" maxlength="140" placeholder="Optional"></label>
+        <label><span>Message</span><textarea name="body" rows="10" maxlength="4000" required>%s</textarea></label>
+        %s
+        <div class="msg-actions"><button type="submit" class="msg-btn msg-btn-primary">Send</button><a class="msg-btn" href="/messages">Cancel</a></div>
+    </form></div>]], esc(store.sendUrl), esc(_GET["to"] or ""), esc(store.recipientPlaceholder), esc(_GET["subject"] or ""), esc(_GET["body"] or ""),
+        store.composeNote and ('<p class="msg-note">' .. store.composeNote .. "</p>") or ""))
+    return
+end
+
+if _GET["view"] then
+    local m = viewing
+    if m == nil then
+        echo('<p class="msg-empty">That message doesn\'t exist, or it isn\'t yours.</p></div>')
+        return
+    end
+    if m.Unread then store.set(m.Key, me, "read") end
+    local replySubject = (m.Subject or "") ~= "" and ((m.Subject:sub(1, 3):lower() == "re:") and m.Subject or ("Re: " .. m.Subject)) or ""
+    local actions = {}
+    if m.ReplyTo then
+        actions[#actions + 1] = string.format('<a class="msg-btn msg-btn-primary" href="/messages?compose=1&amp;to=%s&amp;subject=%s">Reply</a>',
+            enc(m.ReplyTo), enc(replySubject))
+    end
+    if m.Box == "inbox" or m.Box == "archive" then
+        actions[#actions + 1] = string.format([[<form action="%s" method="post"><input type="hidden" name="tab" value="%s">
+            <input type="hidden" name="key_1" value="%s"><input type="hidden" name="count" value="1">
+            <button type="submit" name="action" value="%s" class="msg-btn">%s</button>
+            <button type="submit" name="action" value="unread" class="msg-btn">Mark as unread</button></form>]],
+            esc(store.actionUrl), m.Box, esc(m.Key), m.Box == "archive" and "unarchive" or "archive", m.Box == "archive" and "Move to inbox" or "Archive")
+    end
+    echo(string.format([[<article class="msg-panel msg-view">
+        <a class="msg-back" href="/messages?tab=%s">&larr; Back to %s</a>
+        <h2>%s</h2>
+        <div class="msg-from">%s<div><span>%s <a href="%s">%s</a></span><small>%s</small></div></div>
+        <div class="msg-body">%s</div>
+        <div class="msg-actions">%s</div>
+    </article></div>]], m.Box, m.Box == "sent" and "Sent" or (m.Box == "archive" and "Archive" or "Inbox"),
+        (m.Subject or "") ~= "" and esc(m.Subject) or '<span class="msg-muted">No subject</span>',
+        avatar(m.Avatar, m.OtherLabel), m.Box == "sent" and "To" or "From", esc(m.OtherUrl or "#"), esc(m.OtherLabel),
+        esc(os.date("%B %d, %Y at %I:%M %p", tonumber(m.Created) or 0)), esc(m.Body), table.concat(actions)))
+    return
+end
+
+local total = store.count(tab, me)
+local pages = math.max(1, math.ceil(total / PER_PAGE))
+local page = math.min(pages, math.max(1, math.floor(tonumber(_GET["page"]) or 1)))
+local rows = store.list(tab, me, PER_PAGE, (page - 1) * PER_PAGE)
+
+if #rows == 0 then
+    echo(string.format('<div class="msg-panel"><p class="msg-empty">%s</p></div></div>',
+        tab == "sent" and "You haven't sent any messages yet." or (tab == "archive" and "Nothing is archived." or "Your inbox is empty.")))
+    return
+end
+
+local list = {}
+for i, m in ipairs(rows) do
+    local subject = (m.Subject or "") ~= "" and esc(m.Subject) or '<span class="msg-muted">No subject</span>'
+    local snippet = tostring(m.Body or ""):gsub("%s+", " "):sub(1, 140)
+    list[#list + 1] = string.format([[<li class="msg-row%s">
+        %s
+        <a class="msg-row-link" href="/messages?tab=%s&amp;view=%s">
+            %s
+            <span class="msg-row-who">%s</span>
+            <span class="msg-row-main"><span class="msg-row-subject">%s</span><span class="msg-row-snippet">%s</span></span>
+            <span class="msg-row-date">%s</span>
+        </a>
+    </li>]], m.Unread and " msg-unread" or "",
+        tab ~= "sent" and string.format('<input type="checkbox" form="msg-bulk" name="key_%d" value="%s" aria-label="Select">', i, esc(m.Key)) or "",
+        tab, enc(m.Key), avatar(m.Avatar, m.OtherLabel), esc((tab == "sent" and "To " or "") .. m.OtherLabel), subject, esc(snippet), esc(when(m.Created)))
+end
+
+local bulk = ""
+if tab ~= "sent" then
+    bulk = string.format([[<form id="msg-bulk" class="msg-bulk" action="%s" method="post">
+        <input type="hidden" name="tab" value="%s"><input type="hidden" name="count" value="%d">
+        <label class="msg-check-all"><input type="checkbox" onclick="for (const b of document.querySelectorAll('.msg-row input[type=checkbox]')) b.checked = this.checked"> Select all</label>
+        <button type="submit" name="action" value="%s" class="msg-btn">%s</button>
+        <button type="submit" name="action" value="read" class="msg-btn">Mark as read</button>
+        <button type="submit" name="action" value="unread" class="msg-btn">Mark as unread</button>
+    </form>]], esc(store.actionUrl), tab, #rows, tab == "archive" and "unarchive" or "archive", tab == "archive" and "Move to inbox" or "Archive")
+end
+
+local pager = ""
+if pages > 1 then
+    pager = string.format('<div class="msg-pager"><span>%d to %d of %d</span>%s%s</div>',
+        (page - 1) * PER_PAGE + 1, math.min(total, page * PER_PAGE), total,
+        page > 1 and string.format('<a class="msg-btn" href="/messages?tab=%s&amp;page=%d">Previous</a>', tab, page - 1) or "",
+        page < pages and string.format('<a class="msg-btn" href="/messages?tab=%s&amp;page=%d">Next</a>', tab, page + 1) or "")
+end
+
+echo('<div class="msg-panel">' .. bulk .. '<ul class="msg-list">' .. table.concat(list) .. "</ul>" .. pager .. "</div></div>")
+?>

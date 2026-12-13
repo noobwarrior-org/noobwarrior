@@ -198,10 +198,24 @@
             el("button", { class: view.tab === key ? "active" : "", onclick: () => { view = { name: "list", tab: key }; errorText = ""; render(); } }, label)));
         const list = el("div", { class: "nwc-list" });
 
+        const roomRow = (r) => el("button", { class: "nwc-row", onclick: () => (r.Joined ? Promise.resolve() : api("room-join", { ConversationId: r.Id })).then(() => refresh()).then(() => openConversation(r.Id)).catch((e) => showError(e.message)) },
+            faces(r.Faces, r.Title),
+            el("span", { class: "nwc-row-main" },
+                el("span", { class: "nwc-row-title" }, r.Title, r.Pinned ? el("span", { class: "nwc-pin" }, "Pinned") : null),
+                el("span", { class: "nwc-row-sub" }, r.LastMessage && r.Joined ? r.LastMessage.Sender + ": " + r.LastMessage.Body : (r.Description || (r.Joined ? "Joined" : "Join")))),
+            r.Unread ? el("span", { class: "nwc-badge" }, r.Unread) : null);
+
         if (view.tab === "chats") {
-            if (!state.Conversations.length)
+            const pinned = state.Rooms.filter((r) => r.Pinned);
+            const pinnedIds = new Set(pinned.map((r) => r.Id));
+            for (const r of pinned) {
+                const joined = state.Conversations.find((c) => c.Id === r.Id);
+                list.append(roomRow(joined ? Object.assign({}, r, joined, { Pinned: true }) : r));
+            }
+            if (!state.Conversations.length && !pinned.length)
                 list.append(el("div", { class: "nwc-empty" }, "No chats yet. Message a friend from the Friends tab."));
             for (const c of state.Conversations) {
+                if (pinnedIds.has(c.Id)) continue;
                 list.append(el("button", { class: "nwc-row", onclick: () => openConversation(c.Id) },
                     faces(c.Faces, c.Title),
                     el("span", { class: "nwc-row-main" },
@@ -211,7 +225,7 @@
             }
         } else if (view.tab === "friends") {
             list.append(el("div", { class: "nwc-actions" },
-                el("button", { class: "nwc-icon", onclick: () => { view = { name: "new-group" }; render(); } }, "+ New group chat")));
+                el("button", { class: "nwc-icon", onclick: () => { view = { name: "new-group" }; render(); } }, "New group chat")));
             if (!state.Friends.length)
                 list.append(el("div", { class: "nwc-empty" }, "Add friends to chat with them."));
             for (const f of state.Friends) {
@@ -224,16 +238,10 @@
         } else {
             if (state.CanCreateRooms)
                 list.append(el("div", { class: "nwc-actions" },
-                    el("button", { class: "nwc-icon", onclick: () => { view = { name: "new-room" }; render(); } }, "+ New room")));
+                    el("button", { class: "nwc-icon", onclick: () => { view = { name: "new-room" }; render(); } }, "New room")));
             if (!state.Rooms.length)
                 list.append(el("div", { class: "nwc-empty" }, "There are no rooms yet."));
-            for (const r of state.Rooms) {
-                list.append(el("button", { class: "nwc-row", onclick: () => (r.Joined ? Promise.resolve() : api("room-join", { ConversationId: r.Id })).then(() => refresh()).then(() => openConversation(r.Id)).catch((e) => showError(e.message)) },
-                    faces(r.Faces, r.Title),
-                    el("span", { class: "nwc-row-main" },
-                        el("span", { class: "nwc-row-title" }, r.Title),
-                        el("span", { class: "nwc-row-sub" }, r.Description || (r.Joined ? "Joined" : "Join")))));
-            }
+            for (const r of state.Rooms) list.append(roomRow(r));
         }
         return [header("Chat"), tabs, errorText ? el("div", { class: "nwc-error" }, errorText) : null, list];
     }
@@ -290,12 +298,20 @@
             if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send(); }
         });
 
-        let extra = null;
+        const extra = [];
+        if (c.CanEdit)
+            extra.push(el("button", { class: "nwc-icon", title: "Edit this chat", onclick: () => { view = { name: "edit", id: c.Id }; errorText = ""; render(); } }, "Edit"));
+        if (c.Kind === "room" && state.CanPinRooms) {
+            const room = state.Rooms.find((r) => r.Id === c.Id) || c;
+            extra.push(el("button", { class: "nwc-icon", title: room.Pinned ? "Unpin this room" : "Pin this room to the top of everyone's Chats and Rooms", onclick: () =>
+                api(room.Pinned ? "room-unpin" : "room-pin", { ConversationId: view.id }).then(() => refresh()).catch((e) => showError(e.message)) },
+                room.Pinned ? "Unpin" : "Pin"));
+        }
         if (c.Kind === "group" || (c.Kind === "room" && c.Joined))
-            extra = el("button", { class: "nwc-icon", title: "Leave", onclick: () => {
+            extra.push(el("button", { class: "nwc-icon", title: "Leave", onclick: () => {
                 if (confirm("Leave " + c.Title + "?"))
                     api("leave", { ConversationId: view.id }).then(() => { view = { name: "list", tab: c.Kind === "room" ? "rooms" : "chats" }; return refresh(); }).catch((e) => showError(e.message));
-            } }, "Leave");
+            } }, "Leave"));
 
         const parts = [
             header(c.Title, () => { view = { name: "list", tab: c.Kind === "room" ? "rooms" : "chats" }; errorText = ""; render(); }, extra),
@@ -330,6 +346,34 @@
                 el("button", { onclick: create }, "Create")))];
     }
 
+    function renderEdit() {
+        const c = conversation(view.id);
+        if (!c) { view = { name: "list", tab: "chats" }; return renderList(); }
+        const back = () => { errorText = ""; openConversation(c.Id); };
+        const title = el("input", { type: "text", placeholder: c.Kind === "room" ? "Room name" : "Name (optional)", maxlength: "100" });
+        title.value = c.Title || "";
+        const description = c.Kind === "room" ? el("input", { type: "text", placeholder: "What it's for (optional)", maxlength: "500" }) : null;
+        if (description) description.value = c.Description || "";
+        const save = () => api("edit", { ConversationId: c.Id, Title: title.value, Description: description ? description.value : "" })
+            .then(() => refresh()).then(back).catch((e) => showError(e.message));
+        const members = [];
+        if (c.Kind === "group" && !c.Remote) {
+            members.push(el("div", { class: "nwc-subhead" }, "Members"));
+            for (const m of c.Members || []) {
+                members.push(el("div", { class: "nwc-member" },
+                    avatar(m, "nwc-av-small"),
+                    el("span", { class: "nwc-member-name" }, m.DisplayName, m.Role === "owner" ? el("small", {}, " made this chat") : null),
+                    el("button", { class: "nwc-icon", onclick: () => {
+                        if (confirm("Remove " + m.DisplayName + " from " + c.Title + "?"))
+                            api("remove-member", { ConversationId: c.Id, Identity: m.Identity }).then(() => refresh()).then(() => render()).catch((e) => showError(e.message));
+                    } }, "Remove")));
+            }
+        }
+        return [header("Edit " + (c.Kind === "room" ? "room" : "group chat"), back),
+            errorText ? el("div", { class: "nwc-error" }, errorText) : null,
+            el("div", { class: "nwc-list" }, el("div", { class: "nwc-form" }, title, description, el("button", { onclick: save }, "Save")), members)];
+    }
+
     function renderNewRoom() {
         const title = el("input", { type: "text", placeholder: "Room name", maxlength: "100" });
         const description = el("input", { type: "text", placeholder: "What it's for (optional)", maxlength: "500" });
@@ -355,6 +399,7 @@
         if (view.name === "conversation") parts = renderConversation(scrollToEnd);
         else if (view.name === "new-group") parts = renderNewGroup();
         else if (view.name === "new-room") parts = renderNewRoom();
+        else if (view.name === "edit") parts = renderEdit();
         else parts = renderList();
         const box = root.querySelector(".nwc-messages");
         const pinned = box && box.scrollHeight - box.scrollTop - box.clientHeight < 40;

@@ -51,6 +51,7 @@
 #include <NoobWarrior/Console/ShellSession.h>
 #include <NoobWarrior/Console/Command/FuncCommand.h>
 #include <NoobWarrior/ScreenRecord.h>
+#include <NoobWarrior/SystemStatus.h>
 
 #include <lua.h>
 #include <luacode.h>
@@ -1645,6 +1646,28 @@ int LuaState::Open() {
     });
     coreLib.set_function("ChatPush", [this](std::string key, std::string text) -> int64_t {
         return mCore->GetChatHub() ? static_cast<int64_t>(mCore->GetChatHub()->Push(key, text)) : 0;
+    });
+    // A steady clock in milliseconds, for timing things; only differences between two calls mean anything.
+    coreLib.set_function("Milliseconds", []() -> double {
+        return static_cast<double>(std::chrono::duration_cast<std::chrono::milliseconds>(
+            std::chrono::steady_clock::now().time_since_epoch()).count());
+    });
+    // Fields the platform can't measure are left nil.
+    coreLib.set_function("GetServerStatus", [this](sol::this_state state) -> sol::table {
+        SystemStatus status = GetSystemStatus(mCore->GetUserDataDir());
+        sol::table t = sol::state_view(state).create_table();
+        t["Uptime"] = status.UptimeSeconds;
+        t["CpuCount"] = status.CpuCount;
+        if (status.Load1) { t["Load1"] = *status.Load1; t["Load5"] = *status.Load5; t["Load15"] = *status.Load15; }
+        if (status.ProcessMemoryBytes) t["ProcessMemory"] = static_cast<double>(*status.ProcessMemoryBytes);
+        if (status.SystemMemoryTotal) t["MemoryTotal"] = static_cast<double>(*status.SystemMemoryTotal);
+        if (status.SystemMemoryAvailable) t["MemoryAvailable"] = static_cast<double>(*status.SystemMemoryAvailable);
+        if (status.DiskTotal) t["DiskTotal"] = static_cast<double>(*status.DiskTotal);
+        if (status.DiskAvailable) t["DiskAvailable"] = static_cast<double>(*status.DiskAvailable);
+        t["EmulatorRunning"] = mCore->IsServerEmulatorRunning();
+        t["Processes"] = static_cast<int64_t>(mCore->GetRunningChildProcesses().size());
+        t["PreparingPlaces"] = static_cast<int64_t>(mCore->GetPreparingServerPlaces().size());
+        return t;
     });
     coreLib.set_function("ChatSocketCount", [this](std::string key) -> int64_t {
         return mCore->GetChatHub() ? static_cast<int64_t>(mCore->GetChatHub()->Count(key)) : 0;

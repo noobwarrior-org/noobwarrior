@@ -43,10 +43,7 @@
 }
 
 .cat-side-title {
-    font-size: 0.78em;
-    text-transform: uppercase;
-    letter-spacing: 0.05em;
-    color: var(--nw-text-muted, #888);
+    font-weight: 600;
     padding: 4px 8px 6px;
 }
 

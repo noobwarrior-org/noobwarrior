@@ -1,0 +1,47 @@
+<?lua
+-- ////////////////////////////////////////////////////////////////////////////////
+-- noobWarrior
+-- Plugin: HTTP Server Base
+-- File: api/messages/action.lhp
+-- Description: Archives, unarchives or marks messages read or unread. The site sets messagesStore first.
+-- Started by: Hattozo
+-- Started on: 12/13/2026
+-- ////////////////////////////////////////////////////////////////////////////////
+local store = messagesStore
+local tab = ({ inbox = "inbox", archive = "archive" })[_POST["tab"] or ""] or "inbox"
+
+local function back(param, message)
+    header(string.format("Location: /messages?tab=%s&%s=%s", tab, param, (tostring(message):gsub("[^%w%-_%.~]", function(c)
+        return string.format("%%%02X", string.byte(c))
+    end))))
+    http_response_code(302)
+    die("")
+end
+
+if _SERVER.REQUEST_METHOD ~= "POST" then
+    http_response_code(405)
+    die("Request method needs to be POST")
+end
+if not (_USER and _USER.Id) then
+    http_response_code(401)
+    die("You need to be logged in.")
+end
+
+local action = _POST["action"]
+if action ~= "read" and action ~= "unread" and action ~= "archive" and action ~= "unarchive" then
+    back("err", "Unknown action.")
+end
+
+local changed = 0
+for i = 1, math.min(100, math.floor(tonumber(_POST["count"]) or 0)) do
+    local key = _POST["key_" .. i]
+    if key and store.set(key, _USER.Id, action) then changed = changed + 1 end
+end
+if changed == 0 then
+    back("err", "Pick at least one message.")
+end
+
+local done = ({ read = "Marked %d message%s as read.", unread = "Marked %d message%s as unread.",
+    archive = "Archived %d message%s.", unarchive = "Moved %d message%s back to your inbox." })[action]
+back("msg", string.format(done, changed, changed == 1 and "" or "s"))
+?>

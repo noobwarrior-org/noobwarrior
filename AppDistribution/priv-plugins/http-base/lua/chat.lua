@@ -224,7 +224,11 @@ function chat.Summary(c, user)
     local title = c.Title
     local others = {}
     for _, m in ipairs(chat.Members(c.Id)) do
-        if tonumber(m.UserId) ~= tonumber(user.Id) then others[#others + 1] = chat.Describe(m.Identity, tonumber(m.UserId)) end
+        if tonumber(m.UserId) ~= tonumber(user.Id) then
+            local person = chat.Describe(m.Identity, tonumber(m.UserId))
+            person.Role = m.Role
+            others[#others + 1] = person
+        end
     end
     if c.Kind == "direct" then
         title = others[1] and others[1].DisplayName or "Direct message"
@@ -266,7 +270,8 @@ function chat.Summary(c, user)
     local last = first(db():QueryTyped("SELECT Id, SenderIdentity, SenderUserId, Body, Created FROM ChatMessage WHERE ConversationId = ? AND DeletedAt IS NULL ORDER BY Id DESC LIMIT 1;", c.Id))
     return {
         Id = tonumber(c.Id), Kind = c.Kind, Title = tostring(title), Description = c.Description,
-        Closed = tonumber(c.Closed) == 1, Joined = me ~= nil, Role = me and me.Role or nil,
+        Closed = tonumber(c.Closed) == 1, Pinned = tonumber(c.Pinned) == 1, Joined = me ~= nil, Role = me and me.Role or nil,
+        CanEdit = chat.CanEdit(user, c), Remote = c.OriginDomain ~= nil,
         Unread = unread, LastMessageAt = tonumber(c.LastMessageAt) or 0,
         Members = c.Kind ~= "room" and others or nil,
         Faces = faces,
@@ -284,7 +289,7 @@ function chat.List(user)
 end
 
 function chat.Rooms(user)
-    local rows = db():QueryTyped("SELECT * FROM ChatConversation WHERE Kind = 'room' AND Closed = 0 AND OriginDomain IS NULL ORDER BY Title COLLATE NOCASE;") or {}
+    local rows = db():QueryTyped("SELECT * FROM ChatConversation WHERE Kind = 'room' AND Closed = 0 AND OriginDomain IS NULL ORDER BY Pinned DESC, Title COLLATE NOCASE;") or {}
     local out = {}
     for _, c in ipairs(rows) do out[#out + 1] = chat.Summary(c, user) end
     return out
@@ -369,6 +374,57 @@ function chat.Leave(user, cid)
     return true
 end
 
+-- Whoever made a group or room, or staff: chat.moderate for groups, chat.rooms or chat.moderate for rooms.
+function chat.CanEdit(user, c)
+    if c == nil or c.Kind == "direct" or user == nil then return false end
+    local me = membership(c.Id, user)
+    if me and me.Role == "owner" then return true end
+    if c.Kind == "room" then
+        return core.HasPermission(user, "chat.rooms") or core.HasPermission(user, "chat.moderate")
+    end
+    return core.HasPermission(user, "chat.moderate")
+end
+
+function chat.Edit(user, cid, title, description)
+    local c = conversation(cid)
+    if not chat.CanEdit(user, c) then return nil, "You can't edit this chat." end
+    title = tostring(title or ""):gsub("^%s+", ""):gsub("%s+$", ""):sub(1, 100)
+    if c.Kind == "room" and title == "" then return nil, "A room needs a name." end
+    if c.Kind == "group" and c.OriginDomain ~= nil then
+        local me = membership(cid, user)
+        if me then federate("Request", c, me.Identity, "rename", title) end
+        return true
+    end
+    if c.Kind == "room" then
+        db():QueryTyped("UPDATE ChatConversation SET Title = ?, Description = ? WHERE Id = ?;",
+            title, tostring(description or ""):sub(1, 500), tonumber(cid))
+    else
+        db():QueryTyped("UPDATE ChatConversation SET Title = NULLIF(?, '') WHERE Id = ?;", title, tonumber(cid))
+    end
+    chat.Push(cid, { Type = "members", ConversationId = tonumber(cid) })
+    if c.Kind == "group" then federate("Members", cid, chat.Describe(nil, user.Id).Identity) end
+    return true
+end
+
+function chat.RemoveMember(user, cid, identity)
+    local c = conversation(cid)
+    if not c or c.Kind ~= "group" then return nil, "Only group chats have members to remove." end
+    if not chat.CanEdit(user, c) then return nil, "You can't remove people from this chat." end
+    if c.OriginDomain ~= nil then return nil, "This group lives on another server, so members are removed there." end
+    local target = first(db():QueryTyped("SELECT Identity, UserId, Role FROM ChatMember WHERE ConversationId = ? AND Identity = ? COLLATE NOCASE;",
+        tonumber(cid), tostring(identity or "")))
+    if not target then return nil, "They aren't in this chat." end
+    if tonumber(target.UserId) == tonumber(user.Id) then return nil, "Use Leave to leave the chat yourself." end
+    if target.Role == "owner" and not core.HasPermission(user, "chat.moderate") then return nil, "You can't remove the person who made the chat." end
+    db():QueryTyped("DELETE FROM ChatMember WHERE ConversationId = ? AND Identity = ?;", tonumber(cid), target.Identity)
+    chat.Push(cid, { Type = "members", ConversationId = tonumber(cid) })
+    if tonumber(target.UserId) then
+        chat.Push(cid, { Type = "members", ConversationId = tonumber(cid), ActorUserId = tonumber(target.UserId) }, tonumber(target.UserId))
+    end
+    federate("Members", cid, chat.Describe(nil, user.Id).Identity)
+    return target
+end
+
 function chat.Rename(user, cid, title)
     local c, me = conversation(cid), membership(cid, user)
     if not c or not me or c.Kind == "direct" then return nil, "You can't rename this chat." end
@@ -408,6 +464,15 @@ function chat.SetRoomClosed(user, cid, closed)
     if not c or c.Kind ~= "room" then return nil, "That isn't a room." end
     db():QueryTyped("UPDATE ChatConversation SET Closed = ? WHERE Id = ?;", closed and 1 or 0, tonumber(cid))
     chat.Push(cid, { Type = "closed", ConversationId = tonumber(cid), Closed = closed == true })
+    return true
+end
+
+function chat.SetRoomPinned(user, cid, pinned)
+    if not core.HasPermission(user, "chat.rooms") then return nil, "You can't pin rooms." end
+    local c = conversation(cid)
+    if not c or c.Kind ~= "room" then return nil, "That isn't a room." end
+    db():QueryTyped("UPDATE ChatConversation SET Pinned = ? WHERE Id = ?;", pinned and 1 or 0, tonumber(cid))
+    chat.Push(cid, { Type = "members", ConversationId = tonumber(cid) })
     return true
 end
 
@@ -512,6 +577,7 @@ function chat.State(user)
         Me = chat.Describe(nil, user.Id),
         MutedUntil = chat.MutedUntil(user.Id),
         CanCreateRooms = core.HasPermission(user, "chat.rooms"),
+        CanPinRooms = core.HasPermission(user, "chat.rooms"),
         Conversations = chat.List(user),
         Rooms = chat.Rooms(user),
         Friends = chat.Friends(user),

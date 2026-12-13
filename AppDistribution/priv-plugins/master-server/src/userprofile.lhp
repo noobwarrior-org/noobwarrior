@@ -106,7 +106,11 @@ if _SESSION.User and tostring(_SESSION.User.Name):lower() ~= tostring(handle):lo
     elseif fstatus == "friends" then
         headerActions[#headerActions + 1] = friendBtn("remove", "Unfriend")
     end
-    headerActions[#headerActions + 1] = string.format('<a class="nw-btn-link" href="/messages?to=%s">Message</a>', esc(urlEnc(handle)))
+    if not isRemote and userId then
+        include("plugin://http-base@noobwarrior.org/src/follows_common.lhp")
+        headerActions[#headerActions + 1] = follows.button(userId, profileUrl)
+    end
+    headerActions[#headerActions + 1] = string.format('<a class="nw-btn-link" href="/messages?compose=1&amp;to=%s">Message</a>', esc(urlEnc(handle)))
 end
 
 local customPfp = reg.GetKeyValue("emu.auth.enable_custom_pfp") == true

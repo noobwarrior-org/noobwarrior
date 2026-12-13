@@ -1,0 +1,47 @@
+<?lua
+-- ////////////////////////////////////////////////////////////////////////////////
+-- noobWarrior
+-- Plugin: HTTP Server Base
+-- File: follows_common.lhp
+-- Description: Following accounts on this server, kept in UserFollowing with UserFollowers as its mirror.
+-- Started by: Hattozo
+-- Started on: 12/13/2026
+-- ////////////////////////////////////////////////////////////////////////////////
+follows = {}
+
+local function db() return core.GetMasterDatabase() end
+
+function follows.is(me, other)
+    local rows = db() and db():QueryTyped("SELECT 1 AS Ok FROM UserFollowing WHERE Id = ? AND FollowingId = ? AND UnfollowingSince IS NULL;", me, other)
+    return type(rows) == "table" and rows[1] ~= nil
+end
+
+-- The ids this account follows.
+function follows.list(me)
+    local out = {}
+    for _, r in ipairs(db() and db():QueryTyped("SELECT FollowingId FROM UserFollowing WHERE Id = ? AND UnfollowingSince IS NULL;", me) or {}) do
+        out[#out + 1] = tonumber(r.FollowingId)
+    end
+    return out
+end
+
+function follows.set(me, other, follow)
+    db():QueryTyped("DELETE FROM UserFollowing WHERE Id = ? AND FollowingId = ?;", me, other)
+    db():QueryTyped("DELETE FROM UserFollowers WHERE Id = ? AND FollowerId = ?;", other, me)
+    if follow then
+        db():QueryTyped("INSERT INTO UserFollowing (Id, FollowingId, FollowingSince) VALUES (?, ?, unixepoch());", me, other)
+        db():QueryTyped("INSERT INTO UserFollowers (Id, FollowerId, FollowedSince) VALUES (?, ?, unixepoch());", other, me)
+    end
+    db():MarkDirty()
+end
+
+-- A Follow or Unfollow button for a profile, or "" when it doesn't apply.
+function follows.button(other, back)
+    if not (_USER and _USER.Id) or other == nil or tonumber(other) == tonumber(_USER.Id) then return "" end
+    local following = follows.is(_USER.Id, other)
+    return string.format([[<form action="/v1/follow" method="post"><input type="hidden" name="userId" value="%d"><input type="hidden" name="action" value="%s"><input type="hidden" name="back" value="%s"><button type="submit">%s</button></form>]],
+        tonumber(other), following and "unfollow" or "follow",
+        (tostring(back or "/"):gsub("[&<>\"']", { ["&"] = "&amp;", ["<"] = "&lt;", [">"] = "&gt;", ["\""] = "&quot;", ["'"] = "&#39;" })),
+        following and "Unfollow" or "Follow")
+end
+?>

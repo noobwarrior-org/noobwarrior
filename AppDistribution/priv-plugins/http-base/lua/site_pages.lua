@@ -55,6 +55,10 @@ function pages.Seed(target)
             reg.SetKeyComment(key(target, page.Id, "in_header"), string.format("If true, the header links to the %s page for everyone who can open it.", page.Name))
         end
     end
+    reg.SetKeyValueIfNotSet(target .. ".feed.default_filter", "everyone")
+    reg.SetKeyComment(target .. ".feed.default_filter", "Whose posts the home feed shows until someone picks for themselves: \"everyone\", \"friends\", \"following\", \"groups\"" .. (target == "master" and ", or \"server\" (this server only, without federated ones)" or "") .. ".")
+    reg.SetKeyValueIfNotSet(target .. ".feed.filters", target == "master" and { "everyone", "friends", "following", "groups", "server" } or { "everyone", "friends", "following", "groups" })
+    reg.SetKeyComment(target .. ".feed.filters", "The choices shown above the home feed. Remove one to hide it; with only one left, there are no choices.")
     reg.SetKeyValueIfNotSet(target .. ".header.links", {})
     reg.SetKeyComment(target .. ".header.links", "Extra links in the header, as a list of { name = \"...\", url = \"...\", min_rank = 0 } entries. Set them from the control panel's Header page.")
     reg.SetKeyValueIfNotSet(target .. ".header.show_subtitle", true)

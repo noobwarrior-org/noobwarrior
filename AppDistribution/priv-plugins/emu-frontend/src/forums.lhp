@@ -3,241 +3,84 @@
 -- noobWarrior
 -- Plugin: Server Emulator Frontend
 -- File: forums.lhp
--- Description: Forum index, thread listing and thread view.
+-- Description: Forum index, thread listing and thread view, drawn by http-base's forums_shared.lhp.
 -- Started by: Hattozo
 -- Started on: 6/24/2026
 -- ////////////////////////////////////////////////////////////////////////////////
 local db = core.GetMasterDatabase()
-
 local threadId = tonumber(_GET["thread"])
-local forumId  = tonumber(_GET["forum"])
-local page     = math.max(1, tonumber(_GET["page"]) or 1)
+local forumId = tonumber(_GET["forum"])
+local page = math.max(1, math.floor(tonumber(_GET["page"]) or 1))
 
-local thread, forum
-if threadId ~= nil and db ~= nil then
-    local rows = db:QueryTyped("SELECT Id, Subject, ForumId FROM ForumThread WHERE Id = ?;", threadId)
-    if rows and rows[1] then
-        thread = rows[1]
-    end
-elseif forumId ~= nil and db ~= nil then
-    local rows = db:QueryTyped("SELECT Id, Name, Description FROM Forum WHERE Id = ?;", forumId)
-    if rows and rows[1] then
-        forum = rows[1]
-    end
-end
+forumSite = {
+    UserUrl = function(id) return string.format("/users/%d/profile", id) end,
+    AvatarUrl = function(id) return string.format("/emu-thumbnail?assetId=%d&type=AvatarHeadShot", id) end,
+    EditUrl = function(postId) return "/forums/edit-post?post=" .. postId end,
+}
+include("plugin://http-base@noobwarrior.org/src/forums_shared.lhp")
+local esc = forumui.esc
 
-if thread then
-    pageTitle = thread.Subject
-elseif forum then
-    pageTitle = forum.Name
+local data
+if db and threadId then
+    data = forumui.localThread(threadId, page)
+    pageTitle = data and data.Thread.Subject or "Forums"
+elseif db and forumId then
+    data = forumui.localForum(forumId, page)
+    pageTitle = data and data.Forum.Name or "Forums"
 else
     pageTitle = "Forums"
 end
-
 include("header.lhp")
-include("forums_common.lhp")
-?>
 
-<link rel="stylesheet" href="/css/forums.css">
+local searchForm = function(fid)
+    return string.format([[<form action="/forums/search" method="get">%s
+        <input type="search" name="q" placeholder="Search%s" required><button type="submit" class="fr-btn">Search</button></form>]],
+        fid and string.format('<input type="hidden" name="forum" value="%d">', fid) or "", fid and " this forum" or " the forums")
+end
 
-<?lua
--- thread view
-if threadId ~= nil then
-    if thread == nil then
+if db == nil then
+    forumui.head({}, "Forums")
+    echo('<p class="fr-empty">No master database is mounted.</p>')
+elseif threadId then
+    if data == nil then
         http_response_code(404)
-        echo("<p>That thread does not exist.</p>")
+        forumui.head({ { "Forums", "/forums" } }, "Thread not found")
+        echo('<p class="fr-empty">That thread doesn\'t exist.</p>')
     else
-        -- Bump the view counter
         db:QueryTyped("UPDATE ForumThread SET Views = Views + 1 WHERE Id = ?;", threadId)
         db:MarkDirty()
-
-        echo(string.format(
-            "<div class=\"forum-crumbs\"><a href=\"/forums\">Forums</a> &raquo; <a href=\"/forums?forum=%d\">Back to forum</a></div>",
-            thread.ForumId))
-        echo("<h1>" .. forumEsc(thread.Subject) .. "</h1>")
-
-        local total = db:QueryTyped("SELECT COUNT(*) AS C FROM ForumPost WHERE ThreadId = ?;", threadId)[1].C
-        local totalPages = math.max(1, math.ceil(total / FORUM_POSTS_PER_PAGE))
-        if page > totalPages then page = totalPages end
-        local offset = (page - 1) * FORUM_POSTS_PER_PAGE
-
-        local baseUrl = string.format("/forums?thread=%d&", threadId)
-        forumPager(baseUrl, page, totalPages)
-
-        local me = _SESSION.User
-        local posts = db:QueryTyped([[
-            SELECT p.Id AS Id, p.Created AS Created, p.Edited AS Edited, p.Content AS Content,
-                   u.Id AS PosterId, COALESCE(NULLIF(u.DisplayName, ''), u.Name) AS PosterName
-            FROM ForumPost p
-            JOIN User u ON p.Poster = u.Id
-            WHERE p.ThreadId = ?
-            ORDER BY p.Created ASC, p.Id ASC
-            LIMIT ? OFFSET ?;
-        ]], threadId, FORUM_POSTS_PER_PAGE, offset)
-
-        echo("<table><tr><th style=\"width: 180px;\">Author</th><th>Post</th></tr>")
-        for _, post in ipairs(posts or {}) do
-            local body = forumEsc(post.Content):gsub("\n", "<br>")
-            local edited = ""
-            if post.Edited ~= nil then
-                edited = "<br><small>edited " .. forumDate(post.Edited) .. "</small>"
-            end
-            local links = {}
-            if me ~= nil and (me.Id == post.PosterId or has_permission("forums.moderate")) then
-                links[#links + 1] = string.format('<a href="/forums/edit-post?post=%d">edit</a>', post.Id)
-                links[#links + 1] = string.format([[<form action="/v1/forums/delete-post" method="post" onsubmit="return confirm('Delete this post?');">
-                            <input type="hidden" name="postId" value="%d" />
-                            <button type="submit">delete</button>
-                        </form>]], post.Id)
-            end
-            if me ~= nil and me.Id ~= post.PosterId and has_permission("report") then
-                links[#links + 1] = string.format('<a href="/report?type=post&amp;id=%d&amp;back=%s">report</a>', post.Id,
-                    forumEsc("/forums?thread=" .. threadId .. "%26page=" .. page .. "%23post-" .. post.Id))
-            end
-            local actions = #links > 0 and ('<div class="forum-post-actions">' .. table.concat(links, " | ") .. "</div>") or ""
-            echo(string.format([[
-                <tr id="post-%d">
-                    <td class="forum-post-cell" style="width: 180px;">%s<br><small>%s</small></td>
-                    <td class="forum-post-cell"><div class="forum-post-content">%s%s</div>%s</td>
-                </tr>
-            ]], post.Id, forumUserLink(post.PosterId, post.PosterName), forumDate(post.Created), body, edited, actions))
-        end
-        echo("</table>")
-
-        forumPager(baseUrl, page, totalPages)
-
-        if me then
-            echo(string.format([[
-                <form class="forum-form" action="/v1/forums/reply" method="post">
-                    <h3>Post a reply</h3>
-                    <input type="hidden" name="threadId" value="%d" />
-                    <textarea name="content" rows="5" placeholder="Write your reply..." required></textarea>
-                    <button type="submit">Reply</button>
-                </form>
-            ]], threadId))
-        else
-            echo("<p><a href=\"/login\">Log in</a> to reply.</p>")
+        forumui.head({ { "Forums", "/forums" }, { data.Forum and data.Forum.Name or "Forum", "/forums?forum=" .. data.Thread.ForumId } }, esc(data.Thread.Subject))
+        local base = string.format("/forums?thread=%d&", threadId)
+        echo(forumui.pager(base, data.Page, data.Pages))
+        for _, p in ipairs(data.Posts) do p.Actions = forumui.localActions(p, threadId, data.Page) end
+        forumui.posts(data.Posts)
+        echo(forumui.pager(base, data.Page, data.Pages))
+        if _USER and _USER.Id and has_permission("forums.post") then
+            echo(string.format([[<form class="fr-card fr-reply" action="/v1/forums/reply" method="post">
+                <h3>Reply</h3><input type="hidden" name="threadId" value="%d">
+                <textarea name="content" rows="5" placeholder="Write your reply..." required></textarea>
+                <div><button type="submit" class="fr-btn fr-btn-primary">Post reply</button></div></form>]], threadId))
+        elseif not (_USER and _USER.Id) then
+            echo('<p class="fr-muted"><a href="/login">Log in</a> to reply.</p>')
         end
     end
-
--- forum view
-elseif forumId ~= nil then
-    if forum == nil then
+elseif forumId then
+    if data == nil then
         http_response_code(404)
-        echo("<p>That forum does not exist.</p>")
+        forumui.head({ { "Forums", "/forums" } }, "Forum not found")
+        echo('<p class="fr-empty">That forum doesn\'t exist.</p>')
     else
-        echo("<div class=\"forum-crumbs\"><a href=\"/forums\">Forums</a> &raquo; " .. forumEsc(forum.Name) .. "</div>")
-        echo("<h1>" .. forumEsc(forum.Name) .. "</h1>")
-        if forum.Description and forum.Description ~= "" then
-            echo("<p>" .. forumEsc(forum.Description) .. "</p>")
-        end
-
-        -- Toolbar: New Thread button + per-forum search box.
-        echo("<div class=\"forum-toolbar\">")
-        if _SESSION.User then
-            echo(string.format("<a href=\"/forums/new-thread?forum=%d\">New Thread</a>", forumId))
-        else
-            echo("<a href=\"/login\">Log in to post</a>")
-        end
-        echo(string.format([[
-            <form action="/forums/search" method="get">
-                <input type="hidden" name="forum" value="%d" />
-                Search this forum: <input type="text" name="q" required />
-                <button type="submit">Go</button>
-            </form>
-        ]], forumId))
-        echo("</div>")
-
-        local total = db:QueryTyped("SELECT COUNT(*) AS C FROM ForumThread WHERE ForumId = ?;", forumId)[1].C
-        local totalPages = math.max(1, math.ceil(total / FORUM_THREADS_PER_PAGE))
-        if page > totalPages then page = totalPages end
-        local offset = (page - 1) * FORUM_THREADS_PER_PAGE
-
-        local threads = db:QueryTyped([[
-            SELECT t.Id AS Id, t.Subject AS Subject, t.Views AS Views,
-                   u.Id AS PosterId, COALESCE(NULLIF(u.DisplayName, ''), u.Name) AS PosterName,
-                   (SELECT COUNT(*) FROM ForumPost p WHERE p.ThreadId = t.Id) AS PostCount,
-                   (SELECT p.Created FROM ForumPost p WHERE p.ThreadId = t.Id ORDER BY p.Created DESC, p.Id DESC LIMIT 1) AS LastCreated,
-                   (SELECT pu.Id FROM ForumPost p JOIN User pu ON p.Poster = pu.Id WHERE p.ThreadId = t.Id ORDER BY p.Created DESC, p.Id DESC LIMIT 1) AS LastPosterId,
-                   (SELECT COALESCE(NULLIF(pu.DisplayName, ''), pu.Name) FROM ForumPost p JOIN User pu ON p.Poster = pu.Id WHERE p.ThreadId = t.Id ORDER BY p.Created DESC, p.Id DESC LIMIT 1) AS LastPosterName
-            FROM ForumThread t
-            JOIN User u ON t.Poster = u.Id
-            WHERE t.ForumId = ?
-            ORDER BY LastCreated DESC
-            LIMIT ? OFFSET ?;
-        ]], forumId, FORUM_THREADS_PER_PAGE, offset)
-
-        echo("<table><tr><th>Thread</th><th>Started By</th><th>Replies</th><th>Views</th><th>Last Post</th></tr>")
-        if threads == nil or threads[1] == nil then
-            echo("<tr><td colspan=\"5\">No threads yet. Be the first to post!</td></tr>")
-        else
-            for _, t in ipairs(threads) do
-                local replies = math.max(0, (tonumber(t.PostCount) or 1) - 1)
-                local lastPost = "-"
-                if t.LastCreated ~= nil then
-                    lastPost = forumDate(t.LastCreated) .. "<br>by " .. forumUserLink(t.LastPosterId, t.LastPosterName)
-                end
-                echo(string.format([[
-                    <tr>
-                        <td class="forum-thread-cell"><img class="forum-icon" src="/img/folder.png" /> <a href="/forums?thread=%d">%s</a></td>
-                        <td>%s</td>
-                        <td>%d</td>
-                        <td>%d</td>
-                        <td>%s</td>
-                    </tr>
-                ]], t.Id, forumEsc(t.Subject), forumUserLink(t.PosterId, t.PosterName),
-                    replies, tonumber(t.Views) or 0, lastPost))
-            end
-        end
-        echo("</table>")
-
-        forumPager(string.format("/forums?forum=%d&", forumId), page, totalPages)
+        local tools = (_USER and _USER.Id)
+            and string.format('<a class="fr-btn fr-btn-primary" href="/forums/new-thread?forum=%d">New thread</a>', forumId)
+            or '<a class="fr-btn" href="/login">Log in to post</a>'
+        forumui.head({ { "Forums", "/forums" } }, esc(data.Forum.Name), data.Forum.Description, tools .. searchForm(forumId))
+        forumui.threads(data.Threads)
+        echo(forumui.pager(string.format("/forums?forum=%d&", forumId), data.Page, data.Pages))
     end
-
--- index view
 else
-    echo("<table><tr><th colspan=\"2\">Forum</th><th>Threads</th><th>Posts</th><th>Last Post</th></tr>")
-    local categories = db ~= nil and db:Query("SELECT Id, Name, Description FROM ForumCategory ORDER BY SortOrder DESC;") or nil
-    for _, category in ipairs(categories or {}) do
-        echo("<tr><td colspan=\"5\"><b>" .. forumEsc(category.Name) .. "</b></td></tr>")
-        local forums = db:QueryTyped(
-            "SELECT Id, Name, Description FROM Forum WHERE CategoryId = ? ORDER BY SortOrder DESC;",
-            category.Id)
-        for _, f in ipairs(forums or {}) do
-            local threadCount = db:QueryTyped(
-                "SELECT COUNT(*) AS C FROM ForumThread WHERE ForumId = ?;", f.Id)[1].C
-            local postCount = db:QueryTyped([[
-                SELECT COUNT(*) AS C FROM ForumPost p
-                JOIN ForumThread t ON p.ThreadId = t.Id
-                WHERE t.ForumId = ?;
-            ]], f.Id)[1].C
-            local lastRows = db:QueryTyped([[
-                SELECT p.Created AS Created, u.Id AS PosterId,
-                       COALESCE(NULLIF(u.DisplayName, ''), u.Name) AS PosterName
-                FROM ForumPost p
-                JOIN ForumThread t ON p.ThreadId = t.Id
-                JOIN User u ON p.Poster = u.Id
-                WHERE t.ForumId = ?
-                ORDER BY p.Created DESC LIMIT 1;
-            ]], f.Id)
-            local lastPost = "No posts yet"
-            if lastRows and lastRows[1] then
-                lastPost = forumDate(lastRows[1].Created) .. "<br>by " ..
-                    forumUserLink(lastRows[1].PosterId, lastRows[1].PosterName)
-            end
-            echo(string.format([[
-                <tr>
-                    <td><img class="forum-icon" src="/img/folder.png" /></td>
-                    <td><a href="/forums?forum=%d">%s</a><br>%s</td>
-                    <td>%s</td>
-                    <td>%s</td>
-                    <td>%s</td>
-                </tr>
-            ]], f.Id, forumEsc(f.Name), forumEsc(f.Description), threadCount, postCount, lastPost))
-        end
-    end
-    echo("</table>")
+    forumui.head({}, "Forums", nil, searchForm(nil))
+    forumui.index(forumui.localIndex())
 end
-?>
 
-<?lua include("footer.lhp") ?>
+include("footer.lhp")
+?>

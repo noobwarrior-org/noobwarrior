@@ -1,4 +1,24 @@
 <?lua
+-- ////////////////////////////////////////////////////////////////////////////////
+-- noobWarrior
+-- Plugin: Master Server
+-- File: api/messages/send.lhp
+-- Description: Sends a message to someone on this server or on another master server.
+-- Started by: Hattozo
+-- Started on: 6/25/2026
+-- ////////////////////////////////////////////////////////////////////////////////
+local enc = _G.MASTERSERVER_URL_ENCODE
+local to = tostring(_POST["to"] or ""):gsub("^%s+", ""):gsub("%s+$", "")
+local subject = tostring(_POST["subject"] or ""):gsub("%c", " "):gsub("^%s+", ""):gsub("%s+$", ""):sub(1, 140)
+local body = tostring(_POST["body"] or ""):gsub("\r\n", "\n"):gsub("^%s+", ""):gsub("%s+$", ""):sub(1, 4000)
+
+local function fail(message)
+    header(string.format("Location: /messages?compose=1&err=%s&to=%s&subject=%s&body=%s",
+        enc(message), enc(to), enc(subject), enc(body:sub(1, 1500))))
+    http_response_code(302)
+    die("")
+end
+
 if _SERVER.REQUEST_METHOD ~= "POST" then
     http_response_code(405)
     die("Request method needs to be POST")
@@ -6,23 +26,21 @@ end
 
 local user = _G.MASTERSERVER_RESOLVE_SESSION_USER(_COOKIE[".ROBLOSECURITY"])
 if user == nil then
-    http_response_code(401)
-    die("You must be logged in to send messages")
+    header("Location: /login")
+    http_response_code(302)
+    die("")
 end
 
-local to = _POST["to"]
-local body = _POST["body"]
-if not to or to:match("^%s*$") or not body or body:match("^%s*$") then
-    http_response_code(400)
-    die("Recipient and message body are required")
-end
+if to == "" then fail("Enter who the message is for.") end
+if body == "" then fail("The message can't be empty.") end
 
-local ok, err = _G.MASTERSERVER_FEDERATION.SendMessage(user.Id, user.Name, to, body)
+local ok, err = _G.MASTERSERVER_FEDERATION.SendMessage(user.Id, user.Name, to, body, subject)
 if not ok then
-    http_response_code(400)
-    die(tostring(err or "Failed to send message"))
+    local reason = tostring(err or "the message couldn't be sent")
+    fail(reason:sub(1, 1):upper() .. reason:sub(2) .. ".")
 end
 
-header("Location: /messages")
+header("Location: /messages?tab=sent&msg=" .. enc("Message sent to " .. to .. "."))
 http_response_code(302)
 die("")
+?>

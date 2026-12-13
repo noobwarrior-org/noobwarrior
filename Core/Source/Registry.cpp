@@ -505,6 +505,9 @@ RegistryResponse Registry::Open() {
     SetKeyValueIfNotSet("emu.permissions.users.signout", 100);
     SetKeyComment("emu.permissions.users.signout", "What rank is able to sign another user out everywhere from the control panel's Users page?");
 
+    SetKeyValueIfNotSet("emu.permissions.control_panel.status", 200);
+    SetKeyComment("emu.permissions.control_panel.status", "What rank sees how busy the machine is on the control panel's Overview: uptime, CPU load, memory, disk space and engine processes?");
+
     SetKeyValueIfNotSet("emu.permissions.site.pages", 200);
     SetKeyComment("emu.permissions.site.pages", "What rank is able to use the control panel's Pages and Header sections: turn pages off, limit them to higher ranks and choose what the header shows?");
 

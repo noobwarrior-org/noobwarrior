@@ -68,6 +68,7 @@ local GROUPS = {
         { "databases.download", "Download mounted database files", "The master database holds user accounts and sessions" },
         { "federation.manage", "Manage federation peers" },
         { "site.pages", "Turn pages off, limit them to higher ranks and edit the header" },
+        { "control_panel.status", "See the server's load, memory and disk space on the Overview" },
         { "control_panel.execute", "Use the Lua shell, file system, registry editor and emergency controls", "Gives access to the host machine" },
         { "control_panel.ranks", "Edit ranks and permissions", "Lets someone give themselves anything" },
     } },

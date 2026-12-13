@@ -367,6 +367,7 @@ set_target_properties(NoobWarrior.Core PROPERTIES
 )
 target_sources(NoobWarrior.Core PRIVATE
     Source/NoobWarrior.cpp
+    Source/SystemStatus.cpp
     Source/noobwarrior_c.cpp
     Source/Console/Console.cpp
     Source/Console/ShellSession.cpp

@@ -1,0 +1,89 @@
+<?lua
+-- ////////////////////////////////////////////////////////////////////////////////
+-- noobWarrior
+-- Plugin: HTTP Server Base
+-- File: favicon_common.lhp
+-- Description: Saving and serving a site's favicon, set from the control panel's Branding section.
+-- Started by: Hattozo
+-- Started on: 12/13/2026
+-- ////////////////////////////////////////////////////////////////////////////////
+favicon = {}
+
+-- SVG is left out on purpose: served from this site, one could run script.
+favicon.TYPES = {
+    { ext = "ico",  mime = "image/x-icon", test = function(b) return b:sub(1, 4) == "\0\0\1\0" end },
+    { ext = "png",  mime = "image/png",    test = function(b) return b:sub(1, 4) == "\137PNG" end },
+    { ext = "gif",  mime = "image/gif",    test = function(b) return b:sub(1, 4) == "GIF8" end },
+    { ext = "jpg",  mime = "image/jpeg",   test = function(b) return b:sub(1, 3) == "\255\216\255" end },
+    { ext = "webp", mime = "image/webp",   test = function(b) return b:sub(1, 4) == "RIFF" and b:sub(9, 12) == "WEBP" end },
+}
+favicon.MAX_BYTES = 1024 * 1024
+
+function favicon.type_of(bytes)
+    for _, t in ipairs(favicon.TYPES) do
+        if t.test(bytes) then return t end
+    end
+    return nil
+end
+
+-- Applies the Branding form's favicon fields. Returns a message to show, or nil and an error.
+function favicon.save(prefix, dir)
+    local key = prefix .. ".branding.favicon"
+    local pluginData = core.GetPluginDataDir()
+    local function clearFiles()
+        for _, t in ipairs(favicon.TYPES) do
+            local path = dir .. "/favicon." .. t.ext
+            if pluginData and pluginData:EntryExists(path) then pluginData:DeleteEntry(path) end
+        end
+    end
+
+    local file = _FILES["favicon"]
+    if file and file.data and #file.data > 0 then
+        if #file.data > favicon.MAX_BYTES then
+            return nil, "Keep the favicon under 1 MB."
+        end
+        local t = favicon.type_of(file.data)
+        if t == nil then
+            return nil, "The favicon has to be an ICO, PNG, GIF, JPEG or WebP image."
+        end
+        if pluginData == nil or not pluginData:CreateDirectories(dir) then
+            return nil, "The plugin data directory is unavailable, so the favicon could not be stored."
+        end
+        clearFiles()
+        if not pluginData:WriteFile(dir .. "/favicon." .. t.ext, file.data) then
+            return nil, "Could not write the favicon to the plugin data directory."
+        end
+        reg.SetKeyValue(key, "data://" .. dir .. "/favicon." .. t.ext)
+        reg.SetKeyValue(prefix .. ".branding.favicon_version", os.time())
+        return "Favicon updated."
+    end
+    if _POST["removeFavicon"] then
+        clearFiles()
+        reg.SetKeyValue(key, "")
+        reg.SetKeyValue(prefix .. ".branding.favicon_version", os.time())
+        return "Favicon removed, so the icon is used instead."
+    end
+    return nil
+end
+
+-- Sends the favicon, or redirects to the site's icon when none is set.
+function favicon.serve(prefix, iconUrl)
+    local value = tostring(reg.GetKeyValue(prefix .. ".branding.favicon") or "")
+    local path = value:match("^data://(.+)$")
+    if path and not path:find("%.%.") then
+        local vfs = core.GetPluginDataDir()
+        local data = vfs and vfs:EntryExists(path) and vfs:ReadFile(path)
+        local bytes = data and buffer.tostring(data)
+        local t = bytes and favicon.type_of(bytes)
+        if t then
+            header("Content-Type: " .. t.mime)
+            header("X-Content-Type-Options: nosniff")
+            header("Cache-Control: max-age=86400")
+            die(bytes)
+        end
+    end
+    header("Location: " .. iconUrl)
+    http_response_code(302)
+    die("")
+end
+?>

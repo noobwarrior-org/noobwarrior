@@ -347,3 +347,37 @@
     padding: 0.5em 0.75em;
     border-bottom: 1px solid var(--nw-divider);
 }
+
+.nwc-pin {
+    margin-left: 6px;
+    padding: 0 6px;
+    border-radius: 999px;
+    border: 1px solid var(--nw-border);
+    color: var(--nw-text-muted);
+    font-size: 0.72em;
+    font-weight: 600;
+    vertical-align: middle;
+}
+
+.nwc-subhead {
+    padding: 10px 12px 4px;
+    font-weight: 600;
+    font-size: 0.9em;
+}
+
+.nwc-member {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 6px 12px;
+    border-bottom: 1px solid var(--nw-border);
+}
+
+.nwc-member-name {
+    flex: 1;
+    min-width: 0;
+}
+
+.nwc-member small {
+    color: var(--nw-text-muted);
+}

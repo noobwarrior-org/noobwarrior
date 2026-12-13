@@ -1,3 +1,0 @@
-add_executable(NoobWarrior.DiffPlace EXCLUDE_FROM_ALL main.cpp)
-target_link_libraries(NoobWarrior.DiffPlace PRIVATE NoobWarrior.Core)
-target_compile_features(NoobWarrior.DiffPlace PRIVATE cxx_std_23)

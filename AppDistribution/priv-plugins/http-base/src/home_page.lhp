@@ -190,7 +190,9 @@ local function renderPanelBody(panel)
         return '<div class="nw-home-friends">' .. table.concat(parts) .. "</div>" .. addForm, #list > 0 and #list or nil, nil
 
     elseif kind == "feed" then
-        local feed = ctx.LoadFeed and ctx.LoadFeed(feedPageReq, FEED_PER_PAGE) or { Items = {}, Total = 0, Page = 1, PerPage = FEED_PER_PAGE }
+        include("plugin://http-base@noobwarrior.org/src/feed_filters.lhp")
+        local feedFilter, feedFilters = feedfilters.current(siteTarget or "emu")
+        local feed = ctx.LoadFeed and ctx.LoadFeed(feedPageReq, FEED_PER_PAGE, feedFilter) or { Items = {}, Total = 0, Page = 1, PerPage = FEED_PER_PAGE }
         local items = feed.Items or {}
         local totalFeed = tonumber(feed.Total) or #items
         local curPage = tonumber(feed.Page) or 1
@@ -205,6 +207,7 @@ local function renderPanelBody(panel)
                 <button type="submit">Share</button>
             </form>]], esc(feed.PostAction))
         end
+        parts[#parts + 1] = feedfilters.tabs(feedFilter, feedFilters)
 
         local function renderFeedNode(s, depth)
             local authorName = tostring(s.AuthorName or "Unknown")

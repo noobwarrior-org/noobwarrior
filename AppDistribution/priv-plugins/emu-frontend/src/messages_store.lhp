@@ -1,0 +1,86 @@
+<?lua
+-- ////////////////////////////////////////////////////////////////////////////////
+-- noobWarrior
+-- Plugin: Server Emulator Frontend
+-- File: messages_store.lhp
+-- Description: Where this site's messages live (UserMessage in the master database), for http-base's Messages page.
+-- Started by: Hattozo
+-- Started on: 12/13/2026
+-- ////////////////////////////////////////////////////////////////////////////////
+local function db() return core.GetMasterDatabase() end
+
+local function first(rows) return type(rows) == "table" and rows[1] or nil end
+
+local WHERE = {
+    inbox = "m.ToUserId = ? AND m.ArchivedFlag = 0",
+    archive = "m.ToUserId = ? AND m.ArchivedFlag = 1",
+    sent = "m.FromUserId = ?",
+}
+
+local function shape(row, box)
+    local otherId = box == "sent" and row.ToUserId or row.FromUserId
+    local display = (row.OtherDisplay or "") ~= "" and row.OtherDisplay or row.OtherName or "Deleted account"
+    return {
+        Key = tostring(row.Id), Box = box,
+        OtherLabel = tostring(display), OtherUrl = string.format("/users/%d/profile", tonumber(otherId) or 0),
+        Avatar = string.format("/emu-thumbnail?assetId=%d&type=AvatarHeadShot", tonumber(otherId) or 0),
+        Subject = row.Subject, Body = row.Body, Created = row.Created,
+        Unread = box ~= "sent" and tonumber(row.ReadFlag) == 0,
+        ReplyTo = box ~= "sent" and row.OtherName or nil,
+    }
+end
+
+local SELECT = [[SELECT m.Id, m.FromUserId, m.ToUserId, m.Subject, m.Body, m.ReadFlag, m.ArchivedFlag, m.Created,
+    u.Name AS OtherName, u.DisplayName AS OtherDisplay FROM UserMessage m LEFT JOIN User u ON u.Id = %s]]
+
+messagesStore = {
+    sendUrl = "/v1/messages/send",
+    actionUrl = "/v1/messages/action",
+    recipientPlaceholder = "Username",
+}
+
+function messagesStore.unread(me)
+    local r = first(db():QueryTyped("SELECT COUNT(*) AS N FROM UserMessage WHERE ToUserId = ? AND ReadFlag = 0 AND ArchivedFlag = 0;", me))
+    return r and tonumber(r.N) or 0
+end
+
+function messagesStore.count(box, me)
+    local r = first(db():QueryTyped("SELECT COUNT(*) AS N FROM UserMessage m WHERE " .. WHERE[box] .. ";", me))
+    return r and tonumber(r.N) or 0
+end
+
+function messagesStore.list(box, me, limit, offset)
+    local sql = string.format(SELECT, box == "sent" and "m.ToUserId" or "m.FromUserId")
+        .. " WHERE " .. WHERE[box] .. " ORDER BY m.Created DESC, m.Id DESC LIMIT ? OFFSET ?;"
+    local out = {}
+    for _, row in ipairs(db():QueryTyped(sql, me, limit, offset) or {}) do out[#out + 1] = shape(row, box) end
+    return out
+end
+
+function messagesStore.get(key, me)
+    local id = tonumber(key)
+    if id == nil then return nil end
+    local row = first(db():QueryTyped(string.format(SELECT, "CASE WHEN m.ToUserId = ? THEN m.FromUserId ELSE m.ToUserId END")
+        .. " WHERE m.Id = ? AND (m.ToUserId = ? OR m.FromUserId = ?);", me, id, me, me))
+    if row == nil then return nil end
+    local box = tonumber(row.ToUserId) == tonumber(me) and (tonumber(row.ArchivedFlag) == 1 and "archive" or "inbox") or "sent"
+    return shape(row, box)
+end
+
+function messagesStore.set(key, me, action)
+    local id = tonumber(key)
+    if id == nil then return false end
+    local sql = ({
+        read = "UPDATE UserMessage SET ReadFlag = 1 WHERE Id = ? AND ToUserId = ?;",
+        unread = "UPDATE UserMessage SET ReadFlag = 0 WHERE Id = ? AND ToUserId = ?;",
+        archive = "UPDATE UserMessage SET ArchivedFlag = 1 WHERE Id = ? AND ToUserId = ?;",
+        unarchive = "UPDATE UserMessage SET ArchivedFlag = 0 WHERE Id = ? AND ToUserId = ?;",
+    })[action]
+    if sql == nil then return false end
+    local owned = first(db():QueryTyped("SELECT 1 AS Ok FROM UserMessage WHERE Id = ? AND ToUserId = ?;", id, me))
+    if owned == nil then return false end
+    db():QueryTyped(sql, id, me)
+    db():MarkDirty()
+    return true
+end
+?>

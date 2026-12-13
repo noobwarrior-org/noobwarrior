@@ -61,12 +61,14 @@ if cid then
     echo(string.format("<h2>%s</h2>", esc(title)))
     echo(string.format('<p class="cp-sub">%s &middot; %d member%s &middot; started %s%s</p>',
         c.Kind == "direct" and "Direct message" or (c.Kind == "group" and "Group chat" or "Room"),
-        #members, #members == 1 and "" or "s", when(c.Created), tonumber(c.Closed) == 1 and " &middot; closed" or ""))
+        #members, #members == 1 and "" or "s", when(c.Created), (tonumber(c.Closed) == 1 and " &middot; closed" or "") .. (tonumber(c.Pinned) == 1 and " &middot; pinned" or "")))
     if c.Kind ~= "room" then
         echo('<p class="cp-note">This is a private conversation. Opening it was written to the audit log.</p>')
     else
+        local pin = has_permission("chat.rooms") and form(tonumber(c.Pinned) == 1 and "room-unpin" or "room-pin", { conversation = cid, back = back },
+            tonumber(c.Pinned) == 1 and "Unpin room" or "Pin room") or ""
         echo('<div class="cp-actions">' .. form(tonumber(c.Closed) == 1 and "room-open" or "room-close", { conversation = cid, back = back },
-            tonumber(c.Closed) == 1 and "Reopen room" or "Close room") .. "</div>")
+            tonumber(c.Closed) == 1 and "Reopen room" or "Close room") .. pin .. "</div>")
     end
     echo('<p class="cp-sub">Members: ' .. esc(table.concat(names, ", ")) .. "</p>")
 
@@ -134,7 +136,7 @@ if search and search ~= "" then
     rows = u and db:QueryTyped([[SELECT c.* FROM ChatConversation c JOIN ChatMember m ON m.ConversationId = c.Id
         WHERE m.UserId = ? ORDER BY c.LastMessageAt DESC LIMIT 200;]], u.Id) or {}
 else
-    rows = db:QueryTyped("SELECT * FROM ChatConversation WHERE Kind = 'room' ORDER BY Closed, Title COLLATE NOCASE LIMIT 200;") or {}
+    rows = db:QueryTyped("SELECT * FROM ChatConversation WHERE Kind = 'room' ORDER BY Closed, Pinned DESC, Title COLLATE NOCASE LIMIT 200;") or {}
     echo('<p class="cp-sub">Showing rooms. Search for a user to see their private conversations.</p>')
 end
 if #rows == 0 then

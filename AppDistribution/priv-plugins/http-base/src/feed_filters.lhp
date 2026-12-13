@@ -1,0 +1,74 @@
+<?lua
+-- ////////////////////////////////////////////////////////////////////////////////
+-- noobWarrior
+-- Plugin: HTTP Server Base
+-- File: feed_filters.lhp
+-- Description: Which posts the home feed shows. The server picks the default and which filters exist
+--              (<site>.feed.default_filter and <site>.feed.filters); each viewer's pick is kept in a cookie.
+-- Started by: Hattozo
+-- Started on: 12/13/2026
+-- ////////////////////////////////////////////////////////////////////////////////
+feedfilters = {}
+feedfilters.LABELS = { everyone = "Everyone", friends = "Friends", following = "Following", groups = "Groups", server = "This server" }
+feedfilters.ORDER = { "everyone", "friends", "following", "groups", "server" }
+feedfilters.NEEDS_LOGIN = { friends = true, following = true, groups = true }
+
+function feedfilters.enabled(target)
+    local wanted = {}
+    for _, f in ipairs(reg.GetKeyValue(target .. ".feed.filters") or {}) do wanted[tostring(f)] = true end
+    local out = {}
+    for _, f in ipairs(feedfilters.ORDER) do
+        if wanted[f] and (target == "master" or f ~= "server") and (_USER or not feedfilters.NEEDS_LOGIN[f]) then
+            out[#out + 1] = f
+        end
+    end
+    if #out == 0 then out[1] = "everyone" end
+    return out
+end
+
+-- The viewer's filter: ?feed= picks one and remembers it, then the cookie, then the server's default.
+function feedfilters.current(target)
+    local enabled = feedfilters.enabled(target)
+    local allowed = {}
+    for _, f in ipairs(enabled) do allowed[f] = true end
+    local cookie = "nw_feed_" .. target
+    local picked = _GET["feed"]
+    if picked and allowed[picked] then
+        setcookie(cookie, picked, os.time() + 365 * 86400, "/")
+        return picked, enabled
+    end
+    if allowed[_COOKIE[cookie] or ""] then return _COOKIE[cookie], enabled end
+    local default = tostring(reg.GetKeyValue(target .. ".feed.default_filter") or "everyone")
+    return allowed[default] and default or enabled[1], enabled
+end
+
+local function idSet(rows, column, meId)
+    local set = { [tonumber(meId)] = true }
+    for _, r in ipairs(type(rows) == "table" and rows or {}) do
+        if tonumber(r[column]) then set[tonumber(r[column])] = true end
+    end
+    return set
+end
+
+-- Local account ids the viewer follows, and the viewer.
+function feedfilters.followingIds(meId)
+    return idSet(core.GetMasterDatabase():QueryTyped(
+        "SELECT FollowingId FROM UserFollowing WHERE Id = ? AND UnfollowingSince IS NULL;", meId), "FollowingId", meId)
+end
+
+-- Everyone who shares a group with the viewer, and the viewer.
+function feedfilters.groupMateIds(meId)
+    return idSet(core.GetMasterDatabase():QueryTyped([[SELECT DISTINCT other.Id AS UserId FROM UserGroups mine
+        JOIN UserGroups other ON other.GroupId = mine.GroupId AND (other.LeftTimestamp IS NULL OR other.LeftTimestamp = 0)
+        WHERE mine.Id = ? AND (mine.LeftTimestamp IS NULL OR mine.LeftTimestamp = 0);]], meId), "UserId", meId)
+end
+
+function feedfilters.tabs(current, enabled)
+    if #enabled < 2 then return "" end
+    local links = {}
+    for _, f in ipairs(enabled) do
+        links[#links + 1] = string.format('<a class="nw-home-feed-tab%s" href="/?feed=%s">%s</a>', f == current and " active" or "", f, feedfilters.LABELS[f])
+    end
+    return '<nav class="nw-home-feed-tabs" aria-label="Show posts from">' .. table.concat(links) .. "</nav>"
+end
+?>

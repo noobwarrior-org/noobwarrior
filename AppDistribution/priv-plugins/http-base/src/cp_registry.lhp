@@ -3,7 +3,8 @@
 -- noobWarrior
 -- Plugin: HTTP Server Base
 -- File: cp_registry.lhp
--- Description: The control panel's Registry section: every setting in registry.luau, editable.
+-- Description: The control panel's Registry section: every setting in registry.luau as a tree of groups
+--              beside the values of the selected group, like a registry editor.
 -- Started by: Hattozo
 -- Started on: 12/12/2026
 -- ////////////////////////////////////////////////////////////////////////////////
@@ -27,9 +28,151 @@ local function isSecret(key)
     return false
 end
 
-local PAGE_SIZE = 100
+local function parentOf(key)
+    return key:match("^(.*)%.[^%.]+$") or ""
+end
+
+local function leafOf(key)
+    return key:match("([^%.]+)$") or key
+end
+
 local query = _GET["q"] or ""
-local page = math.max(1, math.floor(tonumber(_GET["page"]) or 1))
+local selected = _GET["path"] or ""
+
+-- Every group (a key with keys under it) maps to its child groups and the values directly in it.
+local groups = { [""] = { Children = {}, Values = {} } }
+local function ensureGroup(path)
+    if groups[path] then return groups[path] end
+    local group = { Children = {}, Values = {} }
+    groups[path] = group
+    local parent = ensureGroup(parentOf(path))
+    parent.Children[#parent.Children + 1] = path
+    return group
+end
+
+local allKeys = reg.ListKeys()
+for _, key in ipairs(allKeys) do
+    local group = ensureGroup(parentOf(key))
+    group.Values[#group.Values + 1] = key
+end
+for _, group in pairs(groups) do
+    table.sort(group.Children)
+end
+if groups[selected] == nil then
+    selected = ""
+end
+
+local function link(path)
+    return "/control-panel?category=registry" .. (path ~= "" and ("&path=" .. encodeUri(path)) or "")
+end
+
+-- Folders on the way to the selected group start open, like a registry editor that remembers where you are.
+local function isAncestor(path)
+    return path == "" or selected == path or selected:sub(1, #path + 1) == path .. "."
+end
+
+local function countValues(path)
+    local group = groups[path]
+    local n = #group.Values
+    for _, child in ipairs(group.Children) do n = n + countValues(child) end
+    return n
+end
+
+local function renderTree(path)
+    local group = groups[path]
+    local name = path == "" and "registry" or leafOf(path)
+    local label = string.format('<a class="rg-node%s" href="%s" title="%s"><span class="rg-folder" aria-hidden="true"></span>%s</a>',
+        path == selected and query == "" and " rg-selected" or "", esc(link(path)), esc(path ~= "" and path or "All settings"), esc(name))
+    if #group.Children == 0 then
+        return string.format('<li class="rg-leaf">%s</li>', label)
+    end
+    local children = {}
+    for _, child in ipairs(group.Children) do
+        children[#children + 1] = renderTree(child)
+    end
+    return string.format('<li><details%s><summary>%s</summary><ul>%s</ul></details></li>',
+        isAncestor(path) and " open" or "", label, table.concat(children))
+end
+
+local TYPE_LABEL = { boolean = "true/false", number = "number", string = "text", table = "list" }
+local TYPE_ICON = { boolean = "&#10003;", number = "01", string = "ab", table = "{}" }
+
+local returnTo = "category=registry" .. (selected ~= "" and ("&path=" .. encodeUri(selected)) or "")
+    .. (query ~= "" and ("&q=" .. encodeUri(query)) or "")
+
+local function editor(key)
+    local value = reg.GetKeyValue(key)
+    local kind = type(value)
+    local input
+    if kind == "boolean" then
+        input = string.format([[<select name="value" aria-label="Value of %s"><option value="true"%s>true</option><option value="false"%s>false</option></select>]],
+            esc(key), value and " selected" or "", value and "" or " selected")
+    elseif kind == "number" then
+        input = string.format([[<input type="number" step="any" name="value" value="%s" aria-label="Value of %s">]], esc(tostring(value)), esc(key))
+    elseif kind == "table" then
+        local ok, text = pcall(json.stringify, value)
+        input = string.format([[<textarea name="value" rows="3" spellcheck="false" aria-label="Value of %s as JSON">%s</textarea>]],
+            esc(key), esc(ok and text or "{}"))
+    elseif isSecret(key) then
+        input = string.format([[<input type="password" name="value" autocomplete="new-password" placeholder="%s" aria-label="Value of %s">
+            <input type="hidden" name="keep_if_empty" value="1">]], value ~= "" and "Hidden. Leave empty to keep it." or "Not set", esc(key))
+    else
+        input = string.format([[<input type="text" name="value" value="%s" aria-label="Value of %s">]], esc(tostring(value)), esc(key))
+    end
+    return kind, string.format([[<form action="/v1/registry/save" method="post" class="rg-edit">
+        <input type="hidden" name="key" value="%s"><input type="hidden" name="type" value="%s"><input type="hidden" name="return" value="%s">
+        %s
+        <button type="submit" name="action" value="save">Save</button>
+        <button type="submit" name="action" value="delete" class="rg-delete" title="Delete. Its default comes back the next time noobWarrior starts." aria-label="Delete %s"
+            onclick="return confirm('Delete %s? Its default comes back the next time noobWarrior starts.')">&times;</button>
+    </form>]], esc(key), kind, esc(returnTo), input, esc(key), esc(key))
+end
+
+local function valueRow(key, showFull)
+    local kind, form = editor(key)
+    local comment = reg.GetKeyComment(key)
+    return string.format([[<tr>
+        <td class="rg-name"><div class="rg-name-inner"><span class="rg-type rg-type-%s" title="%s">%s</span><div><code>%s</code>%s</div></div></td>
+        <td class="rg-data">%s</td>
+    </tr>]], kind, esc(TYPE_LABEL[kind] or kind), TYPE_ICON[kind] or "?", esc(showFull and key or leafOf(key)),
+        comment ~= "" and ('<small>' .. esc(comment) .. "</small>") or "", form)
+end
+
+local function folderRow(path)
+    local n = countValues(path)
+    return string.format([[<tr class="rg-folder-row">
+        <td class="rg-name"><div class="rg-name-inner"><span class="rg-folder" aria-hidden="true"></span><div><a href="%s"><code>%s</code></a></div></div></td>
+        <td class="rg-data rg-muted">%d setting%s</td>
+    </tr>]], esc(link(path)), esc(leafOf(path)), n, n == 1 and "" or "s")
+end
+
+-- The address bar, with each part linking to its group.
+local crumbs = { string.format('<a href="%s">registry</a>', esc(link(""))) }
+if query == "" and selected ~= "" then
+    local built = ""
+    for part in selected:gmatch("[^%.]+") do
+        built = built == "" and part or (built .. "." .. part)
+        crumbs[#crumbs + 1] = string.format('<a href="%s">%s</a>', esc(link(built)), esc(part))
+    end
+end
+
+local rows = {}
+local heading
+if query ~= "" then
+    local needle = query:lower()
+    for _, key in ipairs(allKeys) do
+        if key:lower():find(needle, 1, true) or reg.GetKeyComment(key):lower():find(needle, 1, true) then
+            if #rows >= 200 then break end
+            rows[#rows + 1] = valueRow(key, true)
+        end
+    end
+    heading = string.format('%d result%s for "%s"', #rows, #rows == 1 and "" or "s", esc(query))
+else
+    local group = groups[selected]
+    for _, child in ipairs(group.Children) do rows[#rows + 1] = folderRow(child) end
+    for _, key in ipairs(group.Values) do rows[#rows + 1] = valueRow(key, false) end
+    heading = nil
+end
 
 if _GET["err"] then
     echo('<p class="cp-flash cp-error">' .. esc(_GET["err"]) .. "</p>")
@@ -38,85 +181,40 @@ if _GET["msg"] then
     echo('<p class="cp-flash">' .. esc(_GET["msg"]) .. "</p>")
 end
 
-echo([[<p class="cp-note">Every setting noobWarrior keeps in <code>registry.luau</code>. Changes are saved to the file straight away.
-Some only take effect after a restart, which their description says. Deleting a setting puts back its default the next time noobWarrior starts.</p>]])
-
-echo(string.format([[<form class="cp-inline-form cp-search" action="/control-panel" method="get">
-    <input type="hidden" name="category" value="registry">
-    <input type="search" name="q" value="%s" placeholder="Search settings and descriptions" aria-label="Search settings">
-    <button type="submit">Search</button>
-</form>]], esc(query)))
-
-local needle = query:lower()
-local matches = {}
-for _, key in ipairs(reg.ListKeys()) do
-    if needle == "" or key:lower():find(needle, 1, true) or reg.GetKeyComment(key):lower():find(needle, 1, true) then
-        matches[#matches + 1] = key
-    end
-end
-
-local total = #matches
-local first = (page - 1) * PAGE_SIZE + 1
-if total == 0 then
-    echo('<p class="cp-empty">No settings match that search.</p>')
-end
-
-local returnTo = "category=registry" .. (query ~= "" and ("&q=" .. encodeUri(query)) or "") .. (page > 1 and ("&page=" .. page) or "")
-
-for i = first, math.min(total, first + PAGE_SIZE - 1) do
-    local key = matches[i]
-    local value = reg.GetKeyValue(key)
-    local kind = type(value)
-    local comment = reg.GetKeyComment(key)
-    local input
-    if kind == "boolean" then
-        input = string.format([[<select name="value" aria-label="Value"><option value="true"%s>true</option><option value="false"%s>false</option></select>]],
-            value and " selected" or "", value and "" or " selected")
-    elseif kind == "number" then
-        input = string.format([[<input type="number" step="any" name="value" value="%s" aria-label="Value">]], esc(tostring(value)))
-    elseif kind == "table" then
-        local ok, text = pcall(json.stringify, value)
-        input = string.format([[<textarea name="value" rows="%d" spellcheck="false" aria-label="Value as JSON">%s</textarea>]],
-            math.min(12, math.max(2, select(2, tostring(text):gsub(",", "")) + 1)), esc(ok and text or "{}"))
-    elseif isSecret(key) then
-        input = string.format([[<input type="password" name="value" autocomplete="new-password" placeholder="%s" aria-label="Value">
-            <input type="hidden" name="keep_if_empty" value="1">]], value ~= "" and "Hidden. Leave empty to keep it." or "Not set")
-    else
-        input = string.format([[<input type="text" name="value" value="%s" aria-label="Value">]], esc(tostring(value)))
-    end
-
-    echo(string.format([[<div class="cp-card">
-    <div class="cp-card-head"><code>%s</code> <span class="cp-badge">%s</span></div>
-    %s
-    <form action="/v1/registry/save" method="post" class="cp-inline-form">
-        <input type="hidden" name="key" value="%s">
-        <input type="hidden" name="type" value="%s">
-        <input type="hidden" name="return" value="%s">
-        <div class="cp-field">%s</div>
-        <div class="cp-actions"><button type="submit" name="action" value="save">Save</button><button type="submit" name="action" value="delete" onclick="return confirm('Delete this setting? Its default comes back the next time noobWarrior starts.')">Delete</button></div>
-    </form>
-</div>]], esc(key), kind == "table" and "list" or kind, comment ~= "" and ('<p class="cp-note">' .. esc(comment) .. "</p>") or "",
-        esc(key), kind, esc(returnTo), input))
-end
-
-if total > PAGE_SIZE then
-    local base = "/control-panel?category=registry" .. (query ~= "" and ("&q=" .. encodeUri(query)) or "")
-    echo('<div class="cp-actions">')
-    echo(string.format('<span class="cp-note">%d to %d of %d</span>', first, math.min(total, first + PAGE_SIZE - 1), total))
-    if page > 1 then echo(string.format('<a class="cp-link-btn" href="%s&page=%d">Previous</a>', esc(base), page - 1)) end
-    if first + PAGE_SIZE <= total then echo(string.format('<a class="cp-link-btn" href="%s&page=%d">Next</a>', esc(base), page + 1)) end
-    echo("</div>")
-end
-
-echo([[<details class="cp-adder"><summary>Add a setting</summary>
-<form action="/v1/registry/save" method="post" class="cp-form">
-    <input type="hidden" name="action" value="save">
-    <input type="hidden" name="return" value="category=registry">
-    <div class="cp-field"><label for="reg-new-key">Name</label><input id="reg-new-key" type="text" name="key" required placeholder="emu.example.setting" pattern="[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)*"></div>
-    <div class="cp-field"><label for="reg-new-type">Type</label><select id="reg-new-type" name="type">
-        <option value="string">Text</option><option value="number">Number</option><option value="boolean">true or false</option><option value="table">List or table, as JSON</option>
-    </select></div>
-    <div class="cp-field"><label for="reg-new-value">Value</label><input id="reg-new-value" type="text" name="value"></div>
-    <div class="cp-actions"><button type="submit">Add</button></div>
-</form></details>]])
+echo(string.format([[<link rel="stylesheet" href="/css/registry.css">
+<p class="cp-note">Every setting noobWarrior keeps in <code>registry.luau</code>. Changes are saved to the file straight away.
+Some only take effect after a restart, which their description says. Deleting a setting puts back its default the next time noobWarrior starts.</p>
+<div class="rg">
+    <div class="rg-bar">
+        <nav class="rg-address" aria-label="Selected group">%s</nav>
+        <form class="rg-search" action="/control-panel" method="get">
+            <input type="hidden" name="category" value="registry">
+            <input type="search" name="q" value="%s" placeholder="Search names and descriptions" aria-label="Search settings">
+            <button type="submit">Search</button>
+        </form>
+    </div>
+    <div class="rg-panes">
+        <ul class="rg-tree">%s</ul>
+        <div class="rg-values">
+            %s
+            %s
+            <details class="rg-add"><summary>Add a setting here</summary>
+            <form action="/v1/registry/save" method="post" class="cp-form">
+                <input type="hidden" name="action" value="save">
+                <input type="hidden" name="return" value="%s">
+                <div class="cp-field"><label for="reg-new-key">Name</label><input id="reg-new-key" type="text" name="key" required value="%s" pattern="[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)*"></div>
+                <div class="cp-field"><label for="reg-new-type">Type</label><select id="reg-new-type" name="type">
+                    <option value="string">Text</option><option value="number">Number</option><option value="boolean">true or false</option><option value="table">List or table, as JSON</option>
+                </select></div>
+                <div class="cp-field"><label for="reg-new-value">Value</label><input id="reg-new-value" type="text" name="value"></div>
+                <div class="cp-actions"><button type="submit">Add</button></div>
+            </form></details>
+        </div>
+    </div>
+</div>]],
+    table.concat(crumbs, '<span class="rg-sep">&rsaquo;</span>'), esc(query), renderTree(""),
+    heading and ('<p class="rg-heading">' .. heading .. ' <a href="' .. esc(link(selected)) .. '">Clear</a></p>') or "",
+    #rows > 0 and ('<table class="rg-table"><thead><tr><th>Name</th><th>Data</th></tr></thead><tbody>' .. table.concat(rows) .. "</tbody></table>")
+        or '<p class="rg-empty">' .. (query ~= "" and "No settings match that search." or "This group is empty.") .. "</p>",
+    esc(returnTo), esc(selected ~= "" and (selected .. ".") or "")))
 ?>

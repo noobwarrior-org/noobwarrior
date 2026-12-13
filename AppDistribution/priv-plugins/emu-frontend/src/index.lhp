@@ -37,7 +37,7 @@ homeContext = {
     AvatarUrl      = homeAvatarUrl,
     EnableAvatar3D = hasHomeAvatar and not customPfp,
 
-    LoadFeed = function(page, perPage)
+    LoadFeed = function(page, perPage, filter)
         perPage = tonumber(perPage) or 8
         if db == nil then
             return { CanPost = false, CanReply = false, Items = {}, Total = 0, Page = 1, PerPage = perPage }
@@ -96,12 +96,23 @@ homeContext = {
             return out
         end
 
+        local allowed
+        if meId and filter == "friends" then
+            allowed = { [meId] = true }
+            for _, f in ipairs(emu_friends.list(db, meId, 10000)) do allowed[tonumber(f.Id)] = true end
+        elseif meId and filter == "following" then
+            allowed = feedfilters.followingIds(meId)
+        elseif meId and filter == "groups" then
+            allowed = feedfilters.groupMateIds(meId)
+        end
+
         local combined = {}
         local rows = db:QueryTyped(
             "SELECT Id, UserId, AuthorId, Body, Created FROM UserStatus WHERE ParentId IS NULL ORDER BY Created DESC, Id DESC LIMIT 120;")
         for _, s in ipairs(type(rows) == "table" and rows or {}) do
             local sid = tonumber(s.Id)
             local aid = tonumber(s.AuthorId) or tonumber(s.UserId)
+            if allowed == nil or allowed[aid] then
             local author = resolveAuthor(aid)
             combined[#combined + 1] = {
                 Id = sid,
@@ -114,9 +125,10 @@ homeContext = {
                 CanDelete = (meId ~= nil and (meId == aid or meId == tonumber(s.UserId))) or canMod,
                 Replies = loadReplies(sid, 1, { n = 100 }),
             }
+            end
         end
 
-        if meId then
+        if meId and (filter == nil or filter == "everyone" or filter == "groups") then
             for _, sh in ipairs(groups.joined_shouts(db, meId, false, 30)) do
                 combined[#combined + 1] = sh
             end

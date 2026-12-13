@@ -37,6 +37,8 @@ local logo = siteLogo or {}
 <!DOCTYPE html>
 <html>
     <head>
+        <meta charset="utf-8">
+        <?lua if siteTarget then echo(string.format('<link rel="icon" href="/favicon.ico?v=%s">', esc(reg.GetKeyValue(siteTarget .. ".branding.favicon_version") or 0))) end ?>
         <?lua include("plugin://http-base@noobwarrior.org/src/shared.lhp") ?>
         <?lua for _, sheet in ipairs(siteStylesheets or {}) do echo(string.format('<link rel="stylesheet" href="%s">', esc(sheet))) end ?>
         <link rel="stylesheet" href="/css/theme.css">

@@ -109,7 +109,7 @@ end
     <?lua if _USER and _USER.Id then ?>
         <div class="grp-card grp-create-box">
             <details>
-                <summary>+ Create a new group</summary>
+                <summary>Create a new group</summary>
                 <form class="grp-form" action="/v1/groups/create" method="post">
                     <input type="text" name="name" placeholder="Group name (2-50 characters)" minlength="2" maxlength="50" required>
                     <textarea name="description" placeholder="What is this group about?" maxlength="1000"></textarea>

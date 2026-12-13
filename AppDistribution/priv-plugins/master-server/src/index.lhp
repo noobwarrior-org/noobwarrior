@@ -37,7 +37,7 @@ homeContext = {
     AvatarUrl      = homeAvatarUrl,
     EnableAvatar3D = hasHomeAvatar and not customPfp,
 
-    LoadFeed = function(page, perPage)
+    LoadFeed = function(page, perPage, filter)
         perPage = tonumber(perPage) or 8
         local mdb = _G.MASTERSERVER_DB
         local viewerIdentity = (me and me.Name) and _G.MASTERSERVER_FULL_IDENTITY(me.Name):lower() or nil
@@ -102,9 +102,26 @@ homeContext = {
             return out
         end
 
+        local allowed
+        if meId and viewerIdentity and (filter == "friends" or filter == "following" or filter == "groups") then
+            allowed = { [viewerIdentity] = true }
+            if filter == "friends" then
+                for _, f in ipairs(_G.MASTERSERVER_FRIENDS.List(meId) or {}) do
+                    if f.Identity then allowed[tostring(f.Identity):lower()] = true end
+                end
+            else
+                local ids = filter == "following" and feedfilters.followingIds(meId) or feedfilters.groupMateIds(meId)
+                for id in pairs(ids) do
+                    local urow = db and db:QueryTyped("SELECT Name FROM User WHERE Id = ?;", id)
+                    if type(urow) == "table" and urow[1] then allowed[_G.MASTERSERVER_FULL_IDENTITY(urow[1].Name):lower()] = true end
+                end
+            end
+        end
+
         local all = _G.MASTERSERVER_FEDERATION.AggregateFeed(100, me and me.Id) or {}
         local combined = {}
         for _, s in ipairs(all) do
+          if (filter ~= "server" or s.Origin == "local") and (allowed == nil or allowed[tostring(s.AuthorIdentity or ""):lower()]) then
             local sid = tonumber(s.StatusId)
             local isLocal = s.Origin == "local"
             local author = resolveAuthor(s.AuthorIdentity)
@@ -124,9 +141,10 @@ homeContext = {
                 RemoteReplyCount = (not isLocal) and (tonumber(s.ReplyCount) or 0) or 0,
                 Replies = isLocal and loadLocalReplies(sid, 1, { n = 100 }) or {},
             }
+          end
         end
 
-        if meId and db ~= nil then
+        if meId and db ~= nil and (filter == nil or filter == "everyone" or filter == "groups" or filter == "server") then
             for _, sh in ipairs(groups.joined_shouts(db, meId, true, 30)) do
                 combined[#combined + 1] = sh
             end

@@ -46,6 +46,22 @@ elseif action == "leave" then
     result, err = chat.Leave(_USER, cid)
 elseif action == "rename" then
     result, err = chat.Rename(_USER, cid, body.Title)
+elseif action == "edit" then
+    result, err = chat.Edit(_USER, cid, body.Title, body.Description)
+    local me = chat.Membership(cid, _USER)
+    if result and not (me and me.Role == "owner") then
+        local c = chat.Conversation(cid)
+        audit("chat.rooms", tostring(c and c.Title or cid), string.format("Edited the chat \"%s\".", tostring(c and c.Title or cid)))
+    end
+elseif action == "remove-member" then
+    result, err = chat.RemoveMember(_USER, cid, body.Identity)
+    if result then
+        local c = chat.Conversation(cid)
+        local me = chat.Membership(cid, _USER)
+        if not (me and me.Role == "owner") then
+            audit("chat.moderate", tostring(result.Identity), string.format("Removed %s from the group chat \"%s\".", tostring(result.Identity), tostring(c and c.Title or cid)))
+        end
+    end
 elseif action == "room-create" then
     result, err = chat.CreateRoom(_USER, body.Title, body.Description)
     if result then
@@ -54,6 +70,13 @@ elseif action == "room-create" then
     end
 elseif action == "room-join" then
     result, err = chat.JoinRoom(_USER, cid)
+elseif action == "room-pin" or action == "room-unpin" then
+    result, err = chat.SetRoomPinned(_USER, cid, action == "room-pin")
+    if result then
+        local c = chat.Conversation(cid)
+        audit("chat.rooms", tostring(c and c.Title or cid), string.format("%s the chat room \"%s\".",
+            action == "room-pin" and "Pinned" or "Unpinned", tostring(c and c.Title or cid)))
+    end
 elseif action == "room-close" or action == "room-open" then
     result, err = chat.SetRoomClosed(_USER, cid, action == "room-close")
     if result then
