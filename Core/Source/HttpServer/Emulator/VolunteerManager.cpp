@@ -638,7 +638,7 @@ void VolunteerManager::AcceptJob(const std::string &masterUrl, const std::string
                 return std::pair<bool, std::string>{false, "could not mount the workshop database"};
         }
         std::string error;
-        const auto era = emulator->ChooseEraForPlace(placeId, engineDate);
+        const auto era = emulator->ChooseEraForPlace(placeId, engineDate, false);
         auto *database = manager->GetDbFromFilePath(path);
         if (!database || manager->GetFirstDbWhereItemExists(ItemType::Asset, placeId) != database)
             error = "the starting place is missing or conflicts with another mounted game";
@@ -765,10 +765,8 @@ void VolunteerManager::StopJob(const std::string &jobId, const char *state) {
         }
         if (!pathStillUsed) {
             if (EmuDbManager *manager = core->GetEmuDbManager()) {
-                if (EmuDb *database = manager->GetDbFromFilePath(job.Path)) {
-                    manager->Unmount(database);
+                if (EmuDb *database = manager->GetDbFromFilePath(job.Path); database && manager->Unmount(database))
                     delete database;
-                }
             }
         }
     });

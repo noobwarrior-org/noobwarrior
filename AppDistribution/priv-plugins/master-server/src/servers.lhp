@@ -139,7 +139,7 @@ end
     <h2 class="sv-section">Running now</h2>
 <?lua
 if #running == 0 then
-    echo('<section class="sv-card"><p class="sv-empty">No game servers are running right now. Games below can still be joined: their emulator starts a server when someone does.</p></section>')
+    echo('<section class="sv-card"><p class="sv-empty">No game servers are running right now.</p></section>')
 else
     local rows = {}
     for _, r in ipairs(running) do rows[#rows + 1] = row(r) end

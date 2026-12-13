@@ -45,6 +45,8 @@
 #include <NoobWarrior/FileSystem/OverlayFileSystem.h>
 #include <NoobWarrior/FileSystem/StdFileSystem.h>
 #include <NoobWarrior/FileSystem/ZipFileSystem.h>
+#include <NoobWarrior/FileSystem/ArchiveDbFileSystem.h>
+#include <NoobWarrior/EmuDb/WorkshopSanitizer.h>
 #include <NoobWarrior/NoobWarrior.h>
 #include <NoobWarrior/Console/Command/Command.h>
 #include <NoobWarrior/Console/Console.h>
@@ -742,6 +744,54 @@ int LuaState::Open() {
     /* Asset data */
     emuDbType["AttachDataToAsset"] = [stringToBytes](EmuDb &db, int64_t id, int version, std::string data) {
         return db.AttachDataToAsset(id, version, stringToBytes(data));
+    };
+    // Hashing and compressing a big upload happens off the event loop; callback(response) runs back on it.
+    emuDbType["AttachDataToAssetAsync"] = [this](EmuDb &db, int64_t id, int version, std::string data,
+                                                 sol::protected_function callback) {
+        if (!mAsyncGate || !mAsyncGate->Alive.load(std::memory_order_acquire))
+            return;
+        const uint64_t cbId = mNextCallbackId++;
+        mPendingCallbacks.emplace(cbId, std::move(callback));
+        auto gate = mAsyncGate;
+        {
+            std::lock_guard lock(gate->Mutex);
+            gate->InFlight++;
+        }
+        std::thread([this, gate, cbId, dbPtr = &db, token = db.GetLifetimeToken(), compression = db.GetCompressionType(),
+                     id, version, data = std::move(data)]() mutable {
+            auto blob = std::make_shared<std::optional<EmuDb::PreparedBlob>>(
+                EmuDb::PrepareBlob(std::vector<unsigned char>(data.begin(), data.end()), compression));
+            data = {};
+            {
+                std::lock_guard lock(gate->Mutex);
+                if (gate->Alive.load(std::memory_order_acquire) && gate->CorePtr != nullptr) {
+                    gate->CorePtr->RunOnEventLoop([this, gate, cbId, dbPtr, token, id, version, blob] {
+                        if (!gate->Alive.load(std::memory_order_acquire))
+                            return;
+                        auto it = mPendingCallbacks.find(cbId);
+                        if (it == mPendingCallbacks.end())
+                            return;
+                        sol::protected_function cb = std::move(it->second);
+                        mPendingCallbacks.erase(it);
+                        SqlDb::Response res = SqlDb::Response::Failed;
+                        if (!token.expired() && !dbPtr->Fail() && blob->has_value()) {
+                            res = dbPtr->AddPreparedBlob(**blob);
+                            if (res == SqlDb::Response::Success || res == SqlDb::Response::DidNothing)
+                                res = dbPtr->AttachBlobHashToAsset(id, version, (*blob)->Hash);
+                            if (res == SqlDb::Response::Success)
+                                dbPtr->MarkDirty();
+                        }
+                        sol::protected_function_result result = cb(res);
+                        if (!result.valid()) {
+                            sol::error err = result;
+                            Out("Lua", "AttachDataToAssetAsync callback failed: {}", err.what());
+                        }
+                    });
+                }
+                gate->InFlight--;
+            }
+            gate->Cv.notify_all();
+        }).detach();
     };
     emuDbType["DetachDataFromAsset"] = &EmuDb::DetachDataFromAsset;
     emuDbType["AttachBlobHashToAsset"] = &EmuDb::AttachBlobHashToAsset;
@@ -1809,6 +1859,83 @@ int LuaState::Open() {
             std::optional<Root> root = ParseRoot(rootName);
             return done(state, root.has_value()
                 ? FileBrowser::Write(mCore, *root, folder, name, data, overwrite.value_or(false)) : Error::BadRoot);
+        });
+        // Strips private data from a database file on a worker thread. callback(ok, sha256, removed, error)
+        // runs on the event loop once it's done.
+        coreLib.set_function("StripWorkshopDatabaseAsync", [this](const std::string &fileUrl, sol::protected_function callback) {
+            if (!mAsyncGate || !mAsyncGate->Alive.load(std::memory_order_acquire))
+                return;
+            const uint64_t cbId = mNextCallbackId++;
+            mPendingCallbacks.emplace(cbId, std::move(callback));
+            auto gate = mAsyncGate;
+            {
+                std::lock_guard lock(gate->Mutex);
+                gate->InFlight++;
+            }
+            std::thread([this, gate, cbId, path = Url(fileUrl).ResolveAsLocalPath(mCore)]() mutable {
+                auto result = std::make_shared<WorkshopSanitizer::Result>(WorkshopSanitizer::StripInPlace(path));
+                {
+                    std::lock_guard lock(gate->Mutex);
+                    if (gate->Alive.load(std::memory_order_acquire) && gate->CorePtr != nullptr) {
+                        gate->CorePtr->RunOnEventLoop([this, gate, cbId, result] {
+                            if (!gate->Alive.load(std::memory_order_acquire))
+                                return;
+                            auto it = mPendingCallbacks.find(cbId);
+                            if (it == mPendingCallbacks.end())
+                                return;
+                            sol::protected_function cb = std::move(it->second);
+                            mPendingCallbacks.erase(it);
+                            sol::state_view lua(cb.lua_state());
+                            sol::table removed = lua.create_table();
+                            for (const std::string &line : result->Removed)
+                                removed.add(line);
+                            sol::protected_function_result r = cb(result->Ok, result->Sha256, removed, result->Error);
+                            if (!r.valid()) {
+                                sol::error err = r;
+                                Out("Lua", "StripWorkshopDatabaseAsync callback failed: {}", err.what());
+                            }
+                        });
+                    }
+                    gate->InFlight--;
+                }
+                gate->Cv.notify_all();
+            }).detach();
+        });
+        // Reads one file out of a zip or .nwp archive, told apart by content since uploads are stored under other names.
+        coreLib.set_function("ReadArchiveFile", [this](const std::string &archiveUrl, const std::string &entry,
+                                                       sol::optional<int64_t> maxBytes) -> sol::optional<std::string> {
+            if (entry.find("..") != std::string::npos)
+                return sol::nullopt;
+            const std::filesystem::path path = Url(archiveUrl).ResolveAsLocalPath(mCore);
+            std::error_code ec;
+            if (!std::filesystem::is_regular_file(path, ec))
+                return sol::nullopt;
+            char magic[16] = {};
+            std::ifstream(path, std::ios::binary).read(magic, sizeof(magic));
+            std::unique_ptr<VirtualFileSystem> vfs;
+            if (std::memcmp(magic, "SQLite format 3", 16) == 0)
+                vfs = std::make_unique<ArchiveDbFileSystem>(path.string(), SqlDb::OpenMode::ReadOnly);
+            else if (std::memcmp(magic, "PK\x03\x04", 4) == 0)
+                vfs = std::make_unique<ZipFileSystem>(path);
+            if (vfs == nullptr || vfs->Fail())
+                return sol::nullopt;
+            const std::string normalized = entry.starts_with("/") ? entry : "/" + entry;
+            std::optional<std::string> out;
+            if (vfs->EntryExists(normalized)) {
+                FSEntryInfo info = vfs->GetEntryFromPath(normalized);
+                const uint64_t limit = static_cast<uint64_t>(std::max<int64_t>(maxBytes.value_or(4 * 1024 * 1024), 0));
+                if (!info.Failed && info.Type == FSEntryInfo::Type::File && info.Size <= limit) {
+                    if (FSEntryHandle handle = vfs->OpenHandle(normalized); handle != 0) {
+                        std::vector<unsigned char> bytes;
+                        if (info.Size == 0 || vfs->ReadHandleChunk(handle, &bytes, static_cast<unsigned int>(info.Size)))
+                            out = std::string(bytes.begin(), bytes.end());
+                        vfs->CloseHandle(handle);
+                    }
+                }
+            }
+            if (!out.has_value())
+                return sol::nullopt;
+            return *out;
         });
         coreLib.set_function("ZipFiles", [this, pathList](const std::string &rootName, sol::table paths)
                                                          -> std::tuple<sol::optional<std::string>, std::string> {

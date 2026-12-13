@@ -1,0 +1,158 @@
+<?lua
+-- ////////////////////////////////////////////////////////////////////////////////
+-- noobWarrior
+-- Plugin: HTTP Server Base
+-- File: api/inventory/roblox.lhp
+-- Description: The inventory, ownership and badge APIs games and clients call, old and new.
+-- Started by: Hattozo
+-- Started on: 12/13/2026
+-- ////////////////////////////////////////////////////////////////////////////////
+local inventory = require("plugin://http-base@noobwarrior.org/lua/inventory.lua")
+local path = tostring(_SERVER.LHP_SELF or "")
+local lower = path:lower()
+
+local function query(name)
+    for k, v in pairs(_GET) do
+        if tostring(k):lower() == name:lower() then return v end
+    end
+    return nil
+end
+
+local function sendJson(body, status)
+    header("Content-Type: application/json")
+    header("Cache-Control: no-store")
+    http_response_code(status or 200)
+    die((json.stringify(body):gsub('"data":{}', '"data":[]')))
+end
+
+local function sendText(text, status)
+    header("Content-Type: text/plain")
+    http_response_code(status or 200)
+    die(text)
+end
+
+local function iso(ts)
+    return os.date("!%Y-%m-%dT%H:%M:%S.000Z", tonumber(ts) or 0)
+end
+
+-- Awarding is for game servers, which run on this machine and send no browser or proxy headers.
+local function fromGameServer()
+    return core.IsLoopback(tostring(_SERVER.REMOTE_ADDR or ""))
+        and (_SERVER.HTTP_X_FORWARDED_FOR or "") == ""
+        and (_SERVER.HTTP_X_REAL_IP or "") == ""
+        and (_SERVER.HTTP_ORIGIN or "") == ""
+        and (_SERVER.HTTP_REFERER or "") == ""
+end
+
+local ITEM_KINDS = {
+    ["asset"] = "Asset", ["0"] = "Asset",
+    ["gamepass"] = "Pass", ["1"] = "Pass",
+    ["badge"] = "Badge", ["2"] = "Badge",
+    ["bundle"] = "Bundle", ["3"] = "Bundle",
+}
+local KIND_NAMES = { Asset = "Asset", Pass = "GamePass", Badge = "Badge", Bundle = "Bundle" }
+
+local function page(list, total, offset)
+    local limit = math.max(1, math.min(math.floor(tonumber(query("limit")) or 100), 100))
+    local nextCursor = (offset + limit < total) and tostring(offset + limit) or nil
+    local prevCursor = offset > 0 and tostring(math.max(0, offset - limit)) or nil
+    return limit, nextCursor, prevCursor
+end
+
+local userId = tonumber(_PARAMS["userId"])
+
+if lower == "/ownership/hasasset" then
+    sendText(inventory.Owns(query("userId"), "Asset", query("assetId")) and "true" or "false")
+
+elseif lower == "/game/gamepass/gamepasshandler.ashx" then
+    local owns = tostring(query("Action") or ""):lower() == "haspass" and inventory.Owns(query("UserID"), "Pass", query("PassID"))
+    header("Content-Type: text/xml")
+    die(string.format('<Value Type="boolean">%s</Value>', owns and "true" or "false"))
+
+elseif lower == "/game/badge/hasbadge.ashx" then
+    sendText(inventory.Owns(query("UserID"), "Badge", query("BadgeID")) and "Success" or "Failure")
+
+elseif lower == "/game/badge/isbadgedisabled.ashx" then
+    local badge = inventory.Resolve("Badge", query("BadgeID"))
+    sendText((badge and tonumber(badge.Enabled) ~= 0) and "0" or "1")
+
+elseif lower == "/assets/award-badge" or lower == "/game/badge/awardbadge.ashx" then
+    if not fromGameServer() then sendText("Only game servers can award badges", 403) end
+    local awardee = tonumber(query("userId") or query("UserID"))
+    local badgeId = tonumber(query("badgeId") or query("BadgeID"))
+    local badge = badgeId and inventory.Resolve("Badge", badgeId) or nil
+    if awardee == nil or badge == nil or tonumber(badge.Enabled) == 0 then sendText("0") end
+    local ok, granted = inventory.Grant(awardee, "Badge", badgeId)
+    if not ok or not granted then sendText("0") end
+    local db = core.GetMasterDatabase()
+    local who = db and db:QueryTyped("SELECT Name FROM User WHERE Id = ?;", awardee)
+    local name = type(who) == "table" and who[1] and tostring(who[1].Name) or "Someone"
+    sendText(string.format('%s won "%s"!', name, tostring(badge.Name or "a badge")))
+
+elseif userId and lower:match("/can%-view%-inventory$") then
+    sendJson({ canView = true })
+
+elseif userId and lower:match("/assets/collectibles$") then
+    sendJson({ data = {} })
+
+elseif userId and _PARAMS["itemType"] then
+    local kind = ITEM_KINDS[tostring(_PARAMS["itemType"]):lower()]
+    local id = tonumber(_PARAMS["itemId"])
+    local owns = kind ~= nil and id ~= nil and inventory.Owns(userId, kind, id)
+    if lower:match("/is%-owned$") then
+        header("Content-Type: application/json")
+        die(owns and "true" or "false")
+    end
+    local data = {}
+    if owns then
+        local item = inventory.Resolve(kind, id)
+        data[1] = { type = KIND_NAMES[kind], id = id, name = item and tostring(item.Name or "") or "" }
+    end
+    sendJson({ data = data })
+
+elseif userId and lower:match("/badges/awarded%-dates$") then
+    local data = {}
+    local db = core.GetMasterDatabase()
+    local seen = 0
+    for idText in tostring(query("badgeIds") or ""):gmatch("%d+") do
+        seen = seen + 1
+        if seen > 100 then break end
+        local badgeId = tonumber(idText)
+        local row = db and badgeId and db:QueryTyped("SELECT MIN(PurchasedTimestamp) AS T FROM UserInventory WHERE Id = ? AND BadgeId = ?;", userId, badgeId)
+        local ts = type(row) == "table" and row[1] and tonumber(row[1].T)
+        if ts then data[#data + 1] = { badgeId = badgeId, awardedDate = iso(ts) } end
+    end
+    sendJson({ data = data })
+
+elseif userId and lower:match("/badges$") then
+    local offset = math.max(0, math.floor(tonumber(query("cursor")) or 0))
+    local limit = math.max(1, math.min(math.floor(tonumber(query("limit")) or 100), 100))
+    local list, total = inventory.List(userId, { Kind = "Badge", Limit = limit, Offset = offset })
+    local _, nextCursor, prevCursor = page(list, total, offset)
+    local data = {}
+    for _, it in ipairs(list) do
+        data[#data + 1] = { id = it.Id, name = it.Name, description = "", enabled = true, created = iso(it.Acquired), updated = iso(it.Acquired) }
+    end
+    sendJson({ previousPageCursor = prevCursor, nextPageCursor = nextCursor, data = data })
+
+elseif userId and lower:match("^/v2/users/%d+/inventory") then
+    local types = {}
+    local typeParam = _PARAMS["assetTypeId"] or query("assetTypes") or ""
+    for part in tostring(typeParam):gmatch("[^,]+") do
+        local id = tonumber(part) or inventory.ASSET_TYPE_IDS[part:lower():gsub("%s", "")]
+        if id then types[#types + 1] = id end
+    end
+    local offset = math.max(0, math.floor(tonumber(query("cursor")) or 0))
+    local limit = math.max(1, math.min(math.floor(tonumber(query("limit")) or 100), 100))
+    local list, total = inventory.List(userId, { Kind = "Asset", Types = #types > 0 and types or nil, Limit = limit, Offset = offset })
+    local _, nextCursor, prevCursor = page(list, total, offset)
+    local data = {}
+    for _, it in ipairs(list) do
+        data[#data + 1] = { assetId = it.Id, name = it.Name, assetType = it.TypeName or "Unknown", created = iso(it.Acquired) }
+    end
+    sendJson({ previousPageCursor = prevCursor, nextPageCursor = nextCursor, data = data })
+end
+
+http_response_code(404)
+die("")
+?>

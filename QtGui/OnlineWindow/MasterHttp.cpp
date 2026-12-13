@@ -169,3 +169,17 @@ void MasterHttp::Post(QObject *owner, const QString &masterUrl, const QString &p
             cpr::VerifySsl{false}));
     }, std::move(callback));
 }
+
+MasterResponse MasterHttp::SendSync(const std::string &url, const std::string &token, const std::string &body,
+                                    const std::string &contentType) {
+    cpr::Header header {{"Accept", "application/json"}, {"Content-Type", contentType}};
+    if (!token.empty())
+        header["Cookie"] = ".ROBLOSECURITY=" + token;
+    return ToMasterResponse(cpr::Post(
+        cpr::Url{url},
+        header,
+        cpr::Body{body},
+        cpr::Redirect{false},
+        cpr::Timeout{std::chrono::milliseconds(60000)},
+        cpr::VerifySsl{false}));
+}

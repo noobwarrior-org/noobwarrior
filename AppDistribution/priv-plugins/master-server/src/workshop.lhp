@@ -51,56 +51,48 @@ local searchValue = (searchQuery and not searchQuery:match("^%s*$")) and searchQ
 
 <?lua
 local function RenderCard(row, mine)
-    local uploader = _G.MASTERSERVER_RESOLVE_UPLOADER_NAME(row.UploaderId)
-    if row.Federated or (row.OriginDomain and not _G.MASTERSERVER_FEDERATION.IsLocalDomain(row.OriginDomain)) then
-        uploader = tostring(row.UploaderIdentity or row.Uploader or (tostring(row.OriginDomain) .. " volunteer"))
-    end
-    local serverOnly = row.ServerOnly == true or tonumber(row.ServerOnly) == 1
-    local typeLabel = (row.Type == "plugin") and "Plugin" or (serverOnly and "Server-only game" or "Database")
-    local desc = row.Description or ""
-    if #desc > 160 then desc = desc:sub(1, 157) .. "..." end
+    local esc, enc = _G.MASTERSERVER_HTML_ESCAPE, _G.MASTERSERVER_URL_ENCODE
+    local id = tonumber(row.Id) or 0
     local origin = tostring(row.OriginDomain or _G.MASTERSERVER_DOMAIN())
     local remote = row.Federated or not _G.MASTERSERVER_FEDERATION.IsLocalDomain(origin)
-    local detailsUrl = string.format("/workshop?type=details&id=%d", tonumber(row.Id) or 0)
-    local downloadUrl = string.format("/v1/workshop/download?id=%d", tonumber(row.Id) or 0)
+    local uploader = _G.MASTERSERVER_RESOLVE_UPLOADER_NAME(row.UploaderId)
     if remote then
-        local encOrigin = _G.MASTERSERVER_URL_ENCODE(origin)
-        detailsUrl = string.format("/workshop?type=details&origin=%s&id=%d", encOrigin, tonumber(row.Id) or 0)
-        downloadUrl = string.format("/v1/workshop/download?origin=%s&id=%d", encOrigin, tonumber(row.Id) or 0)
+        uploader = tostring(row.UploaderIdentity or row.Uploader or (origin .. " volunteer"))
+    end
+    local serverOnly = row.ServerOnly == true or tonumber(row.ServerOnly) == 1
+    local isPlugin = row.Type == "plugin"
+    local typeLabel = isPlugin and "Plugin" or (serverOnly and "Server-only game" or "Database")
+    local originQs = remote and ("origin=" .. enc(origin) .. "&") or ""
+    local detailsUrl = string.format("/workshop?type=details&%sid=%d", originQs, id)
+    local placeId = tonumber(row.PlaceId) or 0
+
+    local thumbUrl
+    if (remote and row.HasThumbnail) or (not remote and not _G.MASTERSERVER_BLANK(row.ThumbnailHash)) then
+        thumbUrl = string.format("/v1/workshop/thumbnail?%sid=%d", originQs, id)
+    elseif not isPlugin and not serverOnly and placeId > 0 then
+        thumbUrl = string.format("/v1/workshop/game-image?%sid=%d&type=PlaceThumbnail&item=%d", originQs, id, placeId)
     end
 
-    echo([[<div class="workshop-submission-card">]])
-    echo(string.format([[<div class="ws-card-type">%s</div>]], _G.MASTERSERVER_HTML_ESCAPE(typeLabel)))
-    if remote then
-        echo(string.format([[<div class="ws-origin-badge">%s</div>]], _G.MASTERSERVER_HTML_ESCAPE(origin)))
-    end
-    echo(string.format([[<a class="ws-card-name" href="%s">%s</a>]],
-        _G.MASTERSERVER_HTML_ESCAPE(detailsUrl), _G.MASTERSERVER_HTML_ESCAPE(row.Name or "Untitled")))
-    echo(string.format([[<p class="ws-card-meta">By %s &middot; %s%s</p>]],
-        _G.MASTERSERVER_HTML_ESCAPE(uploader),
-        serverOnly and "Hosted only" or _G.MASTERSERVER_HTML_ESCAPE(_G.MASTERSERVER_HUMAN_SIZE(row.SizeBytes)),
-        (tonumber(row.Version) and tonumber(row.Version) > 1)
-            and (" &middot; v" .. tostring(tonumber(row.Version))) or ""))
-    if not desc:match("^%s*$") then
-        echo(string.format([[<p class="ws-card-desc">%s</p>]], _G.MASTERSERVER_HTML_ESCAPE(desc)))
-    end
-    echo([[<div class="ws-card-actions">]])
-    if serverOnly then
-        local gameUrl = string.format("/games/%d/game%s", tonumber(row.PlaceId) or 0,
-            remote and string.format("?origin=%s&submission=%d", _G.MASTERSERVER_URL_ENCODE(origin), tonumber(row.Id) or 0)
-            or string.format("?submission=%d", tonumber(row.Id) or 0))
-        echo(string.format([[<a class="ws-button" href="%s">View game</a>]], _G.MASTERSERVER_HTML_ESCAPE(gameUrl)))
-    else
-        echo(string.format([[<a class="ws-button" href="%s">Download</a>]],
-            _G.MASTERSERVER_HTML_ESCAPE(downloadUrl)))
-    end
+    local meta = { esc(uploader), serverOnly and "Hosted only" or esc(_G.MASTERSERVER_HUMAN_SIZE(row.SizeBytes)) }
+    if (tonumber(row.Version) or 1) > 1 then meta[#meta + 1] = "v" .. tostring(tonumber(row.Version)) end
+    local desc = tostring(row.Description or ""):gsub("%s+", " ")
+    if #desc > 200 then desc = desc:sub(1, 197) .. "..." end
+
+    echo(string.format([[<article class="wsc"><a class="wsc-link" href="%s">
+        <div class="wsc-thumb"><span class="wsc-fallback wsc-icon-%s" aria-hidden="true"></span>%s%s
+            <span class="wsc-type">%s</span>%s</div>
+        <div class="wsc-body"><span class="wsc-name">%s</span><span class="wsc-meta">%s</span>%s</div>
+    </a>]],
+        esc(detailsUrl), isPlugin and "plugin" or "database",
+        remote and "" or string.format([[<img class="wsc-iconimg" src="/v1/workshop/icon?id=%d" alt="" loading="lazy" onerror="this.remove()">]], id),
+        thumbUrl and string.format([[<img src="%s" alt="" loading="lazy" onerror="this.remove()">]], esc(thumbUrl)) or "",
+        esc(typeLabel), remote and string.format([[<span class="wsc-origin">%s</span>]], esc(origin)) or "",
+        esc(row.Name or "Untitled"), table.concat(meta, " &middot; "),
+        desc:match("^%s*$") and "" or string.format([[<span class="wsc-desc">%s</span>]], esc(desc))))
     if mine then
-        echo(string.format(
-            [[<form class="ws-delete-form" action="/v1/workshop/delete?id=%d" method="post" onsubmit="return confirm('Delete this submission?');"><button type="submit" class="ws-button ws-button-danger">Delete</button></form>]],
-            tonumber(row.Id) or 0))
+        echo(string.format([[<div class="wsc-actions"><a href="/workshop?type=edit&id=%d">Edit</a><form action="/v1/workshop/delete?id=%d" method="post" onsubmit="return confirm('Delete this submission?');"><button type="submit">Delete</button></form></div>]], id, id))
     end
-    echo([[</div>]])
-    echo([[</div>]])
+    echo([[</article>]])
 end
 
 local function RenderList(rows, mine, emptyMessage)
@@ -108,7 +100,7 @@ local function RenderList(rows, mine, emptyMessage)
         echo(string.format([[<p class="server-list-empty">%s</p>]], emptyMessage))
         return
     end
-    echo([[<div class="workshop-grid">]])
+    echo([[<div class="wsc-grid">]])
     for _, row in ipairs(rows) do
         RenderCard(row, mine)
     end
@@ -116,53 +108,94 @@ local function RenderList(rows, mine, emptyMessage)
 end
 
 if viewType == "upload" then
-    echo([[<h1>Upload</h1>]])
     if not _SESSION.User then
-        echo([[<p class="server-list-empty">You must <a href="/login">log in</a> to upload to the workshop.</p>]])
+        echo([[<h1>Upload</h1><p class="server-list-empty">You must <a href="/login">log in</a> to upload to the workshop.</p>]])
     else
         echo([==[
-            <div class="container">
-                <label for="ws-name"><b>Name</b></label>
-                <input type="text" id="ws-name" placeholder="Enter name" required>
+<link rel="stylesheet" href="/css/workshop-upload.css">
+<div class="wsu">
+    <header class="wsu-head">
+        <h1>Upload to the workshop</h1>
+        <p>Share a database or a plugin. Drop the file in and noobWarrior fills in whatever it can read from it.</p>
+        <p class="wsu-note">Before a database is published, its passwords, emails, login sessions, private messages and chats, and moderation records are removed.</p>
+    </header>
 
-                <label for="ws-type"><b>Type</b></label>
-                <select id="ws-type">
-                    <option value="database">Database (.nwdb)</option>
-                    <option value="plugin">Plugin</option>
-                </select>
+    <section class="wsu-card" id="wsu-file-card">
+        <label class="wsu-drop" id="wsu-drop">
+            <input type="file" id="ws-file" accept=".nwdb,.nwp,.zip">
+            <svg width="28" height="28" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 10.5v-8M5 5.5l3-3 3 3"/><path d="M2.5 10.5v2a1 1 0 0 0 1 1h9a1 1 0 0 0 1-1v-2"/></svg>
+            <span class="wsu-drop-title" id="wsu-drop-title">Choose a file or drop it here</span>
+            <span class="wsu-drop-hint">A database (.nwdb) or a plugin (.zip or .nwp)</span>
+        </label>
+        <div class="wsu-progress" id="wsu-progress" hidden>
+            <div class="wsu-progress-row"><span id="wsu-file-name"></span><span id="ws-status"></span></div>
+            <div class="wsu-bar"><span id="wsu-bar-fill"></span></div>
+        </div>
+    </section>
 
-                <label for="ws-desc"><b>Description</b></label>
-                <textarea id="ws-desc" placeholder="Describe your submission..."></textarea>
-
-                <label for="ws-place-id"><b>Place ID</b> <span style="color:var(--nw-text-faint);font-weight:normal;">(optional, for playable databases)</span></label>
-                <input type="number" id="ws-place-id" min="1" placeholder="Root place ID">
-
-                <label for="ws-engine-date"><b>Compatibility date</b> <span style="color:var(--nw-text-faint);font-weight:normal;">(optional, defaults to the game's date)</span></label>
-                <input type="date" id="ws-engine-date">
-
-                <label for="ws-file"><b>File</b></label>
-                <input type="file" id="ws-file" required>
-
-                <label for="ws-thumb"><b>Thumbnail</b> <span style="color:var(--nw-text-faint);font-weight:normal;">(optional image)</span></label>
-                <input type="file" id="ws-thumb" accept="image/png,image/jpeg,image/gif,image/webp">
-
-                <button type="button" id="ws-upload-btn">Upload</button>
-                <progress id="ws-progress" value="0" max="100" style="display:none; width:100%;"></progress>
-                <p id="ws-status"></p>
+    <form class="wsu-card wsu-details" id="wsu-details" hidden>
+        <div class="wsu-detected" id="wsu-detected" hidden></div>
+        <div class="wsu-layout">
+            <div class="wsu-thumb-col">
+                <span class="wsu-thumb-label">Thumbnail</span>
+                <div class="wsu-thumb" id="wsu-thumb"><span>No thumbnail</span></div>
+                <label class="wsu-btn wsu-thumb-pick">Choose image<input type="file" id="ws-thumb" accept="image/png,image/jpeg,image/gif,image/webp" hidden></label>
+                <p class="wsu-hint" id="wsu-thumb-hint">Optional widescreen image (16:9). Without one, the game's own picture is used.</p>
+                <div class="wsu-icon-row" id="wsu-icon-row" hidden>
+                    <div class="wsu-icon" id="wsu-icon"></div>
+                    <p class="wsu-hint">Icon, from the file. Change it in the database editor.</p>
+                </div>
             </div>
-            <script>
-            SetupSubmissionUploadSystem();
-            </script>
-        ]==])
+            <div class="wsu-fields">
+                <div class="wsu-row">
+                    <div class="wsu-field wsu-grow">
+                        <label for="ws-name">Name</label>
+                        <input type="text" id="ws-name" maxlength="64" required>
+                    </div>
+                    <div class="wsu-field">
+                        <label for="ws-type">Type</label>
+                        <select id="ws-type">
+                            <option value="database">Database</option>
+                            <option value="plugin">Plugin</option>
+                        </select>
+                    </div>
+                </div>
+                <div class="wsu-field">
+                    <label for="ws-desc">Description</label>
+                    <textarea id="ws-desc" rows="5" maxlength="4096" placeholder="What is it, and how do people use it?"></textarea>
+                </div>
+                <div class="wsu-row" id="wsu-db-fields">
+                    <div class="wsu-field wsu-grow">
+                        <label for="ws-place-id">Root place</label>
+                        <input type="number" id="ws-place-id" min="1" list="wsu-places" placeholder="None: not playable">
+                        <datalist id="wsu-places"></datalist>
+                        <span class="wsu-hint">The place players join. Leave it empty if the database isn't a game.</span>
+                    </div>
+                    <div class="wsu-field">
+                        <label for="ws-engine-date">Compatibility date</label>
+                        <input type="date" id="ws-engine-date">
+                        <span class="wsu-hint">Picks the client version.</span>
+                    </div>
+                </div>
+            </div>
+        </div>
+        <footer class="wsu-foot">
+            <button type="button" class="wsu-btn" id="wsu-reset">Start over</button>
+            <button type="submit" class="wsu-btn wsu-btn-primary" id="ws-upload-btn" disabled>Publish</button>
+        </footer>
+    </form>
+</div>
+<script>SetupSubmissionUploadSystem();</script>
+]==])
     end
 
 elseif viewType == "my-submissions" then
-    echo([[<h1>My Submissions</h1>]])
+    echo([[<h2 class="wsc-heading">My Submissions</h2>]])
     if not _SESSION.User then
         echo([[<p class="server-list-empty">You must <a href="/login">log in</a> to see your submissions.</p>]])
     else
         local rows = _G.MASTERSERVER_DB:QueryTyped(
-            "SELECT Id, Name, Description, Type, SizeBytes, UploaderId, CreatedTimestamp, PlaceId, ServerOnly " ..
+            "SELECT Id, Name, Description, Type, SizeBytes, UploaderId, CreatedTimestamp, PlaceId, ServerOnly, ThumbnailHash, Version " ..
             "FROM WorkshopSubmission WHERE UploaderId = ? ORDER BY CreatedTimestamp DESC;",
             _SESSION.User.Id)
         RenderList(rows, true, "You haven't uploaded anything yet. Get motivated and start uploading!")
@@ -405,12 +438,9 @@ elseif viewType == "details" then
 elseif viewType == "edit" then
     local esc = _G.MASTERSERVER_HTML_ESCAPE
     local id = tonumber(_GET["id"])
-    local row
-    if id then
-        local rows = _G.MASTERSERVER_DB:QueryTyped(
-            "SELECT Id, Name, Description, Type, UploaderId, ThumbnailHash, PlaceId, EngineDate FROM WorkshopSubmission WHERE Id = ?;", id)
-        row = _G.MASTERSERVER_FIRST_ROW(rows)
-    end
+    local row = id and _G.MASTERSERVER_FIRST_ROW(_G.MASTERSERVER_DB:QueryTyped(
+        "SELECT Id, Name, Description, Type, UploaderId, ThumbnailHash, PlaceId, EngineDate, Hash, Filename, Version " ..
+        "FROM WorkshopSubmission WHERE Id = ?;", id)) or nil
 
     if not row then
         echo([[<h1>Submission not found</h1>]])
@@ -421,56 +451,69 @@ elseif viewType == "edit" then
     else
         local submissionId = tonumber(row.Id) or 0
         local isPlugin = row.Type == "plugin"
-        echo(string.format([[<h1>Edit &ndash; %s</h1>]], esc(row.Name or "Untitled")))
-        echo(string.format([[<p><a href="/workshop?type=details&id=%d">&laquo; Back to submission</a></p>]], submissionId))
-
-        echo([[<div class="container ws-edit-form">]])
-        echo(string.format([[<form action="/v1/workshop/edit" method="post">]]))
-        echo(string.format([[<input type="hidden" name="id" value="%d">]], submissionId))
-
-        echo([[<label for="ws-edit-name"><b>Name</b></label>]])
-        echo(string.format(
-            [[<input type="text" id="ws-edit-name" name="name" maxlength="64" value="%s" required>]],
-            esc(row.Name or "")))
-
-        echo([[<label for="ws-edit-type"><b>Type</b></label>]])
-        echo(string.format([[<select id="ws-edit-type" name="type">
-            <option value="database"%s>Database (.nwdb)</option>
-            <option value="plugin"%s>Plugin</option>
-        </select>]], isPlugin and "" or " selected", isPlugin and " selected" or ""))
-
-        echo([[<label for="ws-edit-desc"><b>Description</b></label>]])
-        echo(string.format(
-            [[<textarea id="ws-edit-desc" name="description" maxlength="4096" placeholder="Describe your submission...">%s</textarea>]],
-            esc(row.Description or "")))
-
-        echo([[<label for="ws-edit-place-id"><b>Place ID</b> <span style="color:var(--nw-text-faint);font-weight:normal;">(optional, for playable databases)</span></label>]])
-        echo(string.format(
-            [[<input type="number" id="ws-edit-place-id" name="placeId" min="1" placeholder="Root place ID" value="%s">]],
-            tonumber(row.PlaceId) and tostring(tonumber(row.PlaceId)) or ""))
-
-        echo([[<label for="ws-edit-engine-date"><b>Compatibility date</b> <span style="color:var(--nw-text-faint);font-weight:normal;">(optional, defaults to the game's date)</span></label>]])
-        echo(string.format(
-            [[<input type="date" id="ws-edit-engine-date" name="engineDate" value="%s">]],
-            tonumber(row.EngineDate) and os.date("!%Y-%m-%d", tonumber(row.EngineDate)) or ""))
-
-        echo([[<button type="submit" class="ws-button">Save changes</button>]])
-        echo([[</form>]])
-
-        echo([[<hr class="ws-edit-sep">]])
-        echo([[<label for="ws-edit-thumb"><b>Thumbnail</b></label>]])
-        if not _G.MASTERSERVER_BLANK(row.ThumbnailHash) then
-            echo(string.format(
-                [[<img class="ws-edit-thumb-preview" src="/v1/workshop/thumbnail?id=%d" alt="Current thumbnail">]],
-                submissionId))
+        local locked = _G.MASTERSERVER_WORKSHOP_SCAN.Stored(row.Hash, row.Filename).Detected or {}
+        local function field(key, html)
+            return string.format([[<div class="wsu-field%s%s">%s</div>]],
+                locked[key] and " wsu-locked" or "", (key == "Name" or key == "PlaceId") and " wsu-grow" or "", html)
         end
-        echo([[<input type="file" id="ws-edit-thumb" accept="image/png,image/jpeg,image/gif,image/webp">]])
-        echo(string.format(
-            [[<button type="button" class="ws-button ws-button-secondary" onclick="ReplaceThumbnail(%d)">Update thumbnail</button>]],
-            submissionId))
-        echo([[<p id="ws-edit-thumb-status"></p>]])
+        local function ro(key) return locked[key] and " readonly" or "" end
+        local anyLocked = locked.Name or locked.Description or locked.Type or locked.PlaceId or locked.EngineDate
+
+        echo([[<link rel="stylesheet" href="/css/workshop-upload.css"><div class="wsu">]])
+        echo(string.format([[<header class="wsu-head"><h1>Edit %s</h1><p><a href="/workshop?type=details&id=%d">Back to the submission</a> &middot; version %d</p></header>]],
+            esc(row.Name or "Untitled"), submissionId, tonumber(row.Version) or 1))
+
+        echo([[<form class="wsu-card wsu-details" action="/v1/workshop/edit" method="post">]])
+        if anyLocked then
+            echo([[<p class="wsu-note">Fields marked <b>From the file</b> are read from the uploaded file. To change them, change the file and upload a new version below.</p>]])
+        end
+        echo(string.format([[<input type="hidden" name="id" value="%d">]], submissionId))
+        echo([[<div class="wsu-layout"><div class="wsu-thumb-col"><span class="wsu-thumb-label">Thumbnail</span><div class="wsu-thumb">]])
+        if not _G.MASTERSERVER_BLANK(row.ThumbnailHash) then
+            echo(string.format([[<img src="/v1/workshop/thumbnail?id=%d" alt="">]], submissionId))
+        else
+            echo([[<span>No thumbnail</span>]])
+        end
         echo([[</div>]])
-        echo([[<script src="/js/workshop.js"></script>]])
+        echo([[<label class="wsu-btn wsu-thumb-pick">Choose image<input type="file" id="ws-edit-thumb" accept="image/png,image/jpeg,image/gif,image/webp" hidden onchange="ReplaceThumbnail(]] .. submissionId .. [[)"></label><p class="wsu-hint" id="ws-edit-thumb-status">Widescreen (16:9). Replaces the thumbnail right away.</p>]])
+        if locked.Icon then
+            echo(string.format([[<div class="wsu-icon-row"><div class="wsu-icon"><img src="/v1/workshop/icon?id=%d" alt=""></div><p class="wsu-hint">Icon, from the file. Change it in the database editor and upload a new version.</p></div>]], submissionId))
+        end
+        echo([[</div><div class="wsu-fields"><div class="wsu-row">]])
+        echo(field("Name", string.format([[<label for="ws-edit-name">Name</label><input type="text" id="ws-edit-name" name="name" maxlength="64" value="%s" required%s>]],
+            esc(row.Name or ""), ro("Name"))))
+        echo(field("Type", string.format([[<label for="ws-edit-type">Type</label><select id="ws-edit-type" name="type"%s><option value="database"%s>Database</option><option value="plugin"%s>Plugin</option></select>%s]],
+            locked.Type and " disabled" or "", isPlugin and "" or " selected", isPlugin and " selected" or "",
+            locked.Type and string.format([[<input type="hidden" name="type" value="%s">]], esc(row.Type)) or "")))
+        echo([[</div>]])
+        echo(field("Description", string.format([[<label for="ws-edit-desc">Description</label><textarea id="ws-edit-desc" name="description" rows="5" maxlength="4096"%s>%s</textarea>]],
+            ro("Description"), esc(row.Description or ""))))
+        if not isPlugin then
+            echo([[<div class="wsu-row">]])
+            echo(field("PlaceId", string.format([[<label for="ws-edit-place-id">Root place</label><input type="number" id="ws-edit-place-id" name="placeId" min="1" placeholder="None: not playable" value="%s"%s>]],
+                tonumber(row.PlaceId) and tostring(tonumber(row.PlaceId)) or "", ro("PlaceId"))))
+            echo(field("EngineDate", string.format([[<label for="ws-edit-engine-date">Compatibility date</label><input type="date" id="ws-edit-engine-date" name="engineDate" value="%s"%s>]],
+                tonumber(row.EngineDate) and os.date("!%Y-%m-%d", tonumber(row.EngineDate)) or "", ro("EngineDate"))))
+            echo([[</div>]])
+        end
+        echo([[</div></div><footer class="wsu-foot"><button type="submit" class="wsu-btn wsu-btn-primary">Save changes</button></footer></form>]])
+
+        if _SESSION.User.Id == row.UploaderId then
+            echo([==[<section class="wsu-card">
+                <h2 class="wsu-card-title">Upload a new version</h2>
+                <p class="wsu-note">Replaces the file. Anything read from the file is updated from the new one.</p>
+                <label class="wsu-drop" id="wsv-drop">
+                    <input type="file" id="wsv-file" accept=".nwdb,.nwp,.zip">
+                    <span class="wsu-drop-title">Choose a file or drop it here</span>
+                </label>
+                <div class="wsu-progress" id="wsv-progress" hidden>
+                    <div class="wsu-progress-row"><span></span><span id="wsv-status" class="wsu-status"></span></div>
+                    <div class="wsu-bar"><span id="wsv-bar-fill"></span></div>
+                </div>
+            </section>]==])
+            echo(string.format([[<script>SetupNewVersionUpload(%d);</script>]], submissionId))
+        end
+        echo([[</div>]])
     end
 
 else
@@ -478,14 +521,14 @@ else
     local where, params = {}, {}
     if viewType == "databases" then
         where[#where + 1] = "Type = ?"; params[#params + 1] = "database"
-        echo([[<h1>Databases</h1>]])
+        echo([[<h2 class="wsc-heading">Databases</h2>]])
     elseif viewType == "plugins" then
         where[#where + 1] = "Type = ?"; params[#params + 1] = "plugin"
-        echo([[<h1>Plugins</h1>]])
+        echo([[<h2 class="wsc-heading">Plugins</h2>]])
     elseif searchValue then
-        echo(string.format([[<h1>Search results for "%s"</h1>]], _G.MASTERSERVER_HTML_ESCAPE(searchValue)))
+        echo(string.format([[<h2 class="wsc-heading">Search results for "%s"</h2>]], _G.MASTERSERVER_HTML_ESCAPE(searchValue)))
     else
-        echo([[<h1>Most Recent Submissions</h1>]])
+        echo([[<h2 class="wsc-heading">Most Recent Submissions</h2>]])
     end
 
     if searchValue then
@@ -496,7 +539,7 @@ else
     end
 
     local sql = "SELECT Id, Name, Description, Type, SizeBytes, UploaderId, CreatedTimestamp, " ..
-        "Version, EngineDate, PlaceId, ServerOnly FROM WorkshopSubmission"
+        "Version, EngineDate, PlaceId, ServerOnly, ThumbnailHash FROM WorkshopSubmission"
     if #where > 0 then sql = sql .. " WHERE " .. table.concat(where, " AND ") end
     sql = sql .. " ORDER BY CreatedTimestamp DESC;"
 

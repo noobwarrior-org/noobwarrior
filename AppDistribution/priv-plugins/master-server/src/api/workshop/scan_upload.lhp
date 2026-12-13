@@ -1,0 +1,54 @@
+<?lua
+-- ////////////////////////////////////////////////////////////////////////////////
+-- noobWarrior
+-- Plugin: Master Server
+-- File: api/workshop/scan_upload.lhp
+-- Description: Looks inside a finished upload and returns what it could fill in for the uploader.
+-- Started by: Hattozo
+-- Started on: 12/13/2026
+-- ////////////////////////////////////////////////////////////////////////////////
+if _SERVER.REQUEST_METHOD ~= "POST" then
+    http_response_code(405)
+    die("Request method needs to be POST")
+end
+
+local user = _G.MASTERSERVER_RESOLVE_SESSION_USER(_COOKIE[".ROBLOSECURITY"])
+if user == nil then
+    http_response_code(401)
+    die("You must be logged in to upload to the workshop")
+end
+
+local ok, body = pcall(json.parse, _RAW_POST)
+local uploadToken = ok and type(body) == "table" and body.UploadToken or nil
+if type(uploadToken) ~= "string" or uploadToken == "" then
+    http_response_code(400)
+    die("Missing upload token")
+end
+
+_G.MASTERSERVER_SWEEP_WORKSHOP_UPLOADS()
+local up = _G.WORKSHOP_UPLOADS[uploadToken]
+if up == nil then
+    http_response_code(404)
+    die("Unknown or expired upload token")
+end
+if up.UploaderId ~= user.Id then
+    http_response_code(403)
+    die("This upload does not belong to you")
+end
+
+local state, err = _G.MASTERSERVER_WORKSHOP_SCAN.Prepare(up)
+if not state then
+    _G.MASTERSERVER_WORKSHOP_SCAN.Discard(up)
+    _G.WORKSHOP_UPLOADS[uploadToken] = nil
+    http_response_code(400)
+    die(err)
+end
+up.LastActivity = os.time()
+
+header("Content-Type: application/json")
+if state == "pending" then
+    http_response_code(202)
+    die(json.stringify({ Pending = true }))
+end
+die(json.stringify(_G.MASTERSERVER_WORKSHOP_SCAN.Summary(up)))
+?>

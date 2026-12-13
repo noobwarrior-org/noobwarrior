@@ -55,6 +55,18 @@ end
 echo([[<p class="cp-note">Databases are files that contain Roblox items and other backend stuff inside of them.
 The first database in the list is the master database: it holds accounts, login sessions and forums. Please don't move it if you don't know what you're doing.</p>]])
 
+if has_permission("control_panel.execute") then
+    include("plugin://http-base@noobwarrior.org/src/upload_box.lhp")
+    echo("<h3>Upload</h3>")
+    cp_upload_box({
+        Action = "/v1/databases/upload",
+        Accept = ".nwdb",
+        Hint = "A .nwdb file. It goes into the databases folder of the data directory.",
+        Param = "mount",
+        CheckLabel = "Mount it after uploading",
+    })
+end
+
 echo("<h3>Mounted</h3>")
 echo([[
     <div class="cp-table-wrap">

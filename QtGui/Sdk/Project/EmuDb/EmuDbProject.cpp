@@ -25,14 +25,22 @@
 #include "EmuDbProject.h"
 #include "NoobWarrior/EmuDb/EmuDb.h"
 #include "Sdk/Sdk.h"
+#include "Application.h"
+#include <NoobWarrior/EmuDb/EmuDbManager.h>
 #include <NoobWarrior/Macros.h>
+#include <QMessageBox>
 #include <QTabBar>
 
 using namespace NoobWarrior;
 
-EmuDbProject::EmuDbProject(const std::string &path) : Project(),
-    mDb(new EmuDb(path, false))
+EmuDbProject::EmuDbProject(const std::string &path, EmuDb *shared) : Project(),
+    mDb(shared != nullptr ? shared : new EmuDb(path, false)),
+    mShared(shared != nullptr)
 {
+    if (mShared) {
+        mSharedToken = mDb->GetLifetimeToken();
+        gApp->GetCore()->GetEmuDbManager()->Hold(mDb);
+    }
     if (mDb->IsMemory()) {
         // If we're making a new file, then fill in some defaults (like the author of the database) with the name of the
         // person running the program.
@@ -61,7 +69,29 @@ EmuDbProject::EmuDbProject(const std::string &path) : Project(),
 }
 
 EmuDbProject::~EmuDbProject() {
-    NOOBWARRIOR_FREE_PTR(mDb)
+    EmuDbManager *manager = gApp->GetCore()->GetEmuDbManager();
+    if (!mShared) {
+        NOOBWARRIOR_FREE_PTR(mDb)
+    } else if (!mSharedToken.expired()) {
+        manager->Release(mDb);
+    }
+    if (mRemount.has_value() && manager->GetDbFromFilePath(mRemount->Path) == nullptr) {
+        if (manager->MountOwned(mRemount->Path, mRemount->Priority, mRemount->Info, mRemount->Mode) == SqlDb::FailReason::None) {
+            manager->SaveMountsToRegistry();
+        } else {
+            QMessageBox::warning(nullptr, "Database Not Remounted",
+                QString("\"%1\" couldn't be mounted again. Mount it from the Databases settings.")
+                    .arg(QString::fromStdString(mRemount->Path.filename().string())));
+        }
+    }
+}
+
+void EmuDbProject::RemountOnClose(Remount remount) {
+    mRemount = std::move(remount);
+}
+
+bool EmuDbProject::IsShared() {
+    return mShared;
 }
 
 EmuDb* EmuDbProject::GetDb() {
@@ -102,7 +132,9 @@ QString EmuDbProject::GetSaveFailMsg() {
 }
 
 QString EmuDbProject::GetTitle() {
-    return !mDb->IsMemory() ? QString::fromStdString(mDb->GetFileName()) : "Unsaved File";
+    if (mDb->IsMemory())
+        return "Unsaved File";
+    return QString::fromStdString(mDb->GetFileName()) + (mShared ? " (live)" : "");
 }
 
 QIcon EmuDbProject::GetIcon() {
@@ -119,6 +151,8 @@ std::filesystem::path EmuDbProject::GetFilePath() {
 
 bool EmuDbProject::Save() {
     SqlDb::Response res = mDb->WriteChangesToDisk();
+    if (res == SqlDb::Response::DidNothing)
+        res = SqlDb::Response::Success;
     mLastSaveRes = res;
     return res == SqlDb::Response::Success;
 }

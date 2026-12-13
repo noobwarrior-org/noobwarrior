@@ -27,14 +27,28 @@
 #include "Widget/OverviewWidget.h"
 
 #include <NoobWarrior/EmuDb/EmuDb.h>
+#include <NoobWarrior/EmuDb/EmuDbManager.h>
+
+#include <optional>
 
 namespace NoobWarrior {
 class EmuDbProject : public Project {
 public:
-    EmuDbProject(const std::string &path = ":memory:");
+    // With shared, edits go through the server's own connection to a mounted database and save as they happen.
+    EmuDbProject(const std::string &path = ":memory:", EmuDb *shared = nullptr);
     ~EmuDbProject();
 
     EmuDb* GetDb();
+    bool IsShared();
+
+    // How a database was mounted before the SDK took it over, so closing the project can put it back.
+    struct Remount {
+        std::filesystem::path Path;
+        unsigned int Priority { 0 };
+        EmuDbManager::MountInfo Info;
+        SqlDb::OpenMode Mode { SqlDb::OpenMode::ReadWrite };
+    };
+    void RemountOnClose(Remount remount);
     OverviewWidget* GetOverviewWidget();
 
     bool Fail() override;
@@ -54,6 +68,9 @@ public:
     void OnHidden() override;
 protected:
     EmuDb* mDb;
+    bool mShared;
+    std::weak_ptr<void> mSharedToken;
+    std::optional<Remount> mRemount;
     OverviewWidget* mOverviewWidget;
 
     SqlDb::Response mLastSaveRes;

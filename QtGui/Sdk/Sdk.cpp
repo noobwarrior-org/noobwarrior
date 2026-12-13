@@ -25,6 +25,7 @@
 #include "Sdk.h"
 #include "NoobWarrior/SqlDb/SqlDb.h"
 #include "Sdk/Project/EmuDb/EmuDbProject.h"
+#include "Sdk/PublishWorkshopDialog.h"
 #include "Sdk/Item/Browser/ItemBrowserWidget.h"
 #include "Sdk/Item/ItemDialog.h"
 #include "Sdk/Backup/BackupDialog.h"
@@ -34,6 +35,7 @@
 #include "Sdk/Studio/RobloxFilePreviewWindow.h"
 #include "Sdk/Project/Wizard/ProjectWizard.h"
 #include "Application.h"
+#include <NoobWarrior/EmuDb/EmuDbManager.h>
 #include "Dialog/AuthTokenDialog.h"
 #include "Dialog/AboutDialog.h"
 #include "ExecuteSqlDialog.h"
@@ -47,6 +49,8 @@
 #include <QTabWidget>
 #include <QFileDialog>
 #include <QMessageBox>
+
+#include <optional>
 #include <QCloseEvent>
 #include <QToolBar>
 #include <QPushButton>
@@ -233,7 +237,60 @@ bool Sdk::AddProjectFromPath(const std::filesystem::path &path) {
     file.read(header.data(), 6);
     file.close();
     if (header.compare("SQLite") == 0) {
-        auto *project = new EmuDbProject(path.string());
+        EmuDb *shared = nullptr;
+        std::optional<EmuDbProject::Remount> remount;
+        EmuDbManager *manager = gApp->GetCore()->GetEmuDbManager();
+        if (EmuDb *mounted = manager->GetDbFromFilePath(path)) {
+            const QString name = QString::fromStdString(mounted->GetFileName());
+            const bool isMaster = mounted == manager->GetMasterDatabase();
+            const bool required = manager->IsLocked(mounted);
+            const bool canUnmount = !isMaster && !required;
+
+            QMessageBox box(QMessageBox::Question, "Database Is In Use",
+                QString("\"%1\" is mounted, so the server is using it right now.").arg(name),
+                QMessageBox::NoButton, this);
+            QString info = "<p><b>Edit live</b> uses the server's own connection. Changes take effect on the "
+                           "running server immediately, there's nothing to save and no undo.</p>";
+            if (canUnmount) {
+                info += "<p><b>Unmount and open</b> takes it away from the server while you edit, with the usual "
+                        "Save step. Its items and games are unavailable until you close it here, and then it's "
+                        "mounted again in the same place.</p>";
+            } else {
+                info += isMaster
+                    ? "<p>This is the master database, which holds accounts and logins, so it can only be edited live.</p>"
+                    : "<p>A plugin requires this database, so it can only be edited live.</p>";
+            }
+            box.setInformativeText(info);
+            QPushButton *live = box.addButton("Edit Live", QMessageBox::AcceptRole);
+            QPushButton *takeOver = canUnmount ? box.addButton("Unmount and Open", QMessageBox::ActionRole) : nullptr;
+            box.addButton(QMessageBox::Cancel);
+            box.setDefaultButton(live);
+            box.exec();
+
+            if (box.clickedButton() == live) {
+                shared = mounted;
+            } else if (takeOver != nullptr && box.clickedButton() == takeOver) {
+                const std::vector<EmuDb*> order = manager->GetMountedDatabases();
+                const auto position = std::find(order.begin(), order.end(), mounted);
+                const EmuDbManager::MountInfo *mountInfo = manager->GetMountInfo(mounted);
+                remount = EmuDbProject::Remount {
+                    mounted->GetFilePath(),
+                    static_cast<unsigned int>(position - order.begin()),
+                    mountInfo != nullptr ? *mountInfo : EmuDbManager::MountInfo {},
+                    mounted->IsReadOnly() ? SqlDb::OpenMode::ReadOnly : SqlDb::OpenMode::ReadWrite,
+                };
+                if (!manager->Unmount(mounted)) {
+                    QMessageBox::warning(this, "Database Is In Use", QString("\"%1\" couldn't be unmounted.").arg(name));
+                    return false;
+                }
+                delete mounted;
+            } else {
+                return false;
+            }
+        }
+        auto *project = new EmuDbProject(path.string(), shared);
+        if (remount.has_value())
+            project->RemountOnClose(std::move(*remount));
         if (!AddProject(project)) {
             NOOBWARRIOR_FREE_PTR(project)
             return false;
@@ -476,6 +533,9 @@ void Sdk::InitMenus() {
     mCloseProjectAction = new QAction(QIcon(":/images/silk/page_white_delete.png"), "Close Current Project");
     mCloseProjectAction->setObjectName("RequireProjectButton");
 
+    mPublishAction = new QAction(QIcon(":/images/silk/world_add.png"), "Publish to Workshop...");
+    mPublishAction->setObjectName("RequireProjectButton");
+
 #if !defined(__APPLE__) // disable this on mac since it creates fucky behaviors and crashes
     mExitAction = new QAction("Exit");
     mExitAction->setShortcut(QKeySequence("Alt+F4"));
@@ -501,6 +561,7 @@ void Sdk::InitMenus() {
         mFileMenu->addAction(mSaveAsProjectAction);
     mFileMenu->addSeparator();
         mFileMenu->addAction(mBackupAction);
+        mFileMenu->addAction(mPublishAction);
     mFileMenu->addSeparator();
         mFileMenu->addAction(mCloseProjectAction);
     mFileMenu->addSeparator();
@@ -585,7 +646,32 @@ void Sdk::InitMenus() {
         repaint(); // trigger a repaint, because we update the window title there.
     });
 
+    connect(mPublishAction, &QAction::triggered, [this]() {
+        auto *project = dynamic_cast<EmuDbProject*>(mFocusedProject);
+        if (project == nullptr || project->GetFilePath().empty()) {
+            QMessageBox::information(this, "Publish to Workshop", "Save this project to a file before publishing it.");
+            return;
+        }
+        if (project->IsDirty()) {
+            if (QMessageBox::question(this, "Publish to Workshop",
+                    QString("\"%1\" has unsaved changes. Save them and publish?").arg(project->GetTitle()),
+                    QMessageBox::Save | QMessageBox::Cancel, QMessageBox::Save) != QMessageBox::Save
+                    || !SaveProject(project))
+                return;
+        }
+        QString title = QString::fromStdString(project->GetDb()->GetTitle());
+        if (title.isEmpty())
+            title = project->GetTitle();
+        PublishWorkshopDialog dialog(this, project->GetFilePath(), title);
+        dialog.exec();
+    });
+
     connect(mBackupAction, &QAction::triggered, [this]() {
+        if (auto *live = dynamic_cast<EmuDbProject*>(mFocusedProject); live != nullptr && live->IsShared()) {
+            QMessageBox::information(this, "Backup from Roblox",
+                "Backups can't run on a database you're editing live. Close it and open it separately, or unmount it first.");
+            return;
+        }
         if (!gApp->GetCore()->GetRbxKeychain()->IsLoggedIn()) {
             QMessageBox::StandardButton res = QMessageBox::question(this,
                 "Not Logged In",

@@ -320,6 +320,14 @@ public:
      */
     int64_t GarbageCollectOrphanedBlobs();
 
+    struct PreparedBlob {
+        std::string Hash;
+        std::vector<unsigned char> Stored;
+    };
+    // Hashes and compresses without touching the database, so it can run on any thread.
+    static std::optional<PreparedBlob> PrepareBlob(const std::vector<unsigned char> &data, CompressionType compression);
+    SqlDb::Response AddPreparedBlob(const PreparedBlob &blob);
+
     /* Generic item functions */
     SqlDb::Response AddBlob(const std::vector<unsigned char> &data, std::string *hashOutput = nullptr);
     SqlDb::Response AddBlob(const std::filesystem::path &path, std::string *hashOutput = nullptr);

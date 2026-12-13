@@ -117,6 +117,25 @@ for _, flash in ipairs({ { "msg", "ia-ok" }, { "err", "ia-err" } }) do
         echo(string.format('<p class="ia-flash %s">%s</p>', flash[2], esc(_GET[flash[1]])))
     end
 end
+if not blank(_GET["upload"]) then
+    echo(string.format([[<p class="ia-flash" id="ia-upload-status" data-job="%s">Storing the file...</p>
+<script>
+(function () {
+    var el = document.getElementById("ia-upload-status");
+    function poll() {
+        fetch("/v1/items/upload-status?job=" + encodeURIComponent(el.dataset.job), { credentials: "same-origin" })
+            .then(function (r) { return r.json(); })
+            .then(function (s) {
+                if (s.State === "pending") { setTimeout(poll, 1000); return; }
+                el.textContent = s.Message || (s.State === "done" ? "The file is stored." : "The upload status is unknown.");
+                el.classList.add(s.State === "done" ? "ia-ok" : "ia-err");
+            })
+            .catch(function () { setTimeout(poll, 3000); });
+    }
+    poll();
+})();
+</script>]], esc(_GET["upload"])))
+end
 
 local query = not blank(_GET["q"]) and _GET["q"]:match("^%s*(.-)%s*$") or nil
 local queryId = query and query:match("^%d+$") and tonumber(query) or nil

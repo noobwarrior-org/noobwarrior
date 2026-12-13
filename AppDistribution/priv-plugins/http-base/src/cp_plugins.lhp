@@ -43,6 +43,19 @@ end)
 echo([[<p class="cp-note">Manage your plugins here. Enabling or disabling plugins only takes effect the next time noobWarrior starts.
 You can't disable built-in plugins, because, well, they're crucial to the functionality of the program.</p>]])
 
+if has_permission("control_panel.execute") then
+    include("plugin://http-base@noobwarrior.org/src/upload_box.lhp")
+    echo("<h3>Upload</h3>")
+    cp_upload_box({
+        Action = "/v1/plugins/upload",
+        Accept = ".zip,.nwp",
+        Hint = "A .zip or .nwp plugin with its manifest at the root. Plugins load the next time noobWarrior starts.",
+        Param = "enable",
+        CheckLabel = "Enable it after uploading",
+    })
+    echo("<h3>Installed</h3>")
+end
+
 echo('<div class="cp-table-wrap"><table class="cp-table"><thead><tr><th></th><th>Plugin</th><th>Status</th><th></th></tr></thead><tbody>')
 for _, p in ipairs(plugins) do
     local icon = p.HasIcon

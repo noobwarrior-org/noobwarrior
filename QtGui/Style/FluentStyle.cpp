@@ -53,6 +53,7 @@
 #include <QToolBar>
 #include <QToolButton>
 #include <QTreeView>
+#include <QWindow>
 
 #include <vector>
 
@@ -811,7 +812,12 @@ bool FluentStyle::eventFilter(QObject *obj, QEvent *event) {
                     break;
                 }
             }
-            if (!isSubmenu) {
+            // On Wayland the compositor places popups against the anchor Qt gives it (the menu bar item),
+            // so moving the window does nothing. The offset is applied when the popup is created instead.
+            QWindow *handle = menu->windowHandle();
+            if (!isSubmenu && handle != nullptr && QGuiApplication::platformName().startsWith("wayland")) {
+                handle->setProperty("_q_waylandPopupOffset", QPoint(-kShadowMargin, -kShadowMargin));
+            } else if (!isSubmenu) {
                 const QPoint cursor = QCursor::pos();
                 const int dx = cursor.x() >= menu->x() + menu->width() - 2 ? kShadowMargin : -kShadowMargin;
                 const int dy = cursor.y() >= menu->y() + menu->height() - 2 ? kShadowMargin : -kShadowMargin;

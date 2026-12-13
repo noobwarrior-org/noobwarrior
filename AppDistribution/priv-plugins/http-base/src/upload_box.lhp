@@ -1,0 +1,31 @@
+<?lua
+-- ////////////////////////////////////////////////////////////////////////////////
+-- noobWarrior
+-- Plugin: HTTP Server Base
+-- File: upload_box.lhp
+-- Description: Renders the control panel's file upload box (see cp-upload.js).
+-- Started by: Hattozo
+-- Started on: 12/13/2026
+-- ////////////////////////////////////////////////////////////////////////////////
+function cp_upload_box(opts)
+    local function esc(v)
+        return (tostring(v or ""):gsub("[&<>\"']", {
+            ["&"] = "&amp;", ["<"] = "&lt;", [">"] = "&gt;", ["\""] = "&quot;", ["'"] = "&#39;"
+        }))
+    end
+    echo(string.format([[<form class="cp-upload" data-cp-upload="%s">
+    <label class="cp-upload-drop">
+        <input type="file" accept="%s">
+        <span class="cp-icon cp-icon-upload" aria-hidden="true"></span>
+        <span class="cp-upload-text"><span class="cp-upload-file">Choose a file or drop it here</span><span class="cp-upload-hint">%s</span></span>
+    </label>
+    <div class="cp-upload-bar" hidden><span></span></div>
+    <div class="cp-upload-row">
+        <label class="cp-check"><input type="checkbox" data-param="%s" checked> %s</label>
+        <button type="submit" disabled>Upload</button>
+    </div>
+    <p class="cp-upload-status" role="status"></p>
+</form>]], esc(opts.Action), esc(opts.Accept), esc(opts.Hint), esc(opts.Param), esc(opts.CheckLabel)))
+    echo('<script src="/js/cp-upload.js" defer></script>')
+end
+?>

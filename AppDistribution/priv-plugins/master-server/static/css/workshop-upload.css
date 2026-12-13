@@ -1,0 +1,346 @@
+/* noobWarrior - Master Server
+   workshop-upload.css: the workshop's upload page. */
+
+.wsu {
+    display: grid;
+    gap: 14px;
+    max-width: 860px;
+    margin: 1em auto 2em;
+}
+
+.wsu-head h1 {
+    margin: 0 0 0.2em;
+}
+
+.wsu-head p {
+    margin: 0;
+    color: var(--nw-text-muted);
+}
+
+.wsu-card {
+    border: 1px solid var(--nw-border);
+    border-radius: 6px;
+    background-color: var(--nw-surface);
+    padding: 16px 18px;
+}
+
+.wsu-drop {
+    position: relative;
+    display: grid;
+    justify-items: center;
+    gap: 6px;
+    padding: 34px 16px;
+    border: 1px dashed var(--nw-divider-strong);
+    border-radius: 6px;
+    background-color: var(--nw-inset);
+    color: var(--nw-text-muted);
+    text-align: center;
+    cursor: pointer;
+}
+
+.wsu-drop[hidden] {
+    display: none;
+}
+
+.wsu-drop:hover,
+.wsu-drop.wsu-over {
+    border-color: var(--nw-text-muted);
+    background-color: var(--nw-hover);
+}
+
+.wsu-drop input[type=file] {
+    position: absolute;
+    inset: 0;
+    opacity: 0;
+    cursor: pointer;
+}
+
+.wsu-drop-title {
+    color: var(--nw-text);
+    font-weight: bold;
+    font-size: 1.05em;
+}
+
+.wsu-drop-hint {
+    font-size: 0.9em;
+}
+
+.wsu-progress {
+    display: grid;
+    gap: 8px;
+}
+
+.wsu-progress-row {
+    display: flex;
+    justify-content: space-between;
+    gap: 1em;
+}
+
+#wsu-file-name {
+    overflow: hidden;
+    font-weight: bold;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.wsu-card-title {
+    margin: 0 0 0.3em;
+    font-size: 1.1em;
+    font-weight: 600;
+}
+
+.wsu-card > .wsu-note {
+    margin-bottom: 12px;
+}
+
+.wsu-status,
+#ws-status {
+    flex: 0 0 auto;
+    color: var(--nw-text-muted);
+}
+
+.wsu-status.wsu-error,
+#ws-status.wsu-error {
+    flex: 0 1 auto;
+    color: var(--nw-danger-text);
+}
+
+.wsu-bar {
+    height: 6px;
+    overflow: hidden;
+    border-radius: 3px;
+    background-color: var(--nw-surface-strong);
+}
+
+.wsu-bar span {
+    display: block;
+    width: 0;
+    height: 100%;
+    background-color: var(--nw-accent);
+    transition: width 0.15s linear;
+}
+
+.wsu-details {
+    display: grid;
+    gap: 16px;
+}
+
+.wsu-details[hidden] {
+    display: none;
+}
+
+.wsu-detected {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+}
+
+.wsu-detected[hidden] {
+    display: none;
+}
+
+.wsu-detected span {
+    padding: 2px 9px;
+    border-radius: 999px;
+    background-color: var(--nw-surface-strong);
+    color: var(--nw-text-soft);
+    font-size: 0.85em;
+}
+
+.wsu-layout {
+    display: grid;
+    grid-template-columns: 200px minmax(0, 1fr);
+    gap: 20px;
+}
+
+.wsu-thumb-pick[hidden] {
+    display: none;
+}
+
+.wsu-thumb-label {
+    font-weight: bold;
+}
+
+.wsu-icon-row {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    margin-top: 6px;
+}
+
+.wsu-icon-row[hidden] {
+    display: none;
+}
+
+.wsu-icon {
+    flex: 0 0 auto;
+    width: 48px;
+    height: 48px;
+    overflow: hidden;
+    border: 1px solid var(--nw-border);
+    border-radius: 6px;
+    background-color: var(--nw-inset);
+}
+
+.wsu-icon img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+}
+
+.wsu-thumb-col {
+    display: grid;
+    align-content: start;
+    gap: 8px;
+}
+
+.wsu-thumb {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    aspect-ratio: 16 / 10;
+    overflow: hidden;
+    border: 1px solid var(--nw-border);
+    border-radius: 4px;
+    background-color: var(--nw-inset);
+    color: var(--nw-text-faint);
+    font-size: 0.9em;
+}
+
+.wsu-thumb img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+}
+
+.wsu-fields {
+    display: grid;
+    gap: 14px;
+}
+
+.wsu-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 14px;
+}
+
+.wsu-row[hidden] {
+    display: none;
+}
+
+.wsu-field {
+    display: grid;
+    align-content: start;
+    gap: 4px;
+}
+
+.wsu-grow {
+    flex: 1 1 14em;
+}
+
+.wsu-field label {
+    font-weight: bold;
+}
+
+.wsu-field input,
+.wsu-field select,
+.wsu-field textarea {
+    box-sizing: border-box;
+    width: 100%;
+    padding: 0.45em 0.6em;
+    border-radius: 4px;
+}
+
+.wsu-field textarea {
+    resize: vertical;
+}
+
+.wsu-locked label::after {
+    content: "From the file";
+    margin-left: 0.5em;
+    padding: 0 7px;
+    border-radius: 999px;
+    background-color: var(--nw-surface-strong);
+    color: var(--nw-text-muted);
+    font-size: 0.75em;
+    font-weight: normal;
+    vertical-align: middle;
+}
+
+.wsu-locked input,
+.wsu-locked textarea,
+.wsu-locked select {
+    border-style: dashed;
+    background-color: var(--nw-surface-strong);
+    color: var(--nw-text-soft);
+    cursor: default;
+    opacity: 1;
+}
+
+.wsu-locked textarea {
+    resize: none;
+}
+
+.wsu-note {
+    margin: 0;
+    color: var(--nw-text-muted);
+    font-size: 0.9em;
+}
+
+.wsu-flash {
+    margin: 0;
+}
+
+.wsu-hint {
+    margin: 0;
+    color: var(--nw-text-faint);
+    font-size: 0.85em;
+}
+
+.wsu-foot {
+    display: flex;
+    justify-content: flex-end;
+    gap: 8px;
+    padding-top: 14px;
+    border-top: 1px solid var(--nw-divider);
+}
+
+.wsu-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    padding: 0.45em 1.1em;
+    border: 1px solid var(--nw-input-border);
+    border-radius: 4px;
+    background-color: var(--nw-surface-strong);
+    color: var(--nw-text);
+    font: inherit;
+    cursor: pointer;
+}
+
+.wsu-btn:hover {
+    background-color: var(--nw-hover);
+}
+
+.wsu-btn-primary {
+    border-color: transparent;
+    background-color: var(--nw-accent);
+    color: var(--nw-on-accent);
+    font-weight: bold;
+}
+
+.wsu-btn-primary:hover {
+    background-color: var(--nw-accent-pressed);
+}
+
+.wsu-btn:disabled,
+.wsu-btn:disabled:hover {
+    opacity: 0.5;
+    cursor: default;
+}
+
+@media (max-width: 640px) {
+    .wsu-layout {
+        grid-template-columns: 1fr;
+    }
+}

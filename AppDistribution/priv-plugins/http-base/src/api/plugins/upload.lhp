@@ -1,0 +1,47 @@
+<?lua
+-- ////////////////////////////////////////////////////////////////////////////////
+-- noobWarrior
+-- Plugin: HTTP Server Base
+-- File: api/plugins/upload.lhp
+-- Description: Saves an uploaded plugin archive into the plugins folder, and enables it if asked to.
+-- Started by: Hattozo
+-- Started on: 12/13/2026
+-- ////////////////////////////////////////////////////////////////////////////////
+include("plugin://http-base@noobwarrior.org/src/upload_common.lhp")
+cpupload.require_post()
+
+local name = cpupload.file_name(_GET["name"], { ".zip", ".nwp" })
+if name == nil then
+    cpupload.fail("Plugins must be a .zip or .nwp file, and their names can only use letters, numbers, spaces, dashes, dots and underscores.")
+end
+local data = _RAW_POST
+local isNwp = name:lower():match("%.nwp$") ~= nil
+if (isNwp and not cpupload.is_sqlite(data)) or (not isNwp and data:sub(1, 4) ~= "PK\3\4") then
+    cpupload.fail(isNwp and "That file isn't a .nwp archive." or "That file isn't a zip archive.")
+end
+
+cpupload.ensure_folder("plugins")
+local saved, reason = core.SaveFile("data", "plugins", name, data, false)
+if not saved then
+    if core.StatFile("data", "plugins/" .. name) ~= nil then
+        cpupload.fail("There's already a plugin named " .. name .. ". Rename the file and try again.", 409)
+    end
+    cpupload.fail("The plugin couldn't be saved: " .. tostring(reason), 500)
+end
+
+local archive = "user://plugins/" .. name
+if core.ReadArchiveFile(archive, "manifest.luau", 65536) == nil and core.ReadArchiveFile(archive, "manifest.lua", 65536) == nil then
+    core.DeleteFiles("data", { "plugins/" .. name })
+    cpupload.fail("That archive has no manifest.luau or manifest.lua at its root, so it isn't a plugin.")
+end
+audit("plugins.upload", name, string.format("Uploaded plugin %s (%d bytes).", name, #data))
+
+if _GET["enable"] == "1" then
+    if not core.SetPluginSelected(name, true) then
+        cpupload.redirect("plugins", "err", name .. " was uploaded, but noobWarrior couldn't read it as a plugin.")
+    end
+    reg.Save()
+    cpupload.redirect("plugins", "msg", name .. " was uploaded and enabled. Restart noobWarrior to load it.")
+end
+cpupload.redirect("plugins", "msg", name .. " was uploaded. Enable it below, then restart noobWarrior.")
+?>

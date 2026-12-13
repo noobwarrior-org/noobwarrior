@@ -272,3 +272,37 @@
         flex-wrap: wrap;
     }
 }
+
+.inv-card {
+    position: relative;
+}
+
+.inv-card > a {
+    display: flex;
+    flex-direction: column;
+    flex: 1 1 auto;
+    color: inherit;
+    text-decoration: none;
+}
+
+.inv-remove {
+    position: absolute;
+    top: 6px;
+    left: 6px;
+    margin: 0;
+    opacity: 0;
+    transition: opacity 0.12s;
+}
+
+.inv-card:hover .inv-remove,
+.inv-remove:focus-within {
+    opacity: 1;
+}
+
+.inv-remove button {
+    width: 1.6em;
+    height: 1.6em;
+    padding: 0;
+    border-radius: 999px;
+    line-height: 1;
+}

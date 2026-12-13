@@ -27,7 +27,7 @@ function games.SubmissionPlaceHash(row)
         return nil
     end
 
-    local file = SqlDb.new(_G.MASTERSERVER_PLUGINDATA .. "/master/submissions/" .. fileHash .. ".nwdb",
+    local file = SqlDb.new(_G.MASTERSERVER_PLUGINDATA .. "/submissions/" .. fileHash .. ".nwdb",
         "WorkshopPlaceHash", true)
     if file:Fail() then
         file:Close()
@@ -265,7 +265,7 @@ function games.Resolve(placeId, submissionId, origin)
 end
 
 local function submissionPath(game)
-    return _G.MASTERSERVER_PLUGINDATA .. "/master/submissions/" .. tostring(game.FileHash) .. ".nwdb"
+    return _G.MASTERSERVER_PLUGINDATA .. "/submissions/" .. tostring(game.FileHash) .. ".nwdb"
 end
 
 local function withSubmission(game, fn)

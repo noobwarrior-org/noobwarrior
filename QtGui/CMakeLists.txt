@@ -50,6 +50,7 @@ set(SOURCES
     Sdk/FileManagerWidget.cpp
     Sdk/ThumbnailPreviewWidget.cpp
     Sdk/ExecuteSqlDialog.cpp
+    Sdk/PublishWorkshopDialog.cpp
     Sdk/CreatorInfoWidget.cpp
     Sdk/EngineTreeWidget.cpp
     Sdk/PluginTreeWidget.cpp

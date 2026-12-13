@@ -21,31 +21,8 @@ if not id then
     die("Missing or invalid submission id")
 end
 
-local name = type(_POST["name"]) == "string" and _POST["name"] or ""
-if name:match("^%s*$") then
-    http_response_code(400)
-    die("Name cannot be empty")
-end
-if #name > 64 then
-    http_response_code(400)
-    die("Name cannot be longer than 64 characters")
-end
-
-local description = type(_POST["description"]) == "string" and _POST["description"] or ""
-if #description > 4096 then
-    http_response_code(400)
-    die("Description cannot be longer than 4096 characters")
-end
-
-local kind = type(_POST["type"]) == "string" and _POST["type"]:lower() or ""
-if kind ~= "database" and kind ~= "plugin" then
-    http_response_code(400)
-    die("Type must be either \"database\" or \"plugin\"")
-end
-
--- Only the uploader may edit their own submission.
 local rows = _G.MASTERSERVER_DB:QueryTyped(
-    "SELECT UploaderId, Name, Version, Hash, SizeBytes FROM WorkshopSubmission WHERE Id = ?;", id)
+    "SELECT UploaderId, Name, Description, Type, PlaceId, EngineDate, Version, Hash, SizeBytes, Filename FROM WorkshopSubmission WHERE Id = ?;", id)
 if rows == nil or rows[1] == nil then
     http_response_code(404)
     die("Submission not found")
@@ -57,11 +34,39 @@ if moderating and not has_permission("workshop.moderate") then
     die("This submission does not belong to you")
 end
 
+local scanned = _G.MASTERSERVER_WORKSHOP_SCAN.Stored(existing.Hash, existing.Filename)
+local locked = scanned.Detected or {}
+
+local name = locked.Name and scanned.Name or (type(_POST["name"]) == "string" and _POST["name"] or "")
+if name:match("^%s*$") then
+    http_response_code(400)
+    die("Name cannot be empty")
+end
+if #name > 64 then
+    http_response_code(400)
+    die("Name cannot be longer than 64 characters")
+end
+
+local description = locked.Description and scanned.Description or (type(_POST["description"]) == "string" and _POST["description"] or "")
+if #description > 4096 then
+    http_response_code(400)
+    die("Description cannot be longer than 4096 characters")
+end
+
+local kind = locked.Type and scanned.Type or (type(_POST["type"]) == "string" and _POST["type"]:lower() or "")
+if kind ~= "database" and kind ~= "plugin" then
+    http_response_code(400)
+    die("Type must be either \"database\" or \"plugin\"")
+end
+
 local placeId = tonumber(_POST["placeId"])
 if placeId == nil or placeId <= 0 or math.floor(placeId) ~= placeId then
     placeId = nil
 end
 local engineDate = _G.MASTERSERVER_ENGINE_DATE(_POST["engineDate"])
+if locked.PlaceId then placeId = scanned.PlaceId end
+if locked.EngineDate then engineDate = scanned.EngineDate end
+if kind ~= "database" then placeId, engineDate = nil, nil end
 
 local version = tonumber(existing.Version) or 1
 local signature = _G.MASTERSERVER_SIGN_WORKSHOP(

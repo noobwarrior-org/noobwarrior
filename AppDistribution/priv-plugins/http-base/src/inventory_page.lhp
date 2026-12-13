@@ -1,0 +1,130 @@
+<?lua
+-- ////////////////////////////////////////////////////////////////////////////////
+-- noobWarrior
+-- Plugin: HTTP Server Base
+-- File: inventory_page.lhp
+-- Description: A user's inventory, by category. Set inventoryContext before including.
+-- Started by: Hattozo
+-- Started on: 12/13/2026
+-- ////////////////////////////////////////////////////////////////////////////////
+local inventory = require("plugin://http-base@noobwarrior.org/lua/inventory.lua")
+local ctx = inventoryContext or {}
+
+local function esc(v)
+    return (tostring(v or ""):gsub("[&<>\"']", {
+        ["&"] = "&amp;", ["<"] = "&lt;", [">"] = "&gt;", ["\""] = "&quot;", ["'"] = "&#39;"
+    }))
+end
+local function enc(s)
+    return (tostring(s or ""):gsub("[^%w%-_%.~]", function(c) return string.format("%%%02X", string.byte(c)) end))
+end
+local function slugify(s)
+    local slug = tostring(s or ""):gsub("[^%w]+", "-"):gsub("^%-+", ""):gsub("%-+$", "")
+    return slug ~= "" and slug or "item"
+end
+
+local catByKey = {}
+for _, c in ipairs(inventory.CATEGORIES) do catByKey[c.Key] = c end
+local active = catByKey[tostring(_GET["cat"] or "")] or inventory.CATEGORIES[1]
+local perPage = 30
+local page = math.max(1, math.floor(tonumber(_GET["page"]) or 1))
+
+local items, total = inventory.List(ctx.UserId, {
+    Kind = active.Kind, Types = active.Types, Limit = perPage, Offset = (page - 1) * perPage })
+local pages = math.max(1, math.ceil(total / perPage))
+if page > pages then
+    page = pages
+    items, total = inventory.List(ctx.UserId, {
+        Kind = active.Kind, Types = active.Types, Limit = perPage, Offset = (page - 1) * perPage })
+end
+local baseUrl = ctx.InventoryUrl or "#"
+
+local function pageUrl(cat, p)
+    local qs = { "cat=" .. enc(cat) }
+    if p > 1 then qs[#qs + 1] = "page=" .. p end
+    return baseUrl .. "?" .. table.concat(qs, "&")
+end
+
+local function itemUrl(it)
+    if it.Kind == "Asset" then
+        return string.format("/library/%d/%s?db=%s", it.Id, slugify(it.Name), enc(it.Database))
+    end
+    return string.format("/item/%s/%d?db=%s", it.Kind, it.Id, enc(it.Database))
+end
+
+local typeLabels = {}
+for id, name in pairs(inventory.ASSET_TYPE_NAMES) do typeLabels[id] = (name:gsub("(%l)(%u)", "%1 %2")) end
+?>
+<link rel="stylesheet" href="/css/catalog.css">
+<div class="cat-page">
+    <div class="cat-head">
+        <h1><?lua echo(esc(ctx.IsOwner and "My Inventory" or ((ctx.DisplayName or ctx.Name or "User") .. "'s Inventory"))) ?></h1>
+        <a class="cat-btn" href="<?lua echo(esc(ctx.ProfileUrl or "/")) ?>">Back to profile</a>
+    </div>
+    <?lua
+    for _, flash in ipairs({ { "inv_msg", "" }, { "inv_err", " cp-error" } }) do
+        if _GET[flash[1]] then echo(string.format('<p class="cp-flash%s">%s</p>', flash[2], esc(_GET[flash[1]]))) end
+    end
+    ?>
+    <div class="cat-layout">
+        <aside class="cat-sidebar">
+            <div class="cat-side-title">Categories</div>
+            <nav class="cat-nav">
+                <?lua for _, c in ipairs(inventory.CATEGORIES) do ?>
+                    <a class="<?lua echo(c.Key == active.Key and 'active' or '') ?>" href="<?lua echo(esc(pageUrl(c.Key, 1))) ?>"><span><?lua echo(esc(c.Label)) ?></span></a>
+                <?lua end ?>
+            </nav>
+        </aside>
+
+        <section>
+            <div class="cat-toolbar">
+                <strong><?lua echo(esc(active.Label)) ?></strong>
+                <span class="cat-count"><?lua echo(string.format("%d item%s", total, total == 1 and "" or "s")) ?></span>
+            </div>
+
+            <?lua if total == 0 then ?>
+                <p class="cat-empty"><?lua echo(ctx.IsOwner and 'Nothing here yet. Find something in the <a href="/catalog">catalog</a>.' or "Nothing in this category.") ?></p>
+            <?lua else ?>
+                <div class="cat-grid">
+                    <?lua for _, it in ipairs(items) do
+                        local initial = it.Name:sub(1, 1):upper()
+                        local label = it.Kind == "Asset" and (typeLabels[it.Type] or "Item") or it.Kind
+                    ?>
+                        <div class="cat-card inv-card">
+                            <a href="<?lua echo(esc(itemUrl(it))) ?>">
+                                <div class="cat-thumb">
+                                    <img src="<?lua echo(esc(string.format("/v1/items/icon?db=%s&type=%s&id=%d", enc(it.Database), it.Kind, it.Id))) ?>" alt="" loading="lazy"
+                                        onerror="this.style.display='none';this.nextElementSibling.style.display='block';">
+                                    <span class="cat-thumb-fallback" style="display:none;"><?lua echo(esc(initial)) ?></span>
+                                    <span class="cat-pill"><?lua echo(esc(label)) ?></span>
+                                </div>
+                                <div class="cat-body">
+                                    <div class="cat-name"><?lua echo(esc(it.Name)) ?></div>
+                                    <div class="cat-creator"><?lua echo(it.Acquired > 0 and ("Since " .. os.date("%b %d, %Y", it.Acquired)) or "") ?></div>
+                                </div>
+                            </a>
+                            <?lua if ctx.IsOwner and it.Kind ~= "Badge" then ?>
+                                <form class="inv-remove" action="/v1/items/inventory" method="post" onsubmit="return confirm('Remove this from your inventory?');">
+                                    <input type="hidden" name="action" value="remove">
+                                    <input type="hidden" name="itemType" value="<?lua echo(esc(it.Kind)) ?>">
+                                    <input type="hidden" name="id" value="<?lua echo(tostring(it.Id)) ?>">
+                                    <input type="hidden" name="returnTo" value="<?lua echo(esc(pageUrl(active.Key, page))) ?>">
+                                    <button type="submit" title="Remove from inventory" aria-label="Remove from inventory">&times;</button>
+                                </form>
+                            <?lua end ?>
+                        </div>
+                    <?lua end ?>
+                </div>
+                <?lua if pages > 1 then ?>
+                    <div class="cat-pager">
+                        <span>Page <?lua echo(tostring(math.min(page, pages))) ?> of <?lua echo(tostring(pages)) ?></span>
+                        <div class="cat-pager-links">
+                            <?lua if page > 1 then ?><a class="cat-btn" href="<?lua echo(esc(pageUrl(active.Key, page - 1))) ?>">Previous</a><?lua end ?>
+                            <?lua if page < pages then ?><a class="cat-btn" href="<?lua echo(esc(pageUrl(active.Key, page + 1))) ?>">Next</a><?lua end ?>
+                        </div>
+                    </div>
+                <?lua end ?>
+            <?lua end ?>
+        </section>
+    </div>
+</div>

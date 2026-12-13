@@ -781,64 +781,68 @@ int64_t EmuDb::GarbageCollectOrphanedBlobs() {
 	}
 
 /* Note: This just adds it to the storage. */
-SqlDb::Response EmuDb::AddBlob(const std::vector<unsigned char> &data, std::string *hashOutput) {
-	if (Fail()) return SqlDb::Response::DatabaseFailed;
-    if (data.size() >= 2147483648) {
-        return SqlDb::Response::BlobTooLarge;
-    }
+std::optional<EmuDb::PreparedBlob> EmuDb::PrepareBlob(const std::vector<unsigned char> &data, CompressionType compression) {
+    if (data.size() >= 2147483648)
+        return std::nullopt;
 
 	unsigned char hash[SHA256_DIGEST_LENGTH];
 	SHA256(data.data(), data.size(), hash);
 
-	std::string hashStr;
-	for (int i = 0; i < SHA256_DIGEST_LENGTH; i++) {
-		hashStr += std::format("{:02x}", hash[i]);
-	}
+	PreparedBlob blob;
+	blob.Hash.reserve(SHA256_DIGEST_LENGTH * 2);
+	for (int i = 0; i < SHA256_DIGEST_LENGTH; i++)
+		blob.Hash += std::format("{:02x}", hash[i]);
 
-	Statement checkStmt = PrepareStatement("SELECT * FROM BlobStorage WHERE Hash = ?;");
-	CHECK_STMT(checkStmt)
-	checkStmt.Bind(1, hashStr);
-	if (checkStmt.Step() == SQLITE_ROW) {
-		if (hashOutput != nullptr)
-			*hashOutput = hashStr;
-		return SqlDb::Response::DidNothing;
-	}
-
-    std::vector<unsigned char> zstd_compressed_data;
-    if (GetCompressionType() == CompressionType::ZStandard) {
+    if (compression == CompressionType::ZStandard) {
 		size_t bufSize = ZSTD_compressBound(data.size());
-		zstd_compressed_data.resize(bufSize);
-		size_t newSize = ZSTD_compress(
-			zstd_compressed_data.data(), bufSize,
-			data.data(), data.size(),
-			3
-		);
+		blob.Stored.resize(bufSize);
+		size_t newSize = ZSTD_compress(blob.Stored.data(), bufSize, data.data(), data.size(), 3);
 		if (ZSTD_isError(newSize)) {
-			Out(std::format("ZSTD compression failed: {}", ZSTD_getErrorName(newSize)));
-			return SqlDb::Response::Failed;
+			NoobWarrior::Out("EmuDb", "ZSTD compression failed: {}", ZSTD_getErrorName(newSize));
+			return std::nullopt;
 		}
-		zstd_compressed_data.resize(newSize); // trim to actual compressed size
+		blob.Stored.resize(newSize);
+	} else {
+		blob.Stored = data;
 	}
+	return blob;
+}
+
+SqlDb::Response EmuDb::AddPreparedBlob(const PreparedBlob &blob) {
+	if (Fail()) return SqlDb::Response::DatabaseFailed;
+
+	Statement checkStmt = PrepareStatement("SELECT 1 FROM BlobStorage WHERE Hash = ?;");
+	CHECK_STMT(checkStmt)
+	checkStmt.Bind(1, blob.Hash);
+	if (checkStmt.Step() == SQLITE_ROW)
+		return SqlDb::Response::DidNothing;
 
 	Statement stmt = PrepareStatement("INSERT INTO BlobStorage (Hash, Blob) VALUES (?, ?);");
 	CHECK_STMT(stmt)
-	stmt.Bind(1, hashStr);
-    if (GetCompressionType() != CompressionType::ZStandard) {
-    	stmt.Bind(2, data);
-	} else if (GetCompressionType() == CompressionType::ZStandard) {
-	    stmt.Bind(2, zstd_compressed_data);
-	}
+	stmt.Bind(1, blob.Hash);
+	stmt.Bind(2, blob.Stored);
 
 	switch (stmt.Step()) {
 	default: return SqlDb::Response::Failed;
-	case SQLITE_DONE:
-		if (hashOutput != nullptr)
-			*hashOutput = hashStr;
-		return SqlDb::Response::Success;
+	case SQLITE_DONE: return SqlDb::Response::Success;
 	case SQLITE_BUSY: return SqlDb::Response::Busy;
 	case SQLITE_MISUSE: return SqlDb::Response::Misuse;
 	case SQLITE_CONSTRAINT: return SqlDb::Response::ConstraintViolation;
 	}
+}
+
+SqlDb::Response EmuDb::AddBlob(const std::vector<unsigned char> &data, std::string *hashOutput) {
+	if (Fail()) return SqlDb::Response::DatabaseFailed;
+    if (data.size() >= 2147483648)
+        return SqlDb::Response::BlobTooLarge;
+
+	std::optional<PreparedBlob> blob = PrepareBlob(data, GetCompressionType());
+	if (!blob.has_value())
+		return SqlDb::Response::Failed;
+	SqlDb::Response res = AddPreparedBlob(*blob);
+	if (hashOutput != nullptr && (res == SqlDb::Response::Success || res == SqlDb::Response::DidNothing))
+		*hashOutput = blob->Hash;
+	return res;
 }
 
 SqlDb::Response EmuDb::AddBlob(const std::filesystem::path &path, std::string *hashOutput) {

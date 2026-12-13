@@ -68,7 +68,7 @@ end
 if action == "unmount" then
     local name = db:GetFileName()
     if not dbm:UnmountDatabase(db) then
-        fail("A plugin requires that database, so it cannot be unmounted.")
+        fail("That database can't be unmounted: a plugin requires it, or it's open in the SDK.")
     end
     finish(name .. " unmounted.")
 elseif action == "up" then

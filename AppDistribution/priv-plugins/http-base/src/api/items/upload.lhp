@@ -3,7 +3,7 @@
 -- noobWarrior
 -- Plugin: HTTP Server Base
 -- File: api/items/upload.lhp
--- Description:
+-- Description: Creates an item from the control panel; an attached file is stored off the main thread.
 -- Started by: Hattozo
 -- Started on: 6/26/2026
 -- ////////////////////////////////////////////////////////////////////////////////
@@ -122,10 +122,30 @@ end
 
 local file = _FILES["file"]
 if itemTypeName == "Asset" and file and file.data and #file.data > 0 then
-    local attachRes = targetDb:AttachDataToAsset(id, 0, file.data)
-    if attachRes ~= SqlResponse.Success then
-        fail(itemTypeName, string.format("Item created (id %d) but failed to store the uploaded file (code %d).", id, attachRes))
+    _G.NW_ITEM_UPLOAD_JOBS = _G.NW_ITEM_UPLOAD_JOBS or {}
+    local jobs = _G.NW_ITEM_UPLOAD_JOBS
+    local now = os.time()
+    for key, job in pairs(jobs) do
+        if job.State ~= "pending" and now - job.Finished > 3600 then jobs[key] = nil end
     end
+    local jobId = hash.GenerateToken()
+    local job = { State = "pending", UserId = tonumber(userRows[1].Id), ItemId = id, Database = targetDb:GetFileName(), Started = now, Finished = 0 }
+    jobs[jobId] = job
+    targetDb:MarkDirty()
+    targetDb:AttachDataToAssetAsync(id, 0, file.data, function(res)
+        job.Finished = os.time()
+        if res == SqlResponse.Success then
+            job.State = "done"
+            job.Message = string.format("The file for Asset #%d is stored.", id)
+        else
+            job.State = "failed"
+            job.Message = string.format("Asset #%d was created, but its file couldn't be stored (code %d).", id, res)
+        end
+    end)
+    header(string.format("Location: /control-panel?category=items&item=Asset&upload=%s&msg=%s", jobId,
+        enc(string.format("Created Asset #%d in %s. Its file is being stored in the background.", id, targetDb:GetFileName()))))
+    http_response_code(302)
+    die("")
 end
 
 targetDb:MarkDirty()

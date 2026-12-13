@@ -290,7 +290,8 @@ _G.MASTERSERVER_WORKSHOP_THUMBNAIL_MIMES = {
 function _G.MASTERSERVER_SWEEP_WORKSHOP_UPLOADS()
     local now = os.time()
     for id, up in pairs(_G.WORKSHOP_UPLOADS) do
-        if now - up.LastActivity > WORKSHOP_UPLOAD_TIMEOUT then
+        if now - up.LastActivity > WORKSHOP_UPLOAD_TIMEOUT and not up.Preparing then
+            _G.MASTERSERVER_WORKSHOP_SCAN.Discard(up)
             _G.WORKSHOP_UPLOADS[id] = nil
         end
     end
@@ -385,6 +386,7 @@ _G.MASTERSERVER_FEDERATION = require("plugin://master-server@noobwarrior.org/lua
 _G.MASTERSERVER_FRIENDS = require("plugin://master-server@noobwarrior.org/lua/friends.lua")
 _G.MASTERSERVER_VOLUNTEER = require("plugin://master-server@noobwarrior.org/lua/volunteer.lua")
 _G.MASTERSERVER_GAMES = require("plugin://master-server@noobwarrior.org/lua/games.lua")
+_G.MASTERSERVER_WORKSHOP_SCAN = require("plugin://master-server@noobwarrior.org/lua/workshop_scan.lua")
 _G.NW_CHAT_FEDERATION = require("plugin://master-server@noobwarrior.org/lua/chat_federation.lua")
 
 -- Votes and comments on Workshop games: "Workshop" for this master's, "Workshop@<domain>" for a peer's.
@@ -483,6 +485,8 @@ local sitemap = {
     ["/profile"] = "/src/profile.lhp",
     ["/@:username"] = "/src/userprofile.lhp",
     ["/users/:userId/profile"] = "/src/userprofile.lhp",
+    ["/@:username/inventory"] = "/src/inventory.lhp",
+    ["/users/:userId/inventory"] = "/src/inventory.lhp",
 
     -- API
     ["/v1/login"] = "/src/api/login.lhp",
@@ -513,6 +517,7 @@ local sitemap = {
     ["/v1/feed/delete"] = "/src/api/feed/delete.lhp",
     ["/v1/settings/general"] = { Page = "/src/api/settings/general.lhp", Permission = "access.control_panel" },
     ["/v1/items/upload"] = { Page = "plugin://http-base@noobwarrior.org/src/api/items/upload.lhp", Permission = "items.write" },
+    ["/v1/items/upload-status"] = { Page = "plugin://http-base@noobwarrior.org/src/api/items/upload_status.lhp", Permission = "items.write" },
     ["/v1/items/icon"] = { Page = "plugin://http-base@noobwarrior.org/src/api/items/icon.lhp", Permission = "items.write" },
     ["/v1/items/save"] = { Page = "plugin://http-base@noobwarrior.org/src/api/items/save.lhp", Permission = "items.edit" },
     ["/v1/items/delete"] = { Page = "plugin://http-base@noobwarrior.org/src/api/items/delete.lhp", Permission = "items.edit" },
@@ -530,6 +535,8 @@ local sitemap = {
     ["/v1/databases/icon"] = { Page = "plugin://http-base@noobwarrior.org/src/api/databases/icon.lhp", Permission = "items.write" },
     ["/v1/databases/download"] = { Page = "plugin://http-base@noobwarrior.org/src/api/databases/download.lhp", Permission = "databases.download" },
     ["/v1/plugins/set"] = { Page = "plugin://http-base@noobwarrior.org/src/api/plugins/set.lhp", Permission = "control_panel.execute" },
+    ["/v1/plugins/upload"] = { Page = "plugin://http-base@noobwarrior.org/src/api/plugins/upload.lhp", Permission = "control_panel.execute" },
+    ["/v1/databases/upload"] = { Page = "plugin://http-base@noobwarrior.org/src/api/databases/upload.lhp", Permission = "control_panel.execute" },
     ["/v1/plugins/icon"] = { Page = "plugin://http-base@noobwarrior.org/src/api/plugins/icon.lhp", Permission = "items.write" },
     ["/v1/reports/create"] = { Page = "plugin://http-base@noobwarrior.org/src/api/reports/create.lhp", Permission = "report" },
     ["/v1/chat/state"] = "plugin://http-base@noobwarrior.org/src/api/chat/state.lhp",
@@ -620,6 +627,7 @@ local sitemap = {
     ["/emu/v1/avatar/thumbnail"] = "/src/api/avatar/thumbnail.lhp",
     ["/v1/workshop/start-upload"] = "/src/api/workshop/start_upload.lhp",
     ["/v1/workshop/stream-upload"] = "/src/api/workshop/stream_upload.lhp",
+    ["/v1/workshop/scan-upload"] = "/src/api/workshop/scan_upload.lhp",
     ["/v1/workshop/end-upload"] = "/src/api/workshop/end_upload.lhp",
     ["/v1/workshop/list"] = "/src/api/workshop/list.lhp",
     ["/v1/workshop/item"] = "/src/api/workshop/item.lhp",
@@ -627,6 +635,7 @@ local sitemap = {
     ["/v1/workshop/delete"] = "/src/api/workshop/delete.lhp",
     ["/v1/workshop/set-thumbnail"] = "/src/api/workshop/set_thumbnail.lhp",
     ["/v1/workshop/thumbnail"] = "/src/api/workshop/thumbnail.lhp",
+    ["/v1/workshop/icon"] = "/src/api/workshop/icon.lhp",
     ["/v1/workshop/game-image"] = "/src/api/workshop/game_image.lhp",
     ["/v1/workshop/edit"] = "/src/api/workshop/edit.lhp",
     ["/v1/workshop/comment"] = "/src/api/workshop/comment.lhp",

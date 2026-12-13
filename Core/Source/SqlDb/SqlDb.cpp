@@ -62,6 +62,12 @@ SqlDb::SqlDb(const std::string &path, const std::string &logName, OpenMode openM
     }
     
     sqlite3_busy_timeout(mDb, 5000);
+    if (mOpenMode == OpenMode::ReadOnly) {
+        // Read-only opens may inspect untrusted databases (e.g. workshop scans, archive reads).
+        sqlite3_db_config(mDb, SQLITE_DBCONFIG_ENABLE_TRIGGER, 0, nullptr);
+        sqlite3_db_config(mDb, SQLITE_DBCONFIG_DEFENSIVE, 1, nullptr);
+        sqlite3_db_config(mDb, SQLITE_DBCONFIG_TRUSTED_SCHEMA, 0, nullptr);
+    }
 
     mFailReason = FailReason::None;
 }

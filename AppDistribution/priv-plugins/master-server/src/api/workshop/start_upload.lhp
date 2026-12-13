@@ -22,10 +22,6 @@ if not ok or type(body) ~= "table" then
 end
 
 local name = type(body.Name) == "string" and body.Name or ""
-if name:match("^%s*$") then
-    http_response_code(400)
-    die("Name cannot be empty")
-end
 if #name > 64 then
     http_response_code(400)
     die("Name cannot be longer than 64 characters")
@@ -38,10 +34,11 @@ if #description > 4096 then
 end
 
 local kind = type(body.Type) == "string" and body.Type:lower() or ""
-if kind ~= "database" and kind ~= "plugin" then
+if kind ~= "database" and kind ~= "plugin" and kind ~= "" and kind ~= "auto" then
     http_response_code(400)
-    die("Type must be either \"database\" or \"plugin\"")
+    die("Type must be \"database\", \"plugin\" or \"auto\"")
 end
+if kind == "auto" then kind = "" end
 
 local filename = type(body.Filename) == "string" and body.Filename or ""
 if #filename > 256 then
@@ -65,6 +62,9 @@ end
 
 local engineDate = _G.MASTERSERVER_ENGINE_DATE(body.EngineDate)
 local placeId = tonumber(body.PlaceId)
+if placeId == nil or placeId <= 0 or math.floor(placeId) ~= placeId then
+    placeId = nil
+end
 local maxPlayers = tonumber(body.MaxPlayers)
 if maxPlayers and (maxPlayers < 1 or maxPlayers > 1000) then
     http_response_code(400)

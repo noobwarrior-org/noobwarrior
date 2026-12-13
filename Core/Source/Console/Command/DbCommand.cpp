@@ -193,7 +193,7 @@ private:
         bool wasMaster = db == mMgr->GetMasterDatabase();
         std::string name = db->GetFileName();
         if (!mMgr->Unmount(db))
-            return Fail("Couldn't unmount " + name + ".");
+            return Fail(mMgr->IsHeld(db) ? name + " is open in the SDK. Close it there first." : "Couldn't unmount " + name + ".");
         delete db;
         mMgr->SaveMountsToRegistry();
         Ok("Unmounted " + name + ".");

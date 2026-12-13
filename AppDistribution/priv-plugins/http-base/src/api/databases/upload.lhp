@@ -1,0 +1,50 @@
+<?lua
+-- ////////////////////////////////////////////////////////////////////////////////
+-- noobWarrior
+-- Plugin: HTTP Server Base
+-- File: api/databases/upload.lhp
+-- Description: Saves an uploaded .nwdb into the databases folder, and mounts it if asked to.
+-- Started by: Hattozo
+-- Started on: 12/13/2026
+-- ////////////////////////////////////////////////////////////////////////////////
+include("plugin://http-base@noobwarrior.org/src/upload_common.lhp")
+cpupload.require_post()
+
+local name = cpupload.file_name(_GET["name"], { ".nwdb" })
+if name == nil then
+    cpupload.fail("Database files must end in .nwdb, and their names can only use letters, numbers, spaces, dashes, dots and underscores.")
+end
+local data = _RAW_POST
+if not cpupload.is_sqlite(data) then
+    cpupload.fail("That file isn't a noobWarrior database.")
+end
+
+cpupload.ensure_folder("databases")
+local saved, reason = core.SaveFile("data", "databases", name, data, false)
+if not saved then
+    if core.StatFile("data", "databases/" .. name) ~= nil then
+        cpupload.fail("There's already a database named " .. name .. ". Rename the file and try again.", 409)
+    end
+    cpupload.fail("The database couldn't be saved: " .. tostring(reason), 500)
+end
+audit("databases.upload", name, string.format("Uploaded database %s (%d bytes).", name, #data))
+
+if _GET["mount"] == "1" then
+    local dbm = core.GetEmuDbManager()
+    local mounted = false
+    for _, path in ipairs(dbm and dbm:GetAvailableDatabaseFiles() or {}) do
+        local folder, file = path:match("([^/\\]+)[/\\]([^/\\]+)$")
+        if folder == "databases" and file == name then
+            mounted = dbm:MountDatabaseFile(path)
+            break
+        end
+    end
+    if not mounted then
+        cpupload.redirect("databases", "err", name .. " was uploaded, but it couldn't be mounted. It may be damaged or made by a newer version of noobWarrior.")
+    end
+    dbm:SaveMountsToRegistry()
+    reg.Save()
+    cpupload.redirect("databases", "msg", name .. " was uploaded and mounted.")
+end
+cpupload.redirect("databases", "msg", name .. " was uploaded. Mount it from the Available list below.")
+?>

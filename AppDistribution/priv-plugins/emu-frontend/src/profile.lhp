@@ -122,6 +122,7 @@ profileContext = {
     Rank        = u.Rank,
     ProfileCss  = u.ProfileCss or "",
     ProfileUrl  = profileUrl,
+    InventoryUrl = string.format("/users/%d/inventory", tonumber(id) or 0),
     AvatarUrl   = profileAvatarUrl,
     EnableAvatar3D = hasProfileAvatar and not customPfp,
     Presence    = presence,

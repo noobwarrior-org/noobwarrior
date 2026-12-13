@@ -1,0 +1,18 @@
+<?lua
+-- ////////////////////////////////////////////////////////////////////////////////
+-- noobWarrior
+-- Plugin: HTTP Server Base
+-- File: api/items/upload_status.lhp
+-- Description: Reports whether a background item file upload has finished.
+-- Started by: Hattozo
+-- Started on: 12/13/2026
+-- ////////////////////////////////////////////////////////////////////////////////
+header("Content-Type: application/json")
+header("Cache-Control: no-store")
+local job = (_G.NW_ITEM_UPLOAD_JOBS or {})[_GET["job"] or ""]
+if job == nil or _USER == nil or tonumber(_USER.Id) ~= job.UserId then
+    http_response_code(404)
+    die(json.stringify({ State = "unknown" }))
+end
+die(json.stringify({ State = job.State, Message = job.Message or "", ItemId = job.ItemId }))
+?>

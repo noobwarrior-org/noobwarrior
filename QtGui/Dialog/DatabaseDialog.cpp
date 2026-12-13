@@ -175,16 +175,24 @@ void DatabaseDialog::OnMoveOneLeft() {
 
     mDirty = true;
     EmuDbManager* manager = gApp->GetCore()->GetEmuDbManager();
+    QStringList held;
     for (auto* db : dbs) {
         if (!db) continue;
         if (manager->IsLocked(db))
             continue; // a plugin requires this one; it is not the user's to unmount
-        manager->Unmount(db);
-        delete db;
+        if (manager->Unmount(db)) {
+            delete db;
+        } else if (manager->IsHeld(db)) {
+            held << QString::fromStdString(db->GetFileName());
+        }
     }
 
     mAvailableList->Refresh();
     mSelectedList->Refresh();
+    if (!held.isEmpty()) {
+        QMessageBox::information(this, "Database Is Open in SDK",
+            QString("Couldn't unmount while open in the SDK (close it there first):\n%1").arg(held.join("\n")));
+    }
 }
 
 void DatabaseDialog::OnMoveAllLeft() {
@@ -193,15 +201,23 @@ void DatabaseDialog::OnMoveAllLeft() {
     if (dbs.empty())
         return;
     mDirty = true;
+    QStringList held;
     for (auto* db : dbs) {
         if (manager->IsLocked(db))
             continue;
-        manager->Unmount(db);
-        delete db;
+        if (manager->Unmount(db)) {
+            delete db;
+        } else if (manager->IsHeld(db)) {
+            held << QString::fromStdString(db->GetFileName());
+        }
     }
 
     mAvailableList->Refresh();
     mSelectedList->Refresh();
+    if (!held.isEmpty()) {
+        QMessageBox::information(this, "Database Is Open in SDK",
+            QString("Couldn't unmount while open in the SDK (close it there first):\n%1").arg(held.join("\n")));
+    }
 }
 
 void DatabaseDialog::OnSelectedOrderChanged() {
@@ -333,6 +349,7 @@ void DatabaseDialog::DeleteDatabases(const QList<QListWidgetItem*>& items) {
 
     mDirty = true;
     EmuDbManager* manager = gApp->GetCore()->GetEmuDbManager();
+    QStringList held;
     for (auto* item : items) {
         EmuDb* db = reinterpret_cast<EmuDb*>(item->data(Qt::UserRole).value<quintptr>());
         // A plugin's database is not the user's file to delete, and a required one is not theirs to
@@ -347,7 +364,11 @@ void DatabaseDialog::DeleteDatabases(const QList<QListWidgetItem*>& items) {
             continue;
 
         if (db) {
-            manager->Unmount(db);
+            if (!manager->Unmount(db)) {
+                if (manager->IsHeld(db))
+                    held << QString::fromStdString(db->GetFileName());
+                continue;
+            }
             delete db;
         }
 
@@ -362,6 +383,10 @@ void DatabaseDialog::DeleteDatabases(const QList<QListWidgetItem*>& items) {
     }
 
     mAvailableList->Refresh();
+    if (!held.isEmpty()) {
+        QMessageBox::information(this, "Database Is Open in SDK",
+            QString("Couldn't delete while open in the SDK (close it there first):\n%1").arg(held.join("\n")));
+    }
     mSelectedList->Refresh();
 }
 

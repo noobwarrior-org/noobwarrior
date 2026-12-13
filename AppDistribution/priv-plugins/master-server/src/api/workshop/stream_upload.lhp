@@ -27,6 +27,10 @@ if up.UploaderId ~= user.Id then
     http_response_code(403)
     die("This upload does not belong to you")
 end
+if up.Chunks == nil or up.Preparing or up.Digest then
+    http_response_code(409)
+    die("This upload is already finished")
+end
 
 local chunk = _RAW_POST or ""
 if #chunk == 0 then
@@ -37,11 +41,13 @@ end
 local maxBytes = _G.MASTERSERVER_WORKSHOP_MAX_UPLOAD_BYTES()
 local newTotal = up.ReceivedBytes + #chunk
 if newTotal > maxBytes then
+    _G.MASTERSERVER_WORKSHOP_SCAN.Discard(up)
     _G.WORKSHOP_UPLOADS[uploadToken] = nil
     http_response_code(413)
     die(string.format("Upload exceeded maximum size of %d bytes", maxBytes))
 end
 if up.ExpectedBytes > 0 and newTotal > up.ExpectedBytes then
+    _G.MASTERSERVER_WORKSHOP_SCAN.Discard(up)
     _G.WORKSHOP_UPLOADS[uploadToken] = nil
     http_response_code(400)
     die("Received more data than declared in start-upload")

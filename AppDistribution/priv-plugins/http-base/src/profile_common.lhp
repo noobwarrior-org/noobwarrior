@@ -98,8 +98,9 @@ profile.PANEL_CATALOG = {
     { Kind = "friends",     DefaultTitle = "Friends",      DefaultColumn = "right", Multi = false, Description = "Your friends list and online status." },
     { Kind = "about",       DefaultTitle = "About",        DefaultColumn = "left",  Multi = false, Description = "A separate box for your bio." },
     { Kind = "forum_posts", DefaultTitle = "Forum Posts",  DefaultColumn = "right", Multi = false, Description = "Your latest posts on the forums." },
-    { Kind = "workshop",    DefaultTitle = "Workshop",     DefaultColumn = "right", Multi = false, MasterOnly = true, Description = "Your uploaded workshop submissions." },
+    { Kind = "workshop",    DefaultTitle = "Workshop Submissions", DefaultColumn = "right", Multi = false, MasterOnly = true, Description = "Databases and plugins you uploaded to the workshop." },
     { Kind = "groups",      DefaultTitle = "Groups",       DefaultColumn = "left",  Multi = false, Description = "Groups you belong to." },
+    { Kind = "inventory",   DefaultTitle = "Inventory",    DefaultColumn = "right", Multi = false, Description = "Avatar items you own, newest first." },
     { Kind = "favorites",   DefaultTitle = "Favorites",    DefaultColumn = "right", Multi = false, Description = "Games and items you favorited." },
     { Kind = "text",        DefaultTitle = "Custom Panel", DefaultColumn = "right", Multi = true,  Description = "A text panel with your own heading and content." },
 }
@@ -121,10 +122,14 @@ profile.DEFAULT_PANELS = {
     { Kind = "forum_posts", Title = "Forum Posts", Content = "", Column = "right", Span = "col", Height = 0, SortOrder = 5, Visible = 1 },
 }
 
+function profile.available_on(meta, isMaster)
+    return not meta.MasterOnly or isMaster
+end
+
 function profile.catalog_for_site(isMaster)
     local out = {}
     for _, item in ipairs(profile.PANEL_CATALOG) do
-        if not item.MasterOnly or isMaster then
+        if profile.available_on(item, isMaster) then
             out[#out + 1] = {
                 Kind = item.Kind,
                 DefaultTitle = item.DefaultTitle,
@@ -138,13 +143,14 @@ function profile.catalog_for_site(isMaster)
     return out
 end
 
-function profile.default_panels()
+function profile.default_panels(isMaster)
     local out = {}
     for i, p in ipairs(profile.DEFAULT_PANELS) do
+        local kind = (isMaster and p.Kind == "games") and "workshop" or p.Kind
         out[i] = {
             Id = i,
-            Kind = p.Kind,
-            Title = p.Title,
+            Kind = kind,
+            Title = kind == p.Kind and p.Title or profile.PANEL_BY_KIND[kind].DefaultTitle,
             Content = p.Content,
             Column = p.Column,
             Span = p.Span,
@@ -158,20 +164,20 @@ end
 
 function profile.load_panels(db, userId, isMaster)
     if db == nil or userId == nil then
-        return profile.default_panels(), false
+        return profile.default_panels(isMaster), false
     end
     local rows = db:QueryTyped(
         "SELECT Id, Kind, Title, Content, Column, Span, Height, SortOrder, Visible FROM UserProfilePanel WHERE UserId = ? ORDER BY SortOrder ASC, Id ASC;",
         userId)
     if type(rows) ~= "table" or #rows == 0 then
-        return profile.default_panels(), false
+        return profile.default_panels(isMaster), false
     end
     local out = {}
     local hasIdentity = false
     for _, r in ipairs(rows) do
+        local title = tostring(r.Title or "")
         local meta = profile.PANEL_BY_KIND[tostring(r.Kind or "")]
-        if meta ~= nil and (not meta.MasterOnly or isMaster) then
-            local title = tostring(r.Title or "")
+        if meta ~= nil and profile.available_on(meta, isMaster) then
             if title:match("^%s*$") then title = meta.DefaultTitle end
             if meta.Kind == "identity" then hasIdentity = true end
             out[#out + 1] = {

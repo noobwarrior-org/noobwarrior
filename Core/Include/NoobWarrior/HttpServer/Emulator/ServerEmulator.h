@@ -234,7 +234,9 @@ public:
     std::string MintLaunchTicket(int64_t userId, int64_t placeId);
 
     // Resolve an optional Workshop date, then place/universe metadata, against installed server builds.
-    std::optional<int> ChooseEraForPlace(int64_t placeId, int64_t date = 0);
+    // preferNativeClient keeps to eras a player installed here can join, so the WebClient is only a
+    // last resort. Hosting for other people's clients (volunteering) passes false.
+    std::optional<int> ChooseEraForPlace(int64_t placeId, int64_t date = 0, bool preferNativeClient = true);
 
     static constexpr int64_t kRemoteIdBase = int64_t{1} << 52;
     static bool IsRemoteId(int64_t id) { return id >= kRemoteIdBase; }

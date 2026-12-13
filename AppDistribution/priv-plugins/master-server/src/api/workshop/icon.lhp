@@ -1,0 +1,20 @@
+<?lua
+-- ////////////////////////////////////////////////////////////////////////////////
+-- noobWarrior
+-- Plugin: Master Server
+-- File: api/workshop/icon.lhp
+-- Description: Serves a submission's square icon, which comes from inside its file.
+-- Started by: Hattozo
+-- Started on: 12/13/2026
+-- ////////////////////////////////////////////////////////////////////////////////
+local row = _G.MASTERSERVER_DB and _G.MASTERSERVER_FIRST_ROW(_G.MASTERSERVER_DB:QueryTyped(
+    "SELECT Hash, Filename FROM WorkshopSubmission WHERE Id = ?;", tonumber(_GET["id"]) or 0)) or nil
+local scanned = row and _G.MASTERSERVER_WORKSHOP_SCAN.Stored(row.Hash, row.Filename) or nil
+if scanned == nil or scanned.Icon == nil then
+    http_response_code(404)
+    die("")
+end
+header("Content-Type: " .. tostring(scanned.IconMime))
+header("Cache-Control: max-age=300")
+die(scanned.Icon)
+?>

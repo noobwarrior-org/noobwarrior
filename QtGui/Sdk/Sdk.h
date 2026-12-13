@@ -109,6 +109,7 @@ private:
     QAction* mCloseProjectAction;
 
     QAction* mBackupAction;
+    QAction* mPublishAction;
 
     QAction* mExitAction;
 

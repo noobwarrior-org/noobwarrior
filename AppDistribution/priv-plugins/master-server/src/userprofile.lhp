@@ -142,6 +142,7 @@ profileContext = {
     Rank              = rank,
     ProfileCss        = profileCss or "",
     ProfileUrl        = profileUrl,
+    InventoryUrl      = (not isRemote and name) and ("/@" .. name .. "/inventory") or nil,
     AvatarUrl         = profileAvatarUrl,
     EnableAvatar3D    = enableAvatar3D,
     Presence          = presence,
@@ -363,19 +364,36 @@ profileContext = {
     end,
 
     LoadWorkshop = function()
-        if isRemote or not userId or _G.MASTERSERVER_DB == nil then return {} end
-        local rows = _G.MASTERSERVER_DB:QueryTyped(
-            "SELECT Id, Name, Type, SizeBytes, ThumbnailHash, CreatedTimestamp FROM WorkshopSubmission WHERE UploaderId = ? ORDER BY CreatedTimestamp DESC LIMIT 12;",
-            userId)
-        local out = {}
-        for _, w in ipairs(type(rows) == "table" and rows or {}) do
-            out[#out + 1] = {
+        local function card(w, url, iconUrl)
+            local serverOnly = w.ServerOnly == true or tonumber(w.ServerOnly) == 1
+            return {
+                Icon = w.Type == "plugin" and "plugin" or "database",
                 Id = tonumber(w.Id) or 0,
                 Name = tostring(w.Name or "Untitled"),
-                Type = tostring(w.Type or "Item"),
-                HasThumb = w.ThumbnailHash ~= nil and tostring(w.ThumbnailHash) ~= "",
-                Meta = _G.MASTERSERVER_HUMAN_SIZE(w.SizeBytes),
+                Type = w.Type == "plugin" and "Plugin" or (serverOnly and "Server-only game" or "Database"),
+                Url = url,
+                ThumbUrl = iconUrl,
+                Meta = serverOnly and "Hosted only" or _G.MASTERSERVER_HUMAN_SIZE(w.SizeBytes),
             }
+        end
+        local out = {}
+        if isRemote then
+            local want = tostring(identity or ""):lower()
+            for _, w in ipairs(_G.MASTERSERVER_FEDERATION.AggregatePeerWorkshop("all", nil) or {}) do
+                if tostring(w.UploaderIdentity or ""):lower() == want and #out < 12 then
+                    local qs = string.format("origin=%s&id=%d", urlEnc(tostring(w.OriginDomain or "")), tonumber(w.Id) or 0)
+                    out[#out + 1] = card(w, "/workshop?type=details&" .. qs, nil)
+                end
+            end
+            return out
+        end
+        if not userId or _G.MASTERSERVER_DB == nil then return out end
+        local rows = _G.MASTERSERVER_DB:QueryTyped(
+            "SELECT Id, Name, Type, SizeBytes, ThumbnailHash, ServerOnly, PlaceId FROM WorkshopSubmission WHERE UploaderId = ? " ..
+            "ORDER BY COALESCE(UpdatedTimestamp, CreatedTimestamp) DESC LIMIT 12;", userId)
+        for _, w in ipairs(type(rows) == "table" and rows or {}) do
+            local id = tonumber(w.Id) or 0
+            out[#out + 1] = card(w, string.format("/workshop?type=details&id=%d", id), string.format("/v1/workshop/icon?id=%d", id))
         end
         return out
     end,

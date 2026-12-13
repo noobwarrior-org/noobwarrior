@@ -19,6 +19,7 @@ target_sources(NoobWarrior.UnitTest PRIVATE
     XmlPropertyTokensTest.cpp
     XmlRobloxFileTest.cpp
     ZipFileSystemTest.cpp
+    WorkshopSanitizerTest.cpp
     ChunkTableTest.cpp
     INSTTest.cpp
     PRNTTest.cpp

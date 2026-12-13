@@ -210,6 +210,8 @@ for _, write in ipairs(listWrites) do
 end
 
 local fileNotes = {}
+local asyncVersionPending = false
+local name = main and main.Name and main.Name ~= NULL and main.Name or item.Name or ""
 if wantsFiles then
     for key, value in pairs(_POST) do
         local version = tonumber(key:match("^remove_version_(%d+)$"))
@@ -220,16 +222,21 @@ if wantsFiles then
     end
     local file = _FILES["version_file"]
     if file and file.data and #file.data > 0 then
-        local res = db:AttachDataToAsset(id, 0, file.data)
-        if res ~= SqlResponse.Success then fail(string.format("The other changes were saved, but the new file couldn't be stored (code %d).", res)) end
-        fileNotes[#fileNotes + 1] = "added a new version"
+        asyncVersionPending = true
+        db:AttachDataToAssetAsync(id, 0, file.data, function(res)
+            if res == SqlResponse.Success then
+                audit("items.edit", string.format("%s #%d", itemType, id),
+                    string.format("Added a new version to %s %s (#%d) in %s.", itemType, tostring(name), id, dbName))
+            else
+                print(string.format("[items] A new version of asset %d couldn't be stored (code %d).", id, res))
+            end
+        end)
     end
 end
 
 db:MarkDirty()
-local name = main and main.Name and main.Name ~= NULL and main.Name or item.Name or ""
 local summary = string.format("Edited %s %s (#%d) in %s%s.", itemType, tostring(name), id, dbName,
     #fileNotes > 0 and ("; " .. table.concat(fileNotes, ", ")) or "")
 audit("items.edit", string.format("%s #%d", itemType, id), summary)
-back("msg", "Saved.")
+back("msg", asyncVersionPending and "Saved. The new version is being processed." or "Saved.")
 ?>

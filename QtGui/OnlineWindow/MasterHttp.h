@@ -62,5 +62,9 @@ public:
     static void SignOut(const QString &masterUrl);
 
     static QString ResolveUrl(const QString &masterUrl, const QString &path);
+
+    // Blocking, for worker threads that run several requests in a row. Read the token on the main thread.
+    static MasterResponse SendSync(const std::string &url, const std::string &token, const std::string &body,
+                                   const std::string &contentType);
 };
 }

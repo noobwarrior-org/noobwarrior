@@ -2150,7 +2150,7 @@ std::optional<std::string> ServerEmulator::GetPrimaryAvatar() const {
     return mPrimaryAvatarJson;
 }
 
-std::optional<int> ServerEmulator::ChooseEraForPlace(int64_t placeId, int64_t date) {
+std::optional<int> ServerEmulator::ChooseEraForPlace(int64_t placeId, int64_t date, bool preferNativeClient) {
     if (date <= 0) {
         EmuDb *db = mCore->GetEmuDbManager()->GetFirstDbWhereItemExists(ItemType::Asset, placeId);
         if (db == nullptr)
@@ -2172,26 +2172,44 @@ std::optional<int> ServerEmulator::ChooseEraForPlace(int64_t placeId, int64_t da
         }
     }
 
+#if defined(__ANDROID__)
+    constexpr EngineOs kNativeClientOs = EngineOs::Android;
+#else
+    constexpr EngineOs kNativeClientOs = EngineOs::Windows;
+#endif
+    std::set<int> nativeEras;
+    for (const Engine &engine : mCore->GetInstalledEngines()) {
+        if (engine.Side == EngineSide::Client && engine.Os == kNativeClientOs)
+            nativeEras.insert(ParseEraVersion(engine.Version));
+    }
+
     // Newer clients keep old APIs far longer than old clients gain new ones, so the oldest engine
     // that is at least as new as the game is the safest pick.
-    std::optional<std::pair<int64_t, int>> newEnough, newest;
-    for (const Engine &engine : mCore->GetInstalledEngines()) {
-        if (!CanHostGameServer(engine) || !FindSupportedEngine(engine))
-            continue;
-        const int era = ParseEraVersion(engine.Version);
-        const int64_t built = Pe::ReadBuildTime(engine.FilePath);
-        if (era < 0 || built <= 0)
-            continue;
-        if (date > 0 && built >= date && (!newEnough || built < newEnough->first))
-            newEnough = std::make_pair(built, era);
-        if (!newest || built > newest->first)
-            newest = std::make_pair(built, era);
+    auto choose = [&](bool nativeOnly) -> std::optional<int> {
+        std::optional<std::pair<int64_t, int>> newEnough, newest;
+        for (const Engine &engine : mCore->GetInstalledEngines()) {
+            if (!CanHostGameServer(engine) || !FindSupportedEngine(engine))
+                continue;
+            const int era = ParseEraVersion(engine.Version);
+            const int64_t built = Pe::ReadBuildTime(engine.FilePath);
+            if (era < 0 || built <= 0 || (nativeOnly && !nativeEras.contains(era)))
+                continue;
+            if (date > 0 && built >= date && (!newEnough || built < newEnough->first))
+                newEnough = std::make_pair(built, era);
+            if (!newest || built > newest->first)
+                newest = std::make_pair(built, era);
+        }
+        if (newEnough)
+            return newEnough->second;
+        if (newest)
+            return newest->second;
+        return std::nullopt;
+    };
+    if (preferNativeClient) {
+        if (std::optional<int> era = choose(true))
+            return era;
     }
-    if (newEnough)
-        return newEnough->second;
-    if (newest)
-        return newest->second;
-    return std::nullopt;
+    return choose(false);
 }
 
 std::string ServerEmulator::MintLaunchTicket(int64_t userId, int64_t placeId) {

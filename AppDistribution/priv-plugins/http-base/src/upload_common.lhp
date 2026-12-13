@@ -1,0 +1,67 @@
+<?lua
+-- ////////////////////////////////////////////////////////////////////////////////
+-- noobWarrior
+-- Plugin: HTTP Server Base
+-- File: upload_common.lhp
+-- Description: Shared checks for the control panel's database and plugin uploads.
+-- Started by: Hattozo
+-- Started on: 12/13/2026
+-- ////////////////////////////////////////////////////////////////////////////////
+cpupload = {}
+
+function cpupload.reply(status, body)
+    header("Content-Type: application/json")
+    header("Cache-Control: no-store")
+    http_response_code(status)
+    die(json.stringify(body))
+end
+
+function cpupload.fail(message, status)
+    cpupload.reply(status or 400, { Error = message })
+end
+
+function cpupload.redirect(category, param, message)
+    local encoded = tostring(message):gsub("[^%w%-_%.~]", function(c)
+        return string.format("%%%02X", string.byte(c))
+    end)
+    cpupload.reply(200, { Redirect = string.format("/control-panel?category=%s&%s=%s", category, param, encoded) })
+end
+
+-- Returns a safe file name with one of the allowed extensions, or nil.
+function cpupload.file_name(raw, extensions)
+    local name = tostring(raw or ""):gsub("^.*[/\\]", ""):gsub("^%s+", ""):gsub("%s+$", "")
+    if name == "" or #name > 120 or name:sub(1, 1) == "." or not name:match("^[%w%-_%. ()]+$") then
+        return nil
+    end
+    local ext = (name:match("(%.[^%.]+)$") or ""):lower()
+    for _, allowed in ipairs(extensions) do
+        if ext == allowed then return name end
+    end
+    return nil
+end
+
+local MAX_UPLOAD_BYTES = 256 * 1024 * 1024
+
+function cpupload.require_post()
+    if _SERVER.REQUEST_METHOD ~= "POST" then
+        cpupload.fail("Send this as a POST.", 405)
+    end
+    local size = #(_RAW_POST or "")
+    if size == 0 then
+        cpupload.fail("The file is empty.")
+    end
+    if size > MAX_UPLOAD_BYTES then
+        cpupload.fail("The file is too large (maximum 256 MB).", 413)
+    end
+end
+
+function cpupload.ensure_folder(name)
+    if core.StatFile("data", name) == nil then
+        core.CreateFolder("data", "", name)
+    end
+end
+
+function cpupload.is_sqlite(data)
+    return data:sub(1, 16) == "SQLite format 3\0"
+end
+?>

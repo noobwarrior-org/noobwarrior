@@ -85,6 +85,7 @@ void EmuDbManager::UnmountDatabases() {
     }
     mMountedDatabases.clear();
     mMountInfo.clear();
+    mHolds.clear();
     ClearTemporaryDatabase(); // the scratch db's materialized items are meaningless without the mount set
 }
 
@@ -223,7 +224,7 @@ bool EmuDbManager::Mount(EmuDb* database, unsigned int priority) {
 
 bool EmuDbManager::Unmount(EmuDb* database) {
     auto it = std::find(mMountedDatabases.begin(), mMountedDatabases.end(), database);
-    if (it == mMountedDatabases.end())
+    if (it == mMountedDatabases.end() || IsHeld(database))
         return false;
     mMountedDatabases.erase(it);
     mMountInfo.erase(database);
@@ -234,6 +235,20 @@ bool EmuDbManager::Unmount(EmuDb* database) {
 const EmuDbManager::MountInfo* EmuDbManager::GetMountInfo(EmuDb* database) const {
     auto it = mMountInfo.find(database);
     return it != mMountInfo.end() ? &it->second : nullptr;
+}
+
+void EmuDbManager::Hold(EmuDb* database) {
+    mHolds[database]++;
+}
+
+void EmuDbManager::Release(EmuDb* database) {
+    auto it = mHolds.find(database);
+    if (it != mHolds.end() && --it->second <= 0)
+        mHolds.erase(it);
+}
+
+bool EmuDbManager::IsHeld(EmuDb* database) const {
+    return mHolds.contains(database);
 }
 
 bool EmuDbManager::IsLocked(EmuDb* database) const {
@@ -302,8 +317,8 @@ void EmuDbManager::UnmountDatabasesForPlugin(const std::string &identifier) {
             owned.push_back(db);
     }
     for (auto *db : owned) {
-        Unmount(db);
-        NOOBWARRIOR_FREE_PTR(db)
+        if (Unmount(db))
+            NOOBWARRIOR_FREE_PTR(db)
     }
 }
 

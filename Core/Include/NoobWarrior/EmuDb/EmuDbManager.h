@@ -67,6 +67,10 @@ public:
 
     const MountInfo* GetMountInfo(EmuDb* database) const;
     bool IsLocked(EmuDb* database) const;
+    // Something outside the manager (the SDK editing it live) is using this database; Unmount() refuses until released.
+    void Hold(EmuDb* database);
+    void Release(EmuDb* database);
+    bool IsHeld(EmuDb* database) const;
 
     // The subset DatabaseDialog may write back to databases.mounted.
     std::vector<EmuDb*> GetUserMountedDatabases();
@@ -176,7 +180,8 @@ public:
 private:
     Core* mCore;
     std::vector<EmuDb*> mMountedDatabases;
-    std::map<EmuDb*, MountInfo> mMountInfo;         // parallel to mMountedDatabases; see MountInfo
+    std::map<EmuDb*, MountInfo> mMountInfo;          // parallel to mMountedDatabases; see MountInfo
+    std::map<EmuDb*, int> mHolds;
     EmuDb* mTemporaryDatabase { nullptr };           // hidden lowest-priority scratch db (see GetTemporaryDatabase)
     std::map<std::string, int64_t> mMaterializedIds; // originKey -> synthetic id in the scratch db
     int64_t mNextSynthId { 1LL << 48 };              // synthetic-id allocator, well above any real Roblox asset id

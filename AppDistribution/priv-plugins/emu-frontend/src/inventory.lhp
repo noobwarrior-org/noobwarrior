@@ -1,0 +1,32 @@
+<?lua
+-- ////////////////////////////////////////////////////////////////////////////////
+-- noobWarrior
+-- Plugin: Server Emulator Frontend
+-- File: inventory.lhp
+-- Description: A user's inventory page.
+-- Started by: Hattozo
+-- Started on: 12/13/2026
+-- ////////////////////////////////////////////////////////////////////////////////
+local db = core.GetMasterDatabase()
+local userId = tonumber(_PARAMS["userId"])
+local rows = (db and userId) and db:QueryTyped(
+    "SELECT Id, Name, COALESCE(NULLIF(DisplayName, ''), Name) AS DisplayName FROM User WHERE Id = ?;", userId) or nil
+local user = type(rows) == "table" and rows[1] or nil
+if user == nil then
+    http_response_code(404)
+    die("User not found")
+end
+
+pageTitle = tostring(user.DisplayName) .. "'s Inventory"
+include("header.lhp")
+inventoryContext = {
+    UserId = tonumber(user.Id),
+    Name = user.Name,
+    DisplayName = user.DisplayName,
+    IsOwner = _USER ~= nil and tonumber(_USER.Id) == tonumber(user.Id),
+    ProfileUrl = string.format("/users/%d/profile", tonumber(user.Id)),
+    InventoryUrl = string.format("/users/%d/inventory", tonumber(user.Id)),
+}
+include("plugin://http-base@noobwarrior.org/src/inventory_page.lhp")
+include("footer.lhp")
+?>

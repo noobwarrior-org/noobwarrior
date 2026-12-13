@@ -1,0 +1,141 @@
+/* noobWarrior - HTTP Server Base
+   auth.css: the login and registration pages. */
+
+.auth-page {
+    display: flex;
+    justify-content: center;
+    padding: 2.5em 1em 3em;
+}
+
+.auth-card {
+    box-sizing: border-box;
+    width: 100%;
+    max-width: 24em;
+    padding: 1.6em 1.7em 1.4em;
+    border: 1px solid var(--nw-border);
+    border-radius: 6px;
+    background-color: var(--nw-surface);
+    box-shadow: 0 6px 24px var(--nw-shadow-soft);
+}
+
+.auth-brand {
+    display: flex;
+    align-items: center;
+    gap: 0.6em;
+    margin-bottom: 1.3em;
+}
+
+.auth-brand img {
+    width: 36px;
+    height: 36px;
+    object-fit: contain;
+}
+
+.auth-brand-text {
+    display: grid;
+    line-height: 1.2;
+}
+
+.auth-brand-title {
+    font-weight: normal;
+}
+
+.auth-brand-sub {
+    color: var(--nw-text-muted);
+    font-size: 0.85em;
+}
+
+.auth-card h1 {
+    margin: 0 0 0.25em;
+    font-size: 1.5em;
+}
+
+.auth-lead {
+    margin: 0 0 1.2em;
+    color: var(--nw-text-muted);
+}
+
+.auth-card .cp-flash {
+    margin-bottom: 1em;
+}
+
+.auth-form {
+    display: grid;
+    gap: 0.95em;
+}
+
+.auth-field {
+    display: grid;
+    gap: 0.3em;
+}
+
+.auth-field label,
+.auth-label-row label {
+    font-weight: bold;
+}
+
+.auth-label-row {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 1em;
+}
+
+.auth-aside {
+    color: var(--nw-text-muted);
+    font-size: 0.9em;
+}
+
+.auth-field input:not([type=checkbox]) {
+    box-sizing: border-box;
+    width: 100%;
+    padding: 0.5em 0.65em;
+    border-radius: 4px;
+}
+
+.auth-field input:focus-visible {
+    outline: 2px solid var(--nw-focus);
+    outline-offset: 0;
+    border-color: transparent;
+}
+
+.auth-hint {
+    color: var(--nw-text-faint);
+    font-size: 0.85em;
+}
+
+.auth-check {
+    color: var(--nw-text-soft);
+}
+
+.auth-submit,
+a.auth-submit,
+a.auth-submit:visited {
+    box-sizing: border-box;
+    display: block;
+    width: 100%;
+    margin-top: 0.2em;
+    padding: 0.6em 1em;
+    border: 1px solid transparent;
+    border-radius: 4px;
+    background-color: var(--nw-accent);
+    color: var(--nw-on-accent);
+    font-weight: bold;
+    text-align: center;
+    text-decoration: none;
+    cursor: pointer;
+}
+
+.auth-submit:hover,
+a.auth-submit:hover {
+    background-color: var(--nw-accent-pressed);
+    color: var(--nw-on-accent);
+}
+
+.auth-switch {
+    margin: 1.3em 0 0;
+    padding-top: 1em;
+    border-top: 1px solid var(--nw-divider);
+    color: var(--nw-text-muted);
+    text-align: center;
+}

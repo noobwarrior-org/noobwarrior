@@ -36,7 +36,7 @@ if isRemote then
     panels = {
         { Id = 1, Kind = "identity", Title = "Profile",    Content = "", Column = "left",  Span = "col", Height = 0, SortOrder = 1, Visible = 1 },
         { Id = 2, Kind = "info",     Title = "Statistics", Content = "", Column = "left",  Span = "col", Height = 0, SortOrder = 2, Visible = 1 },
-        { Id = 3, Kind = "games",    Title = "Games",      Content = "", Column = "right", Span = "col", Height = 0, SortOrder = 1, Visible = 1 },
+        { Id = 3, Kind = "workshop", Title = "Workshop Submissions", Content = "", Column = "right", Span = "col", Height = 0, SortOrder = 1, Visible = 1 },
         { Id = 4, Kind = "feed",     Title = "Feed",       Content = "", Column = "right", Span = "col", Height = 0, SortOrder = 2, Visible = 1 },
     }
 else
@@ -56,7 +56,13 @@ elseif presence.Type == 1 then
 end
 
 -- Cached data loaders so summary counts + panels don't run queries twice
-local cachedGames, cachedFriends
+local cachedGames, cachedFriends, cachedWorkshop
+local function getWorkshop()
+    if cachedWorkshop == nil then
+        cachedWorkshop = (ctx.LoadWorkshop and ctx.LoadWorkshop()) or {}
+    end
+    return cachedWorkshop
+end
 local function getGames()
     if cachedGames == nil then
         cachedGames = (ctx.LoadGames and ctx.LoadGames()) or {}
@@ -183,12 +189,21 @@ local function renderPanelBody(panel)
         end
         local summaryParts = {}
         local friendsCount = #getFriends()
-        local gamesCount = #getGames()
         if friendsCount > 0 then
             summaryParts[#summaryParts + 1] = string.format("<span>%d Friend%s</span>", friendsCount, friendsCount == 1 and "" or "s")
         end
+        local gamesCount = #getGames()
         if gamesCount > 0 then
             summaryParts[#summaryParts + 1] = string.format("<span>%d Game%s</span>", gamesCount, gamesCount == 1 and "" or "s")
+        end
+        if isMaster then
+            local subCount = #getWorkshop()
+            if subCount > 0 then
+                summaryParts[#summaryParts + 1] = string.format("<span>%d Submission%s</span>", subCount, subCount == 1 and "" or "s")
+            end
+        end
+        if ctx.InventoryUrl and not isRemote then
+            summaryParts[#summaryParts + 1] = string.format('<a href="%s">Inventory</a>', esc(ctx.InventoryUrl))
         end
         local summaryHtml = #summaryParts > 0 and ('<div class="nw-profile-summary">' .. table.concat(summaryParts) .. "</div>") or ""
 
@@ -452,21 +467,49 @@ local function renderPanelBody(panel)
         return '<div class="nw-forum-list">' .. table.concat(items) .. "</div>" .. renderPager(curForumPage, totalPosts, FORUM_PER_PAGE, "forum_page"), totalPosts
 
     elseif kind == "workshop" then
-        local subs = ctx.LoadWorkshop and ctx.LoadWorkshop() or {}
+        local subs = getWorkshop()
         if #subs == 0 then
             return '<p class="nw-empty">No workshop submissions yet.</p>', nil
         end
         local cards = {}
         for _, w in ipairs(subs) do
-            local thumb = w.HasThumb and string.format('<img class="nw-workshop-thumb" src="/v1/workshop/thumbnail?id=%d" alt="" loading="lazy" onerror="this.remove()">', tonumber(w.Id) or 0) or ""
-            cards[#cards + 1] = string.format([[<a class="nw-workshop-card" href="/workshop?type=details&amp;id=%d">
-                %s
-                <span class="nw-card-tag">%s</span>
-                <span class="nw-card-title">%s</span>
-                <span class="nw-card-sub">%s</span>
-            </a>]], tonumber(w.Id) or 0, thumb, esc(w.Type or "Item"), esc(w.Name or "Untitled"), esc(w.Meta or ""))
+            local thumbUrl = w.ThumbUrl or (w.HasThumb and string.format("/v1/workshop/thumbnail?id=%d", tonumber(w.Id) or 0)) or nil
+            local img = thumbUrl and string.format('<img src="%s" alt="" loading="lazy" onerror="this.remove()">', esc(thumbUrl)) or ""
+            cards[#cards + 1] = string.format([[<a class="nw-workshop-card" href="%s">
+                <span class="nw-ws-media"><span class="nw-ws-icon nw-ws-icon-%s" aria-hidden="true"></span>%s</span>
+                <span class="nw-ws-text">
+                    <span class="nw-card-title">%s</span>
+                    <span class="nw-card-sub">%s &middot; %s</span>
+                </span>
+            </a>]], esc(w.Url or string.format("/workshop?type=details&id=%d", tonumber(w.Id) or 0)),
+                w.Icon == "plugin" and "plugin" or "database", img,
+                esc(w.Name or "Untitled"), esc(w.Type or "Item"), esc(w.Meta or ""))
         end
         return '<div class="nw-workshop-grid">' .. table.concat(cards) .. "</div>", #subs
+
+    elseif kind == "inventory" then
+        if isRemote or not ctx.InventoryUrl then
+            return '<p class="nw-empty">This user\'s inventory lives on their home server.</p>', nil
+        end
+        local inv = require("plugin://http-base@noobwarrior.org/lua/inventory.lua")
+        local types = {}
+        for _, cat in ipairs(inv.CATEGORIES) do
+            if cat.Kind == "Asset" and cat.Key ~= "library" and cat.Types then
+                for _, t in ipairs(cat.Types) do types[#types + 1] = t end
+            end
+        end
+        local list, total = inv.List(userId, { Kind = "Asset", Types = types, Limit = 8 })
+        if total == 0 then
+            return string.format('<p class="nw-empty">Nothing to show yet. <a href="%s">See the full inventory</a>.</p>', esc(ctx.InventoryUrl)), nil
+        end
+        local cards = {}
+        for i = 1, math.min(#list, 8) do
+            local it = list[i]
+            local dbParam = profile.enc(it.Database)
+            cards[#cards + 1] = string.format([[<a class="nw-fav-card" href="/library/%d?db=%s" title="%s"><img class="nw-inv-thumb" src="/v1/items/icon?db=%s&amp;type=Asset&amp;id=%d" alt="" loading="lazy" onerror="this.remove()"><span class="nw-card-title">%s</span></a>]],
+                it.Id, dbParam, esc(it.Name), dbParam, it.Id, esc(it.Name))
+        end
+        return '<div class="nw-fav-grid">' .. table.concat(cards) .. string.format('</div><p class="nw-panel-more"><a href="%s">See all</a></p>', esc(ctx.InventoryUrl)), total
 
     elseif kind == "groups" then
         local list = loadGroups()
@@ -617,7 +660,7 @@ if canEdit then
                 <summary>Selectors and theme variables</summary>
                 <p><strong>Layout:</strong> <code>:host</code> (full-bleed background), <code>.nw-profile</code>, <code>.nw-profile-columns</code>, <code>.nw-profile-col-left</code>, <code>.nw-profile-col-right</code>, <code>.nw-profile-full</code></p>
                 <p><strong>Identity:</strong> <code>.nw-panel-identity</code>, <code>.nw-profile-displayname</code>, <code>.nw-profile-handle</code>, <code>.nw-profile-presence</code>, <code>.nw-profile-avatar</code>, <code>.nw-identity-bio</code></p>
-                <p><strong>Panels:</strong> <code>.nw-panel</code>, <code>.nw-panel-head</code>, <code>.nw-panel-title</code>, <code>.nw-panel-body</code>, <code>.nw-panel-info</code>, <code>.nw-panel-games</code>, <code>.nw-panel-feed</code>, <code>.nw-panel-friends</code>, <code>.nw-panel-about</code>, <code>.nw-panel-forum_posts</code>, <code>.nw-panel-workshop</code>, <code>.nw-panel-groups</code>, <code>.nw-panel-favorites</code>, <code>.nw-panel-text</code></p>
+                <p><strong>Panels:</strong> <code>.nw-panel</code>, <code>.nw-panel-head</code>, <code>.nw-panel-title</code>, <code>.nw-panel-body</code>, <code>.nw-panel-info</code>, <code>.nw-panel-games</code>, <code>.nw-panel-feed</code>, <code>.nw-panel-friends</code>, <code>.nw-panel-about</code>, <code>.nw-panel-forum_posts</code>, <code>.nw-panel-workshop</code>, <code>.nw-panel-groups</code>, <code>.nw-panel-favorites</code>, <code>.nw-panel-inventory</code>, <code>.nw-panel-text</code></p>
                 <p><strong>Items:</strong> <code>.nw-feed-item</code>, <code>.nw-game-card</code>, <code>.nw-friend-item</code>, <code>.nw-forum-item</code>, <code>.nw-workshop-card</code>, <code>.nw-info-list</code></p>
                 <p><strong>Theme variables (override on <code>:host</code>):</strong> <code>--nw-surface</code>, <code>--nw-inset</code>, <code>--nw-border</code>, <code>--nw-divider</code>, <code>--nw-text</code>, <code>--nw-text-muted</code>, <code>--nw-accent</code>, <code>--nw-link</code></p>
             </details>

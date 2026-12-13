@@ -669,6 +669,7 @@ input:focus-visible {
 .cp-icon-mount { --cp-icon: url('/img/icons/mount.svg'); }
 .cp-icon-unmount { --cp-icon: url('/img/icons/unmount.svg'); }
 .cp-icon-download { --cp-icon: url('/img/icons/download.svg'); }
+.cp-icon-upload { --cp-icon: url('/img/icons/upload.svg'); }
 
 a.cp-icon-btn,
 a.cp-icon-btn:visited {
@@ -1334,4 +1335,96 @@ a.cp-link-btn.cp-current {
     display: flex;
     align-items: center;
     gap: 0.5em;
+}
+
+.cp-upload {
+    display: grid;
+    gap: 0.6em;
+    max-width: 40em;
+    margin: 0.5em 0 1.5em;
+}
+
+.cp-upload-drop {
+    position: relative;
+    display: flex;
+    align-items: center;
+    gap: 0.8em;
+    padding: 0.9em 1em;
+    border: 1px dashed var(--nw-divider-strong);
+    border-radius: 6px;
+    background-color: var(--nw-inset);
+    cursor: pointer;
+}
+
+.cp-upload-drop:hover,
+.cp-upload-drop.cp-upload-over {
+    border-color: var(--nw-text-muted);
+    background-color: var(--nw-hover);
+}
+
+.cp-upload-drop.cp-upload-chosen {
+    border-style: solid;
+}
+
+.cp-upload-drop input[type=file] {
+    position: absolute;
+    inset: 0;
+    opacity: 0;
+    cursor: pointer;
+}
+
+.cp-upload-drop .cp-icon {
+    flex: 0 0 auto;
+    width: 22px;
+    height: 22px;
+    color: var(--nw-text-muted);
+}
+
+.cp-upload-text {
+    display: grid;
+    min-width: 0;
+}
+
+.cp-upload-file {
+    overflow: hidden;
+    font-weight: bold;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.cp-upload-hint {
+    color: var(--nw-text-muted);
+    font-size: 0.9em;
+}
+
+.cp-upload-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.6em;
+}
+
+.cp-upload-bar {
+    height: 6px;
+    overflow: hidden;
+    border-radius: 3px;
+    background-color: var(--nw-surface-strong);
+}
+
+.cp-upload-bar span {
+    display: block;
+    width: 0;
+    height: 100%;
+    background-color: var(--nw-accent);
+    transition: width 0.15s linear;
+}
+
+.cp-upload-status {
+    margin: 0;
+    color: var(--nw-text-muted);
+}
+
+.cp-upload-status.cp-upload-error {
+    color: var(--nw-danger-text);
 }
