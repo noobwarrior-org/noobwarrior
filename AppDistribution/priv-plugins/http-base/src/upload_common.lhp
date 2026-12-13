@@ -41,6 +41,21 @@ function cpupload.file_name(raw, extensions)
 end
 
 local MAX_UPLOAD_BYTES = 10 * 1024 * 1024 * 1024
+local MAX_CHUNK_BYTES = 16 * 1024 * 1024
+local UPLOAD_TTL_SECONDS = 1800
+local UPLOAD_TEMP_FOLDER = "cache/uploads"
+
+_G.CP_UPLOADS = _G.CP_UPLOADS or {}
+
+local function sweep_uploads()
+    local now = os.time()
+    for token, up in pairs(_G.CP_UPLOADS) do
+        if now - (up.LastActivity or 0) > UPLOAD_TTL_SECONDS then
+            core.DeleteFiles("data", { up.PartPath })
+            _G.CP_UPLOADS[token] = nil
+        end
+    end
+end
 
 function cpupload.require_post()
     if _SERVER.REQUEST_METHOD ~= "POST" then
@@ -50,18 +65,122 @@ function cpupload.require_post()
     if size == 0 then
         cpupload.fail("The file is empty.")
     end
-    if size > MAX_UPLOAD_BYTES then
-        cpupload.fail("The file is too large (maximum 10 GB).", 413)
+    if size > MAX_CHUNK_BYTES then
+        cpupload.fail("Upload chunk is too large (maximum 16 MB per request).", 413)
     end
 end
 
-function cpupload.ensure_folder(name)
-    if core.StatFile("data", name) == nil then
-        core.CreateFolder("data", "", name)
+function cpupload.ensure_folder(path)
+    local current = ""
+    for part in tostring(path):gmatch("[^/]+") do
+        local nextPath = current == "" and part or (current .. "/" .. part)
+        if core.StatFile("data", nextPath) == nil then
+            core.CreateFolder("data", current, part)
+        end
+        current = nextPath
     end
 end
 
 function cpupload.is_sqlite(data)
     return data:sub(1, 16) == "SQLite format 3\0"
+end
+
+-- Streams an upload (chunked or single-shot) directly into a temp file on disk, validates it once
+-- complete, and moves it atomically into destFolder/destName. Returns total bytes on completion;
+-- intermediate chunks reply with { Token, Received } and terminate the request.
+function cpupload.receive(destFolder, destName, validateFn)
+    cpupload.require_post()
+    sweep_uploads()
+
+    if core.StatFile("data", destFolder .. "/" .. destName) ~= nil then
+        cpupload.fail("There's already a file named " .. destName .. ". Rename the file and try again.", 409)
+    end
+
+    local chunked = _GET["chunked"] == "1"
+    local done = (not chunked) or (_GET["done"] == "1")
+    local token = _GET["token"]
+    local offset = math.floor(tonumber(_GET["offset"]) or 0)
+    local uid = _SESSION and _SESSION.User and _SESSION.User.Id or nil
+    local chunk = _RAW_POST
+    local up
+
+    if type(token) == "string" and token ~= "" then
+        up = _G.CP_UPLOADS[token]
+        if up == nil then
+            cpupload.fail("This upload expired. Try again.", 404)
+        end
+        if up.UserId ~= uid then
+            cpupload.fail("This upload does not belong to you.", 403)
+        end
+        if up.Folder ~= destFolder or up.Name ~= destName then
+            cpupload.fail("Upload target mismatch.", 400)
+        end
+        if offset ~= up.Size then
+            cpupload.fail("Upload chunk arrived out of order.", 409)
+        end
+        if up.Size + #chunk > MAX_UPLOAD_BYTES then
+            core.DeleteFiles("data", { up.PartPath })
+            _G.CP_UPLOADS[token] = nil
+            cpupload.fail("The file is too large (maximum 10 GB).", 413)
+        end
+        local ok, reason = core.AppendFile("data", UPLOAD_TEMP_FOLDER, up.PartName, chunk, false)
+        if not ok then
+            core.DeleteFiles("data", { up.PartPath })
+            _G.CP_UPLOADS[token] = nil
+            cpupload.fail("The upload couldn't be written to disk: " .. tostring(reason), 500)
+        end
+        up.Size = up.Size + #chunk
+        up.LastActivity = os.time()
+    else
+        if chunked and offset ~= 0 then
+            cpupload.fail("Missing upload token.", 400)
+        end
+        cpupload.ensure_folder(UPLOAD_TEMP_FOLDER)
+        token = hash.GenerateToken()
+        local partName = token .. ".part"
+        local partPath = UPLOAD_TEMP_FOLDER .. "/" .. partName
+        local ok, reason = core.AppendFile("data", UPLOAD_TEMP_FOLDER, partName, chunk, true)
+        if not ok then
+            cpupload.fail("The upload couldn't be written to disk: " .. tostring(reason), 500)
+        end
+        up = {
+            Token = token,
+            Folder = destFolder,
+            Name = destName,
+            PartName = partName,
+            PartPath = partPath,
+            Size = #chunk,
+            UserId = uid,
+            LastActivity = os.time(),
+        }
+        if not done then
+            _G.CP_UPLOADS[token] = up
+        end
+    end
+
+    if not done then
+        cpupload.reply(200, { Token = up.Token, Received = up.Size })
+    end
+
+    _G.CP_UPLOADS[up.Token] = nil
+    local head = core.ReadFileHead("data", up.PartPath, 16) or ""
+    if validateFn then
+        local err = validateFn(head, up.PartPath, up.Size)
+        if err then
+            core.DeleteFiles("data", { up.PartPath })
+            cpupload.fail(err, 400)
+        end
+    end
+
+    cpupload.ensure_folder(destFolder)
+    local moved, reason = core.MoveFile("data", up.PartPath, destFolder, destName, false)
+    if not moved then
+        core.DeleteFiles("data", { up.PartPath })
+        if core.StatFile("data", destFolder .. "/" .. destName) ~= nil then
+            cpupload.fail("There's already a file named " .. destName .. ". Rename the file and try again.", 409)
+        end
+        cpupload.fail("The file couldn't be saved: " .. tostring(reason), 500)
+    end
+    return up.Size
 end
 ?>

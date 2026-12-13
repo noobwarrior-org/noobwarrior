@@ -40,43 +40,77 @@
             e.preventDefault();
             var file = input.files[0];
             if (!file) return;
-            var params = new URLSearchParams({ name: file.name });
-            form.querySelectorAll("input[type=checkbox][data-param]").forEach(function (box) {
-                if (box.checked) params.set(box.dataset.param, "1");
-            });
-            var xhr = new XMLHttpRequest();
-            xhr.open("POST", form.dataset.cpUpload + "?" + params.toString());
-            xhr.setRequestHeader("Content-Type", "application/octet-stream");
-            xhr.upload.addEventListener("progress", function (ev) {
-                if (!ev.lengthComputable) return;
-                var pct = Math.floor(ev.loaded / ev.total * 100);
-                fill.style.width = pct + "%";
-                status.textContent = pct < 100 ? "Uploading... " + pct + "%" : "Checking the file...";
-            });
-            xhr.addEventListener("load", function () {
-                var body = {};
-                try { body = JSON.parse(xhr.responseText); } catch (err) { body = { Error: xhr.responseText || xhr.statusText }; }
-                if (xhr.status === 200 && body.Redirect) {
-                    window.location.href = body.Redirect;
-                    return;
-                }
-                status.textContent = body.Error || "The upload failed.";
+            var CHUNK_SIZE = 2 * 1024 * 1024;
+            var total = file.size;
+            var offset = 0;
+            var token = "";
+
+            function fail(msg) {
+                status.textContent = msg || "The upload failed.";
                 status.classList.add("cp-upload-error");
                 button.disabled = false;
                 bar.hidden = true;
-            });
-            xhr.addEventListener("error", function () {
-                status.textContent = "The connection was lost during the upload.";
-                status.classList.add("cp-upload-error");
-                button.disabled = false;
-                bar.hidden = true;
-            });
+            }
+
+            function sendNext() {
+                var end = Math.min(offset + CHUNK_SIZE, total);
+                var slice = file.slice(offset, end);
+                var isLast = end >= total;
+                var params = new URLSearchParams({
+                    name: file.name,
+                    chunked: "1",
+                    offset: String(offset),
+                    done: isLast ? "1" : "0"
+                });
+                if (token) params.set("token", token);
+                form.querySelectorAll("input[type=checkbox][data-param]").forEach(function (box) {
+                    if (box.checked) params.set(box.dataset.param, "1");
+                });
+
+                var xhr = new XMLHttpRequest();
+                xhr.open("POST", form.dataset.cpUpload + "?" + params.toString());
+                xhr.setRequestHeader("Content-Type", "application/octet-stream");
+                xhr.upload.addEventListener("progress", function (ev) {
+                    if (!ev.lengthComputable || total === 0) return;
+                    var pct = Math.min(100, Math.floor((offset + ev.loaded) / total * 100));
+                    fill.style.width = pct + "%";
+                    status.textContent = pct < 100 ? "Uploading... " + pct + "%" : "Checking the file...";
+                });
+                xhr.addEventListener("load", function () {
+                    var body = {};
+                    try { body = JSON.parse(xhr.responseText); } catch (err) { body = { Error: xhr.responseText || xhr.statusText }; }
+                    if (xhr.status !== 200) {
+                        fail(body.Error);
+                        return;
+                    }
+                    if (body.Redirect) {
+                        window.location.href = body.Redirect;
+                        return;
+                    }
+                    if (isLast) {
+                        fail(body.Error);
+                        return;
+                    }
+                    if (!body.Token) {
+                        fail("The server didn't return an upload token.");
+                        return;
+                    }
+                    token = body.Token;
+                    offset = end;
+                    sendNext();
+                });
+                xhr.addEventListener("error", function () {
+                    fail("The connection was lost during the upload.");
+                });
+                xhr.send(slice);
+            }
+
             button.disabled = true;
             bar.hidden = false;
             fill.style.width = "0%";
             status.classList.remove("cp-upload-error");
             status.textContent = "Uploading...";
-            xhr.send(file);
+            sendNext();
         });
     }
     document.querySelectorAll("form[data-cp-upload]").forEach(setup);

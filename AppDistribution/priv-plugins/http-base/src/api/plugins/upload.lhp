@@ -8,33 +8,23 @@
 -- Started on: 12/13/2026
 -- ////////////////////////////////////////////////////////////////////////////////
 include("plugin://http-base@noobwarrior.org/src/upload_common.lhp")
-cpupload.require_post()
 
 local name = cpupload.file_name(_GET["name"], { ".zip", ".nwp" })
 if name == nil then
     cpupload.fail("Plugins must be a .zip or .nwp file, and their names can only use letters, numbers, spaces, dashes, dots and underscores.")
 end
-local data = _RAW_POST
+
 local isNwp = name:lower():match("%.nwp$") ~= nil
-if (isNwp and not cpupload.is_sqlite(data)) or (not isNwp and data:sub(1, 4) ~= "PK\3\4") then
-    cpupload.fail(isNwp and "That file isn't a .nwp archive." or "That file isn't a zip archive.")
-end
-
-cpupload.ensure_folder("plugins")
-local saved, reason = core.SaveFile("data", "plugins", name, data, false)
-if not saved then
-    if core.StatFile("data", "plugins/" .. name) ~= nil then
-        cpupload.fail("There's already a plugin named " .. name .. ". Rename the file and try again.", 409)
+local size = cpupload.receive("plugins", name, function(head, partPath)
+    if (isNwp and not cpupload.is_sqlite(head)) or (not isNwp and head:sub(1, 4) ~= "PK\3\4") then
+        return isNwp and "That file isn't a .nwp archive." or "That file isn't a zip archive."
     end
-    cpupload.fail("The plugin couldn't be saved: " .. tostring(reason), 500)
-end
-
-local archive = "user://plugins/" .. name
-if core.ReadArchiveFile(archive, "manifest.luau", 65536) == nil and core.ReadArchiveFile(archive, "manifest.lua", 65536) == nil then
-    core.DeleteFiles("data", { "plugins/" .. name })
-    cpupload.fail("That archive has no manifest.luau or manifest.lua at its root, so it isn't a plugin.")
-end
-audit("plugins.upload", name, string.format("Uploaded plugin %s (%d bytes).", name, #data))
+    local archive = "user://" .. partPath
+    if core.ReadArchiveFile(archive, "manifest.luau", 65536) == nil and core.ReadArchiveFile(archive, "manifest.lua", 65536) == nil then
+        return "That archive has no manifest.luau or manifest.lua at its root, so it isn't a plugin."
+    end
+end)
+audit("plugins.upload", name, string.format("Uploaded plugin %s (%d bytes).", name, size))
 
 if _GET["enable"] == "1" then
     if not core.SetPluginSelected(name, true) then

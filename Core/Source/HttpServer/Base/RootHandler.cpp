@@ -469,13 +469,10 @@ void RootHandler::OnRequest(evhttp_request* req, void *userdata) {
         struct evbuffer *buf = evhttp_request_get_input_buffer(req);
         size_t len = evbuffer_get_length(buf);
 
-        char *data = new char[len + 1];
-        evbuffer_copyout(buf, data, len);
-        data[len] = '\0';
-        
-        reqTbl["PostBody"] = std::string(data, len);
-
-        delete[] data;
+        std::string body(len, '\0');
+        if (len > 0)
+            evbuffer_copyout(buf, body.data(), len);
+        reqTbl["PostBody"] = std::move(body);
     }
     for (const auto &entry : mServer->mLuaRouteHandlers) {
         std::map<std::string, std::string> params;

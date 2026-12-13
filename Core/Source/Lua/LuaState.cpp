@@ -1860,6 +1860,33 @@ int LuaState::Open() {
             return done(state, root.has_value()
                 ? FileBrowser::Write(mCore, *root, folder, name, data, overwrite.value_or(false)) : Error::BadRoot);
         });
+        coreLib.set_function("AppendFile", [this, done](sol::this_state state, const std::string &rootName,
+                                                        const std::string &folder, const std::string &name,
+                                                        const std::string &data, sol::optional<bool> truncate) {
+            std::optional<Root> root = ParseRoot(rootName);
+            return done(state, root.has_value()
+                ? FileBrowser::Append(mCore, *root, folder, name, data, truncate.value_or(false)) : Error::BadRoot);
+        });
+        coreLib.set_function("ReadFileHead", [this](const std::string &rootName, const std::string &path,
+                                                    sol::optional<int64_t> maxBytes)
+                                                    -> std::tuple<sol::optional<std::string>, std::string> {
+            std::optional<Root> root = ParseRoot(rootName);
+            if (!root.has_value())
+                return { sol::nullopt, Describe(Error::BadRoot) };
+            std::string out;
+            const size_t limit = static_cast<size_t>(std::max<int64_t>(maxBytes.value_or(64), 0));
+            if (Error error = FileBrowser::ReadHead(mCore, *root, path, limit, out); error != Error::None)
+                return { sol::nullopt, Describe(error) };
+            return { std::move(out), "" };
+        });
+        coreLib.set_function("MoveFile", [this, done](sol::this_state state, const std::string &rootName,
+                                                      const std::string &sourcePath, const std::string &destFolder,
+                                                      const std::string &destName, sol::optional<bool> overwrite) {
+            std::optional<Root> root = ParseRoot(rootName);
+            return done(state, root.has_value()
+                ? FileBrowser::MoveFile(mCore, *root, sourcePath, destFolder, destName, overwrite.value_or(false))
+                : Error::BadRoot);
+        });
         // Strips private data from a database file on a worker thread. callback(ok, sha256, removed, error)
         // runs on the event loop once it's done.
         coreLib.set_function("StripWorkshopDatabaseAsync", [this](const std::string &fileUrl, sol::protected_function callback) {

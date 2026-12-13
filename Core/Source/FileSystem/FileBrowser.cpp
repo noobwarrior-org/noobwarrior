@@ -538,6 +538,73 @@ Error FileBrowser::Write(Core *core, Root root, std::string_view folder, std::st
     return file.good() ? Error::None : Error::Failed;
 }
 
+Error FileBrowser::Append(Core *core, Root root, std::string_view folder, std::string_view name, std::string_view data,
+                          bool truncate) {
+    if (IsReadOnly(root))
+        return Error::ReadOnly;
+    if (!IsValidName(name))
+        return Error::BadName;
+    const std::optional<fs::path> parent = Resolve(core, root, folder);
+    if (!parent.has_value())
+        return Error::BadPath;
+    std::error_code ec;
+    if (!fs::is_directory(*parent, ec))
+        return Error::NotAFolder;
+    const fs::path target = *parent / FromUtf8(name);
+    if (fs::is_symlink(target, ec) || fs::is_directory(target, ec))
+        return Error::BadPath;
+    if (!truncate && !fs::is_regular_file(target, ec))
+        return Error::NotFound;
+    const std::ios::openmode mode = std::ios::binary | (truncate ? std::ios::trunc : std::ios::app);
+    std::ofstream file(target, mode);
+    if (!file)
+        return Error::Failed;
+    if (!data.empty())
+        file.write(data.data(), static_cast<std::streamsize>(data.size()));
+    return file.good() ? Error::None : Error::Failed;
+}
+
+Error FileBrowser::ReadHead(Core *core, Root root, std::string_view path, size_t maxBytes, std::string &out) {
+    const std::optional<fs::path> real = Resolve(core, root, path);
+    if (!real.has_value())
+        return Error::BadPath;
+    std::error_code ec;
+    if (!fs::is_regular_file(*real, ec))
+        return Error::NotFound;
+    std::ifstream file(*real, std::ios::binary);
+    if (!file)
+        return Error::Failed;
+    const size_t limit = std::min<size_t>(maxBytes, 65536);
+    out.resize(limit);
+    file.read(out.data(), static_cast<std::streamsize>(limit));
+    out.resize(static_cast<size_t>(file.gcount()));
+    return file.bad() ? Error::Failed : Error::None;
+}
+
+Error FileBrowser::MoveFile(Core *core, Root root, std::string_view sourcePath, std::string_view destFolder,
+                            std::string_view destName, bool overwrite) {
+    if (IsReadOnly(root))
+        return Error::ReadOnly;
+    if (!IsValidName(destName))
+        return Error::BadName;
+    const std::optional<fs::path> source = Resolve(core, root, sourcePath);
+    const std::optional<fs::path> parent = Resolve(core, root, destFolder);
+    if (!source.has_value() || !parent.has_value())
+        return Error::BadPath;
+    std::error_code ec;
+    if (!fs::is_regular_file(*source, ec))
+        return Error::NotFound;
+    if (!fs::is_directory(*parent, ec))
+        return Error::NotAFolder;
+    const fs::path target = *parent / FromUtf8(destName);
+    if (fs::is_directory(target, ec))
+        return Error::AlreadyExists;
+    if (fs::exists(target, ec) && !overwrite)
+        return Error::AlreadyExists;
+    fs::rename(*source, target, ec);
+    return ec ? Error::Failed : Error::None;
+}
+
 Error FileBrowser::Zip(Core *core, Root root, const std::vector<std::string> &paths, std::string &zipPath) {
     if (paths.empty())
         return Error::NotFound;

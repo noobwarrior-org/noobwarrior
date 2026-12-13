@@ -8,26 +8,18 @@
 -- Started on: 12/13/2026
 -- ////////////////////////////////////////////////////////////////////////////////
 include("plugin://http-base@noobwarrior.org/src/upload_common.lhp")
-cpupload.require_post()
 
 local name = cpupload.file_name(_GET["name"], { ".nwdb" })
 if name == nil then
     cpupload.fail("Database files must end in .nwdb, and their names can only use letters, numbers, spaces, dashes, dots and underscores.")
 end
-local data = _RAW_POST
-if not cpupload.is_sqlite(data) then
-    cpupload.fail("That file isn't a noobWarrior database.")
-end
 
-cpupload.ensure_folder("databases")
-local saved, reason = core.SaveFile("data", "databases", name, data, false)
-if not saved then
-    if core.StatFile("data", "databases/" .. name) ~= nil then
-        cpupload.fail("There's already a database named " .. name .. ". Rename the file and try again.", 409)
+local size = cpupload.receive("databases", name, function(head)
+    if not cpupload.is_sqlite(head) then
+        return "That file isn't a noobWarrior database."
     end
-    cpupload.fail("The database couldn't be saved: " .. tostring(reason), 500)
-end
-audit("databases.upload", name, string.format("Uploaded database %s (%d bytes).", name, #data))
+end)
+audit("databases.upload", name, string.format("Uploaded database %s (%d bytes).", name, size))
 
 if _GET["mount"] == "1" then
     local dbm = core.GetEmuDbManager()

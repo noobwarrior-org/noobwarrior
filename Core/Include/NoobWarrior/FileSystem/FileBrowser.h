@@ -102,6 +102,14 @@ Error Copy(Core *core, Root fromRoot, const std::vector<std::string> &paths, Roo
 Error Move(Core *core, Root root, const std::vector<std::string> &paths, std::string_view folder);
 Error Write(Core *core, Root root, std::string_view folder, std::string_view name, std::string_view data,
             bool overwrite);
+// Appends a chunk to a file inside folder. When truncate is true, creates or truncates the file first.
+Error Append(Core *core, Root root, std::string_view folder, std::string_view name, std::string_view data,
+             bool truncate);
+// Reads at most maxBytes (clamped to 64 KiB) from the start of a regular file.
+Error ReadHead(Core *core, Root root, std::string_view path, size_t maxBytes, std::string &out);
+// Atomically moves and renames a single regular file into destFolder/destName.
+Error MoveFile(Core *core, Root root, std::string_view sourcePath, std::string_view destFolder,
+               std::string_view destName, bool overwrite);
 
 // Zips files and folders into a temporary file under <userdata>/cache/zips and returns its path
 // inside the data root. The task scheduler's "Clear temporary files" task deletes old ones.
