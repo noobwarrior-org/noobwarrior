@@ -49,6 +49,7 @@
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/un.h>
+#include <fcntl.h>
 #include <unistd.h>
 
 #include <cstddef>
@@ -264,9 +265,10 @@ std::optional<int> ConnectControlSocket(const std::filesystem::path &path) {
     sockaddr_un addr {};
     if (!FillSocketAddress(path, addr))
         return std::nullopt;
-    int fd = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
+    int fd = socket(AF_UNIX, SOCK_STREAM, 0);
     if (fd < 0)
         return std::nullopt;
+    fcntl(fd, F_SETFD, FD_CLOEXEC);
     if (connect(fd, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) != 0) {
         close(fd);
         return std::nullopt;
@@ -437,12 +439,18 @@ private:
     int mFailed {0};
 };
 
+#if defined(MSG_NOSIGNAL)
+constexpr int kSendFlags = MSG_NOSIGNAL;
+#else
+constexpr int kSendFlags = 0; // SIGPIPE is ignored in main()
+#endif
+
 bool SendLine(int fd, const std::string &line) {
     std::string data = line + "\n";
     const char *p = data.data();
     size_t left = data.size();
     while (left > 0) {
-        ssize_t n = send(fd, p, left, MSG_NOSIGNAL);
+        ssize_t n = send(fd, p, left, kSendFlags);
         if (n <= 0)
             return false;
         p += n;
