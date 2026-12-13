@@ -271,6 +271,7 @@ function chat.Summary(c, user)
     return {
         Id = tonumber(c.Id), Kind = c.Kind, Title = tostring(title), Description = c.Description,
         Closed = tonumber(c.Closed) == 1, Pinned = tonumber(c.Pinned) == 1, Joined = me ~= nil, Role = me and me.Role or nil,
+        MyPinned = me ~= nil and tonumber(me.Pinned) == 1,
         CanEdit = chat.CanEdit(user, c), Remote = c.OriginDomain ~= nil,
         Unread = unread, LastMessageAt = tonumber(c.LastMessageAt) or 0,
         Members = c.Kind ~= "room" and others or nil,
@@ -464,6 +465,13 @@ function chat.SetRoomClosed(user, cid, closed)
     if not c or c.Kind ~= "room" then return nil, "That isn't a room." end
     db():QueryTyped("UPDATE ChatConversation SET Closed = ? WHERE Id = ?;", closed and 1 or 0, tonumber(cid))
     chat.Push(cid, { Type = "closed", ConversationId = tonumber(cid), Closed = closed == true })
+    return true
+end
+
+-- Pins a chat to the top of this person's own Chats list only.
+function chat.SetMyPin(user, cid, pinned)
+    if membership(cid, user) == nil then return nil, "Join the chat to pin it." end
+    db():QueryTyped("UPDATE ChatMember SET Pinned = ? WHERE ConversationId = ? AND UserId = ?;", pinned and 1 or 0, tonumber(cid), user.Id)
     return true
 end
 

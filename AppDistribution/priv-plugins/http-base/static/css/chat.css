@@ -381,3 +381,11 @@
 .nwc-member small {
     color: var(--nw-text-muted);
 }
+
+.nwc-flush {
+    padding: 0;
+}
+
+.nwc-note {
+    color: var(--nw-text-muted);
+}

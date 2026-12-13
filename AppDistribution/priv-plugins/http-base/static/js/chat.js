@@ -198,10 +198,12 @@
             el("button", { class: view.tab === key ? "active" : "", onclick: () => { view = { name: "list", tab: key }; errorText = ""; render(); } }, label)));
         const list = el("div", { class: "nwc-list" });
 
+        const pinTag = (c) => c.Pinned ? el("span", { class: "nwc-pin", title: "Staff pinned this for everyone" }, "Pinned for everyone")
+            : (c.MyPinned ? el("span", { class: "nwc-pin", title: "Only you see this pinned" }, "Pinned") : null);
         const roomRow = (r) => el("button", { class: "nwc-row", onclick: () => (r.Joined ? Promise.resolve() : api("room-join", { ConversationId: r.Id })).then(() => refresh()).then(() => openConversation(r.Id)).catch((e) => showError(e.message)) },
             faces(r.Faces, r.Title),
             el("span", { class: "nwc-row-main" },
-                el("span", { class: "nwc-row-title" }, r.Title, r.Pinned ? el("span", { class: "nwc-pin" }, "Pinned") : null),
+                el("span", { class: "nwc-row-title" }, r.Title, pinTag(r)),
                 el("span", { class: "nwc-row-sub" }, r.LastMessage && r.Joined ? r.LastMessage.Sender + ": " + r.LastMessage.Body : (r.Description || (r.Joined ? "Joined" : "Join")))),
             r.Unread ? el("span", { class: "nwc-badge" }, r.Unread) : null);
 
@@ -214,12 +216,13 @@
             }
             if (!state.Conversations.length && !pinned.length)
                 list.append(el("div", { class: "nwc-empty" }, "No chats yet. Message a friend from the Friends tab."));
-            for (const c of state.Conversations) {
+            const ordered = state.Conversations.filter((c) => c.MyPinned).concat(state.Conversations.filter((c) => !c.MyPinned));
+            for (const c of ordered) {
                 if (pinnedIds.has(c.Id)) continue;
                 list.append(el("button", { class: "nwc-row", onclick: () => openConversation(c.Id) },
                     faces(c.Faces, c.Title),
                     el("span", { class: "nwc-row-main" },
-                        el("span", { class: "nwc-row-title" }, c.Title),
+                        el("span", { class: "nwc-row-title" }, c.Title, pinTag(c)),
                         el("span", { class: "nwc-row-sub" }, c.LastMessage ? c.LastMessage.Sender + ": " + c.LastMessage.Body : (c.Kind === "room" ? "Room" : "No messages yet"))),
                     c.Unread ? el("span", { class: "nwc-badge" }, c.Unread) : null));
             }
@@ -301,12 +304,10 @@
         const extra = [];
         if (c.CanEdit)
             extra.push(el("button", { class: "nwc-icon", title: "Edit this chat", onclick: () => { view = { name: "edit", id: c.Id }; errorText = ""; render(); } }, "Edit"));
-        if (c.Kind === "room" && state.CanPinRooms) {
-            const room = state.Rooms.find((r) => r.Id === c.Id) || c;
-            extra.push(el("button", { class: "nwc-icon", title: room.Pinned ? "Unpin this room" : "Pin this room to the top of everyone's Chats and Rooms", onclick: () =>
-                api(room.Pinned ? "room-unpin" : "room-pin", { ConversationId: view.id }).then(() => refresh()).catch((e) => showError(e.message)) },
-                room.Pinned ? "Unpin" : "Pin"));
-        }
+        if (c.Joined !== false)
+            extra.push(el("button", { class: "nwc-icon", title: c.MyPinned ? "Unpin" : "Pin to the top of your Chats", onclick: () =>
+                api(c.MyPinned ? "unpin" : "pin", { ConversationId: view.id }).then(() => refresh()).catch((e) => showError(e.message)) },
+                c.MyPinned ? "Unpin" : "Pin"));
         if (c.Kind === "group" || (c.Kind === "room" && c.Joined))
             extra.push(el("button", { class: "nwc-icon", title: "Leave", onclick: () => {
                 if (confirm("Leave " + c.Title + "?"))
@@ -369,9 +370,20 @@
                     } }, "Remove")));
             }
         }
+        let everyone = null;
+        if (c.Kind === "room" && state.CanPinRooms) {
+            const room = state.Rooms.find((r) => r.Id === c.Id) || c;
+            everyone = el("div", { class: "nwc-form" },
+                el("div", { class: "nwc-subhead nwc-flush" }, "Pin for everyone"),
+                el("small", { class: "nwc-note" }, room.Pinned
+                    ? "This room is at the top of everyone's Chats and Rooms."
+                    : "Puts this room at the top of everyone's Chats and Rooms, even for people who haven't joined it."),
+                el("button", { onclick: () => api(room.Pinned ? "room-unpin" : "room-pin", { ConversationId: c.Id }).then(() => refresh()).catch((e) => showError(e.message)) },
+                    room.Pinned ? "Unpin for everyone" : "Pin this for everyone"));
+        }
         return [header("Edit " + (c.Kind === "room" ? "room" : "group chat"), back),
             errorText ? el("div", { class: "nwc-error" }, errorText) : null,
-            el("div", { class: "nwc-list" }, el("div", { class: "nwc-form" }, title, description, el("button", { onclick: save }, "Save")), members)];
+            el("div", { class: "nwc-list" }, el("div", { class: "nwc-form" }, title, description, el("button", { onclick: save }, "Save")), everyone, members)];
     }
 
     function renderNewRoom() {

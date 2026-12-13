@@ -78,6 +78,7 @@
 #include "migrations/v33.sql.inc.cpp"
 #include "migrations/v34.sql.inc.cpp"
 #include "migrations/v35.sql.inc.cpp"
+#include "migrations/v36.sql.inc.cpp"
 
 using namespace NoobWarrior;
 
@@ -358,6 +359,8 @@ bool EmuDb::MigrateToLatestVersion() {
 	MIGRATE(v34)
 	/* V35: added UserMessage.ArchivedFlag, for the Messages page's Archive */
 	MIGRATE(v35)
+	/* V36: added ChatMember.Pinned, for chats someone pins to the top of their own list */
+	MIGRATE(v36)
 
 	/* !!! When you append a MIGRATE() above, bump kLatestMigrationName below to match. It is what
 	   IsSchemaUpToDate() checks, and a read-only database is refused when it lacks that migration. !!! */
@@ -382,7 +385,7 @@ bool EmuDb::MigrateToLatestVersion() {
 
 // The newest migration this build knows about. Kept beside the MIGRATE() list in
 // MigrateToLatestVersion() so the two are edited together.
-// Deliberately still v31: v32 to v35 only touch tables that are only read from the master database
+// Deliberately still v31: v32 to v36 only touch tables that are only read from the master database
 // (always writable), and bumping this would refuse every read-only v31 database such as Workshop uploads.
 static const char *kLatestMigrationName = "v31";
 

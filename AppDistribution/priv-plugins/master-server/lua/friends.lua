@@ -11,6 +11,7 @@
 local friends = {}
 
 local PRESENCE_TIMEOUT = 90
+local WEB_PRESENCE_TIMEOUT = 300
 
 local function db() return _G.MASTERSERVER_DB end
 local function fed() return _G.MASTERSERVER_FEDERATION end
@@ -69,6 +70,13 @@ function friends.PresenceOf(userId, identity)
     local beat = userId and _G.MASTERSERVER_PRESENCE[tonumber(userId)]
     if beat and os.time() - beat.Seen <= PRESENCE_TIMEOUT then
         if beat.Game and beat.Game ~= "" then return { Type = 2, Game = { Name = beat.Game } } end
+        return { Type = 1 }
+    end
+    -- Using the website counts too, not only the app's heartbeat.
+    local m = userId and core.GetMasterDatabase()
+    local seen = m and m:QueryTyped("SELECT MAX(LastUsedTimestamp) AS T FROM LoginSession WHERE UserId = ?;", tonumber(userId))
+    local last = type(seen) == "table" and seen[1] and tonumber(seen[1].T)
+    if last and os.time() - last <= WEB_PRESENCE_TIMEOUT then
         return { Type = 1 }
     end
     return { Type = 0 }

@@ -70,6 +70,8 @@ elseif action == "room-create" then
     end
 elseif action == "room-join" then
     result, err = chat.JoinRoom(_USER, cid)
+elseif action == "pin" or action == "unpin" then
+    result, err = chat.SetMyPin(_USER, cid, action == "pin")
 elseif action == "room-pin" or action == "room-unpin" then
     result, err = chat.SetRoomPinned(_USER, cid, action == "room-pin")
     if result then
