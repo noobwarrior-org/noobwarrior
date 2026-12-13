@@ -338,7 +338,7 @@ function http_base.AttachToServer(srv, params)
             local fields, files = parse_multipart(req.PostBody, boundary)
             for k, v in pairs(fields) do post_tbl[k] = v end
             files_tbl = files
-        elseif req.PostBody ~= nil and (content_type == "" or content_type:lower():find("application/x%-www%-form%-urlencoded", 1, true)) then
+        elseif req.PostBody ~= nil and (content_type == "" or content_type:lower():find("application/x-www-form-urlencoded", 1, true)) then
             for param in string.gmatch(req.PostBody, '([^&]+)') do
                 local equals_index = string.find(param, "=")
                 if equals_index then
