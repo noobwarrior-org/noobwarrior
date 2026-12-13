@@ -1884,7 +1884,7 @@ int LuaState::Open() {
                                                       const std::string &destName, sol::optional<bool> overwrite) {
             std::optional<Root> root = ParseRoot(rootName);
             return done(state, root.has_value()
-                ? FileBrowser::MoveFile(mCore, *root, sourcePath, destFolder, destName, overwrite.value_or(false))
+                ? FileBrowser::MoveItem(mCore, *root, sourcePath, destFolder, destName, overwrite.value_or(false))
                 : Error::BadRoot);
         });
         // Strips private data from a database file on a worker thread. callback(ok, sha256, removed, error)

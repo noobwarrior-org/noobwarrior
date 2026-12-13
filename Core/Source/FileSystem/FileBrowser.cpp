@@ -581,7 +581,7 @@ Error FileBrowser::ReadHead(Core *core, Root root, std::string_view path, size_t
     return file.bad() ? Error::Failed : Error::None;
 }
 
-Error FileBrowser::MoveFile(Core *core, Root root, std::string_view sourcePath, std::string_view destFolder,
+Error FileBrowser::MoveItem(Core *core, Root root, std::string_view sourcePath, std::string_view destFolder,
                             std::string_view destName, bool overwrite) {
     if (IsReadOnly(root))
         return Error::ReadOnly;
