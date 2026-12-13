@@ -10,6 +10,23 @@ A console starts out as the host, meaning someone at the machine itself, who may
 
 A command can take over the console's input with `PushMode()` until it calls `PopMode()`. The Luau prompt works this way. A mode can also handle `Interrupt()` (Ctrl+C) to drop half-typed input, and `EndOfInput()` (Ctrl+D) leaves the current mode or, with none left, stops the console.
 
+# Commands for running a server
+`account`, `db` and `server` are registered in every console, so they work the same in the CLI, over SSH and in the control panel. Each is a single `Command` that picks a subcommand from its first argument. `Console` gates the whole command on one permission (`access.control_panel` for `account` and `server`, `control_panel.execute` for `db`), and each subcommand then checks its own permission. `account` follows the website's rules on top of that: you can only manage accounts below your own rank, and only give out ranks below it. The host skips those checks.
+
+`account` writes to the master database directly and records each change in `AuditLog` under the actor's name, or "Shell" for the host. A ban or a new password also deletes the account's login sessions and auth tickets. `AuthUtil::SetLocalAccountPassword()` does the password part, so other code can use it too.
+
+`db` goes through `EmuDbManager` and calls `SaveMountsToRegistry()` after each change, the way the Database dialog does. A database a plugin requires can't be unmounted.
+
+# The control socket
+`noobwarrior-cli` listens on a Unix socket, `<userdata>/control.sock` by default, whenever it starts the emulator (in `--service` mode or with an interactive shell). This lets `noobwarrior-cli -c` and `--attach` run commands in a server that's already running, instead of opening the same databases and registry in a second process.
+
+The listener runs on the core's event loop like everything else. Each connection gets its own non-interactive console running as the host. The socket is created with mode 0660, so access to it is controlled by file permissions. The server reads newline-terminated lines, runs each one, and sends back its output followed by a line made of `\x1e` and the console's failure count so far. The client prints everything up to that line, then sends the next command. It exits with 1 if the last count it got was above zero. The server closes the connection once the console stops (after `exit`) and its output has been sent.
+
+On startup, if the socket file exists and something answers on it, the new process leaves it alone and runs without one. If nothing answers, it's a leftover from a crash, so it's deleted and replaced. The file is removed on a clean shutdown. Windows builds have no control socket.
+
+# systemd
+`--service` sends `READY=1` to `$NOTIFY_SOCKET` once the core is up, and `STOPPING=1` when it begins to shut down. That's all `Type=notify` needs, and it's done with one datagram, so there's no dependency on libsystemd. If `WATCHDOG_USEC` is set, a timer on the event loop sends `WATCHDOG=1` at half that interval. A loop that gets stuck stops sending, and systemd restarts the service. SIGHUP calls `Core::RestartServerEmulator()`. `--print-systemd-unit` writes a unit with the executable's real path, read from `/proc/self/exe` on Linux.
+
 # Line editing
 A terminal on the other end of an SSH connection sends each key as it's pressed and shows only what it's sent back. Nothing in between edits the line the way a local terminal does, so `LineEditor` (`Shell/LineEditor.h`) does it. It echoes typing and handles backspace, Delete, the arrow keys, Home and End, history, and Ctrl+A, E, K, U, W, C and D.
 

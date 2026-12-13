@@ -596,6 +596,31 @@ std::optional<int64_t> CreateLocalAccount(EmuDb *master, const std::string &name
     return id;
 }
 
+bool SetLocalAccountPassword(EmuDb *master, int64_t id, const std::string &password) {
+    if (master == nullptr || master->Fail() || password.empty())
+        return false;
+    std::vector<unsigned char> salt(kSaltLength);
+    if (!RandomBytes(salt.data(), salt.size()))
+        return false;
+    std::string hashHex = HashPassword(password, salt);
+    if (hashHex.empty())
+        return false;
+
+    Statement stmt = master->PrepareStatement("UPDATE User SET PasswordHash = ?, PasswordSalt = ? WHERE Id = ?;");
+    stmt.Bind(1, hashHex);
+    stmt.Bind(2, ToHex(salt.data(), salt.size()));
+    stmt.Bind(3, id);
+    if (stmt.Step() != SQLITE_DONE || sqlite3_changes(master->Get()) == 0)
+        return false;
+    for (const char *sql : {"DELETE FROM LoginSession WHERE UserId = ?;", "DELETE FROM AuthTicket WHERE UserId = ?;"}) {
+        Statement clear = master->PrepareStatement(sql);
+        clear.Bind(1, id);
+        clear.Step();
+    }
+    master->MarkDirty();
+    return true;
+}
+
 bool DeleteLocalAccount(EmuDb *master, int64_t id) {
     if (master == nullptr || master->Fail())
         return false;

@@ -49,6 +49,11 @@ return {
                 Title = "docs.user_guides.overlay",
                 Fallback = "Using the in-game overlay",
                 File = "003-server-guides/004-overlay.md"
+            },
+            {
+                Title = "docs.server_guides.dedicated_server",
+                Fallback = "Running a dedicated server",
+                File = "003-server-guides/005-dedicated-server.md"
             }
         }
     },

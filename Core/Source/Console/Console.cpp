@@ -27,6 +27,9 @@
 #include <NoobWarrior/Console/Command/ExitCommand.h>
 #include <NoobWarrior/Console/Command/StudioCommand.h>
 #include <NoobWarrior/Console/Command/LuaCommand.h>
+#include <NoobWarrior/Console/Command/AccountCommand.h>
+#include <NoobWarrior/Console/Command/DbCommand.h>
+#include <NoobWarrior/Console/Command/ServerCommand.h>
 #include <NoobWarrior/NoobWarrior.h>
 #include <sstream>
 
@@ -58,6 +61,16 @@ Console::Console(Core* core, std::ostream* out, std::istream* in) :
 
     RegisterCommand("lua", std::make_unique<LuaCommand>(), "Runs Luau, or opens a Luau prompt when given nothing.", "control_panel.execute");
     RegisterAlias("lua", "luau");
+
+    RegisterCommand("account", std::make_unique<AccountCommand>(), "Creates, ranks, bans and deletes accounts. Type \"account help\".", "access.control_panel");
+    RegisterAlias("account", "accounts");
+    RegisterAlias("account", "user");
+
+    RegisterCommand("db", std::make_unique<DbCommand>(), "Lists, mounts and maintains databases. Type \"db help\".", "control_panel.execute");
+    RegisterAlias("db", "database");
+
+    RegisterCommand("server", std::make_unique<ServerCommand>(), "Shows the server's status, or starts, stops or restarts the emulator.", "access.control_panel");
+    RegisterAlias("server", "status");
 
     mCore->GetConsoleAddedSignal()->Fire(this);
 }

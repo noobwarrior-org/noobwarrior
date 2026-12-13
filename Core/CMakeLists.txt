@@ -375,6 +375,9 @@ target_sources(NoobWarrior.Core PRIVATE
     Source/Console/Command/ExitCommand.cpp
     Source/Console/Command/FuncCommand.cpp
     Source/Console/Command/LuaCommand.cpp
+    Source/Console/Command/AccountCommand.cpp
+    Source/Console/Command/DbCommand.cpp
+    Source/Console/Command/ServerCommand.cpp
     Source/Shell/LineEditor.cpp
     Source/Shell/WebShell.cpp
     Source/Chat/ChatHub.cpp

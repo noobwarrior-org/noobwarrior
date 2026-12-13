@@ -23,6 +23,7 @@ return {
     ["docs.server_guides.ssh"] = "Signing in over SSH",
     ["docs.server_guides.email"] = "Setting up email",
     ["docs.server_guides.game_servers"] = "Running game servers",
+    ["docs.server_guides.dedicated_server"] = "Running a dedicated server",
     ["docs.dev_guides"] = "Developer Guides",
     ["docs.dev_guides.first_plugin"] = "Making your first plugin",
     ["docs.dev_guides.lhp_introduction"] = "Introduction to LHP",
