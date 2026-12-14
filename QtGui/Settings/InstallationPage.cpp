@@ -32,17 +32,21 @@
 #include <algorithm>
 
 #include <QApplication>
+#include <QClipboard>
 #include <QColor>
 #include <QDesktopServices>
 #include <QDragEnterEvent>
 #include <QDropEvent>
 #include <QFileDialog>
 #include <QFileInfo>
+#include <QFontDatabase>
 #include <QHBoxLayout>
 #include <QHeaderView>
+#include <QMenu>
 #include <QMessageBox>
 #include <QMimeData>
 #include <QPointer>
+#include <QShortcut>
 #include <QStyle>
 #include <QUrl>
 
@@ -66,18 +70,29 @@ static QString DescribeEngine(const Engine &engine) {
                                 engine.Version.empty() ? QString("(unknown version)") : QString::fromStdString(engine.Version));
 }
 
-static QString SupportedVersionList() {
-    QStringList versions;
-    for (size_t i = 0; i < kSupportedEngineCount; i++) {
-        QString version = kSupportedEngines[i].Version;
-        if (!versions.contains(version))
-            versions.append(version);
+static QString DescribeOs(EngineOs os) {
+    switch (os) {
+    case EngineOs::Windows: return "Windows";
+    case EngineOs::Mac: return "macOS";
+    case EngineOs::Linux: return "Linux";
+    case EngineOs::Android: return "Android";
+    case EngineOs::Ios: return "iOS";
+    case EngineOs::Web: return "Web";
     }
-    return versions.join(", ");
+    return "Unknown";
+}
+
+static QLabel *SectionLabel(const QString &text) {
+    auto label = new QLabel(text);
+    QFont font = label->font();
+    font.setBold(true);
+    label->setFont(font);
+    return label;
 }
 
 InstallationPage::InstallationPage(QWidget *parent) : SettingsPage(parent),
     mTree(nullptr),
+    mSupportedTree(nullptr),
     mHintLabel(nullptr),
     mProgressLabel(nullptr),
     mProgressBar(nullptr),
@@ -104,6 +119,7 @@ void InstallationPage::InitWidgets() {
     mTree->header()->setStretchLastSection(true);
     connect(mTree, &QTreeWidget::itemSelectionChanged, this, [this]() { UpdateButtons(); });
     connect(mTree, &QTreeWidget::itemDoubleClicked, this, [this]() { OpenSelectedFolder(); });
+    Layout->addWidget(SectionLabel("Installed builds"));
     Layout->addWidget(mTree);
 
     mHintLabel = new QLabel();
@@ -141,8 +157,65 @@ void InstallationPage::InitWidgets() {
     connect(mOpenButton, &QPushButton::clicked, this, [this]() { OpenSelectedFolder(); });
     connect(mRemoveButton, &QPushButton::clicked, this, [this]() { RemoveSelected(); });
 
+    InitSupportedTree();
+
     UpdateHint();
     UpdateButtons();
+}
+
+void InstallationPage::InitSupportedTree() {
+    mSupportedTree = new QTreeWidget();
+    mSupportedTree->setColumnCount(5);
+    mSupportedTree->setHeaderLabels({"Type", "Version", "OS", "Hash", ""});
+    mSupportedTree->setRootIsDecorated(false);
+    mSupportedTree->setSelectionMode(QAbstractItemView::SingleSelection);
+    mSupportedTree->setEditTriggers(QAbstractItemView::NoEditTriggers);
+    mSupportedTree->setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    mSupportedTree->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+    mSupportedTree->setContextMenuPolicy(Qt::CustomContextMenu);
+    mSupportedTree->header()->setStretchLastSection(true);
+
+    const QFont mono = QFontDatabase::systemFont(QFontDatabase::FixedFont);
+    for (size_t i = 0; i < kSupportedEngineCount; i++) {
+        const SupportedEngine &supported = kSupportedEngines[i];
+        auto item = new QTreeWidgetItem(mSupportedTree);
+        item->setIcon(0, QIcon(sIcons[supported.Side]));
+        item->setText(0, QString::fromStdString(EngineSideAsString(supported.Side)));
+        item->setText(1, supported.Version);
+        item->setText(2, DescribeOs(supported.Os));
+        item->setText(3, supported.Hash);
+        item->setFont(3, mono);
+        item->setToolTip(3, "Right-click or press Ctrl+C to copy");
+    }
+    for (int col = 0; col < mSupportedTree->columnCount() - 1; col++)
+        mSupportedTree->resizeColumnToContents(col);
+
+    int height = mSupportedTree->header()->sizeHint().height() + 2 * mSupportedTree->frameWidth();
+    for (int i = 0; i < mSupportedTree->topLevelItemCount(); i++)
+        height += mSupportedTree->sizeHintForRow(i);
+    mSupportedTree->setFixedHeight(height);
+
+    connect(mSupportedTree, &QWidget::customContextMenuRequested, this, [this](const QPoint &pos) {
+        auto item = mSupportedTree->itemAt(pos);
+        if (item == nullptr)
+            return;
+        mSupportedTree->setCurrentItem(item);
+        QMenu menu(this);
+        menu.addAction("Copy Hash", this, [this]() { CopySupportedHash(); });
+        menu.exec(mSupportedTree->viewport()->mapToGlobal(pos));
+    });
+    auto copy = new QShortcut(QKeySequence::Copy, mSupportedTree);
+    copy->setContext(Qt::WidgetShortcut);
+    connect(copy, &QShortcut::activated, this, [this]() { CopySupportedHash(); });
+
+    Layout->addSpacing(8);
+    Layout->addWidget(SectionLabel("Supported builds"));
+    Layout->addWidget(mSupportedTree);
+}
+
+void InstallationPage::CopySupportedHash() {
+    if (auto item = mSupportedTree->currentItem())
+        QApplication::clipboard()->setText(item->text(3));
 }
 
 void InstallationPage::Refresh() {
@@ -154,7 +227,7 @@ void InstallationPage::Refresh() {
     mTree->clear();
 
     const QIcon warningIcon = style()->standardIcon(QStyle::SP_MessageBoxWarning);
-    const QString unsupportedTip = QString("noobWarrior has not been tested with this build, so it may crash or fail to connect. Supported versions are %1.").arg(SupportedVersionList());
+    const QString unsupportedTip = "noobWarrior has not been tested with this build, so it may crash or fail to connect. See Supported builds below for the builds that work.";
 
     for (const auto &engine : mEngines) {
         auto item = new QTreeWidgetItem(mTree);
@@ -166,6 +239,7 @@ void InstallationPage::Refresh() {
                          : engine.Architecture == EngineArchitecture::x86_64 ? "64-bit"
                                                                              : "32-bit");
         item->setText(3, QString::fromStdString(engine.Hash));
+        item->setFont(3, QFontDatabase::systemFont(QFontDatabase::FixedFont));
         item->setToolTip(3, QString::fromStdString(engine.FilePath.parent_path().string()));
         item->setData(0, Qt::UserRole, QString::fromStdString(engine.Hash));
 
@@ -187,6 +261,14 @@ void InstallationPage::Refresh() {
 
     for (int col = 0; col < mTree->columnCount() - 1; col++)
         mTree->resizeColumnToContents(col);
+
+    for (size_t i = 0; i < kSupportedEngineCount; i++) {
+        bool installed = std::any_of(mEngines.begin(), mEngines.end(),
+            [&](const Engine &e) { return FindSupportedEngine(e) == &kSupportedEngines[i]; });
+        auto item = mSupportedTree->topLevelItem(static_cast<int>(i));
+        item->setText(4, installed ? "Installed" : "");
+        item->setIcon(4, installed ? style()->standardIcon(QStyle::SP_DialogApplyButton) : QIcon());
+    }
 
     UpdateHint();
     UpdateButtons();
@@ -266,8 +348,8 @@ void InstallationPage::QueueImport(const QString &path) {
 
     if (!FindSupportedEngine(*detected)) {
         QMessageBox box(QMessageBox::Warning, "Unsupported build",
-            QString("%1 isn't a build noobWarrior supports. Supported versions are %2.\n\nYou can still add it, but it may crash or fail to connect.")
-                .arg(DescribeEngine(*detected), SupportedVersionList()),
+            QString("%1 isn't a build noobWarrior supports. The builds that work are listed under Supported builds on this page.\n\nYou can still add it, but it may crash or fail to connect.")
+                .arg(DescribeEngine(*detected)),
             QMessageBox::NoButton, this);
         auto addButton = box.addButton("Add Anyway", QMessageBox::AcceptRole);
         box.addButton(QMessageBox::Cancel);

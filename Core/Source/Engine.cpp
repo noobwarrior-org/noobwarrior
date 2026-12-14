@@ -43,6 +43,7 @@
 #include <zip.h>
 #include <zipconf.h>
 
+#include <cctype>
 #include <chrono>
 #include <thread>
 
@@ -511,6 +512,8 @@ std::optional<Engine> NoobWarrior::InspectEngineDirectory(const std::filesystem:
             std::ifstream in(versionFile);
             std::string version;
             std::getline(in, version);
+            while (!version.empty() && std::isspace(static_cast<unsigned char>(version.back())))
+                version.pop_back();
             Engine engine {};
             engine.Source       = EngineSource::Local;
             engine.Os           = EngineOs::Android;

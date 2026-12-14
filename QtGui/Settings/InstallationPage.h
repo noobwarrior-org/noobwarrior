@@ -57,8 +57,11 @@ private:
     void OpenSelectedFolder();
     void UpdateHint();
     void UpdateButtons();
+    void InitSupportedTree();
+    void CopySupportedHash();
 
     QTreeWidget *mTree;
+    QTreeWidget *mSupportedTree;
     QLabel *mHintLabel;
     QLabel *mProgressLabel;
     QProgressBar *mProgressBar;
