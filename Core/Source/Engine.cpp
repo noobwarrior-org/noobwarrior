@@ -1546,13 +1546,22 @@ EngineLaunchResponse Core::LaunchProcessThroughInjector(EngineArchitecture arch,
         argv_ptrs.push_back(arg.data());
     argv_ptrs.push_back(nullptr);
 
+    // Studio 0.574 ships Qt 5.15.3 whose GDI font engine (QWindowsFontEngine) dereferences
+    // uninitialized memory if GetOutlineTextMetricsW returns 0 under Wine. Its qwindows.dll
+    // ships QWindowsFontDatabaseFT compiled in, so force FreeType to bypass the GDI path.
+    const bool useQtFreeType = era == 574 && filePath.filename() == "RobloxStudioBeta.exe";
+
     std::vector<std::string> env_strings;
     for (char** ep = environ; ep && *ep; ep++) {
-        if (strncmp(*ep, "WINEPREFIX=", 11) != 0) {
-            env_strings.push_back(*ep);
-        }
+        if (strncmp(*ep, "WINEPREFIX=", 11) == 0)
+            continue;
+        if (useQtFreeType && strncmp(*ep, "QT_QPA_PLATFORM=", 16) == 0)
+            continue;
+        env_strings.push_back(*ep);
     }
     env_strings.push_back(wineprefix_env);
+    if (useQtFreeType)
+        env_strings.push_back("QT_QPA_PLATFORM=windows:fontengine=freetype");
     std::vector<char*> env_ptrs;
     for (auto& s : env_strings)
         env_ptrs.push_back(s.data());
