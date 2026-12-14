@@ -1,14 +1,23 @@
 # Running a dedicated server
-You don't need the desktop app to host. `noobwarrior-cli` runs the same server with no window, so you can leave it on a spare PC or a VPS, start it at boot with systemd, and make accounts or mount databases without ever opening the website.
+You don't need the desktop app to host. The command-line app runs the same server with no window, so you can leave it on a spare PC or a VPS, start it at boot with systemd, and make accounts or mount databases without ever opening the website.
+
+On Linux and the BSDs the command-line app is called `noobwarrior` and the desktop app `noobwarrior-gui`. On Windows and macOS they're `noobwarrior-cli` and `noobwarrior`. The examples here use the Linux names.
 
 # Trying it out
 Run it with no options and you get the server plus a shell in your terminal:
 
 ```sh
-./noobwarrior-cli
+./noobwarrior
 ```
 
 Type `help` to see what you can run. `exit` or Ctrl+D stops the server.
+
+# Installing from a package
+The Arch, Debian and Fedora packages install the program to `/opt/noobwarrior` and put `noobwarrior` on your PATH, so leave out the `./` in the examples below. The system service and its `noobwarrior` account are already set up. To start the server:
+
+```sh
+sudo systemctl enable --now noobwarrior
+```
 
 # Running it as a service
 `--service` is the mode meant for running in the background. It starts the server without a shell and logs to stderr. SIGTERM stops it, and SIGHUP restarts the emulator without restarting the whole program. It also tells systemd when it's ready, so `systemctl start` doesn't return until the server is actually up.
@@ -17,7 +26,7 @@ The program can write its own unit file, with the right path to itself already f
 
 ```sh
 sudo useradd --system --home-dir /var/lib/noobwarrior --shell /usr/sbin/nologin noobwarrior
-./noobwarrior-cli --print-systemd-unit | sudo tee /etc/systemd/system/noobwarrior.service
+./noobwarrior --print-systemd-unit | sudo tee /etc/systemd/system/noobwarrior.service
 sudo systemctl daemon-reload
 sudo systemctl enable --now noobwarrior
 ```
@@ -28,7 +37,7 @@ If you'd rather run it as yourself and keep your usual noobWarrior folder, make 
 
 ```sh
 mkdir -p ~/.config/systemd/user
-./noobwarrior-cli --print-systemd-unit=user > ~/.config/systemd/user/noobwarrior.service
+./noobwarrior --print-systemd-unit=user > ~/.config/systemd/user/noobwarrior.service
 systemctl --user daemon-reload
 systemctl --user enable --now noobwarrior
 loginctl enable-linger "$USER"   # keeps it running after you log out
@@ -49,10 +58,10 @@ A few lines in the unit are commented out because they depend on your setup:
 - `AmbientCapabilities=CAP_NET_BIND_SERVICE` lets the server use ports below 1024, like 80 and 443, without running as root.
 
 # Running commands on a live server
-A server started with `--service`, or with no options, also listens on a control socket at `control.sock` in its data folder. Run `noobwarrior-cli -c` while it's up and the command goes to the running server, so you don't need to stop it first:
+A server started with `--service`, or with no options, also listens on a control socket at `control.sock` in its data folder. Run `noobwarrior -c` while it's up and the command goes to the running server, so you don't need to stop it first:
 
 ```sh
-sudo -u noobwarrior ./noobwarrior-cli --user-data-dir /var/lib/noobwarrior -c "server status"
+sudo -u noobwarrior ./noobwarrior --user-data-dir /var/lib/noobwarrior -c "server status"
 ```
 
 You can pass `-c` more than once. The exit code is 1 if any of them failed, so this also works in scripts. If no server is running, the commands run in a new process that exits when they're done, without starting the emulator. `--local` always does that, even when a server is running.
@@ -60,7 +69,7 @@ You can pass `-c` more than once. The exit code is 1 if any of them failed, so t
 `--attach` opens a shell on the running server instead:
 
 ```sh
-sudo -u noobwarrior ./noobwarrior-cli --user-data-dir /var/lib/noobwarrior --attach
+sudo -u noobwarrior ./noobwarrior --user-data-dir /var/lib/noobwarrior --attach
 ```
 
 Anyone who can open the socket gets full control of the server, the same as if they were sitting at the machine. Only the server's own user and group can use it. To let someone else in, add them to the `noobwarrior` group. You can also put the socket somewhere else with `--socket`, as long as the path stays under about 100 characters.
@@ -99,10 +108,10 @@ Over SSH or in the control panel, `account` follows the same rules as the websit
 On a fresh server, make yourself an account and give it the top rank:
 
 ```sh
-noobwarrior-cli -c "account create yourname - operator"
+noobwarrior -c "account create yourname - operator"
 ```
 
-For the system service, run it as the service's user and point it at the service's data, like the examples above: `sudo -u noobwarrior ./noobwarrior-cli --user-data-dir /var/lib/noobwarrior -c "..."`. Then sign in on the website and change the password to one you'll remember.
+For the system service, run it as the service's user and point it at the service's data, like the examples above: `sudo -u noobwarrior ./noobwarrior --user-data-dir /var/lib/noobwarrior -c "..."`. Then sign in on the website and change the password to one you'll remember.
 
 # Managing databases
 `db` controls which databases are mounted. The one at the top of the list, index 0, is the master database, where accounts live.

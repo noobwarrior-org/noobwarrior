@@ -1,0 +1,37 @@
+pkgname=noobwarrior-git
+pkgver=0.1.r138.g8b54e83b
+pkgrel=1
+pkgdesc="An all-in-one toolkit for everyone's favorite block game"
+arch=(x86_64 aarch64)
+url="https://github.com/noobWarrior-org/noobWarrior"
+license=(LGPL-3.0-only)
+depends=(openssl glib2 libsecret libssh2 bzip2 xz gcc-libs glibc qt6-base qt6-multimedia libglvnd)
+makedepends=(git git-lfs cmake ninja pkgconf)
+provides=(noobwarrior)
+conflicts=(noobwarrior)
+options=(!lto !debug)
+source=("noobwarrior::git+https://github.com/noobWarrior-org/noobWarrior.git")
+sha256sums=('SKIP')
+
+pkgver() {
+    cd noobwarrior
+    git describe --long --tags | sed 's/^v//;s/\([^-]*-g\)/r\1/;s/-/./g'
+}
+
+prepare() {
+    cd noobwarrior
+    git remote set-url origin "$url.git"
+    git lfs install --local
+    git lfs pull
+}
+
+build() {
+    cmake -S noobwarrior -B build -G Ninja \
+        -DCMAKE_BUILD_TYPE=Release \
+        $(cat noobwarrior/Ports/Common/cmake-options.txt)
+    cmake --build build
+}
+
+package() {
+    "$srcdir/noobwarrior/Ports/Common/install.sh" "$srcdir/build" "$pkgdir"
+}

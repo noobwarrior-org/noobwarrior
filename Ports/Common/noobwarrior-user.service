@@ -1,0 +1,17 @@
+[Unit]
+Description=noobWarrior server
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=notify
+ExecStart=/opt/noobwarrior/noobwarrior --service
+ExecReload=/bin/kill -HUP $MAINPID
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=30
+LimitNOFILE=65536
+#WatchdogSec=120
+
+[Install]
+WantedBy=default.target

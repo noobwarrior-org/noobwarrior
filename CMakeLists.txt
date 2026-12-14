@@ -61,6 +61,15 @@ if (ANDROID)
     set(NOOBWARRIOR_TARGET_ANDROIDRUNTIME OFF CACHE BOOL "" FORCE)
 endif()
 
+# Linux and BSD packages ship the CLI as the main "noobwarrior" command.
+if (CMAKE_SYSTEM_NAME MATCHES "Linux|BSD|DragonFly")
+    set(NOOBWARRIOR_CLI_OUTPUT_NAME "noobwarrior")
+    set(NOOBWARRIOR_GUI_OUTPUT_NAME "noobwarrior-gui")
+else()
+    set(NOOBWARRIOR_CLI_OUTPUT_NAME "noobwarrior-cli")
+    set(NOOBWARRIOR_GUI_OUTPUT_NAME "noobwarrior")
+endif()
+
 if (NOOBWARRIOR_TARGET_CORE)
     add_subdirectory(Core)
 endif()

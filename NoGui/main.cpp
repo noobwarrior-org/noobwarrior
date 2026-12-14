@@ -73,7 +73,7 @@ struct Options {
 };
 
 constexpr const char *kUsage =
-    "Usage: noobwarrior-cli [options]\n"
+    "Usage: " NOOBWARRIOR_CLI_NAME " [options]\n"
     "\n"
     "With no options, starts the server emulator and opens an interactive shell.\n"
     "\n"
@@ -276,7 +276,7 @@ std::optional<int> ConnectControlSocket(const std::filesystem::path &path) {
     return fd;
 }
 
-// Lets another noobwarrior-cli run shell commands in this process, as the host.
+// Lets another CLI process run shell commands in this process, as the host.
 class ControlServer {
 public:
     explicit ControlServer(NoobWarrior::Core *core) : mCore(core) {}

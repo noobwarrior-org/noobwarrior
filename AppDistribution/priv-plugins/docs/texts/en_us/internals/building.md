@@ -25,8 +25,8 @@ The build names differ from the target names:
 
 | Target | Output |
 | --- | --- |
-| `NoobWarrior.QtGui` | `noobwarrior` |
-| `NoobWarrior.NoGui` | `noobwarrior-cli` |
+| `NoobWarrior.QtGui` | `noobwarrior-gui` on Linux and BSD, `noobwarrior` elsewhere |
+| `NoobWarrior.NoGui` | `noobwarrior` on Linux and BSD, `noobwarrior-cli` elsewhere |
 | `NoobWarrior.Hook` | `noobhook_x86-64` or `noobhook_x86` |
 | `NoobWarrior.Injector` | `noobhook_x86-64_injector` or `noobhook_x86_injector` |
 | `NoobWarrior.LocalRccLoader` | `noobhook_x86-64_localrcc` |
@@ -74,7 +74,7 @@ Six tests fail on a clean tree. They aren't caused by whatever you're changing:
 - `XmlAppendSemantics.RoutesServerScripts`
 
 # Trying changes
-`noobwarrior-cli` runs the same servers as the desktop app, so either one works for anything served over HTTP. Its build doesn't copy the plugins, so run it from a folder that has them, such as `build/QtGui/`. `--no-shell` is for batch scripts. It runs the commands from stdin with no prompts, doesn't start the emulator, and exits with 1 if any command failed. Like everything else, its log lines go to stderr, so stdout carries only what the commands print.
+The CLI runs the same servers as the desktop app, so either one works for anything served over HTTP. Its build doesn't copy the plugins, so run it from a folder that has them, such as `build/QtGui/`. `--no-shell` is for batch scripts. It runs the commands from stdin with no prompts, doesn't start the emulator, and exits with 1 if any command failed. Like everything else, its log lines go to stderr, so stdout carries only what the commands print.
 
 Typing `lua` in the shell opens a Luau prompt with the same libraries plugins get, such as `core` and `reg`. It prints the value of anything you type, reads more lines until a block like `function ... end` is finished, and keeps your globals until the session ends. `lua <code>` runs a single line instead. Code is stopped after `shell.lua_time_limit` seconds (10 by default) so an endless loop can't freeze the servers. Using it needs the `control_panel.execute` permission. The shell can also be reached over SSH; see [Shell](/internals/shell).
 

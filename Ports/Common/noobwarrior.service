@@ -1,0 +1,23 @@
+[Unit]
+Description=noobWarrior server
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=notify
+User=noobwarrior
+Group=noobwarrior
+StateDirectory=noobwarrior
+StateDirectoryMode=0750
+Environment=HOME=%S/noobwarrior
+ExecStart=/opt/noobwarrior/noobwarrior --service --user-data-dir %S/noobwarrior
+ExecReload=/bin/kill -HUP $MAINPID
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=30
+LimitNOFILE=65536
+#WatchdogSec=120
+#AmbientCapabilities=CAP_NET_BIND_SERVICE
+
+[Install]
+WantedBy=multi-user.target

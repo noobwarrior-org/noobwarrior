@@ -128,9 +128,9 @@ jobs:
       - name: Stage build artifact
         run: |
           mkdir -p dist/linux
-          cp build/QtGui/noobwarrior dist/linux/
+          cp build/QtGui/noobwarrior-gui dist/linux/
           cp build/QtGui/noobwarrior-android dist/linux/
-          cp build/NoGui/noobwarrior-cli dist/linux/
+          cp build/NoGui/noobwarrior dist/linux/
           cp -r AppDistribution/. dist/linux/
 
       - name: Upload build artifact
@@ -437,7 +437,7 @@ jobs:
             cp -f artifacts/noobwarrior-hooks/* "release/noobwarrior-${platform}/"
           done
 
-          chmod +x release/noobwarrior-linux-x86_64/noobwarrior release/noobwarrior-linux-x86_64/noobwarrior-android release/noobwarrior-linux-x86_64/noobwarrior-cli
+          chmod +x release/noobwarrior-linux-x86_64/noobwarrior-gui release/noobwarrior-linux-x86_64/noobwarrior-android release/noobwarrior-linux-x86_64/noobwarrior
           chmod +x release/noobwarrior-macos-arm64/noobwarrior release/noobwarrior-macos-arm64/noobwarrior-android release/noobwarrior-macos-arm64/noobwarrior-cli
 
       - name: Upload Linux bundle

@@ -1,0 +1,146 @@
+name: Linux packages
+
+on:
+  push:
+    branches: [master, main]
+    tags: ["v*"]
+  pull_request:
+    paths:
+      - "Ports/**"
+      - ".github/workflows/packages.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: packages-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  source:
+    name: Source tarball
+    runs-on: ubuntu-24.04
+    outputs:
+      tarball: ${{ steps.tarball.outputs.name }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          lfs: true
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            cmake ninja-build pkg-config libssl-dev libglib2.0-dev libsecret-1-dev \
+            libssh2-1-dev libbz2-dev liblzma-dev libgl-dev qt6-base-dev qt6-multimedia-dev
+
+      - name: Make source tarball
+        id: tarball
+        run: |
+          path="$(Ports/Common/make-source-tarball.sh "${RUNNER_TEMP}/dist" | tail -n1)"
+          echo "name=$(basename "$path")" >> "$GITHUB_OUTPUT"
+
+      - name: Upload source tarball
+        uses: actions/upload-artifact@v4
+        with:
+          name: noobwarrior-source
+          path: ${{ runner.temp }}/dist/*.tar.gz
+          compression-level: 0
+
+  deb:
+    name: Debian package
+    needs: source
+    runs-on: ubuntu-24.04
+    container: debian:trixie
+    steps:
+      - name: Install dependencies
+        run: |
+          apt-get update
+          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+            build-essential devscripts debhelper cmake ninja-build pkgconf git \
+            libssl-dev libglib2.0-dev libsecret-1-dev libssh2-1-dev libbz2-dev liblzma-dev \
+            libgl-dev qt6-base-dev qt6-multimedia-dev
+
+      - name: Download source tarball
+        uses: actions/download-artifact@v4
+        with:
+          name: noobwarrior-source
+          path: src
+
+      - name: Build
+        run: |
+          tar -xzf "src/${{ needs.source.outputs.tarball }}" -C src
+          src/noobwarrior-*/Ports/Debian/build.sh "src/${{ needs.source.outputs.tarball }}"
+          mkdir -p out && mv src/noobwarrior-*/Ports/dist/*.deb out/
+
+      - name: Upload package
+        uses: actions/upload-artifact@v4
+        with:
+          name: noobwarrior-deb
+          path: out/*.deb
+
+  rpm:
+    name: Fedora package
+    needs: source
+    runs-on: ubuntu-24.04
+    container: fedora:45
+    steps:
+      - name: Install dependencies
+        run: |
+          dnf install -y rpm-build systemd-rpm-macros cmake ninja-build gcc-c++ libstdc++-static git \
+            openssl-devel glib2-devel libsecret-devel libssh2-devel bzip2-devel xz-devel \
+            libglvnd-devel qt6-qtbase-devel qt6-qtmultimedia-devel
+
+      - name: Download source tarball
+        uses: actions/download-artifact@v4
+        with:
+          name: noobwarrior-source
+          path: src
+
+      - name: Build
+        run: |
+          tar -xzf "src/${{ needs.source.outputs.tarball }}" -C src
+          src/noobwarrior-*/Ports/RedHat/build.sh "src/${{ needs.source.outputs.tarball }}"
+          mkdir -p out && mv src/noobwarrior-*/Ports/dist/*.rpm out/
+
+      - name: Upload package
+        uses: actions/upload-artifact@v4
+        with:
+          name: noobwarrior-rpm
+          path: out/*.rpm
+
+  arch:
+    name: Arch package
+    runs-on: ubuntu-24.04
+    container: archlinux:base-devel
+    steps:
+      - name: Install dependencies
+        run: |
+          pacman -Syu --noconfirm --needed git git-lfs cmake ninja pkgconf \
+            openssl glib2 libsecret libssh2 bzip2 xz qt6-base qt6-multimedia libglvnd
+
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          lfs: true
+          fetch-depth: 0
+
+      # makepkg -e builds the checked-out commit instead of cloning master.
+      - name: Build
+        run: |
+          useradd -m builder
+          mkdir -p /build/src
+          cp Ports/Arch/PKGBUILD /build/
+          cp -a "$GITHUB_WORKSPACE" /build/src/noobwarrior
+          chown -R builder:builder /build
+          cd /build
+          su builder -c "makepkg -e --noconfirm"
+          mkdir -p "$GITHUB_WORKSPACE/out" && mv /build/*.pkg.tar.zst "$GITHUB_WORKSPACE/out/"
+
+      - name: Upload package
+        uses: actions/upload-artifact@v4
+        with:
+          name: noobwarrior-pkg
+          path: out/*.pkg.tar.zst

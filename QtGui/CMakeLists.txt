@@ -118,7 +118,7 @@ endif()
 add_executable(NoobWarrior.QtGui)
 target_sources(NoobWarrior.QtGui PRIVATE ${SOURCES})
 set_target_properties(NoobWarrior.QtGui PROPERTIES
-    OUTPUT_NAME "noobwarrior"
+    OUTPUT_NAME "${NOOBWARRIOR_GUI_OUTPUT_NAME}"
     WIN32_EXECUTABLE ON
 )
 target_link_libraries(NoobWarrior.QtGui PUBLIC NoobWarrior.Core NoobWarrior.QtShared Qt6::Core Qt6::Widgets Qt6::Multimedia Qt6::MultimediaWidgets Qt6::Network)

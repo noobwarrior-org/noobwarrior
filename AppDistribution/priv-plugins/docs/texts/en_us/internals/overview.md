@@ -6,7 +6,7 @@ These pages explain how noobWarrior works inside, for people changing its code. 
 | --- | --- |
 | `Core/` | The whole program as a library, `NoobWarrior.Core`. Everything below is a front end or helper around it. |
 | `QtGui/` | The desktop app (`noobwarrior`). |
-| `NoGui/` | The command-line app (`noobwarrior-cli`). |
+| `NoGui/` | The command-line app (`noobwarrior` on Linux and BSD, `noobwarrior-cli` elsewhere). |
 | `AndroidApp/` | The Android app, built with Gradle around the same CMake project. Only Core is built for it. |
 | `Hook/` | `noobhook.dll`, loaded into Roblox. Windows only, built with MSVC. |
 | `Injector/` | Starts Roblox and loads the hook into it. Windows only. |

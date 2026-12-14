@@ -1,0 +1,27 @@
+Source: noobwarrior
+Section: games
+Priority: optional
+Maintainer: noobWarrior Developers <noobwarrior@localhost>
+Build-Depends: debhelper-compat (= 13),
+               cmake (>= 3.22),
+               ninja-build,
+               g++ (>= 4:14),
+               pkgconf,
+               git,
+               libssl-dev,
+               libglib2.0-dev,
+               libsecret-1-dev,
+               libssh2-1-dev,
+               libbz2-dev,
+               liblzma-dev,
+               libgl-dev,
+               qt6-base-dev,
+               qt6-multimedia-dev
+Standards-Version: 4.7.0
+Homepage: https://github.com/noobWarrior-org/noobWarrior
+Rules-Requires-Root: no
+
+Package: noobwarrior
+Architecture: amd64 arm64
+Depends: ${shlibs:Depends}, ${misc:Depends}
+Description: An all-in-one toolkit for everyone's favorite block game

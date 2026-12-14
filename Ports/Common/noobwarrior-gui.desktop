@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=noobWarrior
+Comment=A self-contained toolkit & decentralized platform for everything Roblox
+Exec=noobwarrior-gui
+Icon=/usr/share/pixmaps/noobwarrior.png
+Terminal=false
+Categories=Game;Development;Network;

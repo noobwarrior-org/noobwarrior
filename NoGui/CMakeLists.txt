@@ -1,4 +1,5 @@
 add_executable(NoobWarrior.NoGui main.cpp)
-set_target_properties(NoobWarrior.NoGui PROPERTIES OUTPUT_NAME "noobwarrior-cli")
+set_target_properties(NoobWarrior.NoGui PROPERTIES OUTPUT_NAME "${NOOBWARRIOR_CLI_OUTPUT_NAME}")
+target_compile_definitions(NoobWarrior.NoGui PRIVATE NOOBWARRIOR_CLI_NAME="${NOOBWARRIOR_CLI_OUTPUT_NAME}")
 target_include_directories(NoobWarrior.NoGui PUBLIC ${CMAKE_SOURCE_DIR}/Core)
 target_link_libraries(NoobWarrior.NoGui NoobWarrior.Core)

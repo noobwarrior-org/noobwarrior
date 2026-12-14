@@ -1,5 +1,5 @@
 # Shell
-The shell is the command line you get in `noobwarrior-cli`, over SSH and in the control panel. Everything it runs goes through a `Console` (`Console/Console.h`), and each place that offers a shell makes its own: the CLI makes one for its terminal, the SSH server one per session, and the control panel one per open terminal.
+The shell is the command line you get in the CLI (`noobwarrior` on Linux and BSD, `noobwarrior-cli` elsewhere), over SSH and in the control panel. Everything it runs goes through a `Console` (`Console/Console.h`), and each place that offers a shell makes its own: the CLI makes one for its terminal, the SSH server one per session, and the control panel one per open terminal.
 
 # Consoles
 A console reads one line at a time through `SubmitLine()` and writes to whatever `std::ostream` it was given. It doesn't read input itself, so the program hosting it decides where lines come from. The CLI hands over lines from a thread reading stdin, and the SSH server hands over lines from the network.
@@ -18,7 +18,7 @@ A command can take over the console's input with `PushMode()` until it calls `Po
 `db` goes through `EmuDbManager` and calls `SaveMountsToRegistry()` after each change, the way the Database dialog does. A database a plugin requires can't be unmounted.
 
 # The control socket
-`noobwarrior-cli` listens on a Unix socket, `<userdata>/control.sock` by default, whenever it starts the emulator (in `--service` mode or with an interactive shell). This lets `noobwarrior-cli -c` and `--attach` run commands in a server that's already running, instead of opening the same databases and registry in a second process.
+The CLI listens on a Unix socket, `<userdata>/control.sock` by default, whenever it starts the emulator (in `--service` mode or with an interactive shell). This lets `-c` and `--attach` run commands in a server that's already running, instead of opening the same databases and registry in a second process.
 
 The listener runs on the core's event loop like everything else. Each connection gets its own non-interactive console running as the host. The socket is created with mode 0660, so access to it is controlled by file permissions. The server reads newline-terminated lines, runs each one, and sends back its output followed by a line made of `\x1e` and the console's failure count so far. The client prints everything up to that line, then sends the next command. It exits with 1 if the last count it got was above zero. The server closes the connection once the console stops (after `exit`) and its output has been sent.
 
