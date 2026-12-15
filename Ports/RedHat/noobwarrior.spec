@@ -72,6 +72,7 @@ rm -rf %{buildroot}%{_datadir}/licenses
 %license LICENSE
 %dir /opt/noobwarrior
 /opt/noobwarrior/noobwarrior
+/opt/noobwarrior/databases
 /opt/noobwarrior/lang
 /opt/noobwarrior/plugins
 /opt/noobwarrior/priv-plugins
