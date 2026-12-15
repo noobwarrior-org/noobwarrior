@@ -412,6 +412,15 @@ SqlDb::Response EmuDbManager::RetrieveAssetData(int64_t id, int version, std::ve
     return SqlDb::Response::NotFound;
 }
 
+std::optional<int> EmuDbManager::GetLatestAssetVersion(int64_t id) {
+    for (EmuDb* db : mMountedDatabases)
+        if (auto version = db->GetLatestAssetVersion(id))
+            return version;
+    if (mTemporaryDatabase != nullptr)
+        return mTemporaryDatabase->GetLatestAssetVersion(id);
+    return std::nullopt;
+}
+
 std::optional<int64_t> EmuDbManager::GetUniverseIdForPlace(int64_t placeId) {
     for (EmuDb* db : mMountedDatabases) {
         if (auto universeId = db->GetUniverseIdForPlace(placeId))

@@ -421,6 +421,7 @@ public:
     // Version zero selects the latest available version, matching RetrieveAssetData.
     SqlDb::Response RetrieveAssetDataHash(int64_t id, int version, std::string *hashOutput);
     SqlDb::Response RetrieveAssetData(int64_t id, int version, std::vector<unsigned char> *dataOutput, std::string *hashOutput = nullptr);
+    std::optional<int> GetLatestAssetVersion(int64_t id);
 
     // Like RetrieveAssetData, but additionally un-gzips the body when it's gzip-encoded (some Roblox
     // asset bodies, e.g. audio/video pulled from assetdelivery, are stored gzipped). Returns data

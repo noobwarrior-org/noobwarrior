@@ -81,6 +81,7 @@
 #include "UserProfilesHandler.h"
 #include "PlaceDetailsHandler.h"
 #include "PlaceUniverseHandler.h"
+#include "OpenCloudAssetHandler.h"
 #include "MarketplaceProductInfoHandler.h"
 #include "ToolboxServiceHandler.h"
 #include "IdeToolboxHandler.h"
@@ -442,6 +443,7 @@ private:
     UserProfilesHandler mUserProfilesHandler;
     PlaceDetailsHandler mPlaceDetailsHandler;
     PlaceUniverseHandler mPlaceUniverseHandler;
+    OpenCloudAssetHandler mOpenCloudAssetHandler;
     MarketplaceProductInfoHandler mMarketplaceProductInfoHandler;
     ToolboxServiceHandler mToolboxServiceHandler;
     IdeToolboxHandler mIdeToolboxHandler;

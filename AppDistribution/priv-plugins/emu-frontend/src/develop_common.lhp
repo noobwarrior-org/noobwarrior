@@ -17,7 +17,7 @@ local IMAGE_FILES = { ".png", ".jpg", ".jpeg", ".bmp", ".gif" }
 
 develop.CREATION_CATS = {
     { Key = "games",      Label = "Games",       Singular = "Game",      Kind = "Game",  Permission = "ugc.dev.games",
-      Files = PLACE_FILES, Format = "roblox", MaxBytes = 100 * MB, FileLabel = "place file" },
+      Files = PLACE_FILES, Format = "roblox", MaxBytes = 100 * MB, FileLabel = "place file", OptionalFile = true },
     { Key = "places",     Label = "Places",      Singular = "Place",     Kind = "Asset", Types = { 9 },  Permission = "ugc.dev.games",
       Files = PLACE_FILES, Format = "roblox", MaxBytes = 100 * MB, FileLabel = "place file" },
     { Key = "models",     Label = "Models",      Singular = "Model",     Kind = "Asset", Types = { 10 }, Permission = "ugc.dev.models",

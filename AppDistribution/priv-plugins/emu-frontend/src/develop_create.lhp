@@ -57,6 +57,8 @@ end
         <p class="dv-muted"><?lua
             if cat.NeedsGame then
                 echo(string.format("Icons are optional and must be a %s image smaller than %s.", esc(develop.files_text(cat)), develop.size_text(cat.MaxBytes)))
+            elseif cat.OptionalFile then
+                echo(string.format("Place files are optional. Uploads must be a %s file smaller than %s.", esc(cat.Singular:lower()), esc(develop.files_text(cat)), develop.size_text(cat.MaxBytes)))
             else
                 echo(string.format("%s uploads must be a %s file smaller than %s.", esc(cat.Singular), esc(develop.files_text(cat)), develop.size_text(cat.MaxBytes)))
             end
@@ -76,8 +78,8 @@ end
                 </label>
             <?lua end ?>
 
-            <label class="dv-field"><span>Find your <?lua echo(esc(cat.FileLabel)) ?></span>
-                <input type="file" name="file" accept="<?lua echo(esc(develop.files_text(cat):gsub(' ', ''))) ?>"<?lua echo(cat.NeedsGame and "" or " required") ?>>
+            <label class="dv-field"><span>Find your <?lua echo(esc(cat.FileLabel)) ?><?lua if cat.OptionalFile then echo(' <span class="dv-muted">(optional)</span>') end ?></span>
+                <input type="file" name="file" accept="<?lua echo(esc(develop.files_text(cat):gsub(' ', ''))) ?>"<?lua echo((cat.NeedsGame or cat.OptionalFile) and "" or " required") ?>>
             </label>
 
             <label class="dv-field"><span><?lua echo(esc(cat.Singular)) ?> Name</span>

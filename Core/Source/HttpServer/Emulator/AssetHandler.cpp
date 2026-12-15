@@ -27,6 +27,7 @@
 #include <cpr/cpr.h>
 
 #include <NoobWarrior/HttpServer/Emulator/AssetHandler.h>
+#include <NoobWarrior/HttpServer/Emulator/BuiltinPlaces.h>
 #include <NoobWarrior/HttpServer/Emulator/ServerEmulator.h>
 #include <NoobWarrior/NoobWarrior.h>
 
@@ -720,6 +721,15 @@ void AssetHandler::OnRequest(evhttp_request *req, void *userdata) {
     // from disk just to discard it for every mip level.
     SqlDb::Response res = bypassForMaterial ? SqlDb::Response::NotFound
                                            : mEmuDbManager->RetrieveAssetData(id, ver, &data, &hash);
+
+    if (res != SqlDb::Response::Success && !bypassForMaterial) {
+        if (const std::vector<unsigned char> *builtin = BuiltinPlaces::Find(id)) {
+            if (TrafficRecorder *recorder = mServerEmulator->GetTrafficRecorder(); recorder->IsEnabled())
+                recorder->SetNote(req, "Built-in place");
+            ReplyWithAsset(req, SqlDb::Response::Success, *builtin, "");
+            return;
+        }
+    }
 
     const char *localOnly = evhttp_find_header(&headers, "localOnly");
     if (localOnly && std::string_view(localOnly) == "true") {

@@ -35,6 +35,7 @@
 #include <NoobWarrior/HttpServer/Emulator/ServerEmulator.h>
 #include <NoobWarrior/HttpServer/Emulator/AvatarAppearance.h>
 #include <NoobWarrior/HttpServer/Emulator/AuthUtil.h>
+#include <NoobWarrior/HttpServer/Emulator/BuiltinPlaces.h>
 #include <NoobWarrior/Shell/WebShell.h>
 #include <NoobWarrior/Chat/ChatHub.h>
 #include <NoobWarrior/FileSystem/FileBrowser.h>
@@ -1587,6 +1588,10 @@ int LuaState::Open() {
     });
     coreLib.set_function("GetMasterDatabase", [this]() -> EmuDb* {
         return mCore->GetEmuDbManager()->GetMasterDatabase();
+    });
+    coreLib.set_function("GetBaseplatePlaceData", []() -> std::string {
+        const std::vector<unsigned char> &data = BuiltinPlaces::Baseplate();
+        return std::string(data.begin(), data.end());
     });
     coreLib.set_function("HasWasmClient", [this]() -> bool {
         return mCore->GetWasmClientDir().has_value();

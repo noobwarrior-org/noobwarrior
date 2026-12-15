@@ -1888,6 +1888,16 @@ SqlDb::Response EmuDb::RemovePlaceFromUniverse(int64_t universeId, int64_t place
 	}
 }
 
+std::optional<int> EmuDb::GetLatestAssetVersion(int64_t id) {
+    if (Fail()) return std::nullopt;
+    Statement stmt = PrepareStatement("SELECT MAX(Version) FROM AssetData WHERE Id = ?;");
+    if (stmt.Fail()) return std::nullopt;
+    stmt.Bind(1, id);
+    if (stmt.Step() != SQLITE_ROW || stmt.IsColumnIndexNull(0))
+        return std::nullopt;
+    return stmt.GetIntFromColumnIndex(0);
+}
+
 std::optional<int64_t> EmuDb::GetUniverseIdForPlace(int64_t placeId) {
 	if (Fail()) return std::nullopt;
 

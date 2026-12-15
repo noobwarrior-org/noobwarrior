@@ -136,6 +136,7 @@ public:
     bool CacheAssetInTemporary(int64_t id, const std::vector<unsigned char> &data);
 
     SqlDb::Response RetrieveAssetData(int64_t id, int version, std::vector<unsigned char> *dataOutput, std::string *hashOutput = nullptr);
+    std::optional<int> GetLatestAssetVersion(int64_t id);
 
     // The blob key alone
     SqlDb::Response RetrieveAssetDataHash(int64_t id, int version, std::string *hashOutput);

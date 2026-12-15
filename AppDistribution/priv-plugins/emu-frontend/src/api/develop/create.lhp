@@ -48,7 +48,7 @@ local now = os.time()
 
 local file = _FILES["file"]
 local hasFile = file ~= nil and file.data ~= nil and #file.data > 0
-if hasFile or not cat.NeedsGame then
+if hasFile or not (cat.NeedsGame or cat.OptionalFile) then
     local ok, err = develop.check_file(cat, file)
     if not ok then fail(err) end
 end
@@ -111,7 +111,7 @@ if cat.Kind == "Game" then
     local placeId = add(ItemType.Asset, { Name = name, Description = description ~= "" and description or nil, Type = 9, Public = public })
     local universeId = add(ItemType.Universe, { Name = name, StartPlaceId = placeId, Active = 1, Visits = 0 })
     linkPlace(universeId, placeId)
-    attachAsync(placeId, file.data)
+    attachAsync(placeId, hasFile and file.data or core.GetBaseplatePlaceData())
     message = string.format("Created your game \"%s\".", name)
 elseif cat.Kind == "Badge" or cat.Kind == "Pass" then
     local row = { Name = name, Description = description ~= "" and description or nil, UniverseId = tonumber(universe.Id) }

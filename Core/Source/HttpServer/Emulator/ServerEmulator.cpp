@@ -145,6 +145,7 @@ ServerEmulator::ServerEmulator(Core *core) : HttpServer(core, "ServerEmulator"),
     mUserProfilesHandler(this),
     mPlaceDetailsHandler(mCore->GetEmuDbManager()),
     mPlaceUniverseHandler(this, mCore->GetEmuDbManager()),
+    mOpenCloudAssetHandler(this, mCore->GetEmuDbManager()),
     mMarketplaceProductInfoHandler(this, mCore->GetEmuDbManager()),
     mToolboxServiceHandler(this, mCore->GetEmuDbManager()),
     mIdeToolboxHandler(mCore->GetEmuDbManager()),
@@ -426,6 +427,8 @@ void ServerEmulator::SetupHandlers() {
     SetRequestHandler("/v1/games/multiget-playability-status", &mPlaceDetailsHandler);
     SetRequestHandler("/universes/v1/places/:placeId/universe", &mPlaceUniverseHandler);
     SetRequestHandler("/v1/places/:placeId/universe", &mPlaceUniverseHandler);
+    SetRequestHandler("/assets/user-auth/v1/assets/:assetId", &mOpenCloudAssetHandler);
+    SetRequestHandler("/assets/v1/assets/:assetId", &mOpenCloudAssetHandler);
 
     // MarketplaceService:GetProductInfo used the api.roblox.com query endpoint in older scripts.
     // Studio's GetProductInfoV2 path requests the same response shape from economy.roblox.com.

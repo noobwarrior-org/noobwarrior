@@ -448,6 +448,8 @@ target_sources(NoobWarrior.Core PRIVATE
     Source/HttpServer/Emulator/TeleportAuthorizeHandler.cpp
     Source/Video/VideoTranscoder.cpp
     Source/HttpServer/Emulator/AssetHandler.cpp
+    Source/HttpServer/Emulator/BuiltinPlaces.cpp
+    Source/HttpServer/Emulator/OpenCloudAssetHandler.cpp
     Source/HttpServer/Emulator/MaterialTexture.cpp
     Source/HttpServer/Emulator/VideoHandler.cpp
     Source/HttpServer/Emulator/AssetBatchHandler.cpp
