@@ -41,12 +41,16 @@
 #include <vector>
 
 #include "SourceEditorContainer.h"
+#include "Sdk/ChangeHistory.h"
 
 namespace NoobWarrior {
 class CodeEditorWidget;
 class EmuDb;
 
 QIcon StudioIconForClassName(const std::string& className, bool isService);
+std::vector<size_t> InstancePathOf(Roblox::RobloxFile* file, Roblox::Instance* instance);
+Roblox::Instance* ResolveInstancePath(Roblox::RobloxFile* file, const std::vector<size_t>& path);
+void MoveChildToIndex(Roblox::Instance* parent, Roblox::Instance* child, size_t index);
 
 class ExplorerWidget : public QWidget {
     Q_OBJECT
@@ -66,6 +70,11 @@ public:
 
     // Re-reads one instance's display name after a rename.
     void RefreshInstanceLabel(Roblox::Instance* instance);
+    void RefreshFileNode(Roblox::RobloxFile* file);
+
+    void SetChangeHistoryResolver(std::function<ChangeHistory*(Roblox::RobloxFile*)> resolver) {
+        mHistoryResolver = std::move(resolver);
+    }
 
     // Where script sources open. Unset = a standalone editor window.
     void SetSourceEditorHost(SourceEditorTabHost host) { mSourceEditorHost = std::move(host); }
@@ -99,7 +108,6 @@ signals:
 private:
     void ApplyFilter(const QString& text);
     QTreeWidgetItem* AddInstanceRecursive(Roblox::Instance* instance, QTreeWidgetItem* parentItem);
-    void RefreshFileNode(Roblox::RobloxFile* file);
     QTreeWidgetItem* RootItemForFile(Roblox::RobloxFile* file) const;
     Roblox::RobloxFile* FileForItem(QTreeWidgetItem* item) const;
     void ShowContextMenu(const QPoint& point);
@@ -113,6 +121,7 @@ private:
     std::vector<Roblox::RobloxFile*> mFiles;
     bool mOpenMenuEnabled { false };
     SourceEditorTabHost mSourceEditorHost;
+    std::function<ChangeHistory*(Roblox::RobloxFile*)> mHistoryResolver;
     std::map<Roblox::Instance*, QPointer<SourceEditorContainer>> mSourceEditors;
 };
 }

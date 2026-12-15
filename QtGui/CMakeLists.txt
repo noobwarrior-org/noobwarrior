@@ -45,6 +45,7 @@ set(SOURCES
     OnlineWindow/ServerLoginDialog.cpp
     OnlineWindow/MasterLoginDialog.cpp
     Sdk/Sdk.cpp
+    Sdk/ChangeHistory.cpp
     Sdk/ModelViewerWidget.cpp
     Sdk/WelcomeWidget.cpp
     Sdk/FileManagerWidget.cpp

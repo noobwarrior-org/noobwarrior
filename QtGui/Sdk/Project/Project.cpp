@@ -60,6 +60,9 @@ std::filesystem::path Project::GetFilePath() {
 void Project::OnShown() { }
 void Project::OnHidden() { }
 
+ChangeHistory* Project::GetChangeHistory() { return &mChangeHistory; }
+void Project::OnHistoryApplied() { }
+
 void Project::TryClose() {
 
 }

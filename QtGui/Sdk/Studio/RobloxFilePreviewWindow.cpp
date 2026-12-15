@@ -30,7 +30,11 @@
 #include <QTimer>
 #include <QMenuBar>
 #include <QFileDialog>
+#include <QKeyEvent>
+#include <QLineEdit>
 #include <QMessageBox>
+#include <QPlainTextEdit>
+#include <QTextEdit>
 #include <BusyDialog.h>
 
 using namespace NoobWarrior;
@@ -99,6 +103,22 @@ RobloxFilePreviewWindow::RobloxFilePreviewWindow(std::unique_ptr<Roblox::RobloxF
             Save(path);
     });
 
+    QMenu* editMenu = menuBar()->addMenu("&Edit");
+    mUndoAction = editMenu->addAction(QIcon(":/images/silk/arrow_undo.png"), "Undo");
+    mUndoAction->setShortcuts(QKeySequence::Undo);
+    mUndoAction->setEnabled(false);
+    mRedoAction = editMenu->addAction(QIcon(":/images/silk/arrow_redo.png"), "Redo");
+    mRedoAction->setShortcuts(QKeySequence::Redo);
+    mRedoAction->setEnabled(false);
+    connect(mUndoAction, &QAction::triggered, this, [this]() { ApplyHistory(false); });
+    connect(mRedoAction, &QAction::triggered, this, [this]() { ApplyHistory(true); });
+    connect(&mChangeHistory, &ChangeHistory::Changed, this, &RobloxFilePreviewWindow::UpdateUndoActions);
+
+    mExplorer->SetChangeHistoryResolver([this](Roblox::RobloxFile*) { return &mChangeHistory; });
+    mProperties->SetHistoryContext(
+        [this](Roblox::Instance*) { return mFile.get(); },
+        [this](Roblox::RobloxFile*) { return &mChangeHistory; });
+
     connect(mExplorer, &ExplorerWidget::SelectionChanged,
             [this](const std::vector<Roblox::Instance*>& instances) {
         mProperties->SetInstances(instances);
@@ -129,6 +149,57 @@ RobloxFilePreviewWindow::RobloxFilePreviewWindow(std::unique_ptr<Roblox::RobloxF
 
     mExplorer->AddFile(mFile.get(), QFileInfo(filePath).fileName());
     RefreshViewer();
+    qApp->installEventFilter(this);
+}
+
+bool RobloxFilePreviewWindow::eventFilter(QObject* watched, QEvent* event) {
+    if (event->type() == QEvent::ShortcutOverride) {
+        if (auto* widget = qobject_cast<QWidget*>(watched); widget != nullptr && isAncestorOf(widget)) {
+            bool isEditableText = false;
+            if (auto* lineEdit = qobject_cast<QLineEdit*>(widget))
+                isEditableText = !lineEdit->isReadOnly();
+            else if (auto* plainEdit = qobject_cast<QPlainTextEdit*>(widget))
+                isEditableText = !plainEdit->isReadOnly();
+            else if (auto* textEdit = qobject_cast<QTextEdit*>(widget))
+                isEditableText = !textEdit->isReadOnly();
+
+            if (isEditableText) {
+                auto* keyEvent = static_cast<QKeyEvent*>(event);
+                if (keyEvent->matches(QKeySequence::Undo) || keyEvent->matches(QKeySequence::Redo)) {
+                    event->accept();
+                    return true;
+                }
+            }
+        }
+    }
+    return QMainWindow::eventFilter(watched, event);
+}
+
+void RobloxFilePreviewWindow::UpdateUndoActions() {
+    const bool canUndo = mChangeHistory.CanUndo();
+    const bool canRedo = mChangeHistory.CanRedo();
+    mUndoAction->setEnabled(canUndo);
+    mUndoAction->setText(canUndo && !mChangeHistory.GetUndoName().isEmpty()
+        ? QString("Undo %1").arg(mChangeHistory.GetUndoName())
+        : QString("Undo"));
+    mRedoAction->setEnabled(canRedo);
+    mRedoAction->setText(canRedo && !mChangeHistory.GetRedoName().isEmpty()
+        ? QString("Redo %1").arg(mChangeHistory.GetRedoName())
+        : QString("Redo"));
+}
+
+void RobloxFilePreviewWindow::ApplyHistory(bool redo) {
+    if (redo)
+        mChangeHistory.Redo();
+    else
+        mChangeHistory.Undo();
+    mExplorer->RefreshFileNode(mFile.get());
+    mProperties->Refresh();
+    const bool dirty = !mChangeHistory.IsAtSavedPoint();
+    setWindowModified(dirty);
+    mExplorer->SetFileDirty(mFile.get(), dirty);
+    mViewerRefresh->start();
+    UpdateUndoActions();
 }
 
 void RobloxFilePreviewWindow::RefreshViewer() {
@@ -176,6 +247,7 @@ void RobloxFilePreviewWindow::Save(const QString& toPath) {
     }
     mFilePath = toPath;
     setWindowTitle(QString("%1[*] - Preview").arg(QFileInfo(toPath).fileName()));
+    mChangeHistory.MarkSaved();
     setWindowModified(false);
     mExplorer->SetFileDirty(mFile.get(), false);
 }

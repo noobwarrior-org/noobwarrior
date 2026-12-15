@@ -63,6 +63,7 @@ public:
     std::filesystem::path GetFilePath() override;
 
     bool Save() override;
+    void OnHistoryApplied() override;
 
     void OnShown() override;
     void OnHidden() override;

@@ -176,7 +176,7 @@ void ExecuteSqlDialog::Execute() {
     const char *end = cursor + sql.size();
 
     int statementCount = 0;
-    int64_t changesBefore = sqlite3_total_changes64(handle);
+    int64_t changed = 0;
 
     QStringList headers;
     QList<QStringList> rows;
@@ -216,6 +216,7 @@ void ExecuteSqlDialog::Execute() {
         for (int i = 0; i < columnCount; i++)
             headers << QString::fromUtf8(sqlite3_column_name(stmt, i));
 
+        const int64_t totalBefore = sqlite3_total_changes64(handle);
         int stepRc = SQLITE_OK;
         while ((stepRc = sqlite3_step(stmt)) == SQLITE_ROW) {
             if (rows.size() >= kMaxDisplayedRows) {
@@ -236,13 +237,15 @@ void ExecuteSqlDialog::Execute() {
             return;
         }
 
+        if (sqlite3_total_changes64(handle) > totalBefore)
+            changed += sqlite3_changes64(handle);
+
         sqlite3_finalize(stmt);
         statementCount++;
         cursor = tail;
     }
 
     const qint64 elapsed = timer.elapsed();
-    const int64_t changed = sqlite3_total_changes64(handle) - changesBefore;
 
     ClearResults();
     mResults->setColumnCount(static_cast<int>(headers.size()));

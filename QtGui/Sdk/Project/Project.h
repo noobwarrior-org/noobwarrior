@@ -23,6 +23,8 @@
 // Started on: 2/2/2026
 // Description:
 #pragma once
+#include "Sdk/ChangeHistory.h"
+
 #include <QIcon>
 #include <QTabWidget>
 #include <QMenu>
@@ -50,6 +52,9 @@ public:
 
     virtual bool Save() = 0;
 
+    ChangeHistory* GetChangeHistory();
+    virtual void OnHistoryApplied();
+
     virtual void OnShown();
     virtual void OnHidden();
 
@@ -58,5 +63,6 @@ public:
 protected:
     Sdk* mSdk;
     QTabWidget* mTabWidget;
+    ChangeHistory mChangeHistory;
 };
 }

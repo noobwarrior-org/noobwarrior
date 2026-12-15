@@ -103,6 +103,72 @@ void FocusEditor(SourceEditorContainer* editor) {
         }
     }
 }
+
+struct FsNodeSnapshot {
+    std::string Name;
+    EmuDbFileSystem::NodeType Type { EmuDbFileSystem::NodeType::File };
+    std::vector<unsigned char> Content;
+    std::optional<int> ShortcutItemType;
+    std::optional<int64_t> ShortcutItemId;
+    std::vector<FsNodeSnapshot> Children;
+};
+
+std::optional<FsNodeSnapshot> CaptureFsNode(EmuDbFileSystem& fs, int64_t id) {
+    std::optional<EmuDbFileSystem::Node> node = fs.GetNode(id);
+    if (!node)
+        return std::nullopt;
+    FsNodeSnapshot snap;
+    snap.Name = node->Name;
+    snap.Type = node->Type;
+    snap.ShortcutItemType = node->ShortcutItemType;
+    snap.ShortcutItemId = node->ShortcutItemId;
+    if (node->Type == EmuDbFileSystem::NodeType::File) {
+        fs.ReadFileContent(id, &snap.Content);
+    } else if (node->Type == EmuDbFileSystem::NodeType::Directory) {
+        for (const EmuDbFileSystem::Node& child : fs.ListChildren(id)) {
+            if (auto childSnap = CaptureFsNode(fs, child.Id))
+                snap.Children.push_back(std::move(*childSnap));
+        }
+    }
+    return snap;
+}
+
+bool RestoreFsNode(EmuDbFileSystem& fs, const FsNodeSnapshot& snap,
+                   const std::optional<int64_t>& parentId, int64_t* outId = nullptr) {
+    int64_t createdId = 0;
+    VirtualFileSystem::Response res = VirtualFileSystem::Response::Failed;
+    switch (snap.Type) {
+    case EmuDbFileSystem::NodeType::Directory:
+        res = fs.CreateDirectory(parentId, snap.Name, &createdId);
+        if (res == VirtualFileSystem::Response::Success) {
+            for (const FsNodeSnapshot& child : snap.Children) {
+                if (!RestoreFsNode(fs, child, createdId))
+                    return false;
+            }
+        }
+        break;
+    case EmuDbFileSystem::NodeType::File:
+        res = fs.CreateDocument(parentId, snap.Name, snap.Content, &createdId);
+        break;
+    case EmuDbFileSystem::NodeType::Shortcut:
+        if (snap.ShortcutItemType && snap.ShortcutItemId)
+            res = fs.CreateShortcut(parentId, snap.Name, *snap.ShortcutItemType, *snap.ShortcutItemId, &createdId);
+        break;
+    }
+    if (res != VirtualFileSystem::Response::Success)
+        return false;
+    if (outId != nullptr)
+        *outId = createdId;
+    return true;
+}
+
+ChangeHistory* FindHistory(QWidget* w, EmuDb* db) {
+    for (QWidget* cur = w; cur != nullptr; cur = cur->parentWidget()) {
+        if (auto* sdk = dynamic_cast<Sdk*>(cur))
+            return sdk->FindChangeHistoryForDb(db);
+    }
+    return nullptr;
+}
 }
 
 FileManagerWidget::FileManagerWidget(QWidget *parent) : QDockWidget(parent)
@@ -643,9 +709,19 @@ void FileManagerWidget::DoNewFolder() {
     QString name = QInputDialog::getText(this, "New Folder", "Folder name:", QLineEdit::Normal, "New Folder", &ok);
     if (!ok || name.trimmed().isEmpty())
         return;
-    if (fs->CreateDirectory(CurrentDirId(), name.trimmed().toStdString()) != VirtualFileSystem::Response::Success) {
+    const std::string trimmed = name.trimmed().toStdString();
+    const std::optional<int64_t> parentId = CurrentDirId();
+    int64_t createdId = 0;
+    if (fs->CreateDirectory(parentId, trimmed, &createdId) != VirtualFileSystem::Response::Success) {
         QMessageBox::warning(this, "New Folder", "Could not create the folder (a file with that name may already exist).");
         return;
+    }
+    EmuDb* db = fs->GetDatabase();
+    if (ChangeHistory* history = FindHistory(this, db)) {
+        auto idBox = std::make_shared<int64_t>(createdId);
+        history->Record("New Folder",
+            [db, idBox]() { EmuDbFileSystem f(db); return f.DeleteNode(*idBox) == VirtualFileSystem::Response::Success; },
+            [db, parentId, trimmed, idBox]() { EmuDbFileSystem f(db); return f.CreateDirectory(parentId, trimmed, idBox.get()) == VirtualFileSystem::Response::Success; });
     }
     Populate();
 }
@@ -658,9 +734,19 @@ void FileManagerWidget::DoNewDocument() {
     QString name = QInputDialog::getText(this, "New Document", "Document name:", QLineEdit::Normal, "New Document.txt", &ok);
     if (!ok || name.trimmed().isEmpty())
         return;
-    if (fs->CreateDocument(CurrentDirId(), name.trimmed().toStdString(), {}) != VirtualFileSystem::Response::Success) {
+    const std::string trimmed = name.trimmed().toStdString();
+    const std::optional<int64_t> parentId = CurrentDirId();
+    int64_t createdId = 0;
+    if (fs->CreateDocument(parentId, trimmed, {}, &createdId) != VirtualFileSystem::Response::Success) {
         QMessageBox::warning(this, "New Document", "Could not create the document (a file with that name may already exist).");
         return;
+    }
+    EmuDb* db = fs->GetDatabase();
+    if (ChangeHistory* history = FindHistory(this, db)) {
+        auto idBox = std::make_shared<int64_t>(createdId);
+        history->Record("New Document",
+            [db, idBox]() { EmuDbFileSystem f(db); return f.DeleteNode(*idBox) == VirtualFileSystem::Response::Success; },
+            [db, parentId, trimmed, idBox]() { EmuDbFileSystem f(db); return f.CreateDocument(parentId, trimmed, {}, idBox.get()) == VirtualFileSystem::Response::Success; });
     }
     Populate();
 }
@@ -696,10 +782,24 @@ void FileManagerWidget::DoNewShortcut() {
     if (!ok || name.trimmed().isEmpty())
         return;
 
-    if (fs->CreateShortcut(CurrentDirId(), name.trimmed().toStdString(), static_cast<int>(type), *itemId)
+    const std::string trimmed = name.trimmed().toStdString();
+    const std::optional<int64_t> parentId = CurrentDirId();
+    const int itemTypeInt = static_cast<int>(type);
+    const int64_t targetItemId = *itemId;
+    int64_t createdId = 0;
+    if (fs->CreateShortcut(parentId, trimmed, itemTypeInt, targetItemId, &createdId)
             != VirtualFileSystem::Response::Success) {
         QMessageBox::warning(this, "New Item Shortcut", "Could not create the shortcut (a file with that name may already exist).");
         return;
+    }
+    if (ChangeHistory* history = FindHistory(this, db)) {
+        auto idBox = std::make_shared<int64_t>(createdId);
+        history->Record("New Shortcut",
+            [db, idBox]() { EmuDbFileSystem f(db); return f.DeleteNode(*idBox) == VirtualFileSystem::Response::Success; },
+            [db, parentId, trimmed, itemTypeInt, targetItemId, idBox]() {
+                EmuDbFileSystem f(db);
+                return f.CreateShortcut(parentId, trimmed, itemTypeInt, targetItemId, idBox.get()) == VirtualFileSystem::Response::Success;
+            });
     }
     Populate();
 }
@@ -716,12 +816,22 @@ void FileManagerWidget::DoRename(int64_t id) {
                                          QString::fromStdString(node->Name), &ok);
     if (!ok || name.trimmed().isEmpty())
         return;
-    if (fs->RenameNode(id, name.trimmed().toStdString()) != VirtualFileSystem::Response::Success) {
+    const std::string oldName = node->Name;
+    const std::string newName = name.trimmed().toStdString();
+    if (oldName == newName)
+        return;
+    if (fs->RenameNode(id, newName) != VirtualFileSystem::Response::Success) {
         QMessageBox::warning(this, "Rename", "Could not rename (a file with that name may already exist).");
         return;
     }
     if (auto it = mOpenDocuments.find(DocumentKey { mFsDb, id }); it != mOpenDocuments.end() && it->second)
         it->second->SetBaseTitle(name.trimmed());
+    EmuDb* db = fs->GetDatabase();
+    if (ChangeHistory* history = FindHistory(this, db)) {
+        history->Record("Rename File",
+            [db, id, oldName]() { EmuDbFileSystem f(db); return f.RenameNode(id, oldName) == VirtualFileSystem::Response::Success; },
+            [db, id, newName]() { EmuDbFileSystem f(db); return f.RenameNode(id, newName) == VirtualFileSystem::Response::Success; });
+    }
     Populate();
 }
 
@@ -735,8 +845,28 @@ void FileManagerWidget::DoDelete(const std::vector<int64_t> &ids) {
     if (QMessageBox::question(this, "Delete", prompt + "\nFolders are deleted with all of their contents.",
                               QMessageBox::Yes | QMessageBox::No, QMessageBox::No) != QMessageBox::Yes)
         return;
-    for (int64_t id : ids)
-        fs->DeleteNode(id);
+    EmuDb* db = fs->GetDatabase();
+    ChangeHistory::ScopedRecording rec(FindHistory(this, db),
+        ids.size() == 1 ? QString("Delete File") : QString("Delete %1 Files").arg(ids.size()));
+    for (int64_t id : ids) {
+        std::optional<EmuDbFileSystem::Node> node = fs->GetNode(id);
+        std::optional<FsNodeSnapshot> snap = CaptureFsNode(*fs, id);
+        if (fs->DeleteNode(id) == VirtualFileSystem::Response::Success && node && snap) {
+            auto idBox = std::make_shared<int64_t>(id);
+            const std::optional<int64_t> parentId = node->ParentId;
+            FsNodeSnapshot savedSnap = std::move(*snap);
+            rec.AddAction(
+                [db, savedSnap, parentId, idBox]() {
+                    EmuDbFileSystem f(db);
+                    return RestoreFsNode(f, savedSnap, parentId, idBox.get());
+                },
+                [db, idBox]() {
+                    EmuDbFileSystem f(db);
+                    return f.DeleteNode(*idBox) == VirtualFileSystem::Response::Success;
+                });
+        }
+    }
+    rec.Commit();
     Populate();
 }
 
@@ -758,12 +888,29 @@ void FileManagerWidget::DoPaste(const std::optional<int64_t> &destDir) {
         return;
     }
 
+    EmuDb* db = fs->GetDatabase();
+    ChangeHistory::ScopedRecording rec(FindHistory(this, db),
+        mClipboardCut ? QString("Move Files") : QString("Copy Files"));
     for (int64_t id : mClipboardIds) {
-        if (mClipboardCut)
-            fs->MoveNode(id, destDir);
-        else
-            fs->CopyNode(id, destDir);
+        if (mClipboardCut) {
+            std::optional<EmuDbFileSystem::Node> node = fs->GetNode(id);
+            if (node && fs->MoveNode(id, destDir) == VirtualFileSystem::Response::Success) {
+                const std::optional<int64_t> oldParent = node->ParentId;
+                rec.AddAction(
+                    [db, id, oldParent]() { EmuDbFileSystem f(db); return f.MoveNode(id, oldParent) == VirtualFileSystem::Response::Success; },
+                    [db, id, destDir]() { EmuDbFileSystem f(db); return f.MoveNode(id, destDir) == VirtualFileSystem::Response::Success; });
+            }
+        } else {
+            int64_t copiedId = 0;
+            if (fs->CopyNode(id, destDir, &copiedId) == VirtualFileSystem::Response::Success) {
+                auto idBox = std::make_shared<int64_t>(copiedId);
+                rec.AddAction(
+                    [db, idBox]() { EmuDbFileSystem f(db); return f.DeleteNode(*idBox) == VirtualFileSystem::Response::Success; },
+                    [db, id, destDir, idBox]() { EmuDbFileSystem f(db); return f.CopyNode(id, destDir, idBox.get()) == VirtualFileSystem::Response::Success; });
+            }
+        }
     }
+    rec.Commit();
 
     if (mClipboardCut) {
         mClipboardIds.clear();

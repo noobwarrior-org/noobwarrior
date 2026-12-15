@@ -34,6 +34,7 @@
 #include <NoobWarrior/EmuDb/EmuDb.h>
 #include <NoobWarrior/EmuDb/EmuDbManager.h>
 
+#include <QApplication>
 #include <QCoreApplication>
 #include <QFile>
 #include <QFileDialog>
@@ -92,6 +93,17 @@ RobloxFilePreviewController::RobloxFilePreviewController(QMainWindow* host) : QO
         tabs->setCurrentIndex(tabs->addTab(editor, editor->windowIcon(), title));
         return true;
     });
+
+    mExplorer->SetChangeHistoryResolver([this](Roblox::RobloxFile* file) -> ChangeHistory* {
+        Entry* entry = EntryFor(file);
+        return entry != nullptr ? entry->History.get() : nullptr;
+    });
+    mProperties->SetHistoryContext(
+        [this](Roblox::Instance* inst) { return mExplorer->FileForInstance(inst); },
+        [this](Roblox::RobloxFile* file) -> ChangeHistory* {
+            Entry* entry = EntryFor(file);
+            return entry != nullptr ? entry->History.get() : nullptr;
+        });
 
     connect(mExplorer, &ExplorerWidget::SelectionChanged,
             [this](const std::vector<Roblox::Instance*>& instances) {
@@ -171,6 +183,8 @@ bool RobloxFilePreviewController::LoadFile(const QString& key, const QString& ti
     entry->Key = key;
     entry->Title = title;
     entry->File = std::move(file);
+    entry->History = std::make_unique<ChangeHistory>(this);
+    connect(entry->History.get(), &ChangeHistory::Changed, this, &RobloxFilePreviewController::FileStateChanged);
     entry->Save = std::move(save);
     entry->Resolver = std::move(resolver);
     Roblox::RobloxFile* raw = entry->File.get();
@@ -201,8 +215,34 @@ bool RobloxFilePreviewController::SaveEntry(Entry& entry) {
             QString("\"%1\" could not be saved.").arg(entry.Title));
         return false;
     }
+    entry.History->MarkSaved();
     SetDirty(entry.File.get(), false);
     return true;
+}
+
+bool RobloxFilePreviewController::HasFocus() const {
+    QWidget* focus = QApplication::focusWidget();
+    if (focus == nullptr)
+        return false;
+    return (mExplorerDock != nullptr && (focus == mExplorerDock || mExplorerDock->isAncestorOf(focus)))
+        || (mPropertiesDock != nullptr && (focus == mPropertiesDock || mPropertiesDock->isAncestorOf(focus)));
+}
+
+ChangeHistory* RobloxFilePreviewController::ActiveChangeHistory() {
+    Entry* entry = ActiveEntry();
+    return entry != nullptr ? entry->History.get() : nullptr;
+}
+
+bool RobloxFilePreviewController::ApplyHistory(bool redo) {
+    Entry* entry = ActiveEntry();
+    if (entry == nullptr || !entry->History)
+        return false;
+    const bool ok = redo ? entry->History->Redo() : entry->History->Undo();
+    Roblox::RobloxFile* file = entry->File.get();
+    mExplorer->RefreshFileNode(file);
+    mProperties->Refresh();
+    SetDirty(file, !entry->History->IsAtSavedPoint());
+    return ok;
 }
 
 bool RobloxFilePreviewController::ConfirmCloseEntry(Entry& entry) {

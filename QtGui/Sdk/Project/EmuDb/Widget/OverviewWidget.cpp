@@ -362,21 +362,44 @@ void OverviewWidget::CommitMetadata() {
     if (mDatabase == nullptr || mDatabase->Fail())
         return;
 
-    const std::string title = mTitleField->text().toStdString();
-    if (title != mDatabase->GetTitle())
-        mDatabase->SetTitle(title);
+    const std::string oldTitle = mDatabase->GetTitle();
+    const std::string oldDesc = mDatabase->GetDescription();
+    const std::string oldVer = mDatabase->GetVersion();
+    const std::string oldAuthor = mDatabase->GetAuthor();
 
-    const std::string description = mDescriptionField->toPlainText().toStdString();
-    if (description != mDatabase->GetDescription())
-        mDatabase->SetDescription(description);
+    const std::string newTitle = mTitleField->text().toStdString();
+    const std::string newDesc = mDescriptionField->toPlainText().toStdString();
+    const std::string newVer = mVersionField->text().toStdString();
+    const std::string newAuthor = mAuthorField->text().toStdString();
 
-    const std::string version = mVersionField->text().toStdString();
-    if (version != mDatabase->GetVersion())
-        mDatabase->SetVersion(version);
+    if (newTitle == oldTitle && newDesc == oldDesc && newVer == oldVer && newAuthor == oldAuthor)
+        return;
 
-    const std::string author = mAuthorField->text().toStdString();
-    if (author != mDatabase->GetAuthor())
-        mDatabase->SetAuthor(author);
+    if (newTitle != oldTitle) mDatabase->SetTitle(newTitle);
+    if (newDesc != oldDesc) mDatabase->SetDescription(newDesc);
+    if (newVer != oldVer) mDatabase->SetVersion(newVer);
+    if (newAuthor != oldAuthor) mDatabase->SetAuthor(newAuthor);
+
+    if (auto *sdk = qobject_cast<Sdk*>(window())) {
+        if (ChangeHistory *history = sdk->FindChangeHistoryForDb(mDatabase)) {
+            EmuDb *db = mDatabase;
+            history->Record("Edit Metadata",
+                [db, oldTitle, oldDesc, oldVer, oldAuthor]() {
+                    db->SetTitle(oldTitle);
+                    db->SetDescription(oldDesc);
+                    db->SetVersion(oldVer);
+                    db->SetAuthor(oldAuthor);
+                    return true;
+                },
+                [db, newTitle, newDesc, newVer, newAuthor]() {
+                    db->SetTitle(newTitle);
+                    db->SetDescription(newDesc);
+                    db->SetVersion(newVer);
+                    db->SetAuthor(newAuthor);
+                    return true;
+                });
+        }
+    }
 }
 
 void OverviewWidget::ShowIcon() {
@@ -427,13 +450,31 @@ void OverviewWidget::SetIconFromFile() {
         std::istreambuf_iterator<char>()
     );
 
+    std::vector<unsigned char> oldIcon = mDatabase->GetIcon();
     mDatabase->SetIcon(buffer);
     ShowIcon();
+    if (auto *sdk = qobject_cast<Sdk*>(window())) {
+        if (ChangeHistory *history = sdk->FindChangeHistoryForDb(mDatabase)) {
+            EmuDb *db = mDatabase;
+            history->Record("Change Icon",
+                [db, oldIcon]() { db->SetIcon(oldIcon); return true; },
+                [db, buffer]() { db->SetIcon(buffer); return true; });
+        }
+    }
 }
 
 void OverviewWidget::ResetIcon() {
+    std::vector<unsigned char> oldIcon = mDatabase->GetIcon();
     mDatabase->SetIcon({});
     ShowIcon();
+    if (auto *sdk = qobject_cast<Sdk*>(window())) {
+        if (ChangeHistory *history = sdk->FindChangeHistoryForDb(mDatabase)) {
+            EmuDb *db = mDatabase;
+            history->Record("Reset Icon",
+                [db, oldIcon]() { db->SetIcon(oldIcon); return true; },
+                [db]() { db->SetIcon({}); return true; });
+        }
+    }
 }
 
 void OverviewWidget::Refresh() {
@@ -590,6 +631,9 @@ void OverviewWidget::Compact() {
             QString("The database could not be compacted.\n%1")
                 .arg(QString::fromStdString(mDatabase->GetLastErrorMsg())));
     } else {
+        if (auto *sdk = qobject_cast<Sdk*>(window()))
+            if (ChangeHistory *history = sdk->FindChangeHistoryForDb(mDatabase))
+                history->MarkSaved();
         QMessageBox::information(this, "Compacted",
             QString("Compacted from %1 to %2.").arg(FormatBytes(before)).arg(FormatBytes(after)));
     }
@@ -615,6 +659,9 @@ void OverviewWidget::TrimFreePages() {
             QString("The free pages could not be released.\n%1")
                 .arg(QString::fromStdString(mDatabase->GetLastErrorMsg())));
     } else {
+        if (auto *sdk = qobject_cast<Sdk*>(window()))
+            if (ChangeHistory *history = sdk->FindChangeHistoryForDb(mDatabase))
+                history->MarkSaved();
         QMessageBox::information(this, "Trimmed",
             QString("Released %1, taking the database from %2 to %3.")
                 .arg(FormatBytes(before - after)).arg(FormatBytes(before)).arg(FormatBytes(after)));
@@ -635,6 +682,9 @@ void OverviewWidget::EnableIncrementalVacuum() {
             QString("The auto-vacuum mode could not be changed.\n%1")
                 .arg(QString::fromStdString(mDatabase->GetLastErrorMsg())));
     } else {
+        if (auto *sdk = qobject_cast<Sdk*>(window()))
+            if (ChangeHistory *history = sdk->FindChangeHistoryForDb(mDatabase))
+                history->MarkSaved();
         QMessageBox::information(this, "Trimming Enabled",
             "This database now releases free pages incrementally. Trim will reclaim space from here "
             "on without rewriting the whole file.");

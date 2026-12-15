@@ -25,6 +25,8 @@
 #pragma once
 #include <NoobWarrior/Roblox/FileFormat/RobloxFile.h>
 
+#include "Sdk/ChangeHistory.h"
+
 #include <functional>
 #include <QWidget>
 #include <QLineEdit>
@@ -47,6 +49,14 @@ public:
 
     // Enables inline sound previews.
     void SetAssetDataResolver(AssetDataResolver resolver) { mAssetResolver = std::move(resolver); }
+
+    void SetHistoryContext(std::function<Roblox::RobloxFile*(Roblox::Instance*)> fileResolver,
+                           std::function<ChangeHistory*(Roblox::RobloxFile*)> historyResolver) {
+        mFileResolver = std::move(fileResolver);
+        mHistoryResolver = std::move(historyResolver);
+    }
+
+    void Refresh();
 signals:
     // The user changed something on this instance (property value or name).
     void InstanceEdited(NoobWarrior::Roblox::Instance* instance);
@@ -65,6 +75,8 @@ private:
     Roblox::Instance* mInstance { nullptr }; // primary (first) selected instance
     std::vector<Roblox::Instance*> mInstances;
     AssetDataResolver mAssetResolver;
+    std::function<Roblox::RobloxFile*(Roblox::Instance*)> mFileResolver;
+    std::function<ChangeHistory*(Roblox::RobloxFile*)> mHistoryResolver;
     bool mRebuilding { false };
 };
 }

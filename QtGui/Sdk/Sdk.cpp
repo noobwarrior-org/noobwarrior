@@ -55,6 +55,10 @@
 #include <QToolBar>
 #include <QPushButton>
 #include <QMimeData>
+#include <QKeyEvent>
+#include <QLineEdit>
+#include <QPlainTextEdit>
+#include <QTextEdit>
 
 #include <format>
 #include <fstream>
@@ -107,6 +111,9 @@ Sdk::Sdk(QWidget *parent) : QMainWindow(parent),
 
     statusBar()->setContentsMargins(0, 0, 0, 0);
     statusBar()->addPermanentWidget(new NotificationHistoryButton(mNotifications, this));
+
+    qApp->installEventFilter(this);
+    connect(qApp, &QApplication::focusChanged, this, [this]() { UpdateUndoActions(); });
 }
 
 Sdk::~Sdk() {
@@ -169,6 +176,29 @@ void Sdk::paintEvent(QPaintEvent *event) {
     } else setWindowTitle(QString("noobWarrior SDK"));
 }
 
+bool Sdk::eventFilter(QObject *watched, QEvent *event) {
+    if (event->type() == QEvent::ShortcutOverride) {
+        if (auto *widget = qobject_cast<QWidget*>(watched); widget != nullptr && isAncestorOf(widget)) {
+            bool isEditableText = false;
+            if (auto *lineEdit = qobject_cast<QLineEdit*>(widget))
+                isEditableText = !lineEdit->isReadOnly();
+            else if (auto *plainEdit = qobject_cast<QPlainTextEdit*>(widget))
+                isEditableText = !plainEdit->isReadOnly();
+            else if (auto *textEdit = qobject_cast<QTextEdit*>(widget))
+                isEditableText = !textEdit->isReadOnly();
+
+            if (isEditableText) {
+                auto *keyEvent = static_cast<QKeyEvent*>(event);
+                if (keyEvent->matches(QKeySequence::Undo) || keyEvent->matches(QKeySequence::Redo)) {
+                    event->accept();
+                    return true;
+                }
+            }
+        }
+    }
+    return QMainWindow::eventFilter(watched, event);
+}
+
 void Sdk::dragEnterEvent(QDragEnterEvent *event) {
     if (event->mimeData()->hasUrls()) {
         event->acceptProposedAction();
@@ -215,6 +245,10 @@ bool Sdk::AddProject(Project* project) {
 
     mProjects.push_back(project);
     mFocusedProject = project;
+    connect(project->GetChangeHistory(), &ChangeHistory::Changed, this, [this]() {
+        UpdateUndoActions();
+        repaint();
+    });
 
     AddRecentProject(project->GetFilePath());
 
@@ -428,6 +462,16 @@ Project* Sdk::GetFocusedProject() {
     return mFocusedProject;
 }
 
+ChangeHistory* Sdk::FindChangeHistoryForDb(EmuDb* db) {
+    if (db == nullptr)
+        return nullptr;
+    for (Project* project : mProjects) {
+        if (auto *dbProj = dynamic_cast<EmuDbProject*>(project); dbProj != nullptr && dbProj->GetDb() == db)
+            return project->GetChangeHistory();
+    }
+    return nullptr;
+}
+
 void Sdk::Refresh() {
     if (mTabWidget != nullptr) {
         QWidget* widget = mTabWidget->widget(mTabWidget->currentIndex());
@@ -447,6 +491,8 @@ void Sdk::Refresh() {
 
     if (mFileManager != nullptr)
         mFileManager->Reload();
+
+    UpdateUndoActions();
 }
 
 ItemBrowserWidget *Sdk::GetItemBrowser() {
@@ -467,6 +513,57 @@ QAction* Sdk::GetOpenProjectAction() {
 
 QAction* Sdk::GetBackupAction() {
     return mBackupAction;
+}
+
+bool Sdk::IsBackingUp(Project* project) {
+    for (BackupTask* task : findChildren<BackupTask*>(Qt::FindDirectChildrenOnly))
+        if (task->GetProject() == project)
+            return true;
+    return false;
+}
+
+void Sdk::UpdateUndoActions() {
+    ChangeHistory* history = nullptr;
+    if (mStudioPreview != nullptr && mStudioPreview->HasFocus()) {
+        history = mStudioPreview->ActiveChangeHistory();
+    } else if (mFocusedProject != nullptr && !IsBackingUp(mFocusedProject)) {
+        history = mFocusedProject->GetChangeHistory();
+    }
+    const bool canUndo = history != nullptr && history->CanUndo();
+    const bool canRedo = history != nullptr && history->CanRedo();
+
+    mUndoAction->setEnabled(canUndo);
+    mUndoAction->setText(canUndo && !history->GetUndoName().isEmpty()
+        ? QString("Undo %1").arg(history->GetUndoName())
+        : QString("Undo"));
+
+    mRedoAction->setEnabled(canRedo);
+    mRedoAction->setText(canRedo && !history->GetRedoName().isEmpty()
+        ? QString("Redo %1").arg(history->GetRedoName())
+        : QString("Redo"));
+}
+
+void Sdk::UndoFocusedProject(bool redo) {
+    if (mStudioPreview != nullptr && mStudioPreview->HasFocus()) {
+        if (!mStudioPreview->ApplyHistory(redo)) {
+            QMessageBox::warning(this, redo ? "Redo Incomplete" : "Undo Incomplete",
+                QString("Some parts of the change could not be %1.").arg(redo ? "redone" : "undone"));
+        }
+        UpdateUndoActions();
+        return;
+    }
+    Project* project = mFocusedProject;
+    if (project == nullptr || IsBackingUp(project))
+        return;
+    ChangeHistory* history = project->GetChangeHistory();
+    const bool ok = redo ? history->Redo() : history->Undo();
+    if (!ok) {
+        QMessageBox::warning(this, redo ? "Redo Incomplete" : "Undo Incomplete",
+            QString("Some parts of the change could not be %1.").arg(redo ? "redone" : "undone"));
+    }
+    project->OnHistoryApplied();
+    Refresh();
+    UpdateUndoActions();
 }
 
 QStringList Sdk::GetRecentProjects() {
@@ -575,7 +672,18 @@ void Sdk::InitMenus() {
     mFileMenu->addSeparator();
         mFileMenu->addAction(mExitAction);
 
-    // mEditMenu = menuBar()->addMenu(tr("&Edit"));
+    mUndoAction = new QAction(QIcon(":/images/silk/arrow_undo.png"), "Undo", this);
+    mUndoAction->setShortcuts(QKeySequence::Undo);
+    mUndoAction->setEnabled(false);
+    mRedoAction = new QAction(QIcon(":/images/silk/arrow_redo.png"), "Redo", this);
+    mRedoAction->setShortcuts(QKeySequence::Redo);
+    mRedoAction->setEnabled(false);
+    connect(mUndoAction, &QAction::triggered, this, [this]() { UndoFocusedProject(false); });
+    connect(mRedoAction, &QAction::triggered, this, [this]() { UndoFocusedProject(true); });
+
+    mEditMenu = menuBar()->addMenu(tr("&Edit"));
+    mEditMenu->addAction(mUndoAction);
+    mEditMenu->addAction(mRedoAction);
 
     mItemBrowserViewAction = new QAction(QIcon(":/images/silk/application_view_icons.png"), "Content Browser");
     mFileManagerViewAction = new QAction(QIcon(":/images/silk/folder_page.png"), "File Manager");
@@ -712,6 +820,8 @@ launchdialog:
         }
         ExecuteSqlDialog dialog(emuDbProj->GetDb(), this);
         dialog.exec();
+        if (emuDbProj->GetDb()->IsDirty())
+            emuDbProj->GetChangeHistory()->InvalidateSavedPoint();
         if (OverviewWidget *overview = emuDbProj->GetOverviewWidget(); overview != nullptr)
             overview->RefreshAll();
         Refresh();
@@ -737,6 +847,9 @@ void Sdk::InitWidgets() {
     mStandardToolBar->addAction(mOpenProjectAction);
     mStandardToolBar->addAction(mSaveProjectAction);
     mStandardToolBar->addAction(mCloseProjectAction);
+    mStandardToolBar->addSeparator();
+    mStandardToolBar->addAction(mUndoAction);
+    mStandardToolBar->addAction(mRedoAction);
     mStandardToolBar->addSeparator();
     mStandardToolBar->addAction(mBackupAction);
 
@@ -784,6 +897,7 @@ void Sdk::InitWidgets() {
     auto updatePreviewActions = [this]() {
         mSavePreviewAction->setEnabled(mStudioPreview->CanSaveAny());
         mClosePreviewAction->setEnabled(mStudioPreview->HasFiles());
+        UpdateUndoActions();
     };
     connect(mStudioPreview, &RobloxFilePreviewController::FileStateChanged, this, updatePreviewActions);
     updatePreviewActions();

@@ -29,6 +29,7 @@
 #include "ExplorerWidget.h"
 #include "PropertiesWidget.h"
 #include "../ModelViewerWidget.h"
+#include "Sdk/ChangeHistory.h"
 
 class QTimer;
 
@@ -43,13 +44,19 @@ public:
     static void OpenFromFile(QWidget* parent, const QString& filePath);
 protected:
     void closeEvent(QCloseEvent* event) override; // prompts about unsaved edits
+    bool eventFilter(QObject* watched, QEvent* event) override;
 private:
     void Save(const QString& toPath);
     // Re-renders the 3D view from the file as it is now, edits included.
     void RefreshViewer();
+    void UpdateUndoActions();
+    void ApplyHistory(bool redo);
 
     std::unique_ptr<Roblox::RobloxFile> mFile;
     QString mFilePath;
+    ChangeHistory mChangeHistory;
+    QAction* mUndoAction { nullptr };
+    QAction* mRedoAction { nullptr };
     ExplorerWidget* mExplorer;
     PropertiesWidget* mProperties;
     QDockWidget* mExplorerDock;

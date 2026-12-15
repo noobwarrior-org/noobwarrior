@@ -23,6 +23,7 @@
 // Started on: 8/29/2026
 // Description: A poor replication of Roblox Studio's Properties widget
 #include "PropertiesWidget.h"
+#include "ExplorerWidget.h"
 
 #include "Sdk/Item/AssetDataFileType.h"
 
@@ -924,6 +925,11 @@ void PropertiesWidget::Rebuild() {
     mRebuilding = false;
 }
 
+void PropertiesWidget::Refresh() {
+    Rebuild();
+    ApplyFilter(mFilter->text());
+}
+
 void PropertiesWidget::ApplyFilter(const QString& text) {
     const QString needle = text.trimmed();
     for (int c = 0; c < mTree->topLevelItemCount(); c++) {
@@ -957,15 +963,50 @@ void PropertiesWidget::OnItemDoubleClicked(QTreeWidgetItem* item, int column) {
 
     // Writes one picked value into every selected instance's copy of the property.
     auto applyToSelection = [&](auto&& write) -> bool {
+        const std::string propNameStd = propName.toStdString();
+        Roblox::RobloxFile* primaryFile = (mFileResolver && mInstance) ? mFileResolver(mInstance) : nullptr;
+        ChangeHistory* history = (mHistoryResolver && primaryFile) ? mHistoryResolver(primaryFile) : nullptr;
+        ChangeHistory::ScopedRecording rec(history, QString("Change %1").arg(propName));
         bool any = false;
         for (Roblox::Instance* target : mInstances) {
-            Roblox::Property* targetProp = target->GetProperty(propName.toStdString());
-            if (targetProp == nullptr || !write(*targetProp))
+            Roblox::Property* targetProp = target->GetProperty(propNameStd);
+            if (targetProp == nullptr)
                 continue;
+            const std::any oldValue = targetProp->Value;
+            const std::string oldName = target->Name;
+            if (!write(*targetProp))
+                continue;
+            const std::any newValue = targetProp->Value;
+            const std::string newName = target->Name;
             targetProp->RawBuffer.clear();
+            if (primaryFile != nullptr && mFileResolver && mFileResolver(target) == primaryFile) {
+                const std::vector<size_t> instPath = InstancePathOf(primaryFile, target);
+                rec.AddAction(
+                    [primaryFile, instPath, propNameStd, oldValue, oldName]() {
+                        Roblox::Instance* cur = ResolveInstancePath(primaryFile, instPath);
+                        Roblox::Property* p = cur ? cur->GetProperty(propNameStd) : nullptr;
+                        if (p == nullptr) return false;
+                        p->Value = oldValue;
+                        p->RawBuffer.clear();
+                        if (propNameStd == "Name")
+                            cur->Name = oldName;
+                        return true;
+                    },
+                    [primaryFile, instPath, propNameStd, newValue, newName]() {
+                        Roblox::Instance* cur = ResolveInstancePath(primaryFile, instPath);
+                        Roblox::Property* p = cur ? cur->GetProperty(propNameStd) : nullptr;
+                        if (p == nullptr) return false;
+                        p->Value = newValue;
+                        p->RawBuffer.clear();
+                        if (propNameStd == "Name")
+                            cur->Name = newName;
+                        return true;
+                    });
+            }
             emit InstanceEdited(target);
             any = true;
         }
+        rec.Commit();
         return any;
     };
     
@@ -1235,13 +1276,49 @@ bool PropertiesWidget::ApplyEdit(QTreeWidgetItem* item) {
         return applied;
     };
 
+    Roblox::RobloxFile* primaryFile = (mFileResolver && mInstance) ? mFileResolver(mInstance) : nullptr;
+    ChangeHistory* history = (mHistoryResolver && primaryFile) ? mHistoryResolver(primaryFile) : nullptr;
+    ChangeHistory::ScopedRecording rec(history, QString("Change %1").arg(QString::fromStdString(propName)));
+
     bool anyApplied = false;
     for (Roblox::Instance* target : mInstances) {
+        Roblox::Property* prop = target->GetProperty(propName);
+        if (prop == nullptr)
+            continue;
+        const std::any oldValue = prop->Value;
+        const std::string oldName = target->Name;
         if (applyToTarget(target)) {
+            const std::any newValue = prop->Value;
+            const std::string newName = target->Name;
+            if (primaryFile != nullptr && mFileResolver && mFileResolver(target) == primaryFile) {
+                const std::vector<size_t> instPath = InstancePathOf(primaryFile, target);
+                rec.AddAction(
+                    [primaryFile, instPath, propName, oldValue, oldName]() {
+                        Roblox::Instance* cur = ResolveInstancePath(primaryFile, instPath);
+                        Roblox::Property* p = cur ? cur->GetProperty(propName) : nullptr;
+                        if (p == nullptr) return false;
+                        p->Value = oldValue;
+                        p->RawBuffer.clear();
+                        if (propName == "Name")
+                            cur->Name = oldName;
+                        return true;
+                    },
+                    [primaryFile, instPath, propName, newValue, newName]() {
+                        Roblox::Instance* cur = ResolveInstancePath(primaryFile, instPath);
+                        Roblox::Property* p = cur ? cur->GetProperty(propName) : nullptr;
+                        if (p == nullptr) return false;
+                        p->Value = newValue;
+                        p->RawBuffer.clear();
+                        if (propName == "Name")
+                            cur->Name = newName;
+                        return true;
+                    });
+            }
             anyApplied = true;
             emit InstanceEdited(target);
         }
     }
+    rec.Commit();
 
     if (mInstances.size() > 1) {
         // Re-run the mixed-value blanking; deferred because a rebuild destroys `item` mid-signal.

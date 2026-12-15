@@ -50,6 +50,47 @@
 
 using namespace NoobWarrior;
 
+std::vector<size_t> NoobWarrior::InstancePathOf(Roblox::RobloxFile* file, Roblox::Instance* instance) {
+    std::vector<size_t> reversed;
+    for (Roblox::Instance* cur = instance; cur != nullptr && cur != file; cur = cur->GetParent()) {
+        Roblox::Instance* parent = cur->GetParent();
+        if (parent == nullptr)
+            return {};
+        const std::vector<Roblox::Instance*> siblings = parent->GetChildren();
+        auto it = std::find(siblings.begin(), siblings.end(), cur);
+        if (it == siblings.end())
+            return {};
+        reversed.push_back(static_cast<size_t>(it - siblings.begin()));
+    }
+    std::reverse(reversed.begin(), reversed.end());
+    return reversed;
+}
+
+Roblox::Instance* NoobWarrior::ResolveInstancePath(Roblox::RobloxFile* file, const std::vector<size_t>& path) {
+    Roblox::Instance* cur = file;
+    for (size_t idx : path) {
+        if (cur == nullptr)
+            return nullptr;
+        const std::vector<Roblox::Instance*> children = cur->GetChildren();
+        if (idx >= children.size())
+            return nullptr;
+        cur = children[idx];
+    }
+    return cur;
+}
+
+void NoobWarrior::MoveChildToIndex(Roblox::Instance* parent, Roblox::Instance* child, size_t index) {
+    if (parent == nullptr || child == nullptr)
+        return;
+    const std::vector<Roblox::Instance*> siblings = parent->GetChildren();
+    if (index + 1 >= siblings.size() || siblings.back() != child)
+        return;
+    for (size_t i = index; i + 1 < siblings.size(); ++i) {
+        siblings[i]->SetParent(nullptr);
+        siblings[i]->SetParent(parent);
+    }
+}
+
 class ExplorerTree : public QTreeWidget {
 public:
     using QTreeWidget::QTreeWidget;
@@ -194,6 +235,8 @@ ExplorerWidget::ExplorerWidget(QWidget* parent) : QWidget(parent) {
         if (targetInstance == nullptr)
             return;
         Roblox::RobloxFile* targetFile = FileForInstance(targetInstance);
+        ChangeHistory* history = mHistoryResolver ? mHistoryResolver(targetFile) : nullptr;
+        ChangeHistory::ScopedRecording rec(history, "Reparent");
         bool moved = false;
         for (QTreeWidgetItem* item : TopMostSelectedItems()) {
             Roblox::Instance* instance = InstanceForItem(item);
@@ -213,8 +256,27 @@ ExplorerWidget::ExplorerWidget(QWidget* parent) : QWidget(parent) {
             }
             if (targetInsideDragged)
                 continue;
+            const std::vector<size_t> oldPath = InstancePathOf(targetFile, instance);
+            const std::vector<size_t> oldParentPath = InstancePathOf(targetFile, instance->GetParent());
+            const size_t oldIndex = oldPath.empty() ? 0 : oldPath.back();
             if (!instance->SetParent(targetInstance))
                 continue;
+            const std::vector<size_t> newPath = InstancePathOf(targetFile, instance);
+            const std::vector<size_t> newParentPath = InstancePathOf(targetFile, targetInstance);
+            rec.AddAction(
+                [targetFile, newPath, oldParentPath, oldIndex]() {
+                    Roblox::Instance* inst = ResolveInstancePath(targetFile, newPath);
+                    Roblox::Instance* oldParent = ResolveInstancePath(targetFile, oldParentPath);
+                    if (inst == nullptr || oldParent == nullptr || !inst->SetParent(oldParent))
+                        return false;
+                    MoveChildToIndex(oldParent, inst, oldIndex);
+                    return true;
+                },
+                [targetFile, oldPath, newParentPath]() {
+                    Roblox::Instance* inst = ResolveInstancePath(targetFile, oldPath);
+                    Roblox::Instance* newParent = ResolveInstancePath(targetFile, newParentPath);
+                    return inst != nullptr && newParent != nullptr && inst->SetParent(newParent);
+                });
             if (QTreeWidgetItem* oldParent = item->parent())
                 oldParent->removeChild(item);
             else
@@ -223,6 +285,7 @@ ExplorerWidget::ExplorerWidget(QWidget* parent) : QWidget(parent) {
             moved = true;
         }
         if (moved) {
+            rec.Commit();
             targetItem->setExpanded(true);
             emit TreeEdited(targetFile);
         }
@@ -435,23 +498,74 @@ void ExplorerWidget::ShowContextMenu(const QPoint& point) {
                 snaps.push_back(SnapshotSubtree(inst));
         return snaps;
     };
-    auto deleteTargets = [&]() {
+    auto historyFor = [this](Roblox::RobloxFile* file) -> ChangeHistory* {
+        return mHistoryResolver ? mHistoryResolver(file) : nullptr;
+    };
+    QPointer<ExplorerWidget> self(this);
+    auto deleteTargets = [&](const QString& label) {
+        ChangeHistory::ScopedRecording rec(historyFor(clickedFile), label);
         for (QTreeWidgetItem* item : targets) {
             if (Roblox::Instance* inst = InstanceForItem(item)) {
                 Roblox::RobloxFile* file = FileForInstance(inst);
+                const std::vector<size_t> instPath = InstancePathOf(file, inst);
+                const std::vector<size_t> parentPath = InstancePathOf(file, inst->GetParent());
+                const size_t oldIndex = instPath.empty() ? 0 : instPath.back();
+                InstanceSnapshot snap = SnapshotSubtree(inst);
                 emit SubtreeRemoved(inst); // while the subtree is still walkable
                 file->DestroySubtree(inst);
                 delete item;
+                if (file == clickedFile) {
+                    rec.AddAction(
+                        [file, parentPath, oldIndex, snap]() {
+                            Roblox::Instance* parent = ResolveInstancePath(file, parentPath);
+                            if (parent == nullptr)
+                                return false;
+                            Roblox::Instance* restored = MaterializeSnapshot(file, snap, parent);
+                            if (restored == nullptr)
+                                return false;
+                            MoveChildToIndex(parent, restored, oldIndex);
+                            return true;
+                        },
+                        [self, file, instPath]() {
+                            Roblox::Instance* cur = ResolveInstancePath(file, instPath);
+                            if (cur == nullptr)
+                                return false;
+                            if (self)
+                                emit self->SubtreeRemoved(cur);
+                            file->DestroySubtree(cur);
+                            return true;
+                        });
+                }
                 emit TreeEdited(file);
             } else {
                 delete item;
             }
         }
+        rec.Commit();
     };
     auto insertClass = [&](const std::string& className) {
+        const std::vector<size_t> parentPath = InstancePathOf(clickedFile, instance);
         Roblox::Instance* created = clickedFile->CreateInstance(className, className, instance);
         if (created == nullptr)
             return;
+        const std::vector<size_t> createdPath = InstancePathOf(clickedFile, created);
+        InstanceSnapshot snap = SnapshotSubtree(created);
+        if (ChangeHistory* history = historyFor(clickedFile)) {
+            history->Record(QString("Insert %1").arg(QString::fromStdString(className)),
+                [self, clickedFile, createdPath]() {
+                    Roblox::Instance* cur = ResolveInstancePath(clickedFile, createdPath);
+                    if (cur == nullptr)
+                        return false;
+                    if (self)
+                        emit self->SubtreeRemoved(cur);
+                    clickedFile->DestroySubtree(cur);
+                    return true;
+                },
+                [clickedFile, parentPath, snap]() {
+                    Roblox::Instance* parent = ResolveInstancePath(clickedFile, parentPath);
+                    return parent != nullptr && MaterializeSnapshot(clickedFile, snap, parent) != nullptr;
+                });
+        }
         AddInstanceRecursive(created, clicked);
         clicked->setExpanded(true);
         emit TreeEdited(clickedFile);
@@ -473,7 +587,7 @@ void ExplorerWidget::ShowContextMenu(const QPoint& point) {
     cut->setEnabled(!targets.isEmpty());
     connect(cut, &QAction::triggered, [&]() {
         sExplorerClipboard = snapshotTargets();
-        deleteTargets();
+        deleteTargets("Cut");
     });
     QAction* copy = menu.addAction(QIcon(":/images/silk/page_copy.png"), "Copy");
     copy->setEnabled(!targets.isEmpty());
@@ -481,10 +595,30 @@ void ExplorerWidget::ShowContextMenu(const QPoint& point) {
     QAction* pasteInto = menu.addAction(QIcon(":/images/silk/paste_plain.png"), "Paste Into");
     pasteInto->setEnabled(!sExplorerClipboard.empty());
     connect(pasteInto, &QAction::triggered, [&]() {
+        const std::vector<size_t> parentPath = InstancePathOf(clickedFile, instance);
+        ChangeHistory::ScopedRecording rec(historyFor(clickedFile), "Paste Into");
         QList<QTreeWidgetItem*> pastedItems;
-        for (const InstanceSnapshot& snap : sExplorerClipboard)
-            if (Roblox::Instance* pasted = MaterializeSnapshot(clickedFile, snap, instance))
+        for (const InstanceSnapshot& snap : sExplorerClipboard) {
+            if (Roblox::Instance* pasted = MaterializeSnapshot(clickedFile, snap, instance)) {
+                const std::vector<size_t> pastedPath = InstancePathOf(clickedFile, pasted);
+                rec.AddAction(
+                    [self, clickedFile, pastedPath]() {
+                        Roblox::Instance* cur = ResolveInstancePath(clickedFile, pastedPath);
+                        if (cur == nullptr)
+                            return false;
+                        if (self)
+                            emit self->SubtreeRemoved(cur);
+                        clickedFile->DestroySubtree(cur);
+                        return true;
+                    },
+                    [clickedFile, parentPath, snap]() {
+                        Roblox::Instance* parent = ResolveInstancePath(clickedFile, parentPath);
+                        return parent != nullptr && MaterializeSnapshot(clickedFile, snap, parent) != nullptr;
+                    });
                 pastedItems.append(AddInstanceRecursive(pasted, clicked));
+            }
+        }
+        rec.Commit();
         clicked->setExpanded(true);
         mTree->clearSelection();
         for (QTreeWidgetItem* pastedItem : pastedItems)
@@ -496,31 +630,69 @@ void ExplorerWidget::ShowContextMenu(const QPoint& point) {
     QAction* duplicate = menu.addAction(QIcon(":/images/silk/page_white_copy.png"), "Duplicate");
     duplicate->setEnabled(!targets.isEmpty());
     connect(duplicate, &QAction::triggered, [&]() {
+        ChangeHistory::ScopedRecording rec(historyFor(clickedFile), "Duplicate");
         for (QTreeWidgetItem* item : targets) {
             Roblox::Instance* inst = InstanceForItem(item);
             if (inst == nullptr)
                 continue;
             Roblox::RobloxFile* file = FileForInstance(inst);
+            const std::vector<size_t> parentPath = InstancePathOf(file, inst->GetParent());
             InstanceSnapshot snap = SnapshotSubtree(inst);
             if (Roblox::Instance* copyInst = MaterializeSnapshot(file, snap, inst->GetParent())) {
+                if (file == clickedFile) {
+                    const std::vector<size_t> copyPath = InstancePathOf(file, copyInst);
+                    rec.AddAction(
+                        [self, file, copyPath]() {
+                            Roblox::Instance* cur = ResolveInstancePath(file, copyPath);
+                            if (cur == nullptr)
+                                return false;
+                            if (self)
+                                emit self->SubtreeRemoved(cur);
+                            file->DestroySubtree(cur);
+                            return true;
+                        },
+                        [file, parentPath, snap]() {
+                            Roblox::Instance* parent = ResolveInstancePath(file, parentPath);
+                            return parent != nullptr && MaterializeSnapshot(file, snap, parent) != nullptr;
+                        });
+                }
                 AddInstanceRecursive(copyInst, item->parent());
                 emit TreeEdited(file);
             }
         }
+        rec.Commit();
     });
     QAction* del = menu.addAction(QIcon(":/images/silk/cross.png"), "Delete");
     del->setEnabled(!targets.isEmpty());
-    connect(del, &QAction::triggered, [&]() { deleteTargets(); });
+    connect(del, &QAction::triggered, [&]() { deleteTargets("Delete"); });
     QAction* rename = menu.addAction(QIcon(":/images/silk/pencil.png"), "Rename");
     rename->setEnabled(!instance->IsService && !IsFileRoot(instance) && targets.size() == 1);
     connect(rename, &QAction::triggered, [&]() {
         bool ok = false;
+        const std::string oldName = instance->Name;
         QString newName = QInputDialog::getText(this, "Rename", "New name:", QLineEdit::Normal,
-                                                QString::fromStdString(instance->Name), &ok);
-        if (!ok)
+                                                QString::fromStdString(oldName), &ok);
+        if (!ok || newName.toStdString() == oldName)
             return;
-        instance->SetName(newName.toStdString());
+        const std::string newNameStr = newName.toStdString();
+        const std::vector<size_t> instPath = InstancePathOf(clickedFile, instance);
+        instance->SetName(newNameStr);
         clicked->setText(0, newName);
+        if (ChangeHistory* history = historyFor(clickedFile)) {
+            history->Record("Rename",
+                [clickedFile, instPath, oldName]() {
+                    Roblox::Instance* cur = ResolveInstancePath(clickedFile, instPath);
+                    if (cur == nullptr) return false;
+                    cur->SetName(oldName);
+                    return true;
+                },
+                [clickedFile, instPath, newNameStr]() {
+                    Roblox::Instance* cur = ResolveInstancePath(clickedFile, instPath);
+                    if (cur == nullptr) return false;
+                    cur->SetName(newNameStr);
+                    return true;
+                });
+        }
         emit TreeEdited(clickedFile);
         EmitSelectionChanged();
     });
@@ -534,14 +706,52 @@ void ExplorerWidget::ShowContextMenu(const QPoint& point) {
         if (first == nullptr)
             return;
         Roblox::RobloxFile* file = FileForInstance(first);
+        const std::vector<size_t> modelParentPath = InstancePathOf(file, first->GetParent());
+        ChangeHistory::ScopedRecording rec(historyFor(file), "Group");
         Roblox::Instance* model = file->CreateInstance("Model", "Model", first->GetParent());
         if (model == nullptr)
             return;
+        const std::vector<size_t> modelPath = InstancePathOf(file, model);
+        InstanceSnapshot modelSnap = SnapshotSubtree(model);
+        rec.AddAction(
+            [self, file, modelPath]() {
+                Roblox::Instance* cur = ResolveInstancePath(file, modelPath);
+                if (cur == nullptr) return false;
+                if (self) emit self->SubtreeRemoved(cur);
+                file->DestroySubtree(cur);
+                return true;
+            },
+            [file, modelParentPath, modelSnap]() {
+                Roblox::Instance* parent = ResolveInstancePath(file, modelParentPath);
+                return parent != nullptr && MaterializeSnapshot(file, modelSnap, parent) != nullptr;
+            });
         for (QTreeWidgetItem* item : targets) {
             Roblox::Instance* inst = InstanceForItem(item);
-            if (inst != nullptr && FileForInstance(inst) == file) // never group across documents
-                inst->SetParent(model);
+            if (inst != nullptr && FileForInstance(inst) == file) { // never group across documents
+                const std::vector<size_t> oldPath = InstancePathOf(file, inst);
+                const std::vector<size_t> oldParentPath = InstancePathOf(file, inst->GetParent());
+                const size_t oldIndex = oldPath.empty() ? 0 : oldPath.back();
+                if (inst->SetParent(model)) {
+                    const std::vector<size_t> newPath = InstancePathOf(file, inst);
+                    const std::vector<size_t> curModelPath = InstancePathOf(file, model);
+                    rec.AddAction(
+                        [file, newPath, oldParentPath, oldIndex]() {
+                            Roblox::Instance* cur = ResolveInstancePath(file, newPath);
+                            Roblox::Instance* oldParent = ResolveInstancePath(file, oldParentPath);
+                            if (cur == nullptr || oldParent == nullptr || !cur->SetParent(oldParent))
+                                return false;
+                            MoveChildToIndex(oldParent, cur, oldIndex);
+                            return true;
+                        },
+                        [file, oldPath, curModelPath]() {
+                            Roblox::Instance* cur = ResolveInstancePath(file, oldPath);
+                            Roblox::Instance* m = ResolveInstancePath(file, curModelPath);
+                            return cur != nullptr && m != nullptr && cur->SetParent(m);
+                        });
+                }
+            }
         }
+        rec.Commit();
         RefreshFileNode(file); // structural change: rebuild wholesale
         emit TreeEdited(file);
     });
@@ -549,12 +759,55 @@ void ExplorerWidget::ShowContextMenu(const QPoint& point) {
     ungroup->setEnabled(targets.size() == 1 &&
                         (instance->ClassName == "Model" || instance->ClassName == "Folder"));
     connect(ungroup, &QAction::triggered, [&]() {
+        ChangeHistory::ScopedRecording rec(historyFor(clickedFile), "Ungroup");
         // Reparent the children out FIRST, DestroySubtree would take them down with the shell.
+        Roblox::Instance* parent = instance->GetParent();
+        const std::vector<size_t> parentPath = InstancePathOf(clickedFile, parent);
         std::vector<Roblox::Instance*> children = instance->GetChildren();
-        for (Roblox::Instance* child : children)
-            child->SetParent(instance->GetParent());
+        for (Roblox::Instance* child : children) {
+            const std::vector<size_t> oldPath = InstancePathOf(clickedFile, child);
+            const std::vector<size_t> oldParentPath = InstancePathOf(clickedFile, instance);
+            const size_t oldIndex = oldPath.empty() ? 0 : oldPath.back();
+            if (child->SetParent(parent)) {
+                const std::vector<size_t> newPath = InstancePathOf(clickedFile, child);
+                rec.AddAction(
+                    [clickedFile, newPath, oldParentPath, oldIndex]() {
+                        Roblox::Instance* cur = ResolveInstancePath(clickedFile, newPath);
+                        Roblox::Instance* shell = ResolveInstancePath(clickedFile, oldParentPath);
+                        if (cur == nullptr || shell == nullptr || !cur->SetParent(shell))
+                            return false;
+                        MoveChildToIndex(shell, cur, oldIndex);
+                        return true;
+                    },
+                    [clickedFile, oldPath, parentPath]() {
+                        Roblox::Instance* cur = ResolveInstancePath(clickedFile, oldPath);
+                        Roblox::Instance* dest = ResolveInstancePath(clickedFile, parentPath);
+                        return cur != nullptr && dest != nullptr && cur->SetParent(dest);
+                    });
+            }
+        }
+        const std::vector<size_t> shellPath = InstancePathOf(clickedFile, instance);
+        const size_t shellIndex = shellPath.empty() ? 0 : shellPath.back();
+        InstanceSnapshot shellSnap = SnapshotSubtree(instance);
         emit SubtreeRemoved(instance); // just the emptied shell by now
         clickedFile->DestroySubtree(instance);
+        rec.AddAction(
+            [clickedFile, parentPath, shellIndex, shellSnap]() {
+                Roblox::Instance* dest = ResolveInstancePath(clickedFile, parentPath);
+                if (dest == nullptr) return false;
+                Roblox::Instance* restored = MaterializeSnapshot(clickedFile, shellSnap, dest);
+                if (restored == nullptr) return false;
+                MoveChildToIndex(dest, restored, shellIndex);
+                return true;
+            },
+            [self, clickedFile, shellPath]() {
+                Roblox::Instance* cur = ResolveInstancePath(clickedFile, shellPath);
+                if (cur == nullptr) return false;
+                if (self) emit self->SubtreeRemoved(cur);
+                clickedFile->DestroySubtree(cur);
+                return true;
+            });
+        rec.Commit();
         RefreshFileNode(clickedFile);
         emit TreeEdited(clickedFile);
     });
@@ -600,11 +853,28 @@ void ExplorerWidget::ShowContextMenu(const QPoint& point) {
                 QString("\"%1\" could not be parsed as a Roblox place or model.").arg(path));
             return;
         }
+        const std::vector<size_t> parentPath = InstancePathOf(clickedFile, instance);
+        ChangeHistory::ScopedRecording rec(historyFor(clickedFile), "Insert from File");
         for (Roblox::Instance* child : imported->GetChildren()) {
             InstanceSnapshot snap = SnapshotSubtree(child);
-            if (Roblox::Instance* pasted = MaterializeSnapshot(clickedFile, snap, instance))
+            if (Roblox::Instance* pasted = MaterializeSnapshot(clickedFile, snap, instance)) {
+                const std::vector<size_t> pastedPath = InstancePathOf(clickedFile, pasted);
+                rec.AddAction(
+                    [self, clickedFile, pastedPath]() {
+                        Roblox::Instance* cur = ResolveInstancePath(clickedFile, pastedPath);
+                        if (cur == nullptr) return false;
+                        if (self) emit self->SubtreeRemoved(cur);
+                        clickedFile->DestroySubtree(cur);
+                        return true;
+                    },
+                    [clickedFile, parentPath, snap]() {
+                        Roblox::Instance* parent = ResolveInstancePath(clickedFile, parentPath);
+                        return parent != nullptr && MaterializeSnapshot(clickedFile, snap, parent) != nullptr;
+                    });
                 AddInstanceRecursive(pasted, clicked);
+            }
         }
+        rec.Commit();
         clicked->setExpanded(true);
         emit TreeEdited(clickedFile);
     });
@@ -713,6 +983,7 @@ void ExplorerWidget::OpenSourceEditor(Roblox::Instance* instance, const std::str
         if (liveProp == nullptr)
             return false;
         // Write back in whatever shape the file stored it, the two formats disagree.
+        const std::any oldValue = liveProp->Value;
         std::string newText = editor->toPlainText().toStdString();
         if (liveProp->CastValue<Roblox::DataTypes::ProtectedString>() != nullptr)
             liveProp->Value = Roblox::DataTypes::ProtectedString(newText);
@@ -720,10 +991,34 @@ void ExplorerWidget::OpenSourceEditor(Roblox::Instance* instance, const std::str
             liveProp->Value = std::move(newText);
         else
             return false;
+        const std::any newValue = liveProp->Value;
         liveProp->RawBuffer.clear();
         editor->document()->setModified(false);
         if (self) {
-            emit self->TreeEdited(self->FileForInstance(instance));
+            Roblox::RobloxFile* file = self->FileForInstance(instance);
+            if (self->mHistoryResolver) {
+                if (ChangeHistory* history = self->mHistoryResolver(file)) {
+                    const std::vector<size_t> instPath = InstancePathOf(file, instance);
+                    history->Record("Edit Script",
+                        [file, instPath, propName, oldValue]() {
+                            Roblox::Instance* cur = ResolveInstancePath(file, instPath);
+                            Roblox::Property* p = cur ? cur->GetProperty(propName) : nullptr;
+                            if (p == nullptr) return false;
+                            p->Value = oldValue;
+                            p->RawBuffer.clear();
+                            return true;
+                        },
+                        [file, instPath, propName, newValue]() {
+                            Roblox::Instance* cur = ResolveInstancePath(file, instPath);
+                            Roblox::Property* p = cur ? cur->GetProperty(propName) : nullptr;
+                            if (p == nullptr) return false;
+                            p->Value = newValue;
+                            p->RawBuffer.clear();
+                            return true;
+                        });
+                }
+            }
+            emit self->TreeEdited(file);
             self->EmitSelectionChanged(); // refreshes the Properties view's Source row
         }
         return true;

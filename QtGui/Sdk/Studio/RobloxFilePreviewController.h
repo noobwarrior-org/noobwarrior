@@ -35,6 +35,7 @@
 
 #include "ExplorerWidget.h"
 #include "PropertiesWidget.h"
+#include "Sdk/ChangeHistory.h"
 
 namespace NoobWarrior {
 class EmuDb;
@@ -72,6 +73,10 @@ public:
 
     QDockWidget* GetExplorerDock() const { return mExplorerDock; }
     QDockWidget* GetPropertiesDock() const { return mPropertiesDock; }
+
+    bool HasFocus() const;
+    ChangeHistory* ActiveChangeHistory();
+    bool ApplyHistory(bool redo);
 signals:
     void FileStateChanged(); // load/close/save/dirty, hosts refresh menu enablement
 private:
@@ -79,6 +84,7 @@ private:
         QString Key;
         QString Title;
         std::unique_ptr<Roblox::RobloxFile> File;
+        std::unique_ptr<ChangeHistory> History;
         std::function<bool(const std::vector<unsigned char>&)> Save;
         AssetDataResolver Resolver;
         bool Dirty { false };

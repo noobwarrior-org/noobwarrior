@@ -162,7 +162,8 @@ void BackupTask::MaybeCheckpoint() {
     // A manual Ctrl+S mid-run releases the savepoint; it is re-opened around the next batch.
     if (mSavepointOpen)
         db->ExecStatement("RELEASE backup_run;");
-    db->WriteChangesToDisk();
+    if (db->WriteChangesToDisk() == SqlDb::Response::Success && mProject != nullptr)
+        mProject->GetChangeHistory()->MarkSaved();
     mSavepointOpen = db->ExecStatement("SAVEPOINT backup_run;");
 }
 
@@ -236,6 +237,8 @@ void BackupTask::OnWorkerFinished(Backup::Response response) {
             mSavepointOpen = false;
         }
     }
+    if (mProject != nullptr && response == Backup::Response::Ok && commitLeftToUser)
+        mProject->GetChangeHistory()->InvalidateSavedPoint();
 
     if (mNotification) {
         if (response == Backup::Response::Ok) {

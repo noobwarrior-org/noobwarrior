@@ -55,6 +55,14 @@
 
 using namespace NoobWarrior;
 
+static ChangeHistory* FindHistory(QWidget *w, EmuDb *db) {
+    for (QWidget *cur = w; cur != nullptr; cur = cur->parentWidget()) {
+        if (auto *sdk = dynamic_cast<Sdk*>(cur))
+            return sdk->FindChangeHistoryForDb(db);
+    }
+    return nullptr;
+}
+
 std::vector<EmuDb::ItemSnapshot> ItemListWidget::sClipboard;
 bool ItemListWidget::sClipboardIsCut = false;
 EmuDb* ItemListWidget::sCutSourceDb = nullptr;
@@ -165,18 +173,32 @@ ItemListWidget::ItemListWidget(QWidget *parent, EmuDb* db) : QListWidget(parent)
             if (button != QMessageBox::Yes)
                 return;
 
+            EmuDb *db = mLastOptions.Database;
+            ChangeHistory::ScopedRecording rec(FindHistory(this, db),
+                toDelete.size() == 1 ? QString("Delete Item") : QString("Delete %1 Items").arg(toDelete.size()));
+
             QStringList failures;
             for (ItemWidget *itemWidget : toDelete) {
                 ItemType type = itemWidget->GetType();
                 int64_t id = itemWidget->GetId();
 
-                SqlDb::Response response = mLastOptions.Database->DeleteItem(type, id);
+                EmuDb::ItemSnapshot snap;
+                const bool hasSnap = db->ExportItem(type, id, &snap) == SqlDb::Response::Success;
+
+                SqlDb::Response response = db->DeleteItem(type, id);
                 if (response == SqlDb::Response::Success) {
                     Remove(type, id);
+                    if (hasSnap) {
+                        rec.AddAction(
+                            [db, snap]() { return db->ImportItem(snap, true) == SqlDb::Response::Success; },
+                            [db, type, id]() { return db->DeleteItem(type, id) == SqlDb::Response::Success; }
+                        );
+                    }
                 } else {
                     failures << QString::number(id);
                 }
             }
+            rec.Commit();
 
             if (!failures.isEmpty()) {
                 QMessageBox::warning(this, "Delete Item",
@@ -649,6 +671,8 @@ void ItemListWidget::PasteItems() {
     int pasted = 0;
     // Only snapshots that actually landed in the target may have their originals deleted.
     std::vector<const EmuDb::ItemSnapshot*> imported;
+    ChangeHistory::ScopedRecording rec(FindHistory(this, target),
+        performCutDeletion ? QString("Move Items") : QString("Paste Items"));
 
     for (const EmuDb::ItemSnapshot &snap : sClipboard) {
         EmuDb::ItemSnapshot toImport = snap; // a working copy we may re-id below
@@ -718,11 +742,25 @@ void ItemListWidget::PasteItems() {
             }
         }
 
+        EmuDb::ItemSnapshot previousSnap;
+        const bool hadPrevious = overwrite
+            && target->ExportItem(toImport.Type, toImport.Id, &previousSnap) == SqlDb::Response::Success;
+
         SqlDb::Response res = target->ImportItem(toImport, overwrite);
         if (res != SqlDb::Response::Success) {
             failures << QString::number(toImport.Id);
             continue;
         }
+        rec.AddAction(
+            [target, hadPrevious, previousSnap, type = toImport.Type, id = toImport.Id]() {
+                return hadPrevious
+                    ? target->ImportItem(previousSnap, true) == SqlDb::Response::Success
+                    : target->DeleteItem(type, id) == SqlDb::Response::Success;
+            },
+            [target, toImport]() {
+                return target->ImportItem(toImport, true) == SqlDb::Response::Success;
+            }
+        );
 
         // Reflect the paste in this list. For an overwrite the widget already exists, so refresh it
         // in place. Deleting and re-adding glitches the list's batched layout (the row can vanish
@@ -735,14 +773,24 @@ void ItemListWidget::PasteItems() {
         imported.push_back(&snap);
     }
 
+    rec.Commit();
+
     // Complete a cut by removing the imported originals from their source database.
     if (performCutDeletion) {
+        EmuDb *srcDb = sCutSourceDb;
+        ChangeHistory::ScopedRecording cutRec(FindHistory(this, srcDb), QString("Cut Items"));
         for (const EmuDb::ItemSnapshot* snap : imported) {
-            if (sCutSourceDb->DeleteItem(snap->Type, snap->Id) == SqlDb::Response::Success &&
-                sCutSourceWidget && sCutSourceWidget != this) {
-                sCutSourceWidget->Remove(snap->Type, snap->Id);
+            EmuDb::ItemSnapshot origSnap = *snap;
+            if (srcDb->DeleteItem(snap->Type, snap->Id) == SqlDb::Response::Success) {
+                if (sCutSourceWidget && sCutSourceWidget != this)
+                    sCutSourceWidget->Remove(snap->Type, snap->Id);
+                cutRec.AddAction(
+                    [srcDb, origSnap]() { return srcDb->ImportItem(origSnap, true) == SqlDb::Response::Success; },
+                    [srcDb, type = origSnap.Type, id = origSnap.Id]() { return srcDb->DeleteItem(type, id) == SqlDb::Response::Success; }
+                );
             }
         }
+        cutRec.Commit();
     }
 
     // A cut is one-shot: once moved, clear it. A copy stays on the clipboard for repeated pasting.
@@ -796,15 +844,34 @@ void ItemListWidget::RenameItem(ItemWidget *item) {
     if (!ok || newName == current)
         return;
 
-    Statement stmt = mLastOptions.Database->PrepareStatement("UPDATE \"" + tableName + "\" SET Name = ? WHERE Id = ?;");
-    stmt.Bind(1, newName.toStdString());
+    EmuDb *db = mLastOptions.Database;
+    const std::string oldNameStr = current.toStdString();
+    const std::string newNameStr = newName.toStdString();
+
+    Statement stmt = db->PrepareStatement("UPDATE \"" + tableName + "\" SET Name = ? WHERE Id = ?;");
+    stmt.Bind(1, newNameStr);
     stmt.Bind(2, id);
     if (stmt.Step() != SQLITE_DONE) {
         QMessageBox::warning(this, "Rename",
             QString("Failed to rename the item.\nLast error: %1")
-                .arg(QString::fromStdString(mLastOptions.Database->GetLastErrorMsg())));
+                .arg(QString::fromStdString(db->GetLastErrorMsg())));
         return;
     }
-    mLastOptions.Database->MarkDirty();
+    db->MarkDirty();
     item->RefreshName();
+
+    if (ChangeHistory *history = FindHistory(this, db)) {
+        auto applyName = [db, tableName, id](const std::string &name) {
+            Statement s = db->PrepareStatement("UPDATE \"" + tableName + "\" SET Name = ? WHERE Id = ?;");
+            s.Bind(1, name);
+            s.Bind(2, id);
+            if (s.Step() != SQLITE_DONE)
+                return false;
+            db->MarkDirty();
+            return true;
+        };
+        history->Record("Rename Item",
+            [applyName, oldNameStr]() { return applyName(oldNameStr); },
+            [applyName, newNameStr]() { return applyName(newNameStr); });
+    }
 }

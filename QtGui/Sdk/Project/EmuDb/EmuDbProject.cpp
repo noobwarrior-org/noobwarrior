@@ -154,7 +154,20 @@ bool EmuDbProject::Save() {
     if (res == SqlDb::Response::DidNothing)
         res = SqlDb::Response::Success;
     mLastSaveRes = res;
+    if (res == SqlDb::Response::Success)
+        mChangeHistory.MarkSaved();
     return res == SqlDb::Response::Success;
+}
+
+void EmuDbProject::OnHistoryApplied() {
+    if (!mShared && !mDb->Fail()) {
+        if (mChangeHistory.IsAtSavedPoint())
+            mDb->UnmarkDirty();
+        else
+            mDb->MarkDirty();
+    }
+    if (mOverviewWidget != nullptr)
+        mOverviewWidget->RefreshAll();
 }
 
 void EmuDbProject::OnShown() {

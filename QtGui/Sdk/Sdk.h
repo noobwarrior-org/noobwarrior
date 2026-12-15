@@ -64,6 +64,7 @@ public:
 
     Project* GetFocusedProject();
     Project* GetProjectFromPath(const std::filesystem::path &path);
+    ChangeHistory* FindChangeHistoryForDb(EmuDb* db);
 
     bool FocusProject(Project* project);
 
@@ -80,6 +81,7 @@ public:
 protected:
     void closeEvent(QCloseEvent *event) override;
     void paintEvent(QPaintEvent *event) override;
+    bool eventFilter(QObject *watched, QEvent *event) override;
 
     void dragEnterEvent(QDragEnterEvent *event) override;
     void dragMoveEvent(QDragMoveEvent *event) override;
@@ -89,6 +91,10 @@ protected:
 private:
     void InitMenus();
     void InitWidgets();
+
+    bool IsBackingUp(Project* project);
+    void UndoFocusedProject(bool redo);
+    void UpdateUndoActions();
 
     //////////////////// Menu Bar ////////////////////
     QMenu *mFileMenu;
@@ -112,6 +118,9 @@ private:
     QAction* mPublishAction;
 
     QAction* mExitAction;
+
+    QAction* mUndoAction;
+    QAction* mRedoAction;
 
     QAction* mItemBrowserViewAction;
     QAction* mFileManagerViewAction;

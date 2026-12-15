@@ -332,6 +332,10 @@ void ItemDialog::OnSave() {
     int64_t oldId = mId.has_value() ? mId.value() : newId;
     bool idChanged = mId.has_value() && newId != oldId;
 
+    EmuDb::ItemSnapshot beforeSnap;
+    const bool hasBeforeSnap = mId.has_value()
+        && db->ExportItem(mType, oldId, &beforeSnap) == SqlDb::Response::Success;
+
     if (idChanged) {
         Statement checkStmt = db->PrepareStatement(std::format("SELECT COUNT(*) FROM \"{}\" WHERE Id = ?;", tableName));
         checkStmt.Bind(1, newId);
@@ -393,6 +397,34 @@ void ItemDialog::OnSave() {
     }
     
     db->MarkDirty();
+
+    ChangeHistory *history = nullptr;
+    for (QWidget *cur = this; cur != nullptr; cur = cur->parentWidget()) {
+        if (auto *sdk = dynamic_cast<Sdk*>(cur)) {
+            history = sdk->FindChangeHistoryForDb(db);
+            break;
+        }
+    }
+    if (history != nullptr) {
+        EmuDb::ItemSnapshot afterSnap;
+        if (db->ExportItem(mType, newId, &afterSnap) == SqlDb::Response::Success) {
+            const ItemType itemType = mType;
+            history->Record(mId.has_value() ? "Edit Item" : "Insert Item",
+                [db, itemType, hasBeforeSnap, beforeSnap, idChanged, newId]() {
+                    if (!hasBeforeSnap)
+                        return db->DeleteItem(itemType, newId) == SqlDb::Response::Success;
+                    if (idChanged)
+                        db->DeleteItem(itemType, newId);
+                    return db->ImportItem(beforeSnap, true) == SqlDb::Response::Success;
+                },
+                [db, itemType, idChanged, oldId, afterSnap]() {
+                    if (idChanged)
+                        db->DeleteItem(itemType, oldId);
+                    return db->ImportItem(afterSnap, true) == SqlDb::Response::Success;
+                });
+        }
+    }
+
     close();
 
     Sdk* sdk = dynamic_cast<Sdk*>(this->parent());
