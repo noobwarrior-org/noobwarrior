@@ -848,6 +848,9 @@ int LuaState::Open() {
     emuDbType["RetrieveImageData"] = [bytesToString](EmuDb &db, ItemType type, int64_t id) -> std::string {
         return bytesToString(db.RetrieveImageData(type, id));
     };
+    emuDbType["RetrievePlaceThumbnailData"] = [bytesToString](EmuDb &db, int64_t placeId) -> std::string {
+        return bytesToString(db.RetrievePlaceThumbnailData(placeId));
+    };
 
     auto emuDbMgrType = new_usertype<EmuDbManager>("EmuDbManager", sol::no_constructor);
     emuDbMgrType["GetMasterDatabase"] = &EmuDbManager::GetMasterDatabase;
@@ -874,6 +877,9 @@ int LuaState::Open() {
     };
     emuDbMgrType["RetrieveImageData"] = [bytesToString](EmuDbManager &mgr, ItemType type, int64_t id) -> std::string {
         return bytesToString(mgr.RetrieveImageData(type, id));
+    };
+    emuDbMgrType["RetrievePlaceThumbnailData"] = [bytesToString](EmuDbManager &mgr, int64_t placeId) -> std::string {
+        return bytesToString(mgr.RetrievePlaceThumbnailData(placeId));
     };
     emuDbMgrType["RetrieveUserHeadshotData"] = [bytesToString](EmuDbManager &mgr, int64_t userId) -> std::string {
         return bytesToString(mgr.RetrieveUserHeadshotData(userId));

@@ -144,6 +144,7 @@ local dataSize = v.DataSize
 local thumbs = {}
 for _, u in ipairs(hooks.ExtraThumbs or {}) do thumbs[#thumbs + 1] = u end
 for _, id in ipairs(v.ThumbnailIds or {}) do thumbs[#thumbs + 1] = imageUrl("Asset", id) end
+if v.HasWideThumbnail and not hooks.ExtraThumbs then thumbs[#thumbs + 1] = imageUrl("PlaceThumbnail", placeId) end
 if #thumbs == 0 then thumbs[1] = imageUrl("Asset", placeId) end
 
 local badges, passes, devProducts = v.Badges or {}, v.Passes or {}, v.DevProducts or {}

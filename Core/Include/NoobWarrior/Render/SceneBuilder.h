@@ -29,6 +29,8 @@
 
 #include <array>
 #include <cstdint>
+#include <map>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -111,6 +113,12 @@ private:
     size_t mSkipped {};
 
     void ApplyLighting(Roblox::Instance *lighting);
+    ImagePtr LoadSkyImage(const std::string &url, const char *fallback);
+    std::shared_ptr<const NormalMapping> MaterialNormals(uint32_t material);
+    ImagePtr TexturePackNormal(uint64_t packId);
+
+    bool mUse2022Materials {false};
+    std::map<uint32_t, std::shared_ptr<const NormalMapping>> mMaterialNormals;
     bool AddSurfacedBlock(const PartDescription &part, const Material &mat);
     void AddHingeMarkers(const PartDescription &part);
 };

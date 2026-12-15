@@ -33,22 +33,6 @@ Rendering runs on `RenderService`'s worker thread, but SQLite connections belong
 
 Never call `Run` from the worker itself. Engine content is plain files, so the worker reads those directly.
 
-# Building scenes
-`SceneBuilder` reads properties by their serialized names (`size`, `Color3uint8`, `shape`), because that is what files store. For a place, only `Workspace` is drawn. The scene also picks up `Lighting` (ambient colours, brightness and the sun's position from `ClockTime`) and the first `Camera` in `Workspace`.
-
-| Content | Drawn as |
-| --- | --- |
-| Part | Block, ball (sized by the smallest dimension), cylinder along X, wedge or corner wedge. |
-| SpecialMesh | `FileMesh` uses mesh units in studs times `Scale`. The other mesh types are primitives sized by `size * Scale`. |
-| Head mesh type | A cylinder that rolls over into a quarter-circle fillet, `2 * 0.48125 * min(X, Z)` wide, or a plain cylinder when more than 2.83 times taller than wide. These numbers come from Vanadium's `Geometry/Shapes.cpp`. |
-| MeshPart | The mesh's bounding box stretched to `Size`. A texture is painted over the part's colour. |
-| Decal, Texture | Projected onto the faces of the part's mesh that point the decal's way, lifted 0.01 studs off the surface. A Texture tiles by `StudsPerTileU/V`. |
-| Surfaces | Studs, inlets, weld/glue and universal on plain blocks (not trusses). Each face is a separate quad that tiles a section of the engine's `PlatformContent/pc/textures/studs.dds`. That atlas is four 128x512 sections, each 2 studs wide and 8 tall, applied as a x2 detail multiply. Without an engine, an atlas is drawn in code. |
-| Hinge, Motor | A yellow 0.4x1x0.4 peg standing out of the face, and a grey 0.8x0.3x0.8 disc under it for motors. |
-| R6 body parts | A plain block named `Torso`, `Left Arm`, `Right Arm`, `Left Leg` or `Right Leg` whose Model has a Humanoid is drawn with the engine's bevelled body mesh (every edge bevelled 0.065 studs at the R6 size) and shows no surfaces. |
-
-Terrain, unions and negates (CSG) are skipped, and so are meshes that fail to load. Meshes with bones are drawn in their bind pose.
-
 # Mesh formats
 `Meshes::Parse` reads every version in the [FileMesh spec](https://devforum.roblox.com/t/roblox-filemesh-format-specification/326114). For 1.00 and 1.01, V is flipped and 1.00 is halved. For 2.00, 36 and 40 byte vertices. For 3.xx and later, only the first LOD's faces are kept. For 4.xx and 5.00, the skinning data is skipped. For 6.00 and 7.00, the `COREMESH` and `LODS` chunks are read. A 7.00 `COREMESH` version 2 is Draco-compressed and is refused, which is why most dynamic heads don't draw.
 

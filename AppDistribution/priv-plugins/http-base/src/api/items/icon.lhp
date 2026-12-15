@@ -21,19 +21,20 @@ if id == nil then
     die("Missing id")
 end
 
+local wide = _GET["type"] == "PlaceThumbnail"
 local dbm = core.GetEmuDbManager()
 local bytes = nil
 local dbName = _GET["db"]
 if dbName then
     for _, db in ipairs(dbm:GetMountedDatabases()) do
         if db:GetFileName() == dbName then
-            bytes = db:RetrieveImageData(itemType, id)
+            bytes = wide and db:RetrievePlaceThumbnailData(id) or db:RetrieveImageData(itemType, id)
             break
         end
     end
 end
-if bytes == nil then
-    bytes = dbm:RetrieveImageData(itemType, id)
+if bytes == nil or #bytes == 0 then
+    bytes = wide and dbm:RetrievePlaceThumbnailData(id) or dbm:RetrieveImageData(itemType, id)
 end
 
 if bytes == nil or #bytes == 0 then

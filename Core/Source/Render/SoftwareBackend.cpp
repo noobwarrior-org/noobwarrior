@@ -46,7 +46,14 @@ struct ClipVertex {
     float Attr[kAttrs];
 };
 
+using MipChain = std::vector<Image>;
+
 struct ItemInfo {
+    const MipChain *Mips {nullptr};
+    const NormalMapping *Normals {nullptr};
+    const MipChain *NormalMips {nullptr};
+    const MipChain *DetailMips {nullptr};
+    Vector3 TangentWorld;
     bool HasTexture {false};
     bool HasVertexColor {false};
     bool Unlit {false};
@@ -57,7 +64,7 @@ struct ScreenTriangle {
     int MinX, MaxX, MinY, MaxY;
     float X[3], Y[3], Z[3], InvW[3];
     float InvArea;
-    float Dl0Dx, Dl1Dx;
+    float Dl0Dx, Dl1Dx, Dl0Dy, Dl1Dy;
     float Attr[3][kAttrs]; // already divided by w
     float Flip;            // -1 when the triangle faces away, for two-sided lighting
     float SortKey;
@@ -97,6 +104,82 @@ struct Sampler {
         }
     }
 };
+
+std::shared_ptr<const MipChain> BuildMips(const Image &src, bool weightByAlpha = true) {
+    auto chain = std::make_shared<MipChain>();
+    const Image *cur = &src;
+    while (cur->Width > 1 || cur->Height > 1) {
+        const int w = std::max(1, cur->Width / 2), h = std::max(1, cur->Height / 2);
+        Image next(w, h);
+        for (int y = 0; y < h; ++y)
+            for (int x = 0; x < w; ++x) {
+                float rgb[3] {}, alpha = 0;
+                int count = 0;
+                for (int dy = 0; dy < 2; ++dy)
+                    for (int dx = 0; dx < 2; ++dx) {
+                        const uint8_t *p = cur->At(std::min(x * 2 + dx, cur->Width - 1), std::min(y * 2 + dy, cur->Height - 1));
+                        const float a = weightByAlpha ? p[3] * kInv255 : 1.0f;
+                        rgb[0] += p[0] * a; rgb[1] += p[1] * a; rgb[2] += p[2] * a;
+                        alpha += a;
+                        ++count;
+                    }
+                uint8_t *o = next.At(x, y);
+                for (int c = 0; c < 3; ++c)
+                    o[c] = alpha > 0 ? static_cast<uint8_t>(std::clamp(rgb[c] / alpha + 0.5f, 0.0f, 255.0f)) : 0;
+                if (weightByAlpha) {
+                    o[3] = static_cast<uint8_t>(std::clamp(alpha / count * 255.0f + 0.5f, 0.0f, 255.0f));
+                } else {
+                    int sum = 0;
+                    for (int dy = 0; dy < 2; ++dy)
+                        for (int dx = 0; dx < 2; ++dx)
+                            sum += cur->At(std::min(x * 2 + dx, cur->Width - 1), std::min(y * 2 + dy, cur->Height - 1))[3];
+                    o[3] = static_cast<uint8_t>((sum + 2) / 4);
+                }
+            }
+        chain->push_back(std::move(next));
+        cur = &chain->back();
+    }
+    return chain;
+}
+
+void SampleTrilinear(const Image &base, const MipChain &mips, bool tile, float lod, float u, float v, float out[4]) {
+    const int levels = static_cast<int>(mips.size());
+    lod = std::clamp(lod, 0.0f, static_cast<float>(levels));
+    const int l0 = std::min(static_cast<int>(lod), levels);
+    const float f = lod - l0;
+    const Image &a = l0 == 0 ? base : mips[l0 - 1];
+    Sampler {&a, tile}.Sample(u, v, out);
+    if (f <= 0.001f || l0 >= levels)
+        return;
+    float second[4];
+    Sampler {&mips[l0], tile}.Sample(u, v, second);
+    for (int k = 0; k < 4; ++k)
+        out[k] += (second[k] - out[k]) * f;
+}
+
+void SampleFiltered(const Image &base, const MipChain *mips, bool tile, float u, float v, const float d[4], float out[4]) {
+    const float dxu = d[0] * base.Width, dxv = d[1] * base.Height;
+    const float dyu = d[2] * base.Width, dyv = d[3] * base.Height;
+    const float lx = std::sqrt(dxu * dxu + dxv * dxv), ly = std::sqrt(dyu * dyu + dyv * dyv);
+    const float major = std::max(lx, ly), minor = std::min(lx, ly);
+    if (mips == nullptr || mips->empty() || major <= 1.0f) {
+        Sampler {&base, tile}.Sample(u, v, out);
+        return;
+    }
+    const int taps = std::clamp(static_cast<int>(std::ceil(major / std::max(minor, 1e-4f))), 1, 8);
+    const float lod = std::log2(std::max(std::max(major / taps, minor), 1.0f));
+    const float au = lx >= ly ? d[0] : d[2], av = lx >= ly ? d[1] : d[3];
+    out[0] = out[1] = out[2] = out[3] = 0.0f;
+    for (int i = 0; i < taps; ++i) {
+        const float t = (i + 0.5f) / taps - 0.5f;
+        float s[4];
+        SampleTrilinear(base, *mips, tile, lod, u + au * t, v + av * t, s);
+        for (int k = 0; k < 4; ++k)
+            out[k] += s[k];
+    }
+    for (int k = 0; k < 4; ++k)
+        out[k] /= taps;
+}
 
 bool BoundsOutsideFrustum(const Region3 &bounds, const Matrix4 &mvp) {
     if (!bounds.Valid())
@@ -192,6 +275,18 @@ public:
             const Matrix3 normalMatrix = item.World.NormalMatrix();
             ItemInfo &info = mItemInfo[itemIndex];
             info.HasTexture = item.Material.Texture && !item.Material.Texture->Empty() && item.Material.Mode != TextureMode::None;
+            if (info.HasTexture)
+                info.Mips = GetMips(item.Material.Texture);
+            if (item.Material.Normals && !info.Unlit) {
+                const NormalMapping &nm = *item.Material.Normals;
+                info.Normals = &nm;
+                if (nm.Map && !nm.Map->Empty())
+                    info.NormalMips = GetNormalMips(nm.Map);
+                if (nm.Detail && !nm.Detail->Empty())
+                    info.DetailMips = GetNormalMips(nm.Detail);
+                const Vector3 t = item.World.VectorToWorldSpace(nm.Tangent);
+                info.TangentWorld = t.Dot(t) > 1e-12f ? t.Unit() : Vector3(1, 0, 0);
+            }
             info.Unlit = item.Material.Unlit;
             info.Translucent = ItemIsTranslucent(item.Material);
 
@@ -277,6 +372,8 @@ public:
                     st.InvArea = 1.0f / area;
                     st.Dl0Dx = (st.Y[1] - st.Y[2]) * st.InvArea;
                     st.Dl1Dx = (st.Y[2] - st.Y[0]) * st.InvArea;
+                    st.Dl0Dy = (st.X[2] - st.X[1]) * st.InvArea;
+                    st.Dl1Dy = (st.X[0] - st.X[2]) * st.InvArea;
                     st.Flip = flip;
                     st.SortKey = keySum;
                     st.Item = static_cast<int>(itemIndex);
@@ -352,6 +449,8 @@ private:
     std::vector<ScreenTriangle> mOpaque, mTranslucent;
     std::vector<std::vector<uint32_t>> mOpaqueBins, mTranslucentBins;
     std::unordered_map<const Image *, std::pair<std::weak_ptr<const Image>, bool>> mTranslucencyCache;
+    std::unordered_map<const Image *, std::pair<std::weak_ptr<const Image>, std::shared_ptr<const MipChain>>> mMipCache;
+    std::unordered_map<const Image *, std::pair<std::weak_ptr<const Image>, std::shared_ptr<const MipChain>>> mNormalMipCache;
 
     std::vector<std::thread> mPool;
     std::mutex mPoolMutex;
@@ -403,6 +502,31 @@ private:
             else
                 ++it;
         }
+        for (auto *cache : {&mMipCache, &mNormalMipCache})
+            for (auto it = cache->begin(); it != cache->end();) {
+                if (it->second.first.expired())
+                    it = cache->erase(it);
+                else
+                    ++it;
+            }
+    }
+
+    const MipChain *GetNormalMips(const ImagePtr &texture) {
+        auto it = mNormalMipCache.find(texture.get());
+        if (it != mNormalMipCache.end() && !it->second.first.expired())
+            return it->second.second.get();
+        auto chain = BuildMips(*texture, false);
+        mNormalMipCache[texture.get()] = {texture, chain};
+        return chain.get();
+    }
+
+    const MipChain *GetMips(const ImagePtr &texture) {
+        auto it = mMipCache.find(texture.get());
+        if (it != mMipCache.end() && !it->second.first.expired())
+            return it->second.second.get();
+        auto chain = BuildMips(*texture);
+        mMipCache[texture.get()] = {texture, chain};
+        return chain.get();
     }
 
     bool ItemIsTranslucent(const Material &mat) {
@@ -490,14 +614,16 @@ private:
     }
 
     static void Shade(const Material &mat, const ItemInfo &info, const Lighting &lighting, const Vector3 &sunDir,
-                      const Vector3 &camPos, float flip, const float attr[kAttrs], float out[4]) {
+                      const Vector3 &camPos, float flip, const float attr[kAttrs], const float duv[4], const float dpos[6],
+                      float out[4]) {
         Color3 base = info.HasVertexColor ? (mat.Color * Color3(attr[8], attr[9], attr[10])) : mat.Color;
         // Vertex alpha is ignored: meshes in the wild store 0 there without meaning transparent.
         float alpha = 1.0f - mat.Transparency;
         if (info.HasTexture) {
             float t[4];
-            Sampler {mat.Texture.get(), mat.Tile}.Sample(attr[6] * mat.UvScale.X + mat.UvOffset.X,
-                                                         attr[7] * mat.UvScale.Y + mat.UvOffset.Y, t);
+            const float scaled[4] = {duv[0] * mat.UvScale.X, duv[1] * mat.UvScale.Y, duv[2] * mat.UvScale.X, duv[3] * mat.UvScale.Y};
+            SampleFiltered(*mat.Texture, info.Mips, mat.Tile, attr[6] * mat.UvScale.X + mat.UvOffset.X,
+                           attr[7] * mat.UvScale.Y + mat.UvOffset.Y, scaled, t);
             if (mat.Mode == TextureMode::Overlay) {
                 base = base.Lerp(Color3(t[0], t[1], t[2]), t[3]);
             } else if (mat.Mode == TextureMode::Surface) {
@@ -508,8 +634,40 @@ private:
             }
         }
         Color3 color = base;
-        if (!info.Unlit) {
-            const Vector3 n = Vector3(attr[0], attr[1], attr[2]).Unit() * flip;
+        Vector3 n = info.Unlit ? Vector3() : Vector3(attr[0], attr[1], attr[2]).Unit() * flip;
+        if (info.Normals) {
+            const NormalMapping &nm = *info.Normals;
+            const NormalCoords c = NormalCoordsAt(nm, n, Vector3(attr[3], attr[4], attr[5]), Vector2(attr[6], attr[7]), info.TangentWorld);
+            float ds[4];
+            if (nm.Planar) {
+                const Vector3 px(dpos[0], dpos[1], dpos[2]), py(dpos[3], dpos[4], dpos[5]);
+                ds[0] = px.Dot(c.UAxis); ds[1] = px.Dot(c.VAxis); ds[2] = py.Dot(c.UAxis); ds[3] = py.Dot(c.VAxis);
+            } else {
+                ds[0] = duv[0] * nm.FaceStuds.X; ds[1] = duv[1] * nm.FaceStuds.Y;
+                ds[2] = duv[2] * nm.FaceStuds.X; ds[3] = duv[3] * nm.FaceStuds.Y;
+            }
+            float mapSample[4], detailSample[4];
+            const float *mapPtr = nullptr, *detailPtr = nullptr;
+            if (info.NormalMips) {
+                const Vector2 k = nm.MapScale;
+                const float d[4] = {ds[0] * k.X, ds[1] * k.Y, ds[2] * k.X, ds[3] * k.Y};
+                SampleFiltered(*nm.Map, info.NormalMips, true, c.Studs.X * k.X, c.Studs.Y * k.Y, d, mapSample);
+                mapPtr = mapSample;
+            }
+            if (info.DetailMips) {
+                const Vector2 k = nm.DetailScale;
+                const float d[4] = {ds[0] * k.X, ds[1] * k.Y, ds[2] * k.X, ds[3] * k.Y};
+                SampleFiltered(*nm.Detail, info.DetailMips, true, c.Studs.X * k.X, c.Studs.Y * k.Y, d, detailSample);
+                detailPtr = detailSample;
+            }
+            n = PerturbNormal(nm, n, c, mapPtr, detailPtr);
+        }
+        if (!info.Unlit && lighting.Physical) {
+            const float ndl = n.Dot(sunDir);
+            const Color3 light = lighting.Ambient + lighting.SunColor * std::max(ndl, 0.0f) + lighting.BackLight * std::max(-ndl, 0.0f);
+            const Color3 lin = base * base * light * lighting.Exposure;
+            color = Color3(lighting.Tone.Map(lin.R), lighting.Tone.Map(lin.G), lighting.Tone.Map(lin.B));
+        } else if (!info.Unlit) {
             const float diffuse = std::max(n.Dot(sunDir), 0.0f);
             float spec = 0.0f;
             if (diffuse > 0.0f) {
@@ -567,14 +725,42 @@ private:
                     continue;
 
                 const float w = 1.0f / (l0 * st.InvW[0] + l1 * st.InvW[1] + l2 * st.InvW[2]);
-                float attr[kAttrs];
+                float attr[kAttrs] {};
                 if (!info.Unlit) {
                     for (int a = 0; a < 6; ++a)
                         attr[a] = (l0 * st.Attr[0][a] + l1 * st.Attr[1][a] + l2 * st.Attr[2][a]) * w;
                 }
-                if (info.HasTexture) {
+                float duv[4] {};
+                float dpos[6] {};
+                if (info.Normals && info.Normals->Planar) {
+                    const auto posAt = [&st](float a0, float a1, float out[3]) {
+                        const float a2 = 1.0f - a0 - a1;
+                        const float iw = 1.0f / (a0 * st.InvW[0] + a1 * st.InvW[1] + a2 * st.InvW[2]);
+                        for (int k = 0; k < 3; ++k)
+                            out[k] = (a0 * st.Attr[0][3 + k] + a1 * st.Attr[1][3 + k] + a2 * st.Attr[2][3 + k]) * iw;
+                    };
+                    float px[3], py[3];
+                    posAt(l0 + st.Dl0Dx, l1 + st.Dl1Dx, px);
+                    posAt(l0 + st.Dl0Dy, l1 + st.Dl1Dy, py);
+                    for (int k = 0; k < 3; ++k) {
+                        dpos[k] = px[k] - attr[3 + k];
+                        dpos[3 + k] = py[k] - attr[3 + k];
+                    }
+                }
+                if (info.HasTexture || (info.Normals && !info.Normals->Planar)) {
                     attr[6] = (l0 * st.Attr[0][6] + l1 * st.Attr[1][6] + l2 * st.Attr[2][6]) * w;
                     attr[7] = (l0 * st.Attr[0][7] + l1 * st.Attr[1][7] + l2 * st.Attr[2][7]) * w;
+                    const auto uvAt = [&st](float a0, float a1, float &u, float &v) {
+                        const float a2 = 1.0f - a0 - a1;
+                        const float iw = 1.0f / (a0 * st.InvW[0] + a1 * st.InvW[1] + a2 * st.InvW[2]);
+                        u = (a0 * st.Attr[0][6] + a1 * st.Attr[1][6] + a2 * st.Attr[2][6]) * iw;
+                        v = (a0 * st.Attr[0][7] + a1 * st.Attr[1][7] + a2 * st.Attr[2][7]) * iw;
+                    };
+                    float ux, vx, uy, vy;
+                    uvAt(l0 + st.Dl0Dx, l1 + st.Dl1Dx, ux, vx);
+                    uvAt(l0 + st.Dl0Dy, l1 + st.Dl1Dy, uy, vy);
+                    duv[0] = ux - attr[6]; duv[1] = vx - attr[7];
+                    duv[2] = uy - attr[6]; duv[3] = vy - attr[7];
                 }
                 if (info.HasVertexColor) {
                     attr[8] = (l0 * st.Attr[0][8] + l1 * st.Attr[1][8] + l2 * st.Attr[2][8]) * w;
@@ -583,7 +769,7 @@ private:
                 }
 
                 float c[4];
-                Shade(item.Material, info, scene.Lighting, sunDir, camPos, st.Flip, attr, c);
+                Shade(item.Material, info, scene.Lighting, sunDir, camPos, st.Flip, attr, duv, dpos, c);
                 float *dst = &mFrameColor[idx * 4];
                 if (!blend) {
                     // Cutout for opaque textures that still carry a few transparent texels.

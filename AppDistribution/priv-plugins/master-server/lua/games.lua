@@ -465,10 +465,7 @@ function games.Image(id, origin, kind, itemId)
     if row == nil then return nil end
     local bytes = withSubmission({ FileHash = validHash(row.Hash) }, function(file)
         if kind == "PlaceThumbnail" then
-            local thumb = _G.MASTERSERVER_FIRST_ROW(file:QueryTyped(
-                'SELECT Thumbnail FROM "AssetPlaceThumbnail" WHERE Id = ? LIMIT 1;', itemId))
-            local first = thumb and tonumber(thumb.Thumbnail)
-            local data = first and file:RetrieveImageData(ItemType.Asset, first) or ""
+            local data = file:RetrievePlaceThumbnailData(itemId)
             if #data > 0 then return data end
         end
         return file:RetrieveImageData(itemType, itemId)

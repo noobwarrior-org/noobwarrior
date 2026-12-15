@@ -71,6 +71,7 @@ constexpr GLenum GL_TEXTURE_2D = 0x0DE1, GL_RGBA = 0x1908, GL_RGBA8 = 0x8058;
 constexpr GLenum GL_TEXTURE_MIN_FILTER = 0x2801, GL_TEXTURE_MAG_FILTER = 0x2800;
 constexpr GLenum GL_TEXTURE_WRAP_S = 0x2802, GL_TEXTURE_WRAP_T = 0x2803;
 constexpr GLenum GL_LINEAR = 0x2601, GL_REPEAT = 0x2901, GL_CLAMP_TO_EDGE = 0x812F;
+constexpr GLenum GL_LINEAR_MIPMAP_LINEAR = 0x2703, GL_TEXTURE_MAX_ANISOTROPY = 0x84FE;
 constexpr GLenum GL_ARRAY_BUFFER = 0x8892, GL_ELEMENT_ARRAY_BUFFER = 0x8893, GL_STATIC_DRAW = 0x88E4;
 constexpr GLenum GL_FRAGMENT_SHADER = 0x8B30, GL_VERTEX_SHADER = 0x8B31;
 constexpr GLenum GL_COMPILE_STATUS = 0x8B81, GL_LINK_STATUS = 0x8B82;
@@ -98,6 +99,8 @@ constexpr GLenum GL_VERSION = 0x1F02, GL_RENDERER = 0x1F01, GL_PACK_ALIGNMENT = 
     X(void, BindTexture, GLenum, GLuint) \
     X(void, TexImage2D, GLenum, GLint, GLint, GLsizei, GLsizei, GLint, GLenum, GLenum, const void *) \
     X(void, TexParameteri, GLenum, GLenum, GLint) \
+    X(void, TexParameterf, GLenum, GLenum, GLfloat) \
+    X(void, GenerateMipmap, GLenum) \
     X(void, DrawElements, GLenum, GLsizei, GLenum, const void *) \
     X(void, ActiveTexture, GLenum) \
     X(void, GenFramebuffers, GLsizei, GLuint *) \
@@ -128,6 +131,7 @@ constexpr GLenum GL_VERSION = 0x1F02, GL_RENDERER = 0x1F01, GL_PACK_ALIGNMENT = 
     X(void, Uniform1f, GLint, GLfloat) \
     X(void, Uniform2f, GLint, GLfloat, GLfloat) \
     X(void, Uniform3f, GLint, GLfloat, GLfloat, GLfloat) \
+    X(void, Uniform4f, GLint, GLfloat, GLfloat, GLfloat, GLfloat) \
     X(void, UniformMatrix3fv, GLint, GLsizei, GLboolean, const GLfloat *) \
     X(void, UniformMatrix4fv, GLint, GLsizei, GLboolean, const GLfloat *) \
     X(void, GenVertexArrays, GLsizei, GLuint *) \
@@ -194,8 +198,85 @@ uniform vec3 uAmbient;
 uniform vec3 uSunColor;
 uniform vec3 uSunDir;
 uniform vec3 uCamPos;
+uniform int uPhysical;
+uniform vec3 uBackLight;
+uniform float uExposure;
+uniform vec4 uTone;
+uniform float uToneScale;
 uniform vec2 uUvScale;
+uniform int uNormalMode;
+uniform int uHasNormalMap;
+uniform int uHasDetail;
+uniform int uPlanar;
+uniform sampler2D uNormalMap;
+uniform sampler2D uDetailMap;
+uniform mat3 uFrameR;
+uniform vec3 uFramePos;
+uniform vec3 uTangent;
+uniform vec2 uFaceStuds;
+uniform vec2 uMapScale;
+uniform vec2 uDetailScale;
+uniform float uDetailStrength;
 uniform vec2 uUvOffset;
+float flatness(vec2 xy) {
+    return sqrt(clamp(1.0 - dot(xy, xy), 0.0, 1.0));
+}
+vec3 perturb(vec3 n) {
+    vec2 studs;
+    vec3 uW;
+    vec3 vW = vec3(0.0);
+    if (uPlanar == 1) {
+        mat3 toLocal = transpose(uFrameR);
+        vec3 local = toLocal * (vWorld - uFramePos);
+        vec3 ln = toLocal * n;
+        vec3 m = abs(ln);
+        vec3 ua = vec3(ln.z >= 0.0 ? 1.0 : -1.0, 0.0, 0.0);
+        vec3 va = vec3(0.0, -1.0, 0.0);
+        if (m.y >= m.x && m.y >= m.z) {
+            ua = vec3(-1.0, 0.0, 0.0);
+            va = vec3(0.0, 0.0, ln.y >= 0.0 ? -1.0 : 1.0);
+        } else if (m.x >= m.z) {
+            ua = vec3(0.0, 0.0, ln.x >= 0.0 ? -1.0 : 1.0);
+        }
+        studs = vec2(dot(local, ua), dot(local, va));
+        uW = uFrameR * ua;
+        vW = uFrameR * va;
+    } else {
+        studs = vUv * uFaceStuds;
+        uW = uTangent;
+    }
+    vec3 t0 = uW - n * dot(n, uW);
+    if (dot(t0, t0) < 1e-8)
+        return n;
+    vec3 T = normalize(t0);
+    vec2 xy = vec2(0.0);
+    float z;
+    vec3 B;
+    if (uNormalMode == 1) {
+        if (uHasNormalMap == 1) {
+            vec4 t = texture(uNormalMap, studs * uMapScale);
+            xy = vec2(t.a * 2.0 - 1.0, 1.0 - t.g * 2.0);
+        }
+        z = flatness(xy);
+        if (uHasDetail == 1) {
+            vec4 d = texture(uDetailMap, studs * uDetailScale);
+            xy += vec2(d.a * 2.0 - 1.0, 1.0 - d.g * 2.0) * uDetailStrength;
+        }
+        B = cross(T, n);
+    } else {
+        if (uHasNormalMap == 1)
+            xy = texture(uNormalMap, studs * uMapScale).rg * 2.0 - 1.0;
+        z = flatness(xy);
+        if (uHasDetail == 1)
+            xy -= (texture(uDetailMap, studs * uDetailScale).rg * 2.0 - 1.0) * uDetailStrength;
+        vec3 b0 = n * dot(n, vW) - vW;
+        if (dot(b0, b0) < 1e-8)
+            return n;
+        B = normalize(b0);
+    }
+    vec3 o = xy.x * T + xy.y * B + z * n;
+    return dot(o, o) > 1e-8 ? normalize(o) : n;
+}
 void main() {
     vec3 base = uColor * vColor;
     float alpha = uOpacity;
@@ -216,10 +297,19 @@ void main() {
         vec3 toEye = normalize(uCamPos - vWorld);
         if (dot(n, toEye) < 0.0)
             n = -n;
-        float diffuse = max(dot(n, uSunDir), 0.0);
-        vec3 h = normalize(toEye + uSunDir);
-        float spec = diffuse > 0.0 ? 0.12 * pow(max(dot(n, h), 0.0), 24.0) : 0.0;
-        color = base * (uAmbient + uSunColor * diffuse) + vec3(spec);
+        if (uNormalMode != 0)
+            n = perturb(n);
+        if (uPhysical == 1) {
+            float ndl = dot(n, uSunDir);
+            vec3 light = uAmbient + uSunColor * max(ndl, 0.0) + uBackLight * max(-ndl, 0.0);
+            vec3 x = max(base * base * light * uExposure, vec3(0.0));
+            color = clamp(uToneScale * x * (x * uTone.x + uTone.y) / (x * (x * uTone.x + uTone.z) + uTone.w), 0.0, 1.0);
+        } else {
+            float diffuse = max(dot(n, uSunDir), 0.0);
+            vec3 h = normalize(toEye + uSunDir);
+            float spec = diffuse > 0.0 ? 0.12 * pow(max(dot(n, h), 0.0), 24.0) : 0.0;
+            color = base * (uAmbient + uSunColor * diffuse) + vec3(spec);
+        }
     }
     color = min(color, vec3(1.0));
     if (uBlend == 0) {
@@ -482,12 +572,30 @@ public:
         mU.Opacity = gl.GetUniformLocation(mProgram, "uOpacity");
         mU.Mode = gl.GetUniformLocation(mProgram, "uMode");
         mU.Tex = gl.GetUniformLocation(mProgram, "uTex");
+        mU.NormalMode = gl.GetUniformLocation(mProgram, "uNormalMode");
+        mU.HasNormalMap = gl.GetUniformLocation(mProgram, "uHasNormalMap");
+        mU.HasDetail = gl.GetUniformLocation(mProgram, "uHasDetail");
+        mU.Planar = gl.GetUniformLocation(mProgram, "uPlanar");
+        mU.NormalMap = gl.GetUniformLocation(mProgram, "uNormalMap");
+        mU.DetailMap = gl.GetUniformLocation(mProgram, "uDetailMap");
+        mU.FrameR = gl.GetUniformLocation(mProgram, "uFrameR");
+        mU.FramePos = gl.GetUniformLocation(mProgram, "uFramePos");
+        mU.Tangent = gl.GetUniformLocation(mProgram, "uTangent");
+        mU.FaceStuds = gl.GetUniformLocation(mProgram, "uFaceStuds");
+        mU.MapScale = gl.GetUniformLocation(mProgram, "uMapScale");
+        mU.DetailScale = gl.GetUniformLocation(mProgram, "uDetailScale");
+        mU.DetailStrength = gl.GetUniformLocation(mProgram, "uDetailStrength");
         mU.Unlit = gl.GetUniformLocation(mProgram, "uUnlit");
         mU.Blend = gl.GetUniformLocation(mProgram, "uBlend");
         mU.Ambient = gl.GetUniformLocation(mProgram, "uAmbient");
         mU.SunColor = gl.GetUniformLocation(mProgram, "uSunColor");
         mU.SunDir = gl.GetUniformLocation(mProgram, "uSunDir");
         mU.CamPos = gl.GetUniformLocation(mProgram, "uCamPos");
+        mU.Physical = gl.GetUniformLocation(mProgram, "uPhysical");
+        mU.BackLight = gl.GetUniformLocation(mProgram, "uBackLight");
+        mU.Exposure = gl.GetUniformLocation(mProgram, "uExposure");
+        mU.Tone = gl.GetUniformLocation(mProgram, "uTone");
+        mU.ToneScale = gl.GetUniformLocation(mProgram, "uToneScale");
         mU.UvScale = gl.GetUniformLocation(mProgram, "uUvScale");
         mU.UvOffset = gl.GetUniformLocation(mProgram, "uUvOffset");
         return true;
@@ -517,6 +625,8 @@ public:
         gl.UseProgram(mProgram);
         gl.ActiveTexture(GL_TEXTURE0);
         gl.Uniform1i(mU.Tex, 0);
+        gl.Uniform1i(mU.NormalMap, 1);
+        gl.Uniform1i(mU.DetailMap, 2);
 
         const Matrix4 view = Matrix4::FromCFrame(camera.CFrame.Inverse());
         const Matrix4 proj = Matrix4::Perspective(Radians(camera.FieldOfView), static_cast<float>(width) / height, camera.Near, camera.Far);
@@ -528,6 +638,11 @@ public:
         const Vector3 sunDir = SunDirectionFor(l, camera);
         gl.Uniform3f(mU.SunDir, sunDir.X, sunDir.Y, sunDir.Z);
         gl.Uniform3f(mU.CamPos, camPos.X, camPos.Y, camPos.Z);
+        gl.Uniform1i(mU.Physical, l.Physical ? 1 : 0);
+        gl.Uniform3f(mU.BackLight, l.BackLight.R, l.BackLight.G, l.BackLight.B);
+        gl.Uniform1f(mU.Exposure, l.Exposure);
+        gl.Uniform4f(mU.Tone, l.Tone.A, l.Tone.B, l.Tone.C, l.Tone.D);
+        gl.Uniform1f(mU.ToneScale, l.Tone.Scale);
 
         mBoundVao = 0;
         mBoundTex = 0;
@@ -614,8 +729,11 @@ private:
     };
     struct Uniforms {
         GLint Mvp {-1}, World {-1}, NormalMat {-1};
+        GLint NormalMode {-1}, HasNormalMap {-1}, HasDetail {-1}, Planar {-1}, NormalMap {-1}, DetailMap {-1};
+        GLint FrameR {-1}, FramePos {-1}, Tangent {-1}, FaceStuds {-1}, MapScale {-1}, DetailScale {-1}, DetailStrength {-1};
         GLint Color {-1}, Opacity {-1}, Mode {-1}, Tex {-1}, Unlit {-1}, Blend {-1};
         GLint Ambient {-1}, SunColor {-1}, SunDir {-1}, CamPos {-1};
+        GLint Physical {-1}, BackLight {-1}, Exposure {-1}, Tone {-1}, ToneScale {-1};
         GLint UvScale {-1}, UvOffset {-1};
     };
 
@@ -789,9 +907,49 @@ private:
         mBoundTex = t.Name;
         gl.PixelStorei(GL_UNPACK_ALIGNMENT, 1);
         gl.TexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, image->Width, image->Height, 0, GL_RGBA, GL_UNSIGNED_BYTE, image->Pixels.data());
-        gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+        gl.GenerateMipmap(GL_TEXTURE_2D);
+        gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
         gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+        gl.TexParameterf(GL_TEXTURE_2D, GL_TEXTURE_MAX_ANISOTROPY, 8.0f);
         return mTextures[image.get()] = t;
+    }
+
+    void BindRepeating(GLenum unit, const ImagePtr &image) {
+        gl.ActiveTexture(unit);
+        GpuTexture &tex = UploadTexture(image);
+        gl.BindTexture(GL_TEXTURE_2D, tex.Name);
+        if (tex.Wrap != GL_REPEAT) {
+            gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_REPEAT);
+            gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_REPEAT);
+            tex.Wrap = GL_REPEAT;
+        }
+        gl.ActiveTexture(GL_TEXTURE0);
+        mBoundTex = 0;
+    }
+
+    void BindNormals(const DrawItem &item, const Material &m) {
+        const NormalMapping *nm = m.Unlit ? nullptr : m.Normals.get();
+        gl.Uniform1i(mU.NormalMode, nm ? (nm->Encoding == NormalEncoding::AlphaGreen ? 1 : 2) : 0);
+        if (!nm)
+            return;
+        const bool hasMap = nm->Map && !nm->Map->Empty();
+        const bool hasDetail = nm->Detail && !nm->Detail->Empty();
+        gl.Uniform1i(mU.HasNormalMap, hasMap ? 1 : 0);
+        gl.Uniform1i(mU.HasDetail, hasDetail ? 1 : 0);
+        if (hasMap)
+            BindRepeating(GL_TEXTURE0 + 1, nm->Map);
+        if (hasDetail)
+            BindRepeating(GL_TEXTURE0 + 2, nm->Detail);
+        gl.Uniform1i(mU.Planar, nm->Planar ? 1 : 0);
+        gl.UniformMatrix3fv(mU.FrameR, 1, 1, nm->Frame.R.M.data());
+        gl.Uniform3f(mU.FramePos, nm->Frame.Position.X, nm->Frame.Position.Y, nm->Frame.Position.Z);
+        Vector3 t = item.World.VectorToWorldSpace(nm->Tangent);
+        t = t.Dot(t) > 1e-12f ? t.Unit() : Vector3(1, 0, 0);
+        gl.Uniform3f(mU.Tangent, t.X, t.Y, t.Z);
+        gl.Uniform2f(mU.FaceStuds, nm->FaceStuds.X, nm->FaceStuds.Y);
+        gl.Uniform2f(mU.MapScale, nm->MapScale.X, nm->MapScale.Y);
+        gl.Uniform2f(mU.DetailScale, nm->DetailScale.X, nm->DetailScale.Y);
+        gl.Uniform1f(mU.DetailStrength, nm->DetailStrength);
     }
 
     void DrawOne(const DrawItem &item, const Matrix4 &mvp) {
@@ -821,6 +979,7 @@ private:
                 tex.Wrap = wrap;
             }
         }
+        BindNormals(item, m);
         if (mBoundVao != gm.Vao) {
             gl.BindVertexArray(gm.Vao);
             mBoundVao = gm.Vao;

@@ -97,6 +97,8 @@ public:
     // One 128x512 section (2 x 8 studs) of the surface atlas: 0 studs, 1 weld/glue, 2 inlet,
     // 3 universal. From the engine's studs.dds when there is one, else drawn here.
     ImagePtr GetSurfaceTexture(int section);
+    ImagePtr GetSurfaceNormal(int section);
+    ImagePtr GetPlasticDetailNormal();
 
     // Content that could not be loaded, for diagnostics.
     std::vector<std::string> Missing;
@@ -109,6 +111,9 @@ private:
     std::map<int64_t, std::shared_ptr<Roblox::RobloxFile>> mModels;
     std::array<ImagePtr, 4> mSurfaces;
     bool mSurfacesLoaded {false};
+    std::array<ImagePtr, 4> mSurfaceNormals;
+    bool mSurfaceNormalsLoaded {false};
+    std::optional<ImagePtr> mPlasticDetail;
 
     ImagePtr GetImage(const std::string &url, int depth);
 };

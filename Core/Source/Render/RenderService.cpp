@@ -415,7 +415,30 @@ RenderService::RenderService(Core *core)
             Out("Render", "Thumbnail for asset {} failed: {}", id, r.Error);
             return SqlDb::Response::Failed;
         }
-        return db->AttachThumbnailDataToAsset(id, r.Picture.EncodePng());
+        const SqlDb::Response res = db->AttachThumbnailDataToAsset(id, r.Picture.EncodePng());
+        Statement stmt = db->PrepareStatement("SELECT Type FROM Asset WHERE Id = ?;");
+        if (res != SqlDb::Response::Success || stmt.Fail())
+            return res;
+        stmt.Bind(1, id);
+        if (stmt.Step() != SQLITE_ROW || stmt.GetIntFromColumnIndex(0) != 9)
+            return res;
+        RenderOptions wide = DefaultOptions(768, 432);
+        wide.Camera = CameraMode::Saved;
+        RenderResult w = Run([id, wide](Backend &b, AssetSource &s) -> RenderResult {
+                                 ResourceCache resources(s);
+                                 Scene scene;
+                                 RenderResult out;
+                                 auto bytes = resources.FetchAsset(id);
+                                 if (!bytes || !BuildFileScene(*bytes, resources, scene, &out.Error))
+                                     return out;
+                                 return RenderScene(b, scene, wide);
+                             },
+                             LookupPreferring(db));
+        if (w.Ok)
+            db->AddPlaceholderThumbnailToPlace(id, w.Picture.EncodePng());
+        else
+            Out("Render", "Wide thumbnail for place {} failed: {}", id, w.Error);
+        return res;
     });
 }
 

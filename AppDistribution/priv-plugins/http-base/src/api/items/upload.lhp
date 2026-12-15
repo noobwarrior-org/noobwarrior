@@ -91,6 +91,12 @@ local description = _POST["description"]
 if description and description:match("^%s*$") then description = nil end
 
 local row = { Id = id }
+local uploaderId = tonumber(userRows[1].Id)
+if itemTypeName == "Group" then
+    row.OwnerId = uploaderId
+elseif itemTypeName ~= "User" and itemTypeName ~= "DevProduct" then
+    row.UserId = uploaderId
+end
 if name and itemTypeName ~= "User" then row.Name = name end
 if description then row.Description = description end
 

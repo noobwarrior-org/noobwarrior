@@ -29,6 +29,8 @@
 #include <NoobWarrior/Roblox/DataType/BrickColor.h>
 #include <NoobWarrior/Roblox/FileFormat/RobloxFile.h>
 
+#include <pugixml.hpp>
+
 #include <algorithm>
 #include <cctype>
 #include <cstdlib>
@@ -213,10 +215,16 @@ ImagePtr ResourceCache::GetSurfaceTexture(int section) {
         return nullptr;
     if (!mSurfacesLoaded) {
         mSurfacesLoaded = true;
-        static const char *const kCacheKeys[4] = {
+        const bool lit = GetSurfaceNormal(0) != nullptr;
+        static const char *const kStudKeys[4] = {
             "rbxasset://__surface_0", "rbxasset://__surface_1",
             "rbxasset://__surface_2", "rbxasset://__surface_3"
         };
+        static const char *const kDiffuseKeys[4] = {
+            "rbxasset://__surface_diffuse_0", "rbxasset://__surface_diffuse_1",
+            "rbxasset://__surface_diffuse_2", "rbxasset://__surface_diffuse_3"
+        };
+        const char *const *kCacheKeys = lit ? kDiffuseKeys : kStudKeys;
         if (ImagePtr cached = mSource.GetCachedImage(kCacheKeys[0])) {
             mSurfaces[0] = cached;
             for (int i = 1; i < 4; ++i)
@@ -225,7 +233,8 @@ ImagePtr ResourceCache::GetSurfaceTexture(int section) {
                 return mSurfaces[section];
         }
         Image atlas;
-        if (auto bytes = mSource.FetchEngineContent("PlatformContent/pc/textures/studs.dds"))
+        if (auto bytes = mSource.FetchEngineContent(lit ? "PlatformContent/pc/textures/plastic/diffuse.dds"
+                                                        : "PlatformContent/pc/textures/studs.dds"))
             atlas = Image::Decode(*bytes);
         if (atlas.Width == 128 && atlas.Height == 2048) {
             for (int i = 0; i < 4; ++i) {
@@ -237,6 +246,54 @@ ImagePtr ResourceCache::GetSurfaceTexture(int section) {
         }
     }
     return mSurfaces[section];
+}
+
+ImagePtr ResourceCache::GetSurfaceNormal(int section) {
+    if (section < 0 || section > 3)
+        return nullptr;
+    if (!mSurfaceNormalsLoaded) {
+        mSurfaceNormalsLoaded = true;
+        static const char *const kCacheKeys[4] = {
+            "rbxasset://__surface_normal_0", "rbxasset://__surface_normal_1",
+            "rbxasset://__surface_normal_2", "rbxasset://__surface_normal_3"
+        };
+        bool cached = true;
+        for (int i = 0; i < 4; ++i)
+            cached = (mSurfaceNormals[i] = mSource.GetCachedImage(kCacheKeys[i])) != nullptr && cached;
+        if (!cached) {
+            Image atlas;
+            if (auto bytes = mSource.FetchEngineContent("PlatformContent/pc/textures/plastic/normal.dds"))
+                atlas = Image::Decode(*bytes);
+            if (atlas.Width == 128 && atlas.Height == 2048) {
+                for (int i = 0; i < 4; ++i) {
+                    Image part(128, 512);
+                    std::copy_n(atlas.At(0, i * 512), part.Pixels.size(), part.Pixels.data());
+                    mSurfaceNormals[i] = std::make_shared<const Image>(std::move(part));
+                    mSource.PutCachedImage(kCacheKeys[i], mSurfaceNormals[i]);
+                }
+            } else {
+                mSurfaceNormals = {};
+            }
+        }
+    }
+    return mSurfaceNormals[section];
+}
+
+ImagePtr ResourceCache::GetPlasticDetailNormal() {
+    if (!mPlasticDetail) {
+        static const char *const kKey = "rbxasset://__plastic_detail_normal";
+        ImagePtr image = mSource.GetCachedImage(kKey);
+        if (!image)
+            if (auto bytes = mSource.FetchEngineContent("PlatformContent/pc/textures/plastic/normaldetail.dds")) {
+                Image decoded = Image::Decode(*bytes);
+                if (!decoded.Empty()) {
+                    image = std::make_shared<const Image>(std::move(decoded));
+                    mSource.PutCachedImage(kKey, image);
+                }
+            }
+        mPlasticDetail = image;
+    }
+    return *mPlasticDetail;
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -400,6 +457,7 @@ void SceneBuilder::AddTree(Instance *root) {
     if (root == nullptr)
         return;
     Instance *drawRoot = root;
+    bool lit = false;
     for (Instance *child : root->GetChildren()) {
         if (child->ClassName == "Workspace") {
             drawRoot = child;
@@ -414,11 +472,18 @@ void SceneBuilder::AddTree(Instance *root) {
                 }
         } else if (child->ClassName == "Lighting") {
             ApplyLighting(child);
+            lit = true;
+        } else if (child->ClassName == "MaterialService") {
+            if (const Roblox::Property *p = Props::Find(child, {"Use2022Materials"}))
+                if (auto v = p->CastValue<bool>())
+                    mUse2022Materials = *v;
         }
     }
     if (drawRoot != root) {
         // A place: lit and set against the sky, not a transparent cut-out.
         mScene.Background.Transparent = false;
+        if (!lit)
+            ApplyLighting(nullptr);
     }
 
     // The pivot decides which way the thumbnail camera looks. A character's root part says where
@@ -455,43 +520,338 @@ void SceneBuilder::AddTree(Instance *root) {
         mScene.Pivot = *firstPart;
 }
 
+namespace {
+struct ColorKey {
+    float Seconds;
+    Color3 Color;
+};
+
+Color3 Grey(float v) {
+    return {v, v, v};
+}
+
+Color3 SampleKeys(const ColorKey *keys, size_t count, float seconds) {
+    if (seconds <= keys[0].Seconds)
+        return keys[0].Color;
+    for (size_t i = 1; i < count; ++i)
+        if (seconds <= keys[i].Seconds)
+            return keys[i - 1].Color.Lerp(keys[i].Color, (seconds - keys[i - 1].Seconds) / (keys[i].Seconds - keys[i - 1].Seconds));
+    return keys[count - 1].Color;
+}
+
+Color3 Squared(const Color3 &c) {
+    return c * c;
+}
+
+Color3 MaxColor(const Color3 &a, const Color3 &b) {
+    return {std::max(a.R, b.R), std::max(a.G, b.G), std::max(a.B, b.B)};
+}
+
+float Length(const Color3 &c) {
+    return std::sqrt(c.R * c.R + c.G * c.G + c.B * c.B);
+}
+
+Color3 ApplyColorShift(const Color3 &light, const Color3 &base, const Color3 &shift, float diffuseScale) {
+    const float magnitude = Length(light);
+    const Color3 difference = shift + Grey(-(shift.R + shift.G + shift.B) * 0.3333f);
+    const Color3 shifted = light + difference * magnitude;
+    const Color3 environment = base + (shift * magnitude + base * -1.0f) * Length(difference);
+    return shifted + (environment + shifted * -1.0f) * diffuseScale;
+}
+
+struct SkyColors {
+    Color3 Light, Top, Horizon;
+};
+
+SkyColors GetSkyColors(float seconds, float e) {
+    const ColorKey light[] {
+        {0, Grey(0.2f)}, {18000, Grey(0.1f)}, {21600, Grey(0.0f)}, {22050, Color3(0.6f, 0.6f, 0.0f)}, {23400, Grey(0.75f)},
+        {63000, Grey(0.75f)}, {63900, Color3(0.1f, 0.1f, 0.075f)}, {64800, Color3(0.1f, 0.05f, 0.05f)}, {66600, Grey(0.1f)},
+        {86400, Grey(0.2f)},
+    };
+    const float night = 0.1f * e;
+    const ColorKey top[] {
+        {0, Grey(0.2f * e)}, {14400, Grey(night)}, {18000, Color3(night + 0.07f, night + 0.07f, night + 0.1f)},
+        {19800, Color3(0.2f + night, 0.15f + night, night + 0.01f)}, {21600, Color3(0.2f + night, 0.15f + night, night + 0.01f)},
+        {23400, Grey(1.0f)}, {63000, Grey(1.0f)}, {64800, Color3(0.4f + night, 0.2f + night, night + 0.05f)}, {66000, Grey(night)},
+        {86400, Grey(0.2f * e)},
+    };
+    const ColorKey horizon[] {
+        {0, Grey(night)}, {10800, Grey(0.2f * e)}, {14400, Color3(0.21f, 0.21f, 0.28f)}, {19800, Color3(0.4f, 0.3f, 0.3f)},
+        {21600, Color3(0.3f, 0.2f, 0.3f)}, {23400, Grey(1.0f)}, {63000, Grey(1.0f)}, {64800, Color3(0.4f, 0.3f, 0.2f)},
+        {66000, Color3(0.3f, 0.2f, 0.3f)}, {72000, Color3(0.3f, 0.2f, 0.3f)}, {75600, Grey(0.2f * e)}, {86400, Grey(night)},
+    };
+    return {MaxColor(SampleKeys(light, std::size(light), seconds), Grey(0.35f * e)),
+            SampleKeys(top, std::size(top), seconds), SampleKeys(horizon, std::size(horizon), seconds)};
+}
+
+Vector3 CelestialDirection(float clock, float latitude) {
+    const float hourAngle = (clock - 6.0f) * 15.0f * kPi / 180.0f;
+    const float tilt = (latitude - 23.5f) * kPi / 180.0f;
+    return Vector3(std::cos(tilt) * std::cos(hourAngle), std::cos(tilt) * std::sin(hourAngle), std::sin(tilt)).Unit();
+}
+
+std::optional<bool> Bool(Instance *inst, const char *name) {
+    if (const Roblox::Property *p = Props::Find(inst, {name}))
+        if (auto v = p->CastValue<bool>())
+            return *v;
+    return std::nullopt;
+}
+
+Color3 MeanSkyIrradiance(const std::array<ImagePtr, 6> &faces) {
+    constexpr int kSize = 32;
+    Color3 total = Grey(0.0f);
+    for (const ImagePtr &face : faces) {
+        if (!face || face->Empty())
+            return Grey(0.0f);
+        const Image small = face->Resized(kSize, kSize);
+        const float texel = 2.0f / kSize;
+        for (int y = 0; y < kSize; ++y)
+            for (int x = 0; x < kSize; ++x) {
+                const float s = (x + 0.5f) * texel - 1.0f, t = (y + 0.5f) * texel - 1.0f;
+                const float lengthSquared = 1.0f + s * s + t * t;
+                const float length = std::sqrt(lengthSquared);
+                const float solidAngle = texel * texel / (lengthSquared * length);
+                const float axes = (1.0f + std::abs(s) + std::abs(t)) / length;
+                const uint8_t *p = small.At(x, y);
+                const Color3 c = Color3::FromRGB(p[0], p[1], p[2]);
+                total = total + Squared(c) * (solidAngle * axes);
+            }
+    }
+    return total * (1.0f / (kPi * 6.0f));
+}
+}
+
+ImagePtr SceneBuilder::LoadSkyImage(const std::string &url, const char *fallback) {
+    if (!url.empty())
+        if (ImagePtr img = mResources.GetImage(url); img && !img->Empty())
+            return img;
+    const std::string rbxasset = "rbxasset://";
+    if (url.starts_with(rbxasset + "textures/"))
+        if (ImagePtr img = mResources.GetImage(rbxasset + "PlatformContent/pc/" + url.substr(rbxasset.size())); img && !img->Empty())
+            return img;
+    if (fallback != nullptr)
+        if (ImagePtr img = mResources.GetImage(rbxasset + fallback); img && !img->Empty())
+            return img;
+    return nullptr;
+}
+
 void SceneBuilder::ApplyLighting(Instance *lighting) {
     Lighting &l = mScene.Lighting;
     l.FollowsCamera = false;
-    const Color3 ambient = Props::Color(lighting, {"Ambient"}).value_or(Color3::FromRGB(70, 70, 70));
-    const Color3 outdoor = Props::Color(lighting, {"OutdoorAmbient"}).value_or(Color3::FromRGB(128, 128, 128));
-    const float brightness = std::clamp(Props::Float(lighting, {"Brightness"}).value_or(2.0f), 0.0f, 10.0f);
+    l.Physical = true;
 
     float clock = 14.0f;
     if (auto t = Props::Float(lighting, {"ClockTime"})) {
         clock = *t;
-    } else if (Roblox::Property *tod = lighting->GetProperty("TimeOfDay")) {
+    } else if (Roblox::Property *tod = lighting ? lighting->GetProperty("TimeOfDay") : nullptr) {
         if (const std::string *s = tod->CastValue<std::string>()) {
-            int h = 14, m = 0;
-            if (std::sscanf(s->c_str(), "%d:%d", &h, &m) >= 1)
-                clock = h + m / 60.0f;
+            int h = 14, m = 0, sec = 0;
+            if (std::sscanf(s->c_str(), "%d:%d:%d", &h, &m, &sec) >= 1)
+                clock = h + m / 60.0f + sec / 3600.0f;
         }
     }
     clock = std::fmod(std::fmod(clock, 24.0f) + 24.0f, 24.0f);
+    const float seconds = clock * 3600.0f;
+    const float latitude = Props::Float(lighting, {"GeographicLatitude"}).value_or(41.7333f);
+    const float diffuseScale = std::clamp(Props::Float(lighting, {"EnvironmentDiffuseScale"}).value_or(0.0f), 0.0f, 1.0f);
+    float brightness = std::max(0.0f, Props::Float(lighting, {"Brightness"}).value_or(1.0f));
+    float exposure = Props::Float(lighting, {"ExposureCompensation"}).value_or(0.0f);
 
-    // The sun rises in the east (+X... it travels across the sky in Roblox's -X direction by noon)
-    // and is highest at 12:00; the latitude tilt is ignored.
-    const float angle = (clock - 6.0f) / 12.0f * kPi;
-    const bool day = clock > 6.0f && clock < 18.0f;
-    Vector3 sun(-std::cos(angle), std::sin(angle), -0.35f);
-    if (!day)
-        sun = Vector3(std::cos(angle), -std::sin(angle), -0.35f); // the moon, opposite the sun
-    l.SunDirection = sun.Unit();
-    const float strength = std::clamp(0.22f * brightness, 0.1f, 0.9f) * (day ? 1.0f : 0.35f);
-    l.SunColor = Color3(strength, strength * 0.98f, strength * 0.93f);
-    const Color3 amb = (ambient + outdoor) * 0.5f;
-    l.Ambient = Color3(std::clamp(0.25f + amb.R * 0.45f, 0.0f, 1.0f),
-                       std::clamp(0.25f + amb.G * 0.45f, 0.0f, 1.0f),
-                       std::clamp(0.25f + amb.B * 0.45f, 0.0f, 1.0f));
-    if (!day) {
-        mScene.Background.Top = Color3(0.03f, 0.05f, 0.12f);
-        mScene.Background.Bottom = Color3(0.10f, 0.13f, 0.24f);
+    ToneCurve tone;
+    if (Props::Int(lighting, {"Technology"}).value_or(2) == 2) {
+        const float b = std::clamp(brightness, 0.0f, 5.0f);
+        brightness = b < 0.5f ? b * 1.4461137f
+                              : 3.1352661f - 2.5746918f / std::pow(std::pow(b / 92.749222f, 3.400255f) + 1.0f, 3365850.0f);
+        exposure = 0.0f;
+        tone = ToneCurve::Retro();
     }
+    Instance *skyInst = nullptr;
+    if (lighting != nullptr)
+        for (Instance *child : lighting->GetChildren()) {
+            if (child->ClassName == "Sky" && skyInst == nullptr)
+                skyInst = child;
+            if (child->ClassName == "ColorGradingEffect" && Bool(child, "Enabled").value_or(true))
+                tone = Props::Int(child, {"TonemapperPreset"}).value_or(0) == 1 ? ToneCurve::Retro() : ToneCurve {};
+        }
+    l.Tone = tone;
+    l.Exposure = std::exp2(exposure);
+
+    const Vector3 sunDir = CelestialDirection(clock, latitude);
+    const Vector3 moonDir = CelestialDirection(clock + 12.0f, latitude);
+    l.SunDirection = sunDir.Y > -0.3f ? sunDir : moonDir;
+
+    const SkyColors colors = GetSkyColors(seconds, diffuseScale);
+    const Color3 sun = Squared(colors.Light);
+    const Color3 shiftTop = Squared(Props::Color(lighting, {"ColorShift_Top"}).value_or(Grey(0.0f)));
+    const Color3 shiftBottom = Squared(Props::Color(lighting, {"ColorShift_Bottom"}).value_or(Grey(0.0f)));
+    l.SunColor = ApplyColorShift(sun, sun, shiftTop, diffuseScale) * (0.9f * brightness);
+    l.BackLight = ApplyColorShift(sun, Grey(0.0f), shiftBottom, diffuseScale) * (0.36f * brightness);
+
+    const Color3 ambient = Squared(Props::Color(lighting, {"Ambient"}).value_or(Grey(0.5f)));
+    const Color3 outdoorSquared = Squared(Props::Color(lighting, {"OutdoorAmbient"}).value_or(Grey(0.5f)));
+    const Color3 outdoor = MaxColor(outdoorSquared + ambient * -1.0f, Grey(0.0f));
+
+    auto sky = std::make_shared<Sky>();
+    static const char *kFaceProps[6] = {"SkyboxFt", "SkyboxBk", "SkyboxUp", "SkyboxDn", "SkyboxRt", "SkyboxLf"};
+    static const char *kFaceNames[6] = {"ft", "bk", "up", "dn", "rt", "lf"};
+    for (int i = 0; i < 6; ++i) {
+        std::string url = Props::Content(skyInst, {kFaceProps[i]});
+        if (url.empty())
+            url = std::string("rbxasset://textures/sky/sky512_") + kFaceNames[i] + ".tex";
+        const std::string old = std::string("sky/null_plainsky512_") + kFaceNames[i] + ".jpg";
+        sky->Faces[i] = LoadSkyImage(url, old.c_str());
+    }
+    const Vector3 orientation = Props::Vec3(skyInst, {"SkyboxOrientation"}).value_or(Vector3());
+    const float rad = kPi / 180.0f;
+    sky->ToSkybox = (Matrix3::RotationZ(orientation.Z * rad) * Matrix3::RotationX(orientation.X * rad)
+                     * Matrix3::RotationY(orientation.Y * rad)).Transposed();
+
+    Color3 skyLight = Grey(0.0f);
+    if (diffuseScale >= 0.001f)
+        skyLight = MeanSkyIrradiance(sky->Faces) * ((Squared(colors.Top) + Squared(colors.Horizon)) * (0.5f * diffuseScale));
+    l.Ambient = ambient + outdoor + skyLight;
+
+    sky->Top = colors.Top;
+    sky->Horizon = colors.Horizon;
+    sky->Exposure = l.Exposure;
+    sky->Tone = tone;
+    if (Bool(skyInst, "CelestialBodiesShown").value_or(true)) {
+        const auto halfSize = [](float degrees) { return std::tan(std::clamp(degrees, 0.0f, 60.0f) * kPi / 360.0f); };
+        std::string sunUrl = Props::Content(skyInst, {"SunTextureId"});
+        std::string moonUrl = Props::Content(skyInst, {"MoonTextureId"});
+        sky->Sun.Texture = LoadSkyImage(sunUrl.empty() ? "rbxasset://sky/sun.jpg" : sunUrl, nullptr);
+        sky->Moon.Texture = LoadSkyImage(moonUrl.empty() ? "rbxasset://sky/moon.jpg" : moonUrl, nullptr);
+        sky->Sun.Direction = sunDir;
+        sky->Moon.Direction = moonDir;
+        sky->Sun.HalfSize = halfSize(Props::Float(skyInst, {"SunAngularSize"}).value_or(21.0f));
+        sky->Moon.HalfSize = halfSize(Props::Float(skyInst, {"MoonAngularSize"}).value_or(11.0f));
+        sky->Sun.Tint = std::clamp((sunDir.Y + 0.1f) * 10.0f, 0.0f, 1.0f) * 0.8f;
+        sky->Moon.Tint = std::min(1.0f, 1.0f - colors.Top.G + 0.1f);
+        sky->StarCount = static_cast<int>(std::clamp<int64_t>(Props::Int(skyInst, {"StarCount"}).value_or(3000), 0, 5000));
+        sky->StarMode = moonDir.Y <= -0.3f ? 3 : moonDir.Y <= -0.1f ? 2 : moonDir.Y <= 0.2f ? 1 : 0;
+    }
+    mScene.Background.Sky = std::move(sky);
+}
+
+namespace {
+struct MaterialPacks {
+    uint32_t Material;
+    uint64_t Pack;
+    float TileStuds;
+    uint64_t Detail;
+    float DetailFrequency, DetailStrength;
+    uint64_t Pack2022;
+    uint64_t Detail2022;
+    float DetailFrequency2022, DetailStrength2022;
+};
+
+constexpr float kConcreteFabricTile = 20.0f / 3.0f;
+constexpr uint64_t kGenericDetail = 9438453972;
+
+constexpr MaterialPacks kMaterialPacks[] {
+    {512, 7547303225, 5.0f, 7547298786, 7.0f, 0.6f, 9920625499, 9439649548, 7.0f, 0.1f},
+    {528, 7547332968, 8.0f, 0, 0, 0, 9920626896, 0, 0, 0},
+    {784, 7547177270, 10.0f, 0, 0, 0, 9873292869, 0, 0, 0},
+    {788, 9873270487, 8.0f, 9438413638, 15.0f, 0.15f, 9920482224, 9438413638, 15.0f, 0.15f},
+    {800, 7547298114, 10.0f, 7547298323, 5.0f, 1.0f, 9920600052, 9439613006, 5.0f, 1.0f},
+    {804, 9438582231, 8.0f, 0, 0, 0, 9920485426, 0, 0, 0},
+    {816, 7546653951, kConcreteFabricTile, 7546654144, 10.0f, 1.0f, 9920484334, kGenericDetail, 10.0f, 0.1f},
+    {820, 9873289812, 8.0f, 0, 0, 0, 9920561624, 0, 0, 0},
+    {832, 7547164710, 10.0f, 0, 0, 0, 9920550720, 0, 0, 0},
+    {836, 9873322398, 8.0f, 0, 0, 0, 9920580094, 0, 0, 0},
+    {848, 7546650097, 8.0f, 0, 0, 0, 9920482992, 0, 0, 0},
+    {864, 7547291361, 10.0f, 0, 0, 0, 9920581197, kGenericDetail, 6.0f, 1.5f},
+    {880, 7546652947, 14.8f, 0, 0, 0, 9919719550, 0, 0, 0},
+    {896, 9873515198, 8.0f, 0, 0, 0, 10129366149, 0, 0, 0},
+    {912, 9873521380, 8.0f, 0, 0, 0, 9920596353, 0, 0, 0},
+    {1040, 7547184629, 10.0f, 0, 0, 0, 9920589512, 0, 0, 0},
+    {1056, 7547162198, 5.0f, 0, 0, 0, 10237721036, 0, 0, 0},
+    {1072, 7546645012, 10.0f, 0, 0, 0, 9873266399, 0, 0, 0},
+    {1088, 7547288171, 5.0f, 0, 0, 0, 9920574966, 0, 0, 0},
+    {1280, 7547169285, 10.25f, 0, 0, 0, 9920552044, 0, 0, 0},
+    {1284, 9873288083, 8.0f, 0, 0, 0, 9920558145, 0, 0, 0},
+    {1296, 7547295153, 10.0f, 0, 0, 0, 9920591862, 0, 0, 0},
+    {1312, 7547101130, kConcreteFabricTile, 0, 0, 0, 9920517963, kGenericDetail, 0.1f, 0.1f},
+    {1328, 9439632387, 8.0f, 0, 0, 0, 9920620451, 0, 0, 0},
+    {1344, 9873319819, 8.0f, 0, 0, 0, 9920578676, 0, 0, 0},
+    {1360, 9439044431, 8.0f, 0, 0, 0, 9920554695, 0, 0, 0},
+    {1376, 9873267379, 8.0f, 9438410548, 7.0f, 0.6f, 9930003180, 9438410548, 7.0f, 0.6f},
+    {1392, 9439566986, 8.0f, 0, 0, 0, 9920590478, 0, 0, 0},
+    {1536, 7547171356, 10.0f, 0, 0, 0, 9920556429, 0, 0, 0},
+    {1552, 9438851661, 8.0f, 0, 0, 0, 9920518995, 0, 0, 0},
+    {1568, 7547304948, 4.0f, 0, 0, 0, 9873284556, 0, 0, 0},
+    {2304, 14108654559, 8.0f, 0, 0, 0, 14108654559, 0, 0, 0},
+    {2305, 14108663921, 8.0f, 0, 0, 0, 14108663921, 0, 0, 0},
+    {2306, 17429458668, 8.0f, 0, 0, 0, 17429458668, 0, 0, 0},
+    {2307, 18147685875, 8.0f, 0, 0, 0, 18147685875, 0, 0, 0},
+    {2308, 91579661064923, 8.0f, 0, 0, 0, 91579661064923, 0, 0, 0},
+    {2309, 14108671010, 8.0f, 0, 0, 0, 14108671010, 0, 0, 0},
+    {2310, 14108672569, 8.0f, 0, 0, 0, 14108672569, 0, 0, 0},
+    {2311, 14108675388, 8.0f, 0, 0, 0, 14108675388, 0, 0, 0},
+};
+
+constexpr uint32_t kMaterialPlastic = 256;
+constexpr float kPlasticDetailTileStuds = 0.77f;
+}
+
+ImagePtr SceneBuilder::TexturePackNormal(uint64_t packId) {
+    if (packId == 0)
+        return nullptr;
+    const std::optional<Bytes> bytes = mResources.FetchAsset(static_cast<int64_t>(packId));
+    if (!bytes || bytes->empty())
+        return nullptr;
+    pugi::xml_document doc;
+    if (!doc.load_buffer(bytes->data(), bytes->size()))
+        return nullptr;
+    const pugi::xml_node root = doc.child("roblox");
+    if (!root || !root.child("texturepack_version"))
+        return nullptr;
+    const std::string id = root.child("normal").text().as_string();
+    if (id.empty())
+        return nullptr;
+    ImagePtr image = mResources.GetImage(id.find("://") != std::string::npos ? id : "rbxassetid://" + id);
+    return image && !image->Empty() ? image : nullptr;
+}
+
+std::shared_ptr<const NormalMapping> SceneBuilder::MaterialNormals(uint32_t material) {
+    if (auto it = mMaterialNormals.find(material); it != mMaterialNormals.end())
+        return it->second;
+    std::shared_ptr<NormalMapping> mapping;
+    if (material == kMaterialPlastic) {
+        if (mScene.Lighting.Physical)
+            if (ImagePtr detail = mResources.GetPlasticDetailNormal()) {
+                mapping = std::make_shared<NormalMapping>();
+                mapping->Encoding = NormalEncoding::AlphaGreen;
+                mapping->Planar = true;
+                mapping->Detail = detail;
+                mapping->DetailStrength = 0.5f;
+                mapping->DetailScale = {1.0f / kPlasticDetailTileStuds, 1.0f / kPlasticDetailTileStuds};
+            }
+    } else {
+        for (const MaterialPacks &packs : kMaterialPacks) {
+            if (packs.Material != material)
+                continue;
+            const float tile = mUse2022Materials ? 8.0f : packs.TileStuds;
+            ImagePtr map = TexturePackNormal(mUse2022Materials ? packs.Pack2022 : packs.Pack);
+            if (!map)
+                break;
+            mapping = std::make_shared<NormalMapping>();
+            mapping->Encoding = NormalEncoding::RedGreen;
+            mapping->Planar = true;
+            mapping->Map = map;
+            mapping->MapScale = {1.0f / tile, 1.0f / tile};
+            const uint64_t detail = mUse2022Materials ? packs.Detail2022 : packs.Detail;
+            if (ImagePtr detailMap = TexturePackNormal(detail)) {
+                const float frequency = mUse2022Materials ? packs.DetailFrequency2022 : packs.DetailFrequency;
+                mapping->Detail = detailMap;
+                mapping->DetailStrength = mUse2022Materials ? packs.DetailStrength2022 : packs.DetailStrength;
+                mapping->DetailScale = {-frequency / tile, -frequency / tile};
+            }
+            break;
+        }
+    }
+    return mMaterialNormals[material] = mapping;
 }
 
 void SceneBuilder::AddPart(const PartDescription &part) {
@@ -509,6 +869,13 @@ void SceneBuilder::AddPart(const PartDescription &part) {
         mat.Transparency = std::max(mat.Transparency, 0.6f);
     else if (part.Material == kMaterialGlass)
         mat.Transparency = std::max(mat.Transparency, std::min(0.3f + part.Transparency, 0.95f));
+
+    if (!mat.Unlit)
+        if (std::shared_ptr<const NormalMapping> normals = MaterialNormals(part.Material)) {
+            auto placed = std::make_shared<NormalMapping>(*normals);
+            placed->Frame = part.CFrame;
+            mat.Normals = std::move(placed);
+        }
 
     MeshPtr mesh;
     Matrix4 meshToPart = Matrix4::Scale(part.Size);
@@ -532,7 +899,7 @@ void SceneBuilder::AddPart(const PartDescription &part) {
     case PartDescription::MeshKind::Special: {
         const Vector3 &sc = part.MeshScale;
         switch (part.SpecialMeshType) {
-        case 0: { // Head, sized from size * Scale like the engine (see Vanadium's Geometry/Shapes.cpp)
+        case 0: {
             const Vector3 st = s * sc;
             const float diameter = std::min(st.X, st.Z), width = std::max(st.X, st.Z);
             if (st.Y > 2.8284271f * width) {
@@ -638,8 +1005,6 @@ void SceneBuilder::AddTexturedBox(const CFrame &cframe, const Vector3 &size, con
 }
 
 void SceneBuilder::AddHingeMarkers(const PartDescription &part) {
-    // Hinge, Motor and SteppingMotor faces carry a yellow peg standing out of the face, and the
-    // motors a grey disc under it (sizes from Vanadium's SceneView.cpp).
     if (part.R6Body != PartDescription::BodyPart::None)
         return;
     for (int f = 0; f < 6; ++f) {
@@ -699,6 +1064,20 @@ bool SceneBuilder::AddSurfacedBlock(const PartDescription &part, const Material 
                 faceMat.Texture = atlas;
                 faceMat.Mode = TextureMode::Surface;
                 faceMat.Tile = true;
+                if (ImagePtr normal = mResources.GetSurfaceNormal(sec)) {
+                    auto studs = std::make_shared<NormalMapping>();
+                    studs->Encoding = NormalEncoding::AlphaGreen;
+                    studs->Map = normal;
+                    studs->Tangent = right;
+                    studs->FaceStuds = {2.0f, 8.0f};
+                    studs->MapScale = {0.5f, 0.125f};
+                    if (mat.Normals && mat.Normals->Encoding == NormalEncoding::AlphaGreen && mat.Normals->Detail) {
+                        studs->Detail = mat.Normals->Detail;
+                        studs->DetailStrength = mat.Normals->DetailStrength;
+                        studs->DetailScale = mat.Normals->DetailScale;
+                    }
+                    faceMat.Normals = std::move(studs);
+                }
             }
         }
         const Vector3 c = n * 0.5f, hr = right * 0.5f, hu = up * 0.5f;

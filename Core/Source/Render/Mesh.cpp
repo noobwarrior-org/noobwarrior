@@ -536,9 +536,6 @@ MeshPtr Meshes::CornerWedge() {
 }
 
 MeshPtr Meshes::Head() {
-    // The classic head: a cylinder whose top and bottom roll over in a quarter-circle fillet with a
-    // radius of a quarter of the head, leaving a flat cap half the head wide (the same profile
-    // Vanadium uses). Unit size; SceneBuilder scales it.
     static const MeshPtr mesh = [] {
         constexpr int fillet = 6, segments = 40;
         struct Ring { float Radius, Height, NormalRadius, NormalHeight; };

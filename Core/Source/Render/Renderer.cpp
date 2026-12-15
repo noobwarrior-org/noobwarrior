@@ -62,17 +62,21 @@ RenderResult NoobWarrior::Render::RenderScene(Backend &backend, const Scene &sce
     if (options.CameraOverride)
         Cameras::FitClipPlanes(camera, scene.Bounds());
 
+    const bool transparent = options.TransparentBackground.value_or(scene.Background.Transparent);
+    const bool sky = !transparent && scene.Background.Sky != nullptr;
     const Scene *drawn = &scene;
     Scene copy;
-    if (options.TransparentBackground && *options.TransparentBackground != scene.Background.Transparent) {
+    if (transparent != scene.Background.Transparent || sky) {
         copy = scene;
-        copy.Background.Transparent = *options.TransparentBackground;
+        copy.Background.Transparent = transparent || sky;
         drawn = &copy;
     }
 
     Image big;
     if (!backend.Draw(*drawn, camera, w * ss, h * ss, big, &result.Error))
         return result;
+    if (sky)
+        CompositeSky(big, *scene.Background.Sky, camera, ss);
     result.Picture = big.Downsample(ss);
     result.Ok = true;
     return result;
