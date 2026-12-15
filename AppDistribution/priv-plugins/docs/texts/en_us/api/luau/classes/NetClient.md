@@ -26,6 +26,13 @@ NetClient:SetConnectTimeout(seconds: number)
 
 Sets how long the connection step may take before failing. Defaults to 3 seconds, capped at the total timeout.
 
+## SetVerifySsl
+```luau
+NetClient:SetVerifySsl(verify: boolean)
+```
+
+Controls whether HTTPS certificates are checked against the operating system's trusted certificates. Defaults to `true`. Turn it off only when talking to endpoints expected to use self-signed certificates, such as emulator reachability probes.
+
 ## SetHeader
 ```luau
 NetClient:SetHeader(name: string, value: string)

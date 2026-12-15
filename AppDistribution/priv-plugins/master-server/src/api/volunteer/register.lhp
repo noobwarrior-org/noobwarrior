@@ -17,7 +17,7 @@ if not ok or type(body) ~= "table" then
     die(json.stringify({ Error = "Malformed JSON" }))
 end
 
-local host, err = _G.MASTERSERVER_VOLUNTEER.Register(user, body, _SERVER.REMOTE_ADDR or "")
+local host, err = _G.MASTERSERVER_VOLUNTEER.Register(user, body, _G.MASTERSERVER_CLIENT_IP(_SERVER))
 if host == nil then
     http_response_code(400)
     die(json.stringify({ Error = tostring(err or "registration failed") }))

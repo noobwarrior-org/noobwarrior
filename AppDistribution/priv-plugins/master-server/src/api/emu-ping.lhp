@@ -20,31 +20,7 @@ end
 
 local hostIdentity = host and _G.MASTERSERVER_FULL_IDENTITY(host.Name) or ""
 
-local remoteAddr = tostring(_SERVER.REMOTE_ADDR or "")
-local clientIp = remoteAddr
-local trustedProxies = reg.GetKeyValue("master.trusted_proxies")
-local trustedSet = {}
-if type(trustedProxies) == "table" then
-    for _, proxy in ipairs(trustedProxies) do
-        trustedSet[tostring(proxy):lower()] = true
-    end
-end
-if trustedSet[remoteAddr:lower()] then
-    local forwarded = tostring(_SERVER.HTTP_X_FORWARDED_FOR or "")
-    local hops = {}
-    for hop in forwarded:gmatch("[^,]+") do
-        hop = hop:gsub("^%s*(.-)%s*$", "%1")
-        if hop:match("^[%x%.:%[%]]+$") then
-            hops[#hops + 1] = hop
-        end
-    end
-    for i = #hops, 1, -1 do
-        if not trustedSet[hops[i]:lower()] then
-            clientIp = hops[i]
-            break
-        end
-    end
-end
+local clientIp = _G.MASTERSERVER_CLIENT_IP(_SERVER)
 
 local port = tonumber(body.Port)
 if not port or port <= 0 or port > 65535 then
@@ -52,22 +28,7 @@ if not port or port <= 0 or port > 65535 then
     die("Missing or invalid Port")
 end
 
-local publicHost = tostring(body.PublicHost or "")
-if publicHost ~= "" then
-    local bare = publicHost:gsub("^%[", ""):gsub("%]$", "")
-    local validHost = #publicHost <= 253 and (
-        publicHost:match("^%[[%x:]+%]$") or
-        bare:match("^[%w%.%-]+$")
-    )
-    if not validHost then
-        publicHost = ""
-    end
-end
-local publicPort = tonumber(body.PublicPort)
-if not publicPort or publicPort <= 0 or publicPort > 65535 then
-    publicPort = port
-end
-local advertisedIp = publicHost ~= "" and publicHost or clientIp
+local advertisedIp, publicPort = _G.MASTERSERVER_PUBLIC_ENDPOINT(body, clientIp, port)
 
 local key = clientIp .. ":" .. tostring(port)
 
@@ -166,7 +127,9 @@ function _G.MASTERSERVER_PROBE_EMULATOR(serverKey)
     if hostPart:find(":", 1, true) and hostPart:sub(1, 1) ~= "[" then
         hostPart = "[" .. hostPart .. "]"
     end
-    local probeBase = string.format("http://%s:%d", hostPart, current.Port)
+    local primaryScheme = (tonumber(current.Port) == 80) and "http" or "https"
+    local fallbackScheme = (primaryScheme == "https") and "http" or nil
+    local probeBase = string.format("%s://%s:%d", primaryScheme, hostPart, current.Port)
     if not _G.MASTERSERVER_FEDERATION.IsUrlAllowed(probeBase, nil) then
         current.Reachable = false
         current.LastProbe = os.time()
@@ -175,28 +138,41 @@ function _G.MASTERSERVER_PROBE_EMULATOR(serverKey)
     current.ProbeInflight = true
     current.LastProbe = os.time()
 
-    local probeUrl = probeBase .. "/emu/v1/auth-info"
-    local started = core.Milliseconds()
-    local client = NetClient.new()
-    client:SetTimeout(4)
-    client:SetConnectTimeout(2)
-    client:GetAsync(probeUrl, function(res)
-        local latest = _G.EMU_SERVERS[serverKey]
-        if latest == nil then return end
-        latest.ProbeInflight = false
-        local reachable = false
+    local function parseReachable(res)
         if res and res.Ok and (not res.Status or res.Status < 400) then
             local parsed, info = pcall(json.parse, res.Body)
             if parsed and type(info) == "table" then
                 local probed = tostring(info.instanceId or "")
-                reachable = current.InstanceId == "" or probed == current.InstanceId
+                return current.InstanceId == "" or probed == current.InstanceId
             end
         end
-        if latest.InstanceId == current.InstanceId then
-            latest.Reachable = reachable
-            latest.LatencyMs = reachable and math.floor(core.Milliseconds() - started) or nil
-        end
-    end)
+        return false
+    end
+
+    local started = core.Milliseconds()
+    local function probe(scheme, allowFallback)
+        local base = string.format("%s://%s:%d", scheme, hostPart, current.Port)
+        local client = NetClient.new()
+        client:SetTimeout(4)
+        client:SetConnectTimeout(2)
+        client:SetVerifySsl(false)
+        client:GetAsync(base .. "/emu/v1/auth-info", function(res)
+            local latest = _G.EMU_SERVERS[serverKey]
+            if latest == nil then return end
+            local reachable = parseReachable(res)
+            if not reachable and allowFallback and fallbackScheme ~= nil then
+                probe(fallbackScheme, false)
+                return
+            end
+            latest.ProbeInflight = false
+            if latest.InstanceId == current.InstanceId then
+                latest.Reachable = reachable
+                latest.LatencyMs = reachable and math.floor(core.Milliseconds() - started) or nil
+            end
+        end)
+    end
+
+    probe(primaryScheme, true)
 end
 
 if verifyReachable then

@@ -134,6 +134,13 @@ If you change mounts with `--local` while the server is running, the server over
 # Checking on it
 `server` (or `status`) shows whether the emulator is running and on which ports, the master database, how many accounts there are, and which game servers and Studios the server has started. `server restart`, `server stop` and `server start` control the emulator without restarting the program.
 
+# Reverse proxies and tunnels
+If you put the server emulator behind a reverse proxy or an HTTP tunnel like Cloudflare Tunnel, set `emu.public_url` to the address players and master servers should reach it at (for example `https://emu.example.com`). You can set it in `registry.luau` or in the desktop app under **Settings > Server Emulator > Public URL**. When the emulator announces itself to a master server or registers as a Workshop volunteer, it advertises that host and port instead of your detected IP and `emu.https_port`. Leave it blank if you expose the emulator directly.
+
+If your master server also sits behind a reverse proxy or tunnel, set `master.domain` and `master.public_url` to its public address, and add the proxy's address to `master.trusted_proxies` (for a local proxy or `cloudflared`, `{ "127.0.0.1", "::1" }`). Otherwise the master sees every announcing emulator as coming from the proxy's IP.
+
+HTTP tunnels only carry the website and API traffic. Roblox game servers talk over UDP, so players still need a UDP route to the game ports: either forward them on your router or use a UDP-capable tunnel, and set `emu.public_ip` to the address players should connect to.
+
 # Options
 | Option | What it does |
 | --- | --- |

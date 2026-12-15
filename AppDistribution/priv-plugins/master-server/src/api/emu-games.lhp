@@ -32,8 +32,9 @@ if not port or port <= 0 or port > 65535 then
     die("Missing or invalid Port")
 end
 
-local ip = _SERVER.REMOTE_ADDR or ""
-local key = ip .. ":" .. tostring(port)
+local clientIp = _G.MASTERSERVER_CLIENT_IP(_SERVER)
+local advertisedIp, publicPort = _G.MASTERSERVER_PUBLIC_ENDPOINT(body, clientIp, port)
+local key = clientIp .. ":" .. tostring(port)
 
 if body.Event == "Goodbye" then
     _G.EMU_GAMES[key] = nil
@@ -76,8 +77,10 @@ end
 local now = os.time()
 local existing = _G.EMU_GAMES[key]
 _G.EMU_GAMES[key] = {
-    Ip           = ip,
-    Port         = port,
+    Ip           = advertisedIp,
+    Port         = publicPort,
+    PublicHost   = advertisedIp,
+    ObservedIp   = clientIp,
     Name         = text(body.Name),
     Version      = text(body.Version, 64),
     HostIdentity = host and _G.MASTERSERVER_FULL_IDENTITY(host.Name) or "",

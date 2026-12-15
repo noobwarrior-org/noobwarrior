@@ -49,6 +49,7 @@ private:
     QFormLayout* mForm;
     QLineEdit* mHttpsPortInput;
     QLineEdit* mHttpPortInput;
+    QLineEdit* mPublicUrlInput;
     QCheckBox* mAssetGrabInput;
     QCheckBox* mHeadlessServersInput;
     EmuDbComboBox* mSaveDbDropdown;

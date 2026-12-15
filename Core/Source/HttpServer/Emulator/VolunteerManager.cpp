@@ -72,6 +72,8 @@ struct Options {
     std::set<int> Eras;
     uint16_t HttpPort {8080};
     uint16_t HttpsPort {53640};
+    std::string PublicHost;
+    uint16_t PublicPort {0};
 };
 
 bool IsHexString(const std::string &text, size_t expectedLen) {
@@ -145,6 +147,11 @@ Options ReadOptions(Core *core) {
         options.Region = registry->GetKeyValue<std::string>("emu.volunteer.region").value_or("");
         options.HttpPort = registry->GetKeyValue<uint16_t>("emu.http_port").value_or(8080);
         options.HttpsPort = registry->GetKeyValue<uint16_t>("emu.https_port").value_or(53640);
+        if (auto endpoint = ServerEmulator::ParsePublicEndpoint(
+                registry->GetKeyValue<std::string>("emu.public_url").value_or(""))) {
+            options.PublicHost = std::move(endpoint->Host);
+            options.PublicPort = endpoint->Port;
+        }
 
         if (auto list = registry->GetKeyValue<sol::table>("emu.volunteer.allowed_uploaders")) {
             for (const auto &kv : *list) {
@@ -390,7 +397,7 @@ bool VolunteerManager::RegisterHost(const std::string &masterUrl, const std::str
     const int freeSlots = std::max(0, options.MaxConcurrent - static_cast<int>(mJobs.size()));
     nlohmann::json body = {
         {"Port", localPort},
-        {"HttpsPort", localHttpsPort},
+        {"HttpsPort", options.PublicPort != 0 ? static_cast<int>(options.PublicPort) : localHttpsPort},
         {"MaxSlots", options.MaxConcurrent},
         {"FreeSlots", freeSlots},
         {"SupportedEras", eras},
@@ -401,6 +408,8 @@ bool VolunteerManager::RegisterHost(const std::string &masterUrl, const std::str
         {"CachedHashes", cached},
         {"RunningPlaceIds", running},
     };
+    if (!options.PublicHost.empty())
+        body["PublicHost"] = options.PublicHost;
 
     cpr::Response response = PostJson(masterUrl + "/v1/volunteer/register", token, body);
     if (response.error.code != cpr::ErrorCode::OK || response.status_code >= 400)

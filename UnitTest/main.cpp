@@ -2017,6 +2017,45 @@ TEST(TrafficRecorder, DecompressBodyGzip) {
     EXPECT_EQ(detected, "gzip");
 }
 
+TEST(ServerEmulator, ParsePublicEndpoint) {
+    auto httpsDefault = ServerEmulator::ParsePublicEndpoint("https://emu.example.com");
+    ASSERT_TRUE(httpsDefault.has_value());
+    EXPECT_EQ(httpsDefault->Host, "emu.example.com");
+    EXPECT_EQ(httpsDefault->Port, 443);
+
+    auto httpsCustom = ServerEmulator::ParsePublicEndpoint("  https://emu.example.com:8443/some/path?x=1  ");
+    ASSERT_TRUE(httpsCustom.has_value());
+    EXPECT_EQ(httpsCustom->Host, "emu.example.com");
+    EXPECT_EQ(httpsCustom->Port, 8443);
+
+    auto httpDefault = ServerEmulator::ParsePublicEndpoint("http://emu.example.com/");
+    ASSERT_TRUE(httpDefault.has_value());
+    EXPECT_EQ(httpDefault->Host, "emu.example.com");
+    EXPECT_EQ(httpDefault->Port, 80);
+
+    auto bareHost = ServerEmulator::ParsePublicEndpoint("emu.example.com");
+    ASSERT_TRUE(bareHost.has_value());
+    EXPECT_EQ(bareHost->Host, "emu.example.com");
+    EXPECT_EQ(bareHost->Port, 443);
+
+    auto bareHostPort = ServerEmulator::ParsePublicEndpoint("emu.example.com:53640");
+    ASSERT_TRUE(bareHostPort.has_value());
+    EXPECT_EQ(bareHostPort->Host, "emu.example.com");
+    EXPECT_EQ(bareHostPort->Port, 53640);
+
+    auto ipv6 = ServerEmulator::ParsePublicEndpoint("https://[2001:db8::1]:8443");
+    ASSERT_TRUE(ipv6.has_value());
+    EXPECT_EQ(ipv6->Host, "[2001:db8::1]");
+    EXPECT_EQ(ipv6->Port, 8443);
+
+    EXPECT_FALSE(ServerEmulator::ParsePublicEndpoint("").has_value());
+    EXPECT_FALSE(ServerEmulator::ParsePublicEndpoint("   ").has_value());
+    EXPECT_FALSE(ServerEmulator::ParsePublicEndpoint("ftp://emu.example.com").has_value());
+    EXPECT_FALSE(ServerEmulator::ParsePublicEndpoint("https://emu.example.com:0").has_value());
+    EXPECT_FALSE(ServerEmulator::ParsePublicEndpoint("https://emu.example.com:99999").has_value());
+    EXPECT_FALSE(ServerEmulator::ParsePublicEndpoint("https://bad host.example.com").has_value());
+}
+
 int main(int argc, char** argv) {
     #if defined(_WIN32)
         _putenv("GTEST_COLOR=yes");

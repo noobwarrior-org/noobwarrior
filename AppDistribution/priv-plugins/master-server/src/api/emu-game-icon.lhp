@@ -19,7 +19,8 @@ if not _G.MASTERSERVER_ANNOUNCING_HOST(_COOKIE[".ROBLOSECURITY"]) then
 end
 
 local iconHash = tostring(_GET["hash"] or ""):lower()
-local node = _G.EMU_GAMES[(_SERVER.REMOTE_ADDR or "") .. ":" .. tostring(tonumber(_GET["port"]) or 0)]
+local clientIp = _G.MASTERSERVER_CLIENT_IP(_SERVER)
+local node = _G.EMU_GAMES[clientIp .. ":" .. tostring(tonumber(_GET["port"]) or 0)]
 local wanted = false
 for _, g in ipairs(node and node.Games or {}) do
     if g.IconHash == iconHash then wanted = true break end

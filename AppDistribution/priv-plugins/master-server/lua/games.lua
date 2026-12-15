@@ -365,6 +365,14 @@ function games.FindOwnHostedGame(user, ip, port, placeId)
     ip, port, placeId = tostring(ip or ""), tonumber(port) or 0, tonumber(placeId) or 0
     _G.MASTERSERVER_SWEEP_EMU_GAMES()
     local node = _G.EMU_GAMES[ip .. ":" .. tostring(port)]
+    if node == nil then
+        for _, candidate in pairs(_G.EMU_GAMES) do
+            if tostring(candidate.Ip or ""):lower() == ip:lower() and tonumber(candidate.Port) == port then
+                node = candidate
+                break
+            end
+        end
+    end
     if node == nil then return nil, "That server isn't listing any games right now." end
     if tostring(node.HostIdentity or ""):lower() ~= _G.MASTERSERVER_FULL_IDENTITY(user.Name):lower() then
         return nil, "Only the account that server is signed in to can list its games."

@@ -275,6 +275,9 @@ RegistryResponse Registry::Open() {
     SetKeyValueIfNotSet("emu.public_ip", "");
     SetKeyComment("emu.public_ip", "The public address that remote clients should use to reach your game servers (e.g. 108.17.63.2 or a domain name). Leave empty to auto-detect your WAN IP via an external service. Set this manually if you are behind NAT/port-forwarding, use a static address, or auto-detection picks the wrong interface.");
 
+    SetKeyValueIfNotSet("emu.public_url", "");
+    SetKeyComment("emu.public_url", "The public URL that master servers and remote clients should use to reach this server emulator's web/API server, e.g. https://emu.example.com (useful behind a reverse proxy or Cloudflare Tunnel). Leave empty to advertise your detected IP and emu.https_port.");
+
     SetKeyValueIfNotSet<int>("emu.voice_turn.port", 3478);
     SetKeyComment("emu.voice_turn.port", "The public and local UDP port used by the built-in voice TURN relay. Forward this UDP port from your router to the host.");
 

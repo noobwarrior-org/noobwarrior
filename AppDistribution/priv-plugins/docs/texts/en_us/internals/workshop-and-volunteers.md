@@ -63,7 +63,7 @@ Subscribed items are recorded in `<userdata>/workshop_subscriptions.luau` as a `
 # Volunteer hosting
 Players who do not want to self-host can play a workshop database on a consenting volunteer's emulator. The master side lives in `AppDistribution/priv-plugins/master-server/lua/volunteer.lua` and `/v1/volunteer/*`; the emulator side lives in `Core/Source/HttpServer/Emulator/VolunteerManager.cpp`.
 
-Volunteer hosting is pull-based. An emulator opts in with `emu.volunteer.enabled` and lists the master URLs it trusts in `emu.volunteer.masters` (matching accounts saved in `MasterKeychain`). Every four seconds `VolunteerManager` posts its capacity, installed server eras, HTTP port, HTTPS port, the SHA-256 of up to 64 `.nwdb` files in its cache (`CachedHashes`) and the place IDs it is running (`RunningPlaceIds`) to `POST /v1/volunteer/register`, then polls `GET /v1/volunteer/poll` for assigned jobs.
+Volunteer hosting is pull-based. An emulator opts in with `emu.volunteer.enabled` and lists the master URLs it trusts in `emu.volunteer.masters` (matching accounts saved in `MasterKeychain`). Every four seconds `VolunteerManager` posts its capacity, installed server eras, HTTP port, HTTPS port (or the host and port from `emu.public_url` when set), the SHA-256 of up to 64 `.nwdb` files in its cache (`CachedHashes`) and the place IDs it is running (`RunningPlaceIds`) to `POST /v1/volunteer/register`, then polls `GET /v1/volunteer/poll` for assigned jobs.
 
 When choosing a volunteer, the master scores hosts by free slots, +1000 for a matching region, +500 for a verified host when the player prefers one, and +700 when the host already has the file cached. It skips a host that is running the job's `PlaceId`, or that the master has just given another job for that `PlaceId`, because an emulator can't run two places with the same ID at once.
 
@@ -85,6 +85,7 @@ The master hands the volunteer's HTTPS port (`emu.https_port`) back to the playe
 | Key | Default | Meaning |
 | --- | --- | --- |
 | `emu.master.announce` | `false` | Lists this emulator's mounted games and running servers on the master in `emu.auth.master`. |
+| `emu.public_url` | `""` | Public web/API URL advertised to master servers when behind a reverse proxy or tunnel (for example `https://emu.example.com`). |
 | `emu.volunteer.enabled` | `false` | Opts this emulator into polling for volunteer jobs. |
 | `emu.volunteer.masters` | `{}` | Master base URLs allowed to assign jobs to this host. |
 | `emu.volunteer.trust_mode` | `"master_only"` | `master_only`, `verified_only`, or `federated`. |

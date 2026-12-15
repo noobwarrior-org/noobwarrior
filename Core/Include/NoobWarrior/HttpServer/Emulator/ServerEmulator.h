@@ -286,6 +286,14 @@ public:
     static std::optional<EmulatorProbe> ProbeEmulator(const std::string &url);
     static std::string UrlHost(const std::string &url);
 
+    struct PublicEndpoint {
+        std::string Host;
+        uint16_t Port {0};
+    };
+    // Parses emu.public_url (e.g. "https://emu.example.com", "https://emu.example.com:8443",
+    // "emu.example.com", or "[2001:db8::1]:443") into a host and port suitable for master announcements.
+    static std::optional<PublicEndpoint> ParsePublicEndpoint(const std::string &publicUrl);
+
     // Random for each Core run. The server-list handshake uses this to recognize the same emulator
     // reached through its public address, while the proxy chain uses it to terminate routing loops.
     const std::string &GetInstanceId() const;
@@ -551,6 +559,8 @@ private:
         std::string Name;
         std::string Cookie;
         uint16_t Port {53640};
+        std::string PublicHost;
+        uint16_t PublicPort {0};
         std::string PrimaryUrl;
     };
     MasterAnnounce ReadMasterAnnounce();

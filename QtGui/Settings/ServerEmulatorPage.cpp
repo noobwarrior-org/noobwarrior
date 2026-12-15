@@ -54,6 +54,10 @@ void ServerEmulatorPage::InitWidgets() {
     mHttpPortInput->setValidator(new QIntValidator(0, 65535, this));
     mForm->addRow("HTTP Port", mHttpPortInput);
 
+    mPublicUrlInput = new QLineEdit();
+    mPublicUrlInput->setPlaceholderText("https://emu.example.com (optional, for reverse proxies / tunnels)");
+    mForm->addRow("Public URL", mPublicUrlInput);
+
     QFrame* line = new QFrame();
     line->setFrameShape(QFrame::HLine);
     line->setFrameShadow(QFrame::Sunken);
@@ -207,6 +211,7 @@ const QIcon ServerEmulatorPage::GetIcon() {
 void ServerEmulatorPage::Deserialize(Registry* reg) {
     mHttpsPortInput->setText(QString::number(reg->GetKeyValue<uint16_t>("emu.https_port").value_or(53640)));
     mHttpPortInput->setText(QString::number(reg->GetKeyValue<uint16_t>("emu.http_port").value_or(8080)));
+    mPublicUrlInput->setText(QString::fromStdString(reg->GetKeyValue<std::string>("emu.public_url").value_or("")));
     mAssetGrabInput->setChecked(reg->GetKeyValue<bool>("emu.asset_grab_mode").value_or(false));
     mHeadlessServersInput->setChecked(reg->GetKeyValue<bool>("emu.servers.headless").value_or(true));
     auto dbFilePath = reg->GetKeyValue<std::string>("emu.asset_grab_db");
@@ -250,6 +255,7 @@ void ServerEmulatorPage::Serialize(Registry* reg) {
 
     uint16_t oldHttpPort = reg->GetKeyValue<uint16_t>("emu.http_port").value_or(8080);
     reg->SetKeyValue<uint16_t>("emu.http_port", mHttpPortInput->text().toUShort());
+    reg->SetKeyValue<std::string>("emu.public_url", mPublicUrlInput->text().trimmed().toStdString());
 
     if (oldHttpsPort != mHttpsPortInput->text().toUShort() || oldHttpPort != mHttpPortInput->text().toUShort()) {
         gApp->GetCore()->RestartServerEmulator();

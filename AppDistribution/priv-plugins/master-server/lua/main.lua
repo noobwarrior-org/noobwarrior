@@ -261,6 +261,58 @@ function _G.MASTERSERVER_SWEEP_EMU_GAMES()
     return used
 end
 
+-- Resolves the real client IP, honoring X-Forwarded-For only when the immediate peer is listed in master.trusted_proxies.
+function _G.MASTERSERVER_CLIENT_IP(serverEnv)
+    local env = serverEnv or {}
+    local remoteAddr = tostring(env.REMOTE_ADDR or "")
+    local clientIp = remoteAddr
+    local trustedProxies = reg.GetKeyValue("master.trusted_proxies")
+    local trustedSet = {}
+    if type(trustedProxies) == "table" then
+        for _, proxy in ipairs(trustedProxies) do
+            trustedSet[tostring(proxy):lower()] = true
+        end
+    end
+    if trustedSet[remoteAddr:lower()] then
+        local forwarded = tostring(env.HTTP_X_FORWARDED_FOR or "")
+        local hops = {}
+        for hop in forwarded:gmatch("[^,]+") do
+            hop = hop:gsub("^%s*(.-)%s*$", "%1")
+            if hop:match("^[%x%.:%[%]]+$") then
+                hops[#hops + 1] = hop
+            end
+        end
+        for i = #hops, 1, -1 do
+            if not trustedSet[hops[i]:lower()] then
+                clientIp = hops[i]
+                break
+            end
+        end
+    end
+    return clientIp
+end
+
+-- Resolves an announced emulator's public host and port, falling back to the observed IP and local port.
+function _G.MASTERSERVER_PUBLIC_ENDPOINT(body, clientIp, localPort)
+    local publicHost = tostring(body.PublicHost or "")
+    if publicHost ~= "" then
+        local bare = publicHost:gsub("^%[", ""):gsub("%]$", "")
+        local validHost = #publicHost <= 253 and (
+            publicHost:match("^%[[%x:]+%]$") or
+            bare:match("^[%w%.%-]+$")
+        )
+        if not validHost then
+            publicHost = ""
+        end
+    end
+    local publicPort = tonumber(body.PublicPort)
+    if not publicPort or publicPort <= 0 or publicPort > 65535 then
+        publicPort = localPort
+    end
+    local advertisedIp = publicHost ~= "" and publicHost or clientIp
+    return advertisedIp, publicPort
+end
+
 -- Whether an emulator with this session may announce, and the account it announces as.
 function _G.MASTERSERVER_ANNOUNCING_HOST(session)
     local host = _G.MASTERSERVER_RESOLVE_SESSION_USER(session)

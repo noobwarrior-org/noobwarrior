@@ -1156,6 +1156,89 @@ void ServerEmulator::StopAnnouncer() {
     }
 }
 
+std::optional<ServerEmulator::PublicEndpoint> ServerEmulator::ParsePublicEndpoint(const std::string &publicUrl) {
+    auto trim = [](std::string_view sv) -> std::string_view {
+        while (!sv.empty() && std::isspace(static_cast<unsigned char>(sv.front())))
+            sv.remove_prefix(1);
+        while (!sv.empty() && std::isspace(static_cast<unsigned char>(sv.back())))
+            sv.remove_suffix(1);
+        return sv;
+    };
+
+    std::string_view s = trim(publicUrl);
+    if (s.empty())
+        return std::nullopt;
+
+    uint16_t defaultPort = 443;
+    if (const size_t schemePos = s.find("://"); schemePos != std::string_view::npos) {
+        std::string scheme(s.substr(0, schemePos));
+        std::transform(scheme.begin(), scheme.end(), scheme.begin(),
+            [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+        if (scheme == "http")
+            defaultPort = 80;
+        else if (scheme == "https")
+            defaultPort = 443;
+        else
+            return std::nullopt;
+        s.remove_prefix(schemePos + 3);
+    }
+
+    if (const size_t cut = s.find_first_of("/?#"); cut != std::string_view::npos)
+        s = s.substr(0, cut);
+    if (const size_t at = s.rfind('@'); at != std::string_view::npos)
+        s.remove_prefix(at + 1);
+    s = trim(s);
+    if (s.empty())
+        return std::nullopt;
+
+    std::string host;
+    std::string_view portStr;
+    if (s.front() == '[') {
+        const size_t close = s.find(']');
+        if (close == std::string_view::npos || close <= 1)
+            return std::nullopt;
+        host.assign(s.substr(0, close + 1));
+        std::string_view rest = s.substr(close + 1);
+        if (!rest.empty()) {
+            if (rest.front() != ':')
+                return std::nullopt;
+            portStr = rest.substr(1);
+        }
+    } else {
+        const size_t colon = s.rfind(':');
+        if (colon != std::string_view::npos && s.find(':') == colon) {
+            host.assign(s.substr(0, colon));
+            portStr = s.substr(colon + 1);
+        } else {
+            host.assign(s);
+        }
+    }
+
+    if (host.empty() || host.size() > 253)
+        return std::nullopt;
+    for (unsigned char c : host) {
+        if (std::isspace(c) || c == '/' || c == '?' || c == '#')
+            return std::nullopt;
+    }
+
+    uint16_t port = defaultPort;
+    if (!portStr.empty()) {
+        uint32_t parsed = 0;
+        for (unsigned char c : portStr) {
+            if (!std::isdigit(c))
+                return std::nullopt;
+            parsed = parsed * 10 + static_cast<uint32_t>(c - '0');
+            if (parsed > 65535)
+                return std::nullopt;
+        }
+        if (parsed == 0)
+            return std::nullopt;
+        port = static_cast<uint16_t>(parsed);
+    }
+
+    return PublicEndpoint{std::move(host), port};
+}
+
 ServerEmulator::MasterAnnounce ServerEmulator::ReadMasterAnnounce() {
     MasterAnnounce settings;
     Registry* reg = mCore->GetRegistry();
@@ -1164,6 +1247,10 @@ ServerEmulator::MasterAnnounce ServerEmulator::ReadMasterAnnounce() {
     settings.Enabled = reg->GetKeyValue<bool>("emu.master.announce").value_or(false);
     settings.Url = reg->GetKeyValue<std::string>("emu.auth.master").value_or("");
     settings.Port = static_cast<uint16_t>(reg->GetKeyValue<int>("emu.https_port").value_or(53640));
+    if (auto endpoint = ParsePublicEndpoint(reg->GetKeyValue<std::string>("emu.public_url").value_or(""))) {
+        settings.PublicHost = std::move(endpoint->Host);
+        settings.PublicPort = endpoint->Port;
+    }
     settings.Name = reg->GetKeyValue<std::string>("emu.branding.title").value_or("noobWarrior Server Emulator");
     settings.PrimaryUrl = reg->GetKeyValue<std::string>("emu.primary_server").value_or("");
     // Some masters only list servers from signed-in hosts.
@@ -1277,6 +1364,10 @@ void ServerEmulator::SendMasterPing(const std::string &event, const MasterAnnoun
     json body;
     body["Event"] = event;
     body["Port"] = settings.Port;
+    if (!settings.PublicHost.empty())
+        body["PublicHost"] = settings.PublicHost;
+    if (settings.PublicPort != 0)
+        body["PublicPort"] = settings.PublicPort;
     body["Name"] = settings.Name;
     body["Version"] = NOOBWARRIOR_VERSION;
     body["ServerCount"] = static_cast<int>(servers.size());
@@ -1705,13 +1796,17 @@ void ServerEmulator::SendGameDirectory(const MasterAnnounce &settings, const Gam
             {"Players", game.Players},
             {"PlayerIds", game.PlayerIds},
         });
-    const json body {
+    json body {
         {"Event", "Publish"},
         {"Port", settings.Port},
         {"Name", settings.Name},
         {"Version", NOOBWARRIOR_VERSION},
         {"Games", std::move(games)},
     };
+    if (!settings.PublicHost.empty())
+        body["PublicHost"] = settings.PublicHost;
+    if (settings.PublicPort != 0)
+        body["PublicPort"] = settings.PublicPort;
 
     cpr::Header headers {{"Content-Type", "application/json"}};
     if (!settings.Cookie.empty())

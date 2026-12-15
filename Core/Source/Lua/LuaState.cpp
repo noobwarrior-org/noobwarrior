@@ -145,6 +145,7 @@ struct LuaNetClient {
     std::vector<std::pair<std::string, std::string>> defaultHeaders;
     long timeout = 30;
     long connectTimeout = 3;
+    bool verifySsl = true;
 };
 
 static int printBS(lua_State *L) {
@@ -1125,13 +1126,14 @@ int LuaState::Open() {
     auto netClientType = new_usertype<LuaNetClient>("NetClient");
     netClientType["SetTimeout"] = [](LuaNetClient& cli, long secs) { cli.timeout = secs > 0 ? secs : 1; };
     netClientType["SetConnectTimeout"] = [](LuaNetClient& cli, long secs) { cli.connectTimeout = secs > 0 ? secs : 1; };
+    netClientType["SetVerifySsl"] = [](LuaNetClient& cli, bool verify) { cli.verifySsl = verify; };
     netClientType["SetHeader"] = [](LuaNetClient& cli, std::string name, std::string value) {
         cli.defaultHeaders.push_back({std::move(name), std::move(value)});
     };
     auto doRequest = [](const std::string &method, const std::string &url, const std::string &body,
                         const std::string &contentType,
                         const std::vector<std::pair<std::string, std::string>> &headers,
-                        long timeout, long connectTimeout,
+                        long timeout, long connectTimeout, bool verifySsl,
                         std::shared_ptr<AsyncGate> gate = nullptr) -> cpr::Response {
         cpr::Session session;
         session.SetUrl(cpr::Url{url});
@@ -1144,6 +1146,7 @@ int LuaState::Open() {
         session.SetTimeout(cpr::Timeout{std::chrono::seconds(timeout)});
         const long ct = connectTimeout > 0 ? std::min(connectTimeout, timeout) : timeout;
         session.SetConnectTimeout(cpr::ConnectTimeout{std::chrono::seconds(ct)});
+        session.SetVerifySsl(cpr::VerifySsl{verifySsl});
         curl_easy_setopt(session.GetCurlHolder()->handle, CURLOPT_SSL_OPTIONS, (long)CURLSSLOPT_NATIVE_CA);
         if (gate) {
             session.SetProgressCallback(cpr::ProgressCallback{
@@ -1174,7 +1177,7 @@ int LuaState::Open() {
     auto runAsync = [this, doRequest, buildResponse](std::string method, std::string url, std::string body,
                                                      std::string contentType,
                                                      std::vector<std::pair<std::string, std::string>> headers,
-                                                     long timeout, long connectTimeout,
+                                                     long timeout, long connectTimeout, bool verifySsl,
                                                      sol::protected_function callback) {
         if (!mAsyncGate || !mAsyncGate->Alive.load(std::memory_order_acquire))
             return;
@@ -1188,8 +1191,8 @@ int LuaState::Open() {
         std::thread([this, gate, doRequest, buildResponse, id,
                      method = std::move(method), url = std::move(url), body = std::move(body),
                      contentType = std::move(contentType), headers = std::move(headers),
-                     timeout, connectTimeout]() mutable {
-            cpr::Response res = doRequest(method, url, body, contentType, headers, timeout, connectTimeout, gate);
+                     timeout, connectTimeout, verifySsl]() mutable {
+            cpr::Response res = doRequest(method, url, body, contentType, headers, timeout, connectTimeout, verifySsl, gate);
             {
                 std::lock_guard lock(gate->Mutex);
                 if (gate->Alive.load(std::memory_order_acquire) && gate->CorePtr != nullptr) {
@@ -1215,17 +1218,17 @@ int LuaState::Open() {
         }).detach();
     };
     netClientType["Get"] = [doRequest, buildResponse](LuaNetClient &c, std::string url) -> sol::table {
-        return buildResponse(doRequest("GET", url, "", "", c.defaultHeaders, c.timeout, c.connectTimeout));
+        return buildResponse(doRequest("GET", url, "", "", c.defaultHeaders, c.timeout, c.connectTimeout, c.verifySsl));
     };
     netClientType["Post"] = [doRequest, buildResponse](LuaNetClient &c, std::string url, std::string body, std::string contentType) -> sol::table {
-        return buildResponse(doRequest("POST", url, body, contentType, c.defaultHeaders, c.timeout, c.connectTimeout));
+        return buildResponse(doRequest("POST", url, body, contentType, c.defaultHeaders, c.timeout, c.connectTimeout, c.verifySsl));
     };
     netClientType["PostJson"] = [this, doRequest, buildResponse](LuaNetClient &c, std::string url, sol::table tbl) -> sol::table {
         sol::protected_function jsonEncode = (*this)["json"]["stringify"];
         std::string body;
         auto encRes = jsonEncode(tbl);
         if (encRes.valid()) body = encRes.get<std::string>();
-        return buildResponse(doRequest("POST", url, body, "application/json", c.defaultHeaders, c.timeout, c.connectTimeout));
+        return buildResponse(doRequest("POST", url, body, "application/json", c.defaultHeaders, c.timeout, c.connectTimeout, c.verifySsl));
     };
     netClientType["Request"] = [doRequest, buildResponse](LuaNetClient &c, sol::table params) -> sol::table {
         std::string url = params.get_or<std::string>("Url", "");
@@ -1239,20 +1242,20 @@ int LuaState::Open() {
             for (const auto &kv : *extraHeaders)
                 headers.push_back({kv.first.as<std::string>(), kv.second.as<std::string>()});
         }
-        return buildResponse(doRequest(method, url, body, contentType, headers, c.timeout, c.connectTimeout));
+        return buildResponse(doRequest(method, url, body, contentType, headers, c.timeout, c.connectTimeout, c.verifySsl));
     };
     netClientType["GetAsync"] = [runAsync](LuaNetClient &c, std::string url, sol::protected_function callback) {
-        runAsync("GET", std::move(url), "", "", c.defaultHeaders, c.timeout, c.connectTimeout, std::move(callback));
+        runAsync("GET", std::move(url), "", "", c.defaultHeaders, c.timeout, c.connectTimeout, c.verifySsl, std::move(callback));
     };
     netClientType["PostAsync"] = [runAsync](LuaNetClient &c, std::string url, std::string body, std::string contentType, sol::protected_function callback) {
-        runAsync("POST", std::move(url), std::move(body), std::move(contentType), c.defaultHeaders, c.timeout, c.connectTimeout, std::move(callback));
+        runAsync("POST", std::move(url), std::move(body), std::move(contentType), c.defaultHeaders, c.timeout, c.connectTimeout, c.verifySsl, std::move(callback));
     };
     netClientType["PostJsonAsync"] = [this, runAsync](LuaNetClient &c, std::string url, sol::table tbl, sol::protected_function callback) {
         sol::protected_function jsonEncode = (*this)["json"]["stringify"];
         std::string body;
         auto encRes = jsonEncode(tbl);
         if (encRes.valid()) body = encRes.get<std::string>();
-        runAsync("POST", std::move(url), std::move(body), "application/json", c.defaultHeaders, c.timeout, c.connectTimeout, std::move(callback));
+        runAsync("POST", std::move(url), std::move(body), "application/json", c.defaultHeaders, c.timeout, c.connectTimeout, c.verifySsl, std::move(callback));
     };
     netClientType["RequestAsync"] = [runAsync](LuaNetClient &c, sol::table params, sol::protected_function callback) {
         std::string url = params.get_or<std::string>("Url", "");
@@ -1266,7 +1269,7 @@ int LuaState::Open() {
             for (const auto &kv : *extraHeaders)
                 headers.push_back({kv.first.as<std::string>(), kv.second.as<std::string>()});
         }
-        runAsync(std::move(method), std::move(url), std::move(body), std::move(contentType), std::move(headers), c.timeout, c.connectTimeout, std::move(callback));
+        runAsync(std::move(method), std::move(url), std::move(body), std::move(contentType), std::move(headers), c.timeout, c.connectTimeout, c.verifySsl, std::move(callback));
     };
 
     sol::table lhpLib = create_table();
