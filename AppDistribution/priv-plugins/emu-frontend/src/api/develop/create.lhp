@@ -1,0 +1,160 @@
+<?lua
+-- ////////////////////////////////////////////////////////////////////////////////
+-- noobWarrior
+-- Plugin: Server Emulator Frontend
+-- File: api/develop/create.lhp
+-- Description: Creates a game, place, asset, badge or pass from the Develop page in the master database.
+-- Started by: Hattozo
+-- Started on: 12/15/2026
+-- ////////////////////////////////////////////////////////////////////////////////
+include("../../develop_common.lhp")
+local inventory = require("plugin://http-base@noobwarrior.org/lua/inventory.lua")
+local enc = develop.enc
+
+local cat = develop.find(develop.CREATION_CATS, _POST["cat"]) or develop.CREATION_CATS[1]
+local groupId = tonumber(_POST["group"])
+
+local function fail(message)
+    develop.redirect(string.format("/develop/create?cat=%s%s&err=%s", cat.Key,
+        groupId and ("&group=" .. groupId) or "", enc(message)))
+end
+
+if _USER == nil or _USER.Id == nil then
+    develop.redirect("/login")
+end
+local userId = tonumber(_USER.Id)
+if not develop.can_create(cat) then
+    fail("Your rank can't upload " .. cat.Label:lower() .. " on this server.")
+end
+if groupId and not develop.can_create_for_group(groupId, userId) then
+    fail("Only the group's owner can create things for it.")
+end
+
+local master = core.GetMasterDatabase()
+if master == nil then
+    fail("This server has no master database to save to.")
+end
+
+local ownerCol = groupId and "GroupId" or "UserId"
+local ownerId = groupId or userId
+
+local name = tostring(_POST["name"] or ""):gsub("^%s+", ""):gsub("%s+$", "")
+local description = tostring(_POST["description"] or ""):gsub("^%s+", ""):gsub("%s+$", "")
+if name == "" then fail("Give your " .. cat.Singular:lower() .. " a name.") end
+if #name > 100 then fail("Names can be at most 100 characters long.") end
+if #description > 1000 then fail("Descriptions can be at most 1000 characters long.") end
+local public = _POST["public"] == "1" and 1 or 0
+local now = os.time()
+
+local file = _FILES["file"]
+local hasFile = file ~= nil and file.data ~= nil and #file.data > 0
+if hasFile or not cat.NeedsGame then
+    local ok, err = develop.check_file(cat, file)
+    if not ok then fail(err) end
+end
+
+local universe
+if cat.NeedsGame or (cat.Kind == "Asset" and cat.Types[1] == 9 and tonumber(_POST["universe"])) then
+    local universeId = tonumber(_POST["universe"])
+    local rows = universeId and master:QueryTyped(string.format("SELECT Id FROM Universe WHERE Id = ? AND %s = ?;", ownerCol), universeId, ownerId)
+    universe = type(rows) == "table" and rows[1] or nil
+    if universe == nil then fail("Choose one of your games.") end
+end
+
+local created = {}
+local function cleanup()
+    for i = #created, 1, -1 do
+        master:DeleteItem(created[i][1], created[i][2])
+    end
+end
+
+local function add(itemType, row)
+    row.Id = develop.new_id(itemType)
+    if row.Id == nil then
+        cleanup()
+        fail("Couldn't find a free id. Try again.")
+    end
+    row[ownerCol] = ownerId
+    row.Created, row.Updated = now, now
+    local res = master:AddItem(itemType, row)
+    if res ~= SqlResponse.Success then
+        cleanup()
+        fail(string.format("Your %s couldn't be saved (code %d).", cat.Singular:lower(), res))
+    end
+    created[#created + 1] = { itemType, row.Id }
+    return row.Id
+end
+
+local function attachAsync(assetId, data)
+    master:AttachDataToAssetAsync(assetId, 0, data, function(res)
+        if res ~= SqlResponse.Success then
+            print(string.format("[Develop] Asset %d was created, but its file couldn't be stored (code %d)", assetId, res))
+        end
+    end)
+end
+
+local function addImage(imageName)
+    local imageId = add(ItemType.Asset, { Name = imageName, Type = 1, Public = public })
+    attachAsync(imageId, file.data)
+    return imageId
+end
+
+local function linkPlace(universeId, placeId)
+    if master:QueryTyped("INSERT OR IGNORE INTO UniversePlace (Id, PlaceId) VALUES (?, ?);", universeId, placeId) == false then
+        cleanup()
+        fail("The place couldn't be added to that game.")
+    end
+end
+
+local message
+if cat.Kind == "Game" then
+    local placeId = add(ItemType.Asset, { Name = name, Description = description ~= "" and description or nil, Type = 9, Public = public })
+    local universeId = add(ItemType.Universe, { Name = name, StartPlaceId = placeId, Active = 1, Visits = 0 })
+    linkPlace(universeId, placeId)
+    attachAsync(placeId, file.data)
+    message = string.format("Created your game \"%s\".", name)
+elseif cat.Kind == "Badge" or cat.Kind == "Pass" then
+    local row = { Name = name, Description = description ~= "" and description or nil, UniverseId = tonumber(universe.Id) }
+    if hasFile then row.ImageId = addImage(name .. " icon") end
+    if cat.Kind == "Badge" then
+        row.Enabled, row.Awarded, row.AwardedYesterday = 1, 0, 0
+        add(ItemType.Badge, row)
+    else
+        local price = math.floor(tonumber(_POST["price"]) or 0)
+        if price < 0 or price > 1000000000 then
+            cleanup()
+            fail("Choose a price between 0 and 1,000,000,000.")
+        end
+        row.PriceInRobux, row.IsForSale = price, _POST["forsale"] == "1" and 1 or 0
+        add(ItemType.Pass, row)
+    end
+    message = string.format("Created your %s \"%s\".", cat.Singular:lower(), name)
+else
+    local assetType = cat.CreateType or cat.Types[1]
+    local row = { Name = name, Description = description ~= "" and description or nil, Type = assetType, Public = public }
+    local assetId
+    if cat.Wrap then
+        local imageId = addImage(name)
+        row.ImageId = imageId
+        assetId = add(ItemType.Asset, row)
+        if master:AttachDataToAsset(assetId, 0, develop.wrapper_xml(cat.Wrap, imageId, name)) ~= SqlResponse.Success then
+            cleanup()
+            fail("Your " .. cat.Singular:lower() .. " couldn't be saved.")
+        end
+    else
+        assetId = add(ItemType.Asset, row)
+        attachAsync(assetId, file.data)
+    end
+    if assetType == 9 and universe then
+        linkPlace(tonumber(universe.Id), assetId)
+    end
+    if not groupId then
+        inventory.Grant(userId, "Asset", assetId)
+    end
+    message = string.format("Uploaded your %s \"%s\".", cat.Singular:lower(), name)
+end
+
+master:MarkDirty()
+develop.redirect(string.format("%s?cat=%s%s&msg=%s", groupId and "/develop/groups" or "/develop", cat.Key,
+    groupId and ("&group=" .. groupId) or "", enc(message)))
+?>

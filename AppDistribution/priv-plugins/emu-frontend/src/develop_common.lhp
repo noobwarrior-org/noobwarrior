@@ -1,0 +1,212 @@
+<?lua
+-- ////////////////////////////////////////////////////////////////////////////////
+-- noobWarrior
+-- Plugin: Server Emulator Frontend
+-- File: develop_common.lhp
+-- Description: What the Develop pages share: the creation categories, who may upload each, the files
+--              they take, and who may create for a group.
+-- Started by: Hattozo
+-- Started on: 12/15/2026
+-- ////////////////////////////////////////////////////////////////////////////////
+develop = {}
+
+local MB = 1024 * 1024
+local PLACE_FILES = { ".rbxl", ".rbxlx" }
+local MODEL_FILES = { ".rbxm", ".rbxmx" }
+local IMAGE_FILES = { ".png", ".jpg", ".jpeg", ".bmp", ".gif" }
+
+develop.CREATION_CATS = {
+    { Key = "games",      Label = "Games",       Singular = "Game",      Kind = "Game",  Permission = "ugc.dev.games",
+      Files = PLACE_FILES, Format = "roblox", MaxBytes = 100 * MB, FileLabel = "place file" },
+    { Key = "places",     Label = "Places",      Singular = "Place",     Kind = "Asset", Types = { 9 },  Permission = "ugc.dev.games",
+      Files = PLACE_FILES, Format = "roblox", MaxBytes = 100 * MB, FileLabel = "place file" },
+    { Key = "models",     Label = "Models",      Singular = "Model",     Kind = "Asset", Types = { 10 }, Permission = "ugc.dev.models",
+      Files = MODEL_FILES, Format = "roblox", MaxBytes = 50 * MB, FileLabel = "model file" },
+    { Key = "decals",     Label = "Decals",      Singular = "Decal",     Kind = "Asset", Types = { 13 }, Permission = "ugc.dev.decals",
+      Files = IMAGE_FILES, Format = "image", MaxBytes = 20 * MB, FileLabel = "image", Wrap = { Class = "Decal", Property = "Texture" } },
+    { Key = "badges",     Label = "Badges",      Singular = "Badge",     Kind = "Badge", Permission = "ugc.dev.badges",
+      Files = IMAGE_FILES, Format = "image", MaxBytes = 20 * MB, FileLabel = "icon", NeedsGame = true },
+    { Key = "passes",     Label = "Game Passes", Singular = "Game Pass", Kind = "Pass",  Permission = "ugc.dev.passes",
+      Files = IMAGE_FILES, Format = "image", MaxBytes = 20 * MB, FileLabel = "icon", NeedsGame = true },
+    { Key = "audio",      Label = "Audio",       Singular = "Audio",     Kind = "Asset", Types = { 3 },  Permission = "ugc.dev.audio",
+      Files = { ".mp3", ".ogg", ".wav" }, Format = "audio", MaxBytes = 20 * MB, FileLabel = "sound file" },
+    { Key = "animations", Label = "Animations",  Singular = "Animation", Kind = "Asset", Types = { 24 }, Permission = "ugc.dev.animations",
+      Files = MODEL_FILES, Format = "roblox", MaxBytes = 20 * MB, FileLabel = "animation (a KeyframeSequence)" },
+    { Key = "meshes",     Label = "Meshes",      Singular = "Mesh",      Kind = "Asset", Types = { 4, 40 }, Permission = "ugc.dev.meshes",
+      Files = { ".mesh" }, Format = "mesh", MaxBytes = 20 * MB, FileLabel = "mesh file", CreateType = 4 },
+    { Key = "shirts",     Label = "Shirts",      Singular = "Shirt",     Kind = "Asset", Types = { 11 }, Permission = "ugc.catalog.clothing",
+      Files = IMAGE_FILES, Format = "image", MaxBytes = 20 * MB, FileLabel = "shirt template", Wrap = { Class = "Shirt", Property = "ShirtTemplate" } },
+    { Key = "tshirts",    Label = "T-Shirts",    Singular = "T-Shirt",   Kind = "Asset", Types = { 2 },  Permission = "ugc.catalog.clothing",
+      Files = IMAGE_FILES, Format = "image", MaxBytes = 20 * MB, FileLabel = "image", Wrap = { Class = "ShirtGraphic", Property = "Graphic" } },
+    { Key = "pants",      Label = "Pants",       Singular = "Pants",     Kind = "Asset", Types = { 12 }, Permission = "ugc.catalog.clothing",
+      Files = IMAGE_FILES, Format = "image", MaxBytes = 20 * MB, FileLabel = "pants template", Wrap = { Class = "Pants", Property = "PantsTemplate" } },
+    { Key = "plugins",    Label = "Plugins",     Singular = "Plugin",    Kind = "Asset", Types = { 38 }, Permission = "ugc.dev.plugins",
+      Files = MODEL_FILES, Format = "roblox", MaxBytes = 20 * MB, FileLabel = "plugin model" },
+}
+
+develop.LIBRARY_CATS = {
+    { Key = "models",     Label = "Models",     Singular = "Model",     Kind = "Asset", Types = { 10 } },
+    { Key = "decals",     Label = "Decals",     Singular = "Decal",     Kind = "Asset", Types = { 13 } },
+    { Key = "audio",      Label = "Audio",      Singular = "Audio",     Kind = "Asset", Types = { 3 } },
+    { Key = "meshes",     Label = "Meshes",     Singular = "Mesh",      Kind = "Asset", Types = { 4, 40 } },
+    { Key = "animations", Label = "Animations", Singular = "Animation", Kind = "Asset", Types = { 24 } },
+    { Key = "plugins",    Label = "Plugins",    Singular = "Plugin",    Kind = "Asset", Types = { 38 } },
+}
+
+function develop.find(cats, key)
+    for _, c in ipairs(cats) do
+        if c.Key == key then return c end
+    end
+    return nil
+end
+
+function develop.category_for_asset_type(assetType)
+    assetType = tonumber(assetType)
+    for _, c in ipairs(develop.CREATION_CATS) do
+        for _, t in ipairs(c.Types or {}) do
+            if t == assetType then return c end
+        end
+    end
+    return nil
+end
+
+function develop.esc(v)
+    return (tostring(v or ""):gsub("[&<>\"']", {
+        ["&"] = "&amp;", ["<"] = "&lt;", [">"] = "&gt;", ["\""] = "&quot;", ["'"] = "&#39;"
+    }))
+end
+
+function develop.enc(v)
+    return (tostring(v or ""):gsub("[^%w%-_%.~]", function(c) return string.format("%%%02X", string.byte(c)) end))
+end
+
+function develop.size_text(bytes)
+    return string.format("%d MB", math.floor(bytes / MB))
+end
+
+function develop.files_text(cat)
+    local exts = {}
+    for i, e in ipairs(cat.Files or {}) do exts[i] = e end
+    return table.concat(exts, ", ")
+end
+
+function develop.can_create(cat)
+    return cat ~= nil and cat.Permission ~= nil and _USER ~= nil and _USER.Id ~= nil and has_permission(cat.Permission)
+end
+
+function develop.group_rank(groupId, userId)
+    local db = core.GetMasterDatabase()
+    groupId, userId = tonumber(groupId), tonumber(userId)
+    if db == nil or not groupId or not userId then return nil end
+    local g = db:QueryTyped('SELECT OwnerId FROM "Group" WHERE Id = ? LIMIT 1;', groupId)
+    g = type(g) == "table" and g[1] or nil
+    if g == nil then return nil end
+    if tonumber(g.OwnerId) == userId then return 255 end
+    local r = db:QueryTyped([[SELECT Rank FROM UserGroups WHERE Id = ? AND GroupId = ?
+        AND (LeftTimestamp IS NULL OR LeftTimestamp = 0) LIMIT 1;]], userId, groupId)
+    r = type(r) == "table" and r[1] or nil
+    return r and tonumber(r.Rank) or nil
+end
+
+function develop.can_create_for_group(groupId, userId)
+    local rank = develop.group_rank(groupId, userId)
+    return rank ~= nil and rank >= 255
+end
+
+function develop.check_file(cat, file)
+    if file == nil or file.data == nil or #file.data == 0 then
+        return nil, "Choose a " .. cat.FileLabel .. " to upload."
+    end
+    if #file.data > cat.MaxBytes then
+        return nil, string.format("That file is too big. %s uploads must be smaller than %s.", cat.Singular, develop.size_text(cat.MaxBytes))
+    end
+    local ext = (tostring(file.name or ""):match("(%.[^%.]+)$") or ""):lower()
+    local allowed = false
+    for _, e in ipairs(cat.Files) do
+        if e == ext then allowed = true end
+    end
+    if not allowed then
+        return nil, "That kind of file can't be uploaded here. Use " .. develop.files_text(cat) .. "."
+    end
+    local d = file.data
+    local looksRight
+    if cat.Format == "roblox" then
+        looksRight = d:sub(1, 8) == "<roblox!" or d:match("^\239\187\191?%s*<roblox") ~= nil or d:match("^%s*<roblox") ~= nil
+    elseif cat.Format == "image" then
+        looksRight = d:sub(1, 4) == "\137PNG" or d:sub(1, 3) == "\255\216\255" or d:sub(1, 2) == "BM" or d:sub(1, 4) == "GIF8"
+    elseif cat.Format == "audio" then
+        local b1, b2 = d:byte(1, 2)
+        looksRight = d:sub(1, 3) == "ID3" or d:sub(1, 4) == "OggS" or d:sub(1, 4) == "RIFF"
+            or (b1 == 0xFF and b2 ~= nil and b2 >= 0xE0)
+    elseif cat.Format == "mesh" then
+        looksRight = d:match("^version %d") ~= nil
+    end
+    if not looksRight then
+        return nil, "That file doesn't look like a " .. cat.FileLabel .. "."
+    end
+    return true
+end
+
+function develop.wrapper_xml(wrap, imageId, name)
+    local xmlName = tostring(name or ""):gsub("[&<>\"]", { ["&"] = "&amp;", ["<"] = "&lt;", [">"] = "&gt;", ["\""] = "&quot;" })
+    return string.format([[<roblox xmlns:xmime="http://www.w3.org/2005/05/xmlmime" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://www.roblox.com/roblox.xsd" version="4">
+	<Item class="%s" referent="RBX0">
+		<Properties>
+			<Content name="%s"><url>http://www.roblox.com/asset/?id=%d</url></Content>
+			<string name="Name">%s</string>
+		</Properties>
+	</Item>
+</roblox>]], wrap.Class, wrap.Property, imageId, xmlName)
+end
+
+function develop.new_id(itemType)
+    local dbm = core.GetEmuDbManager()
+    for _ = 1, 50 do
+        local id = math.random(100000, 2147483647)
+        if dbm:GetFirstDbWhereItemExists(itemType, id) == nil then return id end
+    end
+    return nil
+end
+
+function develop.user_games(ownerCol, ownerId)
+    local db = core.GetMasterDatabase()
+    if db == nil or ownerId == nil then return {} end
+    local rows = db:QueryTyped(string.format([[SELECT u.Id, COALESCE(NULLIF(u.Name, ''), a.Name, 'Untitled game') AS Name
+        FROM Universe u LEFT JOIN Asset a ON a.Id = u.StartPlaceId WHERE u.%s = ? ORDER BY Name COLLATE NOCASE;]], ownerCol), ownerId)
+    return type(rows) == "table" and rows or {}
+end
+
+develop.CONFIG_KINDS = {
+    Asset = [[SELECT a.Id, a.Name, a.Description, a.Type, a.Public, a.UserId, a.GroupId FROM Asset a WHERE a.Id = ?;]],
+    Universe = [[SELECT u.Id, u.Name, a.Description, a.Public, u.StartPlaceId, u.UserId, u.GroupId
+        FROM Universe u LEFT JOIN Asset a ON a.Id = u.StartPlaceId WHERE u.Id = ?;]],
+    Badge = [[SELECT x.Id, x.Name, x.Description, x.Enabled, x.UniverseId,
+        COALESCE(x.UserId, u.UserId) AS UserId, COALESCE(x.GroupId, u.GroupId) AS GroupId
+        FROM Badge x LEFT JOIN Universe u ON u.Id = x.UniverseId WHERE x.Id = ?;]],
+    Pass = [[SELECT x.Id, x.Name, x.Description, x.IsForSale, x.PriceInRobux, x.UniverseId,
+        COALESCE(x.UserId, u.UserId) AS UserId, COALESCE(x.GroupId, u.GroupId) AS GroupId
+        FROM Pass x LEFT JOIN Universe u ON u.Id = x.UniverseId WHERE x.Id = ?;]],
+}
+
+function develop.load_owned(kind, id)
+    local sql = develop.CONFIG_KINDS[kind]
+    local master = core.GetMasterDatabase()
+    id = tonumber(id)
+    if sql == nil or id == nil or master == nil then return nil, "That item doesn't exist." end
+    if _USER == nil or _USER.Id == nil then return nil, "You need to log in to configure your creations." end
+    local rows = master:QueryTyped(sql, id)
+    local row = type(rows) == "table" and rows[1] or nil
+    if row == nil then return nil, "That item isn't in this server's master database, so it can't be configured here." end
+    local userId = tonumber(_USER.Id)
+    local owns = tonumber(row.UserId) == userId
+        or (row.GroupId ~= nil and develop.can_create_for_group(row.GroupId, userId))
+    if not owns then return nil, "You can only configure things you or your groups made." end
+    return row
+end
+
+function develop.redirect(url)
+    header("Location: " .. url)
+    http_response_code(302)
+    die("")
+end
+?>

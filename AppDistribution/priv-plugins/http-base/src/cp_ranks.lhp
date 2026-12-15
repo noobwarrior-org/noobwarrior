@@ -54,6 +54,7 @@ local GROUPS = {
         { "ugc.dev.badges", "Badges" },
         { "ugc.dev.passes", "Game passes" },
         { "ugc.dev.models", "Models" },
+        { "ugc.dev.decals", "Decals" },
         { "ugc.dev.meshes", "Meshes" },
         { "ugc.dev.audio", "Audio" },
         { "ugc.dev.video", "Video" },

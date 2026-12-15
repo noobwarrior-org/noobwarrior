@@ -403,6 +403,9 @@ RegistryResponse Registry::Open() {
     SetKeyValueIfNotSet("emu.permissions.ugc.dev.models", 100);
     SetKeyComment("emu.permissions.ugc.dev.models", "What rank is able to upload models to the website?");
 
+    SetKeyValueIfNotSet("emu.permissions.ugc.dev.decals", 100);
+    SetKeyComment("emu.permissions.ugc.dev.decals", "What rank is able to upload decals to the website?");
+
     SetKeyValueIfNotSet("emu.permissions.ugc.dev.video", 100);
     SetKeyComment("emu.permissions.ugc.dev.video", "What rank is able to upload video to the website?");
 

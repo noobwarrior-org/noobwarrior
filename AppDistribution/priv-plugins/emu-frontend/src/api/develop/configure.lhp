@@ -1,0 +1,58 @@
+<?lua
+-- ////////////////////////////////////////////////////////////////////////////////
+-- noobWarrior
+-- Plugin: Server Emulator Frontend
+-- File: api/develop/configure.lhp
+-- Description: Saves the owner's changes to a game, asset, badge or pass in the master database.
+-- Started by: Hattozo
+-- Started on: 12/15/2026
+-- ////////////////////////////////////////////////////////////////////////////////
+include("../../develop_common.lhp")
+local enc = develop.enc
+
+local kind = _POST["kind"]
+local id = tonumber(_POST["id"])
+local pageUrl = string.format("/develop/configure?kind=%s&id=%s", enc(kind), enc(id))
+
+local function fail(message)
+    develop.redirect(pageUrl .. "&err=" .. enc(message))
+end
+
+local row, problem = develop.load_owned(kind, id)
+if row == nil then fail(problem) end
+
+local name = tostring(_POST["name"] or ""):gsub("^%s+", ""):gsub("%s+$", "")
+local description = tostring(_POST["description"] or ""):gsub("^%s+", ""):gsub("%s+$", "")
+if name == "" then fail("Names can't be empty.") end
+if #name > 100 then fail("Names can be at most 100 characters long.") end
+if #description > 1000 then fail("Descriptions can be at most 1000 characters long.") end
+
+local master = core.GetMasterDatabase()
+local now = os.time()
+local function update(itemType, itemId, values)
+    values.Updated = now
+    local res = master:UpdateItem(itemType, itemId, values)
+    if res ~= SqlResponse.Success then
+        fail(string.format("Your changes couldn't be saved (code %d).", res))
+    end
+end
+
+local public = _POST["public"] == "1" and 1 or 0
+if kind == "Asset" then
+    update(ItemType.Asset, id, { Name = name, Description = description, Public = public })
+elseif kind == "Universe" then
+    update(ItemType.Universe, id, { Name = name })
+    if row.StartPlaceId then
+        update(ItemType.Asset, tonumber(row.StartPlaceId), { Description = description, Public = public })
+    end
+elseif kind == "Badge" then
+    update(ItemType.Badge, id, { Name = name, Description = description, Enabled = _POST["enabled"] == "1" and 1 or 0 })
+elseif kind == "Pass" then
+    local price = math.floor(tonumber(_POST["price"]) or -1)
+    if price < 0 or price > 1000000000 then fail("Choose a price between 0 and 1,000,000,000.") end
+    update(ItemType.Pass, id, { Name = name, Description = description, PriceInRobux = price, IsForSale = _POST["forsale"] == "1" and 1 or 0 })
+end
+
+master:MarkDirty()
+develop.redirect(pageUrl .. "&msg=" .. enc("Saved."))
+?>

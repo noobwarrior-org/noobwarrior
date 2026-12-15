@@ -1,0 +1,107 @@
+<?lua
+-- ////////////////////////////////////////////////////////////////////////////////
+-- noobWarrior
+-- Plugin: Server Emulator Frontend
+-- File: develop_create.lhp
+-- Description: The form for creating a game, place, asset, badge or pass from the Develop page.
+-- Started by: Hattozo
+-- Started on: 12/15/2026
+-- ////////////////////////////////////////////////////////////////////////////////
+include("develop_common.lhp")
+local esc = develop.esc
+
+local cat = develop.find(develop.CREATION_CATS, _GET["cat"]) or develop.CREATION_CATS[1]
+local groupId = tonumber(_GET["group"])
+local userId = _USER and tonumber(_USER.Id) or nil
+local backUrl = string.format("%s?cat=%s%s", groupId and "/develop/groups" or "/develop", cat.Key, groupId and ("&group=" .. groupId) or "")
+
+pageTitle = "Create " .. cat.Singular
+include("header.lhp")
+
+local problem
+if userId == nil then
+    problem = 'You need to <a href="/login">log in</a> to create things.'
+elseif not develop.can_create(cat) then
+    problem = "Your rank can't upload " .. esc(cat.Label:lower()) .. " on this server."
+elseif groupId and not develop.can_create_for_group(groupId, userId) then
+    problem = "Only the group's owner can create things for it."
+end
+
+local groupName
+if groupId and not problem then
+    local rows = core.GetMasterDatabase():QueryTyped('SELECT Name FROM "Group" WHERE Id = ?;', groupId)
+    groupName = type(rows) == "table" and rows[1] and rows[1].Name or nil
+end
+
+local gamesList = {}
+if not problem and (cat.NeedsGame or cat.Key == "places") then
+    gamesList = develop.user_games(groupId and "GroupId" or "UserId", groupId or userId)
+end
+?>
+<link rel="stylesheet" href="/css/catalog.css">
+<link rel="stylesheet" href="/css/develop.css">
+
+<div class="dv-create-page">
+    <div class="cat-head">
+        <h1>Create <?lua echo(cat.Singular == "Audio" and "an Audio" or ("a " .. esc(cat.Singular))) ?><?lua if groupName then echo(' <span class="dv-muted">for ' .. esc(groupName) .. '</span>') end ?></h1>
+        <a class="cat-btn" href="<?lua echo(esc(backUrl)) ?>">Back to <?lua echo(esc(cat.Label)) ?></a>
+    </div>
+
+    <?lua if _GET["err"] then echo('<p class="cp-flash cp-error">' .. esc(_GET["err"]) .. '</p>') end ?>
+
+    <?lua if problem then ?>
+        <p class="dv-empty"><?lua echo(problem) ?></p>
+    <?lua elseif cat.NeedsGame and #gamesList == 0 then ?>
+        <p class="dv-empty"><?lua echo(esc(cat.Label)) ?> belong to a game, and <?lua echo(groupId and "this group doesn't" or "you don't") ?> have one yet. <a href="/develop/create?cat=games<?lua echo(groupId and ("&amp;group=" .. groupId) or "") ?>">Create a game</a> first.</p>
+    <?lua else ?>
+        <p class="dv-muted"><?lua
+            if cat.NeedsGame then
+                echo(string.format("Icons are optional and must be a %s image smaller than %s.", esc(develop.files_text(cat)), develop.size_text(cat.MaxBytes)))
+            else
+                echo(string.format("%s uploads must be a %s file smaller than %s.", esc(cat.Singular), esc(develop.files_text(cat)), develop.size_text(cat.MaxBytes)))
+            end
+        ?></p>
+        <form class="dv-form" action="/v1/develop/create" method="post" enctype="multipart/form-data">
+            <input type="hidden" name="cat" value="<?lua echo(esc(cat.Key)) ?>">
+            <?lua if groupId then ?><input type="hidden" name="group" value="<?lua echo(tostring(groupId)) ?>"><?lua end ?>
+
+            <?lua if #gamesList > 0 then ?>
+                <label class="dv-field"><span><?lua echo(cat.NeedsGame and "Game" or "Add to game") ?></span>
+                    <select name="universe"<?lua echo(cat.NeedsGame and " required" or "") ?>>
+                        <?lua if not cat.NeedsGame then ?><option value="">None (a place on its own)</option><?lua end ?>
+                        <?lua for _, g in ipairs(gamesList) do ?>
+                            <option value="<?lua echo(tostring(g.Id)) ?>"<?lua echo(tostring(g.Id) == _GET["universe"] and " selected" or "") ?>><?lua echo(esc(g.Name)) ?></option>
+                        <?lua end ?>
+                    </select>
+                </label>
+            <?lua end ?>
+
+            <label class="dv-field"><span>Find your <?lua echo(esc(cat.FileLabel)) ?></span>
+                <input type="file" name="file" accept="<?lua echo(esc(develop.files_text(cat):gsub(' ', ''))) ?>"<?lua echo(cat.NeedsGame and "" or " required") ?>>
+            </label>
+
+            <label class="dv-field"><span><?lua echo(esc(cat.Singular)) ?> Name</span>
+                <input type="text" name="name" maxlength="100" required>
+            </label>
+
+            <label class="dv-field"><span>Description</span>
+                <textarea name="description" maxlength="1000" rows="3"></textarea>
+            </label>
+
+            <?lua if cat.Kind == "Pass" then ?>
+                <label class="dv-field"><span>Price</span>
+                    <input type="number" name="price" min="0" max="1000000000" value="0">
+                </label>
+                <label class="dv-check"><input type="checkbox" name="forsale" value="1" checked> For sale</label>
+            <?lua elseif cat.Kind ~= "Badge" then ?>
+                <label class="dv-check"><input type="checkbox" name="public" value="1" checked> Public</label>
+            <?lua end ?>
+
+            <div class="dv-form-actions">
+                <button type="submit" class="cat-btn cat-btn-primary"><?lua echo(cat.Kind == "Game" and "Create Game" or ("Upload " .. esc(cat.Singular))) ?></button>
+            </div>
+        </form>
+    <?lua end ?>
+</div>
+
+<?lua include("footer.lhp") ?>

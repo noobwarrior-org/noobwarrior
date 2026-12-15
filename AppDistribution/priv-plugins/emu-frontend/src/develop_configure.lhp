@@ -1,0 +1,83 @@
+<?lua
+-- ////////////////////////////////////////////////////////////////////////////////
+-- noobWarrior
+-- Plugin: Server Emulator Frontend
+-- File: develop_configure.lhp
+-- Description: Lets the owner of a game, asset, badge or pass change its name, description and visibility.
+-- Started by: Hattozo
+-- Started on: 12/15/2026
+-- ////////////////////////////////////////////////////////////////////////////////
+include("develop_common.lhp")
+local esc = develop.esc
+
+local kind = _GET["kind"]
+local row, problem = develop.load_owned(kind, _GET["id"])
+
+local cat
+if kind == "Universe" then
+    cat = develop.find(develop.CREATION_CATS, "games")
+elseif kind == "Badge" then
+    cat = develop.find(develop.CREATION_CATS, "badges")
+elseif kind == "Pass" then
+    cat = develop.find(develop.CREATION_CATS, "passes")
+elseif row then
+    cat = develop.category_for_asset_type(row.Type)
+end
+local singular = cat and cat.Singular or "Item"
+local backUrl = "/develop"
+if row then
+    backUrl = string.format("%s?cat=%s%s", row.GroupId and "/develop/groups" or "/develop",
+        cat and cat.Key or "games", row.GroupId and ("&group=" .. tostring(row.GroupId)) or "")
+end
+
+pageTitle = "Configure " .. singular
+include("header.lhp")
+?>
+<link rel="stylesheet" href="/css/catalog.css">
+<link rel="stylesheet" href="/css/develop.css">
+
+<div class="dv-create-page">
+    <div class="cat-head">
+        <h1>Configure <?lua echo(esc(singular)) ?></h1>
+        <a class="cat-btn" href="<?lua echo(esc(backUrl)) ?>">Back to <?lua echo(esc(cat and cat.Label or "Develop")) ?></a>
+    </div>
+
+    <?lua
+    if _GET["err"] then echo('<p class="cp-flash cp-error">' .. esc(_GET["err"]) .. '</p>') end
+    if _GET["msg"] then echo('<p class="cp-flash">' .. esc(_GET["msg"]) .. '</p>') end
+    ?>
+
+    <?lua if row == nil then ?>
+        <p class="dv-empty"><?lua echo(esc(problem)) ?></p>
+    <?lua else ?>
+        <form class="dv-form" action="/v1/develop/configure" method="post">
+            <input type="hidden" name="kind" value="<?lua echo(esc(kind)) ?>">
+            <input type="hidden" name="id" value="<?lua echo(tostring(row.Id)) ?>">
+
+            <label class="dv-field"><span>Name</span>
+                <input type="text" name="name" maxlength="100" required value="<?lua echo(esc(row.Name)) ?>">
+            </label>
+
+            <label class="dv-field"><span>Description</span>
+                <textarea name="description" maxlength="1000" rows="4"><?lua echo(esc(row.Description)) ?></textarea>
+            </label>
+
+            <?lua if kind == "Badge" then ?>
+                <label class="dv-check"><input type="checkbox" name="enabled" value="1"<?lua echo(tonumber(row.Enabled) ~= 0 and " checked" or "") ?>> Enabled</label>
+            <?lua elseif kind == "Pass" then ?>
+                <label class="dv-field"><span>Price</span>
+                    <input type="number" name="price" min="0" max="1000000000" value="<?lua echo(tostring(math.floor(tonumber(row.PriceInRobux) or 0))) ?>">
+                </label>
+                <label class="dv-check"><input type="checkbox" name="forsale" value="1"<?lua echo(tonumber(row.IsForSale) == 1 and " checked" or "") ?>> For sale</label>
+            <?lua else ?>
+                <label class="dv-check"><input type="checkbox" name="public" value="1"<?lua echo(tonumber(row.Public) ~= 0 and " checked" or "") ?>> Public</label>
+            <?lua end ?>
+
+            <div class="dv-form-actions">
+                <button type="submit" class="cat-btn cat-btn-primary">Save</button>
+            </div>
+        </form>
+    <?lua end ?>
+</div>
+
+<?lua include("footer.lhp") ?>
