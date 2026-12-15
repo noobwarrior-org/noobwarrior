@@ -20,3 +20,4 @@
 *.woff filter=lfs diff=lfs merge=lfs -text
 *.rbxm filter=lfs diff=lfs merge=lfs -text
 *.rbxl filter=lfs diff=lfs merge=lfs -text
+*.nwdb filter=lfs diff=lfs merge=lfs -text
