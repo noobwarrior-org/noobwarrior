@@ -13,7 +13,6 @@ local HttpService = game:GetService("HttpService")
 local InsertService = game:GetService("InsertService")
 local CollectionService = game:GetService("CollectionService")
 local LogService = game:GetService("LogService")
-local Lighting = game:GetService("Lighting")
 local Players = game:GetService("Players")
 
 pcall(function()
@@ -405,344 +404,30 @@ local function createPrimitive(kind)
     return nil
 end
 
--- Target selector for admin commands
-local function resolveTargets(speaker, selector)
-    if not selector or selector == "" or string.lower(selector) == "me" then
-        return { speaker }
-    end
-    local low = string.lower(selector)
-    local all = Players:GetPlayers()
-    if low == "all" then
-        return all
-    elseif low == "others" then
-        local out = {}
-        for _, p in ipairs(all) do
-            if p ~= speaker then out[#out + 1] = p end
-        end
-        return out
-    elseif low == "random" then
-        if #all == 0 then return {} end
-        return { all[math.random(1, #all)] }
-    end
-    local exact, prefix, substr = {}, {}, {}
-    for _, p in ipairs(all) do
-        local name = string.lower(p.Name)
-        local display = string.lower(p.DisplayName or p.Name)
-        if name == low or display == low or tostring(p.UserId) == selector then
-            exact[#exact + 1] = p
-        elseif string.sub(name, 1, #low) == low or string.sub(display, 1, #low) == low then
-            prefix[#prefix + 1] = p
-        elseif string.find(name, low, 1, true) or string.find(display, low, 1, true) then
-            substr[#substr + 1] = p
-        end
-    end
-    if #exact > 0 then return exact end
-    if #prefix > 0 then return prefix end
-    return substr
-end
-
-local function splitArgs(text)
-    local args = {}
-    local i = 1
-    local len = #text
-    while i <= len do
-        while i <= len and string.match(string.sub(text, i, i), "%s") do
-            i = i + 1
-        end
-        if i > len then break end
-        local ch = string.sub(text, i, i)
-        if ch == '"' or ch == "'" then
-            local q = ch
-            i = i + 1
-            local start = i
-            while i <= len and string.sub(text, i, i) ~= q do
-                i = i + 1
-            end
-            args[#args + 1] = string.sub(text, start, i - 1)
-            i = i + 1
-        else
-            local start = i
-            while i <= len and not string.match(string.sub(text, i, i), "%s") do
-                i = i + 1
-            end
-            args[#args + 1] = string.sub(text, start, i - 1)
-        end
-    end
-    return args
-end
-
 local function getCharacterRoot(player)
     local char = player and player.Character
     if not char then return nil end
     return char:FindFirstChild("HumanoidRootPart") or char:FindFirstChild("Torso") or char.PrimaryPart
 end
 
-local function getHumanoid(player)
-    local char = player and player.Character
-    return char and char:FindFirstChildOfClass("Humanoid") or nil
-end
-
--- Admin command table
-local AdminCommands = {}
-
-local function registerAdminCmd(names, usage, desc, cap, fn)
-    local entry = { names = names, usage = usage, desc = desc, cap = cap, fn = fn }
-    for _, n in ipairs(names) do
-        AdminCommands[string.lower(n)] = entry
-    end
-end
-
-registerAdminCmd({"help", "?"}, "help", "List available server admin commands", "Console", function(speaker, args)
-    local seen = {}
-    local lines = { { Type = "Info", Message = "Server Admin Commands (targets: me, all, others, random, or partial name):" } }
-    local ordered = {}
-    for _, entry in pairs(AdminCommands) do
-        if not seen[entry] then
-            seen[entry] = true
-            ordered[#ordered + 1] = entry
-        end
-    end
-    table.sort(ordered, function(a, b) return a.names[1] < b.names[1] end)
-    for _, entry in ipairs(ordered) do
-        lines[#lines + 1] = { Type = "Output", Message = string.format("  %-26s %s", entry.usage, entry.desc) }
-    end
-    return true, lines
-end)
-
-registerAdminCmd({"players", "who"}, "players", "List connected players", "Console", function()
-    local list = Players:GetPlayers()
-    local lines = { { Type = "Info", Message = "Players online (" .. tostring(#list) .. "):" } }
-    for _, p in ipairs(list) do
-        lines[#lines + 1] = { Type = "Output", Message = string.format("  %s (UserId: %d)", p.Name, p.UserId) }
-    end
-    return true, lines
-end)
-
-registerAdminCmd({"kick"}, "kick <player> [reason]", "Kick player(s) from the server", "Kick", function(speaker, args, rawRest)
-    if not args[2] then return false, "Usage: kick <player> [reason]" end
-    local targets = resolveTargets(speaker, args[2])
-    if #targets == 0 then return false, "No matching player: " .. args[2] end
-    local reason = table.concat(args, " ", 3)
-    if reason == "" then reason = "Kicked by " .. speaker.Name end
-    local names = {}
-    for _, p in ipairs(targets) do
-        names[#names + 1] = p.Name
-        p:Kick(reason)
-    end
-    return true, "Kicked: " .. table.concat(names, ", ")
-end)
-
-registerAdminCmd({"respawn", "re"}, "respawn [player]", "Respawn player(s)", "Console", function(speaker, args)
-    local targets = resolveTargets(speaker, args[2])
-    if #targets == 0 then return false, "No matching player." end
-    for _, p in ipairs(targets) do p:LoadCharacter() end
-    return true, "Respawned " .. tostring(#targets) .. " player(s)."
-end)
-
-registerAdminCmd({"tp", "teleport"}, "tp <player> <dest>", "Teleport player(s) to another player", "Console", function(speaker, args)
-    if not args[2] or not args[3] then return false, "Usage: tp <player> <dest>" end
-    local fromList = resolveTargets(speaker, args[2])
-    local toList = resolveTargets(speaker, args[3])
-    if #fromList == 0 or #toList == 0 then return false, "Could not resolve players." end
-    local destRoot = getCharacterRoot(toList[1])
-    if not destRoot then return false, toList[1].Name .. " has no character." end
-    for i, p in ipairs(fromList) do
-        local r = getCharacterRoot(p)
-        if r then r.CFrame = destRoot.CFrame * CFrame.new((i - 1) * 3, 2, -4) end
-    end
-    return true, "Teleported " .. tostring(#fromList) .. " player(s) to " .. toList[1].Name .. "."
-end)
-
-registerAdminCmd({"bring"}, "bring <player>", "Bring player(s) to you", "Console", function(speaker, args)
-    if not args[2] then return false, "Usage: bring <player>" end
-    local destRoot = getCharacterRoot(speaker)
-    if not destRoot then return false, "You have no character." end
-    local targets = resolveTargets(speaker, args[2])
-    if #targets == 0 then return false, "No matching player." end
-    for i, p in ipairs(targets) do
-        local r = getCharacterRoot(p)
-        if r then r.CFrame = destRoot.CFrame * CFrame.new((i - 1) * 3, 2, -5) end
-    end
-    return true, "Brought " .. tostring(#targets) .. " player(s)."
-end)
-
-registerAdminCmd({"goto", "to"}, "goto <player>", "Teleport yourself to a player", "Console", function(speaker, args)
-    if not args[2] then return false, "Usage: goto <player>" end
-    local targets = resolveTargets(speaker, args[2])
-    if #targets == 0 then return false, "No matching player." end
-    local myRoot = getCharacterRoot(speaker)
-    local destRoot = getCharacterRoot(targets[1])
-    if not myRoot or not destRoot then return false, "Missing character." end
-    myRoot.CFrame = destRoot.CFrame * CFrame.new(0, 2, -5)
-    return true, "Teleported to " .. targets[1].Name .. "."
-end)
-
-registerAdminCmd({"speed", "ws"}, "speed [player] <num>", "Set WalkSpeed", "Console", function(speaker, args)
-    local targetArg, numArg = args[2], args[3]
-    if not numArg then targetArg, numArg = "me", args[2] end
-    local speed = tonumber(numArg)
-    if not speed then return false, "Usage: speed [player] <number>" end
-    local targets = resolveTargets(speaker, targetArg)
-    for _, p in ipairs(targets) do
-        local hum = getHumanoid(p)
-        if hum then hum.WalkSpeed = speed end
-    end
-    return true, "Set WalkSpeed to " .. tostring(speed) .. " for " .. tostring(#targets) .. " player(s)."
-end)
-
-registerAdminCmd({"jumppower", "jp"}, "jumppower [player] <num>", "Set JumpPower", "Console", function(speaker, args)
-    local targetArg, numArg = args[2], args[3]
-    if not numArg then targetArg, numArg = "me", args[2] end
-    local jp = tonumber(numArg)
-    if not jp then return false, "Usage: jumppower [player] <number>" end
-    local targets = resolveTargets(speaker, targetArg)
-    for _, p in ipairs(targets) do
-        local hum = getHumanoid(p)
-        if hum then
-            pcall(function() hum.UseJumpPower = true end)
-            hum.JumpPower = jp
-        end
-    end
-    return true, "Set JumpPower to " .. tostring(jp) .. "."
-end)
-
-registerAdminCmd({"god"}, "god [player]", "Grant infinite health", "Console", function(speaker, args)
-    local targets = resolveTargets(speaker, args[2])
-    for _, p in ipairs(targets) do
-        local hum = getHumanoid(p)
-        if hum then hum.MaxHealth = math.huge; hum.Health = math.huge end
-    end
-    return true, "Enabled god mode for " .. tostring(#targets) .. " player(s)."
-end)
-
-registerAdminCmd({"ungod"}, "ungod [player]", "Restore normal 100 health", "Console", function(speaker, args)
-    local targets = resolveTargets(speaker, args[2])
-    for _, p in ipairs(targets) do
-        local hum = getHumanoid(p)
-        if hum then hum.MaxHealth = 100; hum.Health = 100 end
-    end
-    return true, "Disabled god mode for " .. tostring(#targets) .. " player(s)."
-end)
-
-registerAdminCmd({"heal"}, "heal [player]", "Restore full health", "Console", function(speaker, args)
-    local targets = resolveTargets(speaker, args[2])
-    for _, p in ipairs(targets) do
-        local hum = getHumanoid(p)
-        if hum then hum.Health = hum.MaxHealth end
-    end
-    return true, "Healed " .. tostring(#targets) .. " player(s)."
-end)
-
-registerAdminCmd({"kill"}, "kill <player>", "Kill player(s)", "Console", function(speaker, args)
-    if not args[2] then return false, "Usage: kill <player>" end
-    local targets = resolveTargets(speaker, args[2])
-    for _, p in ipairs(targets) do
-        local hum = getHumanoid(p)
-        if hum then hum.Health = 0 end
-    end
-    return true, "Killed " .. tostring(#targets) .. " player(s)."
-end)
-
-registerAdminCmd({"ff"}, "ff [player]", "Add ForceField", "Console", function(speaker, args)
-    local targets = resolveTargets(speaker, args[2])
-    for _, p in ipairs(targets) do
-        if p.Character and not p.Character:FindFirstChildOfClass("ForceField") then
-            Instance.new("ForceField").Parent = p.Character
-        end
-    end
-    return true, "Added ForceField."
-end)
-
-registerAdminCmd({"unff"}, "unff [player]", "Remove ForceField", "Console", function(speaker, args)
-    local targets = resolveTargets(speaker, args[2])
-    for _, p in ipairs(targets) do
-        if p.Character then
-            for _, c in ipairs(p.Character:GetChildren()) do
-                if c:IsA("ForceField") then c:Destroy() end
-            end
-        end
-    end
-    return true, "Removed ForceField."
-end)
-
-registerAdminCmd({"give"}, "give [player] <assetId>", "Give a Gear/Tool asset to player(s)", "Spawn", function(speaker, args)
-    local targetArg, idArg = args[2], args[3]
-    if not idArg then targetArg, idArg = "me", args[2] end
-    local assetId = tonumber(idArg)
-    if not assetId then return false, "Usage: give [player] <assetId>" end
-    local targets = resolveTargets(speaker, targetArg)
-    local ok, loaded = pcall(InsertService.LoadAsset, InsertService, assetId)
-    if not ok or not loaded then return false, "Failed to load asset " .. tostring(assetId) .. ": " .. tostring(loaded) end
-    local count = 0
-    for _, p in ipairs(targets) do
-        local bp = p:FindFirstChildOfClass("Backpack")
-        if bp then
-            for _, child in ipairs(loaded:GetChildren()) do
-                if child:IsA("Tool") or child:IsA("HopperBin") then
-                    child:Clone().Parent = bp
-                    count = count + 1
-                end
-            end
-        end
-    end
-    loaded:Destroy()
-    if count == 0 then return false, "Asset " .. tostring(assetId) .. " did not contain a Tool." end
-    return true, "Gave asset " .. tostring(assetId) .. " to " .. tostring(#targets) .. " player(s)."
-end)
-
-registerAdminCmd({"time"}, "time <hours>", "Set Lighting.ClockTime (0-24)", "Console", function(speaker, args)
-    local t = tonumber(args[2])
-    if not t then return false, "Usage: time <0-24>" end
-    Lighting.ClockTime = t
-    return true, "Set ClockTime to " .. tostring(t) .. "."
-end)
-
-registerAdminCmd({"gravity"}, "gravity <num>", "Set workspace.Gravity (default 196.2)", "Console", function(speaker, args)
-    local g = tonumber(args[2])
-    if not g then return false, "Usage: gravity <number>" end
-    workspace.Gravity = g
-    return true, "Set Gravity to " .. tostring(g) .. "."
-end)
-
-registerAdminCmd({"undo"}, "undo", "Undo your last spawn or tool action", "Spawn", function(speaker)
-    return performUndo(speaker)
-end)
-
-registerAdminCmd({"clean"}, "clean [all]", "Remove spawned props (yours, or all)", "Spawn", function(speaker, args)
-    local cleanAll = args[2] and string.lower(args[2]) == "all"
+local function cleanupSpawned(player, cleanAll)
     local removed = 0
     for _, inst in ipairs(CollectionService:GetTagged(SPAWN_TAG)) do
-        if cleanAll or getOwnerId(inst) == speaker.UserId then
+        if cleanAll or getOwnerId(inst) == player.UserId then
             pcall(function() inst:Destroy() end)
             removed = removed + 1
         end
     end
-    return true, "Cleaned up " .. tostring(removed) .. " spawned object(s)."
-end)
+    return removed
+end
 
-registerAdminCmd({"lua", "s", "run"}, "lua <code>", "Execute Luau code on the server", "Lua", function(speaker, args, rawRest)
-    if not rawRest or rawRest == "" then return false, "Usage: lua <code>" end
-    local fn, err = loadstring("return " .. rawRest, "=overlay")
-    if not fn then
-        fn, err = loadstring(rawRest, "=overlay")
-    end
-    if not fn then
-        return false, "Compile error: " .. tostring(err)
-    end
-    local results = { pcall(fn) }
-    local ok = table.remove(results, 1)
-    if not ok then
-        return false, "Runtime error: " .. tostring(results[1])
-    end
-    if #results == 0 then
-        return true, "Executed."
-    end
-    local out = {}
-    for i = 1, #results do
-        out[i] = tostring(results[i])
-    end
-    return true, table.concat(out, "\t")
-end)
+local CommandRegistry = require(script:WaitForChild("CommandRegistry"))
+local Commands = CommandRegistry.new({
+    hasCap = hasCap,
+    performUndo = performUndo,
+    cleanupSpawned = cleanupSpawned,
+})
+Commands:RegisterCommandsIn(script:WaitForChild("Commands"))
 
 -- RemoteFunction handlers
 RegisterFunc("GetSessionInfo", function(player)
@@ -751,33 +436,7 @@ RegisterFunc("GetSessionInfo", function(player)
 end)
 
 RegisterFunc("RunAdminCommand", function(player, rawInput)
-    if not hasCap(player, "Console") then
-        return { Ok = false, Lines = { { Type = "Error", Message = "Unauthorized." } } }
-    end
-    if type(rawInput) ~= "string" then
-        return { Ok = false, Lines = { { Type = "Error", Message = "Command must be a string." } } }
-    end
-    local trimmed = string.match(rawInput, "^%s*(.-)%s*$")
-    if trimmed == "" then
-        return { Ok = true, Lines = {} }
-    end
-    local cmdName, rest = string.match(trimmed, "^(%S+)%s*(.*)$")
-    local entry = cmdName and AdminCommands[string.lower(cmdName)] or nil
-    if not entry then
-        return { Ok = false, Lines = { { Type = "Error", Message = "Unknown command '" .. tostring(cmdName) .. "'. Type 'help' for commands." } } }
-    end
-    if entry.cap and not hasCap(player, entry.cap) then
-        return { Ok = false, Lines = { { Type = "Error", Message = "Permission denied for '" .. cmdName .. "'." } } }
-    end
-    local args = splitArgs(trimmed)
-    local ok, result = entry.fn(player, args, rest)
-    if type(result) == "table" then
-        return { Ok = ok == true, Lines = result }
-    end
-    return {
-        Ok = ok == true,
-        Lines = { { Type = ok and "Info" or "Error", Message = tostring(result or "") } },
-    }
+    return Commands:Execute(player, rawInput)
 end)
 
 local function runHostCommand(player, cmd)
@@ -945,14 +604,7 @@ RegisterFunc("ToolAction", function(player, req)
         local ok, msg = performUndo(player)
         return { Ok = ok, Message = msg }
     elseif action == "cleanup" then
-        local cleanAll = req.all == true
-        local count = 0
-        for _, inst in ipairs(CollectionService:GetTagged(SPAWN_TAG)) do
-            if cleanAll or getOwnerId(inst) == player.UserId then
-                pcall(function() inst:Destroy() end)
-                count = count + 1
-            end
-        end
+        local count = cleanupSpawned(player, req.all == true)
         return { Ok = true, Message = "Cleaned up " .. tostring(count) .. " object(s)." }
     end
 
