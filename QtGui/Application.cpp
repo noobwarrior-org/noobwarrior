@@ -27,6 +27,7 @@
 
 #include "Application.h"
 #include "LoadingDialog.h"
+#include "Sdk/OutputDockWidget.h"
 #include "OnlineWindow/MasterServerStore.h"
 #include "OnlineWindow/MasterHttp.h"
 #include "OnlineWindow/ServerLoginDialog.h"
@@ -110,6 +111,7 @@ Application::Application(int &argc, char **argv) : QApplication(argc, argv),
 int Application::Run() {
     int ret = 1;
 
+    OutputDockWidget::InstallStreamCapture();
     mCore = new Core(mInit);
 
 #if USE_CUSTOM_STYLE

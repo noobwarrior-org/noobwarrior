@@ -69,6 +69,18 @@ RegistryResponse Registry::Open() {
     
     SetKeyValueIfNotSet<std::string>("shell.ssh.address", "0.0.0.0");
     SetKeyComment("shell.ssh.address", "The address the SSH server listens on. 0.0.0.0 accepts connections from anywhere, 127.0.0.1 only from this machine.");
+
+    SetKeyValueIfNotSet("mcp.enabled", false);
+    SetKeyComment("mcp.enabled", "If true, starts the Streamable HTTP MCP server at /mcp so AI agents and tools can inspect and control noobWarrior. Changing it from the settings page applies immediately; at launch it only starts when noobWarrior is set to start its servers.");
+
+    SetKeyValueIfNotSet<uint16_t>("mcp.port", 9090);
+    SetKeyComment("mcp.port", "The port the HTTP MCP server listens on.");
+
+    SetKeyValueIfNotSet<std::string>("mcp.address", "127.0.0.1");
+    SetKeyComment("mcp.address", "The address the HTTP MCP server listens on. Keep 127.0.0.1 unless you intentionally want remote access.");
+
+    SetKeyValueIfNotSet<std::string>("mcp.token", "");
+    SetKeyComment("mcp.token", "Bearer token required in the Authorization header for HTTP MCP requests. May be empty only when mcp.address is a loopback address.");
     
 
     SetKeyValueIfNotSet("lockdown.mode", "off");

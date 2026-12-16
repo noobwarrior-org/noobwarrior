@@ -37,6 +37,7 @@
 #include "ServerEmulatorPage.h"
 #include "InstallationPage.h"
 #include "AccountsPage.h"
+#include "McpPage.h"
 #include "SettingsPage.h"
 
 // #define PAGE(name, icon) { auto *page = new QFrame(tab); auto *layout = new QVBoxLayout(page); page->setLayout(layout); tab->addTab(page, QIcon(icon), name); }
@@ -121,6 +122,18 @@ void SettingsDialog::InitPages() {
     AddPage(new ServerEmulatorPage());
     AddPage(new InstallationPage());
     AddPage(new AccountsPage());
+    AddPage(new McpPage());
+}
+
+bool SettingsDialog::SelectPage(const QString &title) {
+    for (int i = 0; i < ListWidget->count(); ++i) {
+        if (ListWidget->item(i)->text() == title) {
+            ListWidget->setCurrentRow(i);
+            StackedWidget->setCurrentIndex(i);
+            return true;
+        }
+    }
+    return false;
 }
 
 void SettingsDialog::AddPage(SettingsPage *page) {

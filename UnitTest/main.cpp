@@ -39,6 +39,7 @@
 #include <NoobWarrior/Email/EmailSender.h>
 #include <NoobWarrior/HttpServer/Emulator/AvatarAppearance.h>
 #include <NoobWarrior/HttpServer/Base/TrafficRecorder.h>
+#include <NoobWarrior/Mcp/McpServer.h>
 #include <nlohmann/json.hpp>
 
 #include <event2/buffer.h>
@@ -2054,6 +2055,324 @@ TEST(ServerEmulator, ParsePublicEndpoint) {
     EXPECT_FALSE(ServerEmulator::ParsePublicEndpoint("https://emu.example.com:0").has_value());
     EXPECT_FALSE(ServerEmulator::ParsePublicEndpoint("https://emu.example.com:99999").has_value());
     EXPECT_FALSE(ServerEmulator::ParsePublicEndpoint("https://bad host.example.com").has_value());
+}
+
+TEST(McpServer, JsonRpcCoreToolsAndResources) {
+    ASSERT_NE(sCore, nullptr);
+    McpServer *mcp = sCore->GetMcpServer();
+    ASSERT_NE(mcp, nullptr);
+
+    // MCP 2026-07-28 stateless discovery
+    int httpStatus = 0;
+    auto discoverResp = mcp->HandleJsonRpc({
+        { "jsonrpc", "2.0" },
+        { "id", 1 },
+        { "method", "server/discover" },
+        { "params", {
+            { "_meta", {
+                { "io.modelcontextprotocol/protocolVersion", "2026-07-28" }
+            } }
+        } }
+    }, &httpStatus);
+    ASSERT_TRUE(discoverResp.has_value());
+    EXPECT_EQ(httpStatus, 200);
+    EXPECT_EQ((*discoverResp)["result"]["resultType"], "complete");
+    EXPECT_EQ((*discoverResp)["result"]["supportedVersions"], nlohmann::json::array({ "2026-07-28" }));
+    EXPECT_EQ((*discoverResp)["result"]["_meta"]["io.modelcontextprotocol/serverInfo"]["name"], "noobWarrior");
+
+    // Unsupported _meta protocolVersion -> -32022 + HTTP 400
+    auto badVerResp = mcp->HandleJsonRpc({
+        { "jsonrpc", "2.0" },
+        { "id", 2 },
+        { "method", "ping" },
+        { "params", {
+            { "_meta", {
+                { "io.modelcontextprotocol/protocolVersion", "2025-03-26" }
+            } }
+        } }
+    }, &httpStatus);
+    ASSERT_TRUE(badVerResp.has_value());
+    EXPECT_EQ(httpStatus, 400);
+    EXPECT_EQ((*badVerResp)["error"]["code"], -32022);
+    EXPECT_EQ((*badVerResp)["error"]["data"]["supported"], nlohmann::json::array({ "2026-07-28" }));
+
+    // Ping
+    auto pingResp = mcp->HandleJsonRpc({
+        { "jsonrpc", "2.0" },
+        { "id", 3 },
+        { "method", "ping" }
+    });
+    ASSERT_TRUE(pingResp.has_value());
+    EXPECT_TRUE((*pingResp)["result"].is_object());
+
+    // Tools list includes core tools
+    auto toolsResp = mcp->HandleJsonRpc({
+        { "jsonrpc", "2.0" },
+        { "id", 4 },
+        { "method", "tools/list" }
+    });
+    ASSERT_TRUE(toolsResp.has_value());
+    EXPECT_TRUE(mcp->HasTool("server_status"));
+    EXPECT_TRUE(mcp->HasTool("db_query"));
+    EXPECT_TRUE(mcp->HasTool("shell_run"));
+
+    // Resources list + read
+    auto resRead = mcp->HandleJsonRpc({
+        { "jsonrpc", "2.0" },
+        { "id", 5 },
+        { "method", "resources/read" },
+        { "params", { { "uri", "nw://server/status" } } }
+    });
+    ASSERT_TRUE(resRead.has_value());
+    ASSERT_FALSE((*resRead)["result"]["contents"].empty());
+    auto statusJson = nlohmann::json::parse((*resRead)["result"]["contents"][0]["text"].get<std::string>());
+    EXPECT_TRUE(statusJson.contains("running"));
+
+    // shell_run strips ANSI codes
+    auto shellResp = mcp->HandleJsonRpc({
+        { "jsonrpc", "2.0" },
+        { "id", 6 },
+        { "method", "tools/call" },
+        { "params", {
+            { "name", "shell_run" },
+            { "arguments", { { "command", "help" } } }
+        } }
+    });
+    ASSERT_TRUE(shellResp.has_value());
+    EXPECT_FALSE((*shellResp)["result"]["isError"].get<bool>());
+    std::string shellText = (*shellResp)["result"]["content"][0]["text"].get<std::string>();
+    EXPECT_EQ(shellText.find('\x1b'), std::string::npos);
+    EXPECT_NE(shellText.find("help"), std::string::npos);
+
+    // db_query read_only guard
+    ASSERT_NE(sCore->GetEmuDbManager(), nullptr);
+    SqlDb *masterDb = sCore->GetEmuDbManager()->GetMasterDatabase();
+    ASSERT_NE(masterDb, nullptr);
+    EXPECT_TRUE(McpServer::IsReadOnlySql(masterDb, "SELECT 1"));
+    EXPECT_TRUE(McpServer::IsReadOnlySql(masterDb, "  -- comment\nSELECT * FROM Meta; "));
+    EXPECT_TRUE(McpServer::IsReadOnlySql(masterDb, "WITH x AS (SELECT 1) SELECT * FROM x"));
+    EXPECT_TRUE(McpServer::IsReadOnlySql(masterDb, "PRAGMA table_info(Meta)"));
+    EXPECT_TRUE(McpServer::IsReadOnlySql(masterDb, "PRAGMA user_version"));
+    EXPECT_FALSE(McpServer::IsReadOnlySql(masterDb, "DELETE FROM Meta"));
+    EXPECT_FALSE(McpServer::IsReadOnlySql(masterDb, "SELECT 1; DROP TABLE Meta"));
+    EXPECT_FALSE(McpServer::IsReadOnlySql(masterDb, "PRAGMA journal_mode = WAL"));
+    EXPECT_FALSE(McpServer::IsReadOnlySql(masterDb, "PRAGMA journal_mode(DELETE)"));
+    EXPECT_FALSE(McpServer::IsReadOnlySql(masterDb, "PRAGMA writable_schema(ON)"));
+    EXPECT_FALSE(McpServer::IsReadOnlySql(masterDb, "WITH x AS (SELECT 1) DELETE FROM Meta"));
+    EXPECT_FALSE(McpServer::IsReadOnlySql(masterDb, "BEGIN"));
+    EXPECT_FALSE(McpServer::IsReadOnlySql(masterDb, "ATTACH DATABASE ':memory:' AS evil"));
+
+    EXPECT_TRUE(McpServer::IsLoopbackAddress("127.0.0.1"));
+    EXPECT_TRUE(McpServer::IsLoopbackAddress("::1"));
+    EXPECT_TRUE(McpServer::IsLoopbackAddress("localhost"));
+    EXPECT_FALSE(McpServer::IsLoopbackAddress("0.0.0.0"));
+    EXPECT_FALSE(McpServer::IsLoopbackAddress("192.168.1.5"));
+    EXPECT_FALSE(McpServer::IsLoopbackAddress("127.0.0.1.evil.com"));
+
+    int notifStatus = 0;
+    auto notifResp = mcp->HandleJsonRpc({
+        { "jsonrpc", "2.0" },
+        { "method", "tools/call" },
+        { "params", {
+            { "name", "server_status" },
+            { "arguments", nlohmann::json::object() }
+        } }
+    }, &notifStatus);
+    EXPECT_FALSE(notifResp.has_value());
+    EXPECT_EQ(notifStatus, 202);
+
+    auto badSqlResp = mcp->HandleJsonRpc({
+        { "jsonrpc", "2.0" },
+        { "id", 7 },
+        { "method", "tools/call" },
+        { "params", {
+            { "name", "db_query" },
+            { "arguments", { { "sql", "DROP TABLE Meta" } } }
+        } }
+    });
+    ASSERT_TRUE(badSqlResp.has_value());
+    EXPECT_TRUE((*badSqlResp)["result"]["isError"].get<bool>());
+
+    // Origin validation
+    EXPECT_TRUE(McpServer::IsAllowedOrigin(""));
+    EXPECT_TRUE(McpServer::IsAllowedOrigin("http://localhost:3000"));
+    EXPECT_TRUE(McpServer::IsAllowedOrigin("http://127.0.0.1:9090"));
+    EXPECT_TRUE(McpServer::IsAllowedOrigin("https://[::1]:8443"));
+    EXPECT_FALSE(McpServer::IsAllowedOrigin("https://evil.example.com"));
+    EXPECT_FALSE(McpServer::IsAllowedOrigin("http://localhost.evil.com"));
+
+    // Custom tool registration/unregistration
+    mcp->RegisterTool({
+        "test_echo",
+        "Echoes message",
+        { { "type", "object" }, { "properties", { { "msg", { { "type", "string" } } } } } },
+        { .ReadOnlyHint = true },
+        [](const nlohmann::json &args) {
+            return McpToolResult::Ok(args.value("msg", ""));
+        }
+    });
+    auto echoResp = mcp->HandleJsonRpc({
+        { "jsonrpc", "2.0" },
+        { "id", 8 },
+        { "method", "tools/call" },
+        { "params", {
+            { "name", "test_echo" },
+            { "arguments", { { "msg", "hello-mcp" } } }
+        } }
+    });
+    ASSERT_TRUE(echoResp.has_value());
+    EXPECT_EQ((*echoResp)["result"]["content"][0]["text"], "hello-mcp");
+    mcp->UnregisterTool("test_echo");
+    EXPECT_FALSE(mcp->HasTool("test_echo"));
+}
+
+TEST(McpServer, HttpTransportAndBearerAuth) {
+    ASSERT_NE(sCore, nullptr);
+    McpServer mcp(sCore);
+    mcp.SetToken("secret-test-token");
+    ASSERT_TRUE(mcp.Start("127.0.0.1", 0));
+    ASSERT_GT(mcp.GetBoundPort(), 0);
+
+    const std::string baseUrl = "http://127.0.0.1:" + std::to_string(mcp.GetBoundPort());
+    auto runHttp = [&](auto fn) {
+        std::atomic<bool> done { false };
+        cpr::Response resp;
+        std::thread worker([&]() {
+            resp = fn();
+            done.store(true);
+        });
+        while (!done.load()) {
+            sCore->ProcessEvents(false);
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        }
+        worker.join();
+        return resp;
+    };
+
+    // Invalid Origin -> 403 Forbidden (DNS rebinding protection)
+    cpr::Response evilOrigin = runHttp([&]() {
+        return cpr::Post(cpr::Url { baseUrl + "/mcp" },
+                         cpr::Header {
+                             { "Content-Type", "application/json" },
+                             { "Origin", "https://evil.example.com" },
+                             { "Authorization", "Bearer secret-test-token" },
+                             { "MCP-Protocol-Version", "2026-07-28" }
+                         },
+                         cpr::Body { R"({"jsonrpc":"2.0","id":1,"method":"ping"})" });
+    });
+    EXPECT_EQ(evilOrigin.status_code, 403);
+
+    // Missing auth -> 401
+    cpr::Response unauth = runHttp([&]() {
+        return cpr::Post(cpr::Url { baseUrl + "/mcp" },
+                         cpr::Header {
+                             { "Content-Type", "application/json" },
+                             { "MCP-Protocol-Version", "2026-07-28" }
+                         },
+                         cpr::Body { R"({"jsonrpc":"2.0","id":1,"method":"ping"})" });
+    });
+    EXPECT_EQ(unauth.status_code, 401);
+
+    // Wrong path -> 404
+    cpr::Response notFound = runHttp([&]() {
+        return cpr::Get(cpr::Url { baseUrl + "/other" });
+    });
+    EXPECT_EQ(notFound.status_code, 404);
+
+    // Missing MCP-Protocol-Version -> 400 + HeaderMismatch (-32020)
+    cpr::Response missingVer = runHttp([&]() {
+        return cpr::Post(cpr::Url { baseUrl + "/mcp" },
+                         cpr::Header {
+                             { "Content-Type", "application/json" },
+                             { "Authorization", "Bearer secret-test-token" }
+                         },
+                         cpr::Body { R"({"jsonrpc":"2.0","id":1,"method":"ping"})" });
+    });
+    EXPECT_EQ(missingVer.status_code, 400);
+    EXPECT_EQ(nlohmann::json::parse(missingVer.text)["error"]["code"], -32020);
+
+    // Unsupported MCP-Protocol-Version -> 400 + UnsupportedProtocolVersion (-32022)
+    cpr::Response oldVer = runHttp([&]() {
+        return cpr::Post(cpr::Url { baseUrl + "/mcp" },
+                         cpr::Header {
+                             { "Content-Type", "application/json" },
+                             { "Authorization", "Bearer secret-test-token" },
+                             { "MCP-Protocol-Version", "2025-03-26" }
+                         },
+                         cpr::Body { R"({"jsonrpc":"2.0","id":1,"method":"ping"})" });
+    });
+    EXPECT_EQ(oldVer.status_code, 400);
+    EXPECT_EQ(nlohmann::json::parse(oldVer.text)["error"]["code"], -32022);
+
+    // Mismatched Mcp-Method / Mcp-Name -> 400 + HeaderMismatch (-32020)
+    cpr::Response badMethodHdr = runHttp([&]() {
+        return cpr::Post(cpr::Url { baseUrl + "/mcp" },
+                         cpr::Header {
+                             { "Content-Type", "application/json" },
+                             { "Authorization", "Bearer secret-test-token" },
+                             { "MCP-Protocol-Version", "2026-07-28" },
+                             { "Mcp-Method", "tools/list" }
+                         },
+                         cpr::Body { R"({"jsonrpc":"2.0","id":1,"method":"ping"})" });
+    });
+    EXPECT_EQ(badMethodHdr.status_code, 400);
+    EXPECT_EQ(nlohmann::json::parse(badMethodHdr.text)["error"]["code"], -32020);
+
+    cpr::Response badNameHdr = runHttp([&]() {
+        return cpr::Post(cpr::Url { baseUrl + "/mcp" },
+                         cpr::Header {
+                             { "Content-Type", "application/json" },
+                             { "Authorization", "Bearer secret-test-token" },
+                             { "MCP-Protocol-Version", "2026-07-28" },
+                             { "Mcp-Method", "tools/call" },
+                             { "Mcp-Name", "wrong_tool" }
+                         },
+                         cpr::Body { R"({"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"server_status","arguments":{}}})" });
+    });
+    EXPECT_EQ(badNameHdr.status_code, 400);
+    EXPECT_EQ(nlohmann::json::parse(badNameHdr.text)["error"]["code"], -32020);
+
+    // Valid stateless server/discover + localhost Origin -> 200
+    cpr::Response discoverResp = runHttp([&]() {
+        return cpr::Post(cpr::Url { baseUrl + "/mcp" },
+                         cpr::Header {
+                             { "Content-Type", "application/json" },
+                             { "Origin", "http://localhost:3000" },
+                             { "Authorization", "Bearer secret-test-token" },
+                             { "MCP-Protocol-Version", "2026-07-28" },
+                             { "Mcp-Method", "server/discover" }
+                         },
+                         cpr::Body { R"({"jsonrpc":"2.0","id":1,"method":"server/discover","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28"}}})" });
+    });
+    EXPECT_EQ(discoverResp.status_code, 200);
+    auto discoverJson = nlohmann::json::parse(discoverResp.text);
+    EXPECT_EQ(discoverJson["result"]["resultType"], "complete");
+
+    // Valid tools/call with mirrored Mcp-Method and Mcp-Name -> 200
+    cpr::Response toolResp = runHttp([&]() {
+        return cpr::Post(cpr::Url { baseUrl + "/mcp" },
+                         cpr::Header {
+                             { "Content-Type", "application/json" },
+                             { "Authorization", "Bearer secret-test-token" },
+                             { "MCP-Protocol-Version", "2026-07-28" },
+                             { "Mcp-Method", "tools/call" },
+                             { "Mcp-Name", "server_status" }
+                         },
+                         cpr::Body { R"({"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"server_status","arguments":{}}})" });
+    });
+    EXPECT_EQ(toolResp.status_code, 200);
+    auto toolJson = nlohmann::json::parse(toolResp.text);
+    EXPECT_FALSE(toolJson["result"]["isError"].get<bool>());
+
+    // GET and DELETE -> 405 (stateless single POST endpoint)
+    const cpr::Header baseAuth {
+        { "Authorization", "Bearer secret-test-token" },
+        { "MCP-Protocol-Version", "2026-07-28" }
+    };
+    EXPECT_EQ(runHttp([&]() { return cpr::Get(cpr::Url { baseUrl + "/mcp" }, baseAuth); }).status_code, 405);
+    EXPECT_EQ(runHttp([&]() { return cpr::Delete(cpr::Url { baseUrl + "/mcp" }, baseAuth); }).status_code, 405);
+
+    mcp.Stop();
 }
 
 int main(int argc, char** argv) {

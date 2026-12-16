@@ -32,6 +32,7 @@
 #include <NoobWarrior/PluginManager.h>
 #include <NoobWarrior/FileSystem/VirtualFileSystem.h>
 #include <NoobWarrior/Shell/WebShell.h>
+#include <NoobWarrior/Mcp/McpServer.h>
 #include <NoobWarrior/Chat/ChatHub.h>
 #include <NoobWarrior/TaskScheduler.h>
 #include <NoobWarrior/Render/RenderService.h>
@@ -218,6 +219,13 @@ Core::Core(Init init) :
         StartServerEmulator();
 
     mWebShell = new WebShell(this);
+    mMcpServer = new McpServer(this);
+    if (mInit.AutoStartServerEmulator && GetRegistry() != nullptr &&
+        GetRegistry()->GetKeyValue<bool>("mcp.enabled").value_or(false)) {
+        mMcpServer->SetToken(GetRegistry()->GetKeyValue<std::string>("mcp.token").value_or(""));
+        mMcpServer->Start(GetRegistry()->GetKeyValue<std::string>("mcp.address").value_or("127.0.0.1"),
+                          GetRegistry()->GetKeyValue<uint16_t>("mcp.port").value_or(9090));
+    }
     mChatHub = new ChatHub(this);
     mTaskScheduler = new TaskScheduler(this);
 
@@ -254,6 +262,7 @@ Core::~Core() {
     NOOBWARRIOR_FREE_PTR(mRenderService)
     // Their consoles hold commands that plugins registered, so they go before the plugins and Lua do.
     NOOBWARRIOR_FREE_PTR(mTaskScheduler)
+    NOOBWARRIOR_FREE_PTR(mMcpServer)
     NOOBWARRIOR_FREE_PTR(mWebShell)
     NOOBWARRIOR_FREE_PTR(mChatHub)
 #ifdef NOOBWARRIOR_SSH_SERVER
@@ -372,6 +381,10 @@ SshServer *Core::GetSshServer() {
 
 WebShell *Core::GetWebShell() {
     return mWebShell;
+}
+
+McpServer *Core::GetMcpServer() {
+    return mMcpServer;
 }
 
 ChatHub *Core::GetChatHub() {

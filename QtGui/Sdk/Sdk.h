@@ -34,11 +34,14 @@
 #include <QMenu>
 #include <QObject>
 #include <QToolBar>
+#include <QToolButton>
 #include <QStatusBar>
 #include <QScrollArea>
 
 namespace NoobWarrior {
 class ItemBrowserWidget;
+class OutputDockWidget;
+class ShellDockWidget;
 class RobloxFilePreviewController;
 class Sdk : public QMainWindow {
     Q_OBJECT
@@ -46,8 +49,16 @@ public:
     Sdk(QWidget *parent = nullptr);
     ~Sdk();
 
+    enum class OpenDbMode {
+        Auto,
+        Live,
+        Unmount
+    };
+
     bool AddProject(Project* project);
     bool AddProjectFromPath(const std::filesystem::path &path);
+    bool OpenProjectFromPath(const std::filesystem::path &path, OpenDbMode mode = OpenDbMode::Auto,
+                             std::string *errorOut = nullptr);
     bool RemoveProject(Project* project);
     bool TryToRemoveProject(Project* project);
     
@@ -91,6 +102,10 @@ protected:
 private:
     void InitMenus();
     void InitWidgets();
+    void RegisterMcpTools();
+    void UnregisterMcpTools();
+    void UpdateMcpStatusButton();
+    void ShowMcpStatusDialog();
 
     bool IsBackingUp(Project* project);
     void UndoFocusedProject(bool redo);
@@ -125,6 +140,8 @@ private:
     QAction* mItemBrowserViewAction;
     QAction* mFileManagerViewAction;
     QAction* mPreviewDockViewAction;
+    QAction* mOutputViewAction { nullptr };
+    QAction* mShellViewAction { nullptr };
 
     QAction* mOpenPreviewAction;
     QAction* mSavePreviewAction;
@@ -149,7 +166,11 @@ private:
     //////////////////// Dockable Widgets ////////////////////
     ItemBrowserWidget *mItemBrowser;
     FileManagerWidget *mFileManager;
+    OutputDockWidget *mOutputDock { nullptr };
+    ShellDockWidget *mShellDock { nullptr };
     RobloxFilePreviewController *mStudioPreview { nullptr };
+
+    QToolButton *mMcpStatusButton { nullptr };
 
     std::vector<Project*> mProjects;
     Project* mFocusedProject;

@@ -42,6 +42,7 @@ public:
     void InitWidgets();
     void InitPages();
     void AddPage(SettingsPage *page);
+    bool SelectPage(const QString &title);
 private:
     bool SaveSettings();
     QVBoxLayout* mLayout;

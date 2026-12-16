@@ -33,6 +33,7 @@
 #include "Dialog/PluginDialog.h"
 #include "Dialog/SelectStudioVersionDialog.h"
 #include "ServerHost/HostServerDialog.h"
+#include "Shell/ShellWidget.h"
 
 #include <memory>
 
@@ -173,6 +174,15 @@ static void LaunchOfflineStudio(Launcher &launcher) {
         .PlaceId = std::nullopt
     });*/
 }
+static void LaunchShell(Launcher &launcher) {
+    auto *shell = new ShellWidget(nullptr);
+    shell->setAttribute(Qt::WA_DeleteOnClose);
+    shell->setWindowTitle("Shell");
+    shell->setWindowIcon(QIcon(":/images/silk/application_osx_terminal.png"));
+    shell->resize(760, 440);
+    shell->show();
+    shell->setFocus();
+}
 static void LaunchApp(Launcher &launcher) {
     SelectStudioVersionDialog dialog(nullptr, SelectStudioVersionDialog::Kind::App);
     dialog.exec();
@@ -192,7 +202,8 @@ static const void* sPlay[][4] = {
 static const void* sTools[][4] = {
     {"Launch SDK", (void*)&LaunchDatabaseEditor, ":/images/sdk.png", "Edit databases and plugins"},
     {"Launch Studio", (void*)&LaunchOfflineStudio, ":/images/silk/application_side_tree.png", "Open Roblox Studio offline"},
-    {"Traffic Inspector", (void*)&ShowTrafficInspector, ":/images/silk/monitor.png", "Inspect live emulator HTTP requests"}
+    {"Traffic Inspector", (void*)&ShowTrafficInspector, ":/images/silk/monitor.png", "Inspect live emulator HTTP requests"},
+    {"Shell", (void*)&LaunchShell, ":/images/silk/application_osx_terminal.png", "Run noobWarrior commands"}
     // {"Download Asset(s)", (void*)&ShowDownloadAssetDialog, ":/images/silk/page_save.png"},
     // {"Model/Place Explorer", nullptr, ":/images/silk/bricks.png"},
     // {"Scan Roblox Clients", nullptr, ":/images/silk/drive_magnify.png"},
@@ -201,7 +212,6 @@ static const void* sTools[][4] = {
 
 static const void* sApplication[][4] = {
     // WIP, uncomment these when they are completed for later
-    // {"Shell", nullptr, ":/images/silk/application_xp_terminal.png"},
     // {"Lua Shell", nullptr, ":/images/lua16.png"},
     {"Databases", (void*)&ShowDatabaseMenu, ":/images/silk/database.png", "Choose which databases are mounted"},
     {"Plugins", (void*)&ShowPluginMenu, ":/images/silk/plugin.png", "Enable and order plugins"},

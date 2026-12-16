@@ -31,6 +31,8 @@
 #include "Sdk/Backup/BackupDialog.h"
 #include "Sdk/Backup/BackupTask.h"
 #include "Sdk/Item/ItemOpenSaveDialog.h"
+#include "Sdk/OutputDockWidget.h"
+#include "Sdk/ShellDockWidget.h"
 #include "Sdk/Studio/RobloxFilePreviewController.h"
 #include "Sdk/Studio/RobloxFilePreviewWindow.h"
 #include "Sdk/Project/Wizard/ProjectWizard.h"
@@ -59,6 +61,8 @@
 #include <QLineEdit>
 #include <QPlainTextEdit>
 #include <QTextEdit>
+#include <QTimer>
+#include <QToolButton>
 
 #include <format>
 #include <fstream>
@@ -110,13 +114,26 @@ Sdk::Sdk(QWidget *parent) : QMainWindow(parent),
     InitWidgets();
 
     statusBar()->setContentsMargins(0, 0, 0, 0);
+    mMcpStatusButton = new QToolButton(this);
+    mMcpStatusButton->setAutoRaise(true);
+    mMcpStatusButton->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+    connect(mMcpStatusButton, &QToolButton::clicked, this, [this]() { ShowMcpStatusDialog(); });
+    statusBar()->addPermanentWidget(mMcpStatusButton);
     statusBar()->addPermanentWidget(new NotificationHistoryButton(mNotifications, this));
 
     qApp->installEventFilter(this);
     connect(qApp, &QApplication::focusChanged, this, [this]() { UpdateUndoActions(); });
+    RegisterMcpTools();
+    UpdateMcpStatusButton();
+
+    auto *mcpStatusTimer = new QTimer(this);
+    mcpStatusTimer->setInterval(2000);
+    connect(mcpStatusTimer, &QTimer::timeout, this, [this]() { UpdateMcpStatusButton(); });
+    mcpStatusTimer->start();
 }
 
 Sdk::~Sdk() {
+    UnregisterMcpTools();
     // Backup tasks write into project databases from worker threads; tear them down (their
     // destructor cancels and drains the worker) before the databases they target are freed.
     for (BackupTask* task : findChildren<BackupTask*>())
@@ -688,10 +705,14 @@ void Sdk::InitMenus() {
     mItemBrowserViewAction = new QAction(QIcon(":/images/silk/application_view_icons.png"), "Content Browser");
     mFileManagerViewAction = new QAction(QIcon(":/images/silk/folder_page.png"), "File Manager");
     mPreviewDockViewAction = new QAction(QIcon(":/images/silk/chart_organisation.png"), "Explorer && Properties");
+    mOutputViewAction = new QAction(QIcon(":/images/silk/application_xp_terminal.png"), "Output");
+    mShellViewAction = new QAction(QIcon(":/images/silk/application_osx_terminal.png"), "Shell");
 
     mViewMenu = menuBar()->addMenu(tr("&View"));
     mViewMenu->addAction(mItemBrowserViewAction);
     mViewMenu->addAction(mFileManagerViewAction);
+    mViewMenu->addAction(mOutputViewAction);
+    mViewMenu->addAction(mShellViewAction);
     // The Explorer/Properties docks add their own toggle actions here (InitWidgets).
 
     // mProjectMenu = menuBar()->addMenu(tr("&Project"));
@@ -857,6 +878,8 @@ void Sdk::InitWidgets() {
     mViewToolBar->addAction(mItemBrowserViewAction);
     mViewToolBar->addAction(mFileManagerViewAction);
     mViewToolBar->addAction(mPreviewDockViewAction);
+    mViewToolBar->addAction(mOutputViewAction);
+    mViewToolBar->addAction(mShellViewAction);
 
     mInsertToolBar = new QToolBar("Insert", this);
     for (int i = 0; i < ItemTypeCount; i++) {
@@ -890,6 +913,14 @@ void Sdk::InitWidgets() {
     mFileManager->setAllowedAreas(Qt::AllDockWidgetAreas);
     addDockWidget(Qt::LeftDockWidgetArea, mFileManager);
 
+    mOutputDock = new OutputDockWidget(this);
+    addDockWidget(Qt::BottomDockWidgetArea, mOutputDock);
+
+    mShellDock = new ShellDockWidget(this);
+    addDockWidget(Qt::BottomDockWidgetArea, mShellDock);
+    tabifyDockWidget(mOutputDock, mShellDock);
+    mOutputDock->raise();
+
     // The docked Studio panels; files are driven by the File-menu preview actions.
     mStudioPreview = new RobloxFilePreviewController(this);
     mViewMenu->addAction(mStudioPreview->GetExplorerDock()->toggleViewAction());
@@ -922,6 +953,24 @@ void Sdk::InitWidgets() {
     connect(mPreviewDockViewAction, &QAction::triggered, this, [this]() {
         if (mStudioPreview != nullptr)
             mStudioPreview->EnsureVisible();
+    });
+    connect(mOutputViewAction, &QAction::triggered, this, [this]() {
+        if (mOutputDock == nullptr)
+            return;
+        bool show = !mOutputDock->isVisible() || mOutputDock->visibleRegion().isEmpty();
+        mOutputDock->setVisible(show);
+        if (show) mOutputDock->raise();
+    });
+    connect(mShellViewAction, &QAction::triggered, this, [this]() {
+        if (mShellDock == nullptr)
+            return;
+        bool show = !mShellDock->isVisible() || mShellDock->visibleRegion().isEmpty();
+        mShellDock->setVisible(show);
+        if (show) {
+            mShellDock->raise();
+            if (QWidget *w = mShellDock->widget())
+                w->setFocus();
+        }
     });
 }
 

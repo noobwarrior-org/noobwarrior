@@ -17,6 +17,7 @@ set(SOURCES
     Settings/InstallationPage.cpp
     Settings/AccountsPage.cpp
     Settings/ServerEmulatorPage.cpp
+    Settings/McpPage.cpp
     Dialog/AssetDownloaderDialog.cpp
     Dialog/AboutDialog.cpp
     Dialog/AuthBaseDialog.cpp
@@ -45,6 +46,10 @@ set(SOURCES
     OnlineWindow/ServerLoginDialog.cpp
     OnlineWindow/MasterLoginDialog.cpp
     Sdk/Sdk.cpp
+    Sdk/SdkMcp.cpp
+    Sdk/OutputDockWidget.cpp
+    Sdk/ShellDockWidget.cpp
+    Shell/ShellWidget.cpp
     Sdk/ChangeHistory.cpp
     Sdk/ModelViewerWidget.cpp
     Sdk/WelcomeWidget.cpp
