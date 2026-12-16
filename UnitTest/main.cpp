@@ -1097,7 +1097,7 @@ TEST(WorkshopSanitizer, ScrubsBirthDateAndLegalFields) {
     std::filesystem::remove(tmp, ec);
 
     {
-        EmuDb db(tmp);
+        EmuDb db(tmp.string());
         ASSERT_FALSE(db.Fail());
         LuaState lua(nullptr);
         Registry reg("", &lua);
@@ -1124,7 +1124,7 @@ TEST(WorkshopSanitizer, ScrubsBirthDateAndLegalFields) {
     EXPECT_TRUE(reportedBirthDates);
 
     {
-        EmuDb db(tmp);
+        EmuDb db(tmp.string());
         ASSERT_FALSE(db.Fail());
         Statement s = db.PrepareStatement(
             "SELECT Email, BirthDate, TosAcceptedVersion, PrivacyAcceptedVersion, LegalAcceptedAt FROM User WHERE Name = 'scrubme';"
