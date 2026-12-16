@@ -21,7 +21,7 @@
 // File: Avatar.h
 // Started by: Hattozo
 // Started on: 12/6/2026
-// Description: Assembles an R6 or R15 character from an avatar description: body colours, body
+// Description: Assembles an R6 or R15 character from an avatar description: body colors, body
 //              parts, clothing, face, accessories and gear, posed the way thumbnails show them.
 #pragma once
 #include <NoobWarrior/Render/AssetSource.h>

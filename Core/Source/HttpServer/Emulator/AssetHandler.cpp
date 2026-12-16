@@ -579,7 +579,7 @@ void AssetHandler::OnRequest(evhttp_request *req, void *userdata) {
     // 0.574 negotiates material/terrain textures via the Accept header (rbx-format/{color,norm,spec}_dxt
     // and ktx/dxt): the SAME asset id returns a DIFFERENT texture per representation. Our local map and
     // the EmuDb cache are keyed by id only, so they'd hand back one blob (often a stale baseline grabbed
-    // without this header) for all of colour/normal/specular -> flat, untextured materials. For these
+    // without this header) for all of color/normal/specular -> flat, untextured materials. For these
     // requests skip the map and cache and always proxy, forwarding the Accept so each representation is
     // fetched correctly. (Guarded to numeric ids so legacy rbxmtl-*.dds filename lookups are untouched.)
     const std::string_view acceptHdr = AssetAccept(req, &headers);

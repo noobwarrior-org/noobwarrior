@@ -42,7 +42,7 @@ public:
                 // Roblox packs a Color3 into a single integer when the value came from a
                 // Color3uint8, so a node with no channels is not malformed -- Color3.cs:70-75
                 // falls back to that token. Returning false instead makes the writer emit a bare
-                // <Color3 name="X"/> and the colour is gone.
+                // <Color3 name="X"/> and the color is gone.
                 static const Color3uint8Token kColor3uint8;
                 return kColor3uint8.ReadProperty(property, node);
             }

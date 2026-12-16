@@ -346,7 +346,7 @@ TEST(PROP, ReencodesInstalledPlacesByteForByte) {
     EXPECT_GT(columns, 0);
 }
 
-TEST(PROPCodec, CoercesMixedColourRepresentationsToTheColumnType) {
+TEST(PROPCodec, CoercesMixedColorRepresentationsToTheColumnType) {
     // A place stores BasePart.Color one way and a mounted plugin model the other; BuildTables
     // merges them into a single chunk, so the writer has to normalise.
     PROP::ValueColumn asColor3;

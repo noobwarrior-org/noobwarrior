@@ -57,6 +57,7 @@ set(SOURCES
     Sdk/ThumbnailPreviewWidget.cpp
     Sdk/ExecuteSqlDialog.cpp
     Sdk/PublishWorkshopDialog.cpp
+    Sdk/ScrubDatabaseDialog.cpp
     Sdk/CreatorInfoWidget.cpp
     Sdk/EngineTreeWidget.cpp
     Sdk/PluginTreeWidget.cpp

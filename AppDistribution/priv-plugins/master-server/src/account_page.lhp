@@ -13,6 +13,9 @@ local pages = {
     ["/forgot-password"] = { "Forgot your password?", "forgot_password.lhp" },
     ["/reset-password"] = { "Choose a new password", "reset_password.lhp" },
     ["/confirm-password"] = { "Confirm your new password", "confirm_password.lhp" },
+    ["/terms"] = { "Terms of Service", "legal_page.lhp" },
+    ["/privacy"] = { "Privacy Policy", "legal_page.lhp" },
+    ["/accept-legal"] = { "Updated terms", "accept_legal.lhp" },
 }
 local page = pages[_SERVER.LHP_SELF] or pages["/settings"]
 -- Tells the shared pages this is the master server, which serves pictures at its own address.

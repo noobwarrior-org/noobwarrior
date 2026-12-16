@@ -339,7 +339,7 @@ Appearance ReadAppearanceFromDb(Core* core, int64_t userId) {
     if (db == nullptr || db->Fail())
         return a;
 
-    // Saving an avatar always writes body colours, so an account without any has never been changed
+    // Saving an avatar always writes body colors, so an account without any has never been changed
     // by its owner and keeps the whole default avatar, items and avatar type included.
     Statement saved = db->PrepareStatement("SELECT 1 FROM UserCharacterBodyColor WHERE Id = ? LIMIT 1;");
     saved.Bind(1, userId);

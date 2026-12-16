@@ -70,7 +70,7 @@ public:
 private:
     // Composites a media badge (play triangle or pause bars) onto the bottom-right of an icon.
     static void Asset_DrawMediaBadge(QPixmap &pixmap, bool playing);
-    // Applies the current icon (faded when cut) and label colour to reflect mCut.
+    // Applies the current icon (faded when cut) and label color to reflect mCut.
     void ApplyAppearance();
 
     bool mPlayable { false };

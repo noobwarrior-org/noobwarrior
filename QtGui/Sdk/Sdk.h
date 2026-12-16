@@ -148,6 +148,7 @@ private:
     QAction* mClosePreviewAction;
 
     QAction* mExecuteSqlAction;
+    QAction* mScrubDataAction;
     QAction* mPreviewFileAction;
 
     QAction* mAboutQtButton;

@@ -60,11 +60,15 @@ constexpr std::array kWipedTables {
 };
 
 // User columns that get cleared, and the value they're set to.
-constexpr std::array<std::pair<const char *, const char *>, 7> kUserColumns {{
+constexpr std::array<std::pair<const char *, const char *>, 11> kUserColumns {{
     { "PasswordHash", "NULL" },
     { "PasswordSalt", "NULL" },
     { "Email", "NULL" },
     { "EmailVerified", "0" },
+    { "BirthDate", "NULL" },
+    { "TosAcceptedVersion", "0" },
+    { "PrivacyAcceptedVersion", "0" },
+    { "LegalAcceptedAt", "NULL" },
     { "InvitedBy", "NULL" },
     { "Rank", "NULL" },
     { "ProfilePictureHash", "NULL" },
@@ -205,6 +209,11 @@ Result StripInPlace(const std::filesystem::path &file) {
             const int64_t accounts = db.Count("SELECT COUNT(*) FROM User WHERE " + conditions + ";");
             if (accounts > 0)
                 result.Removed.push_back(Plural(accounts, "accounts' passwords and emails"));
+        }
+        if (userColumns.contains("BirthDate")) {
+            const int64_t birthDates = db.Count("SELECT COUNT(*) FROM User WHERE BirthDate IS NOT NULL AND BirthDate != '';");
+            if (birthDates > 0)
+                result.Removed.push_back(Plural(birthDates, "birth dates"));
         }
         std::string sets;
         for (const auto &[column, value] : kUserColumns) {

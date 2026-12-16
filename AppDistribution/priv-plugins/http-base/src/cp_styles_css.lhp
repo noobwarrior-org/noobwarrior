@@ -61,7 +61,7 @@ echo(string.format([[<p class="cp-note"><a href="/control-panel?category=styles"
             <summary><strong>Handy selectors and variables</strong></summary>
             <div>
                 <p><strong>Parts of the page:</strong> <code>.site-header</code>, <code>.site-logo</code>, <code>.site-logo-title</code>, <code>.site-nav</code>, <code>.site-banner</code>, <code>.content</code>, <code>.footer</code>, <code>h1</code>, <code>table</code>, <code>button</code></p>
-                <p><strong>Colours</strong> (set them on <code>:root</code>): <code>--nw-backdrop-outer</code>, <code>--nw-content</code>, <code>--nw-navbar</code>, <code>--nw-surface</code>, <code>--nw-border</code>, <code>--nw-text</code>, <code>--nw-text-muted</code>, <code>--nw-accent</code>, <code>--nw-link</code>, <code>--nw-link-hover</code></p>
+                <p><strong>Colors</strong> (set them on <code>:root</code>): <code>--nw-backdrop-outer</code>, <code>--nw-content</code>, <code>--nw-navbar</code>, <code>--nw-surface</code>, <code>--nw-border</code>, <code>--nw-text</code>, <code>--nw-text-muted</code>, <code>--nw-accent</code>, <code>--nw-link</code>, <code>--nw-link-hover</code></p>
                 <p><strong>Layout:</strong> <code>--nw-column-width</code> (the page's width), <code>--nw-shell-width</code>, <code>--nw-shell-shadow</code></p>
             </div>
         </details>

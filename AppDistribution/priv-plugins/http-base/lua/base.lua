@@ -13,7 +13,7 @@ for _, target in ipairs({ "emu", "master" }) do
     reg.SetKeyValueIfNotSet(target .. ".banner.message", "")
     reg.SetKeyComment(target .. ".banner.message", "Announcement shown under the navigation bar on every page. Set it from the control panel's Banners page. Leave \"\" for no banner.")
     reg.SetKeyValueIfNotSet(target .. ".banner.kind", "info")
-    reg.SetKeyComment(target .. ".banner.kind", "The banner's colour: \"info\", \"warning\" or \"danger\".")
+    reg.SetKeyComment(target .. ".banner.kind", "The banner's color: \"info\", \"warning\" or \"danger\".")
     reg.SetKeyValueIfNotSet(target .. ".banner.link", "")
     reg.SetKeyComment(target .. ".banner.link", "Optional address the banner links to.")
     reg.SetKeyValueIfNotSet(target .. ".banner.ends", 0)
@@ -82,6 +82,7 @@ function _G.REPORT_TARGET(targetType, targetId, viewer)
 end
 local site_pages = require("plugin://http-base@noobwarrior.org/lua/site_pages.lua")
 require("plugin://http-base@noobwarrior.org/lua/item_schema.lua")
+require("plugin://http-base@noobwarrior.org/lua/markdown.lua")
 local http_base = {}
 
 local SESSION_COOKIE = "NWSESSID"
@@ -157,6 +158,37 @@ end
 
 -- Pages that stay reachable during a lockdown, so staff can still sign in.
 local LOCKDOWN_EXEMPT = { ["/login"] = true, ["/v1/login"] = true, ["/logout"] = true, ["/v1/logout"] = true }
+
+-- Pages that stay reachable when a signed-in user must re-accept updated Terms / Privacy Policy.
+local LEGAL_EXEMPT = {
+    ["/accept-legal"] = true,
+    ["/v1/account/accept-legal"] = true,
+    ["/terms"] = true,
+    ["/privacy"] = true,
+    ["/login"] = true,
+    ["/register"] = true,
+    ["/logout"] = true,
+    ["/v1/logout"] = true,
+    ["/emu/v1/logout"] = true,
+    ["/verify-email"] = true,
+    ["/favicon.ico"] = true,
+    ["/css/custom.css"] = true,
+    ["/css/custom-image"] = true,
+    ["/css/theme.css"] = true,
+}
+
+local function is_legal_exempt(uri, current_user)
+    if LEGAL_EXEMPT[uri] then return true end
+    if uri:sub(1, 5) == "/css/" or uri:sub(1, 4) == "/js/" or uri:sub(1, 5) == "/img/" then
+        return true
+    end
+    -- Don't lock staff out of the control panel while they edit registration/legal settings.
+    if (uri == "/control-panel" or uri == "/v1/registration/save")
+        and core.HasPermission(current_user, "items.write") then
+        return true
+    end
+    return false
+end
 
 local function url_decode(str)
     if str == nil then return nil end
@@ -395,6 +427,24 @@ function http_base.AttachToServer(srv, params)
                     end
                     return
                 end
+            end
+
+            if current_user ~= nil and not current_user.IsGuest and current_user.Id and current_user.Id > 0
+                and sitemap_entry.Page ~= params.OfflinePage
+                and not is_legal_exempt(uri_without_params, current_user)
+                and core.NeedsLegalReacceptance(current_user.Id) then
+                if (req.Method or "GET") == "GET" and not uri_without_params:find("^/v%d+/") and not uri_without_params:find("^/emu/v%d+/") then
+                    local nextPath = req.Uri or "/"
+                    local encoded = (tostring(nextPath):gsub("[^%w%-_%.~]", function(c)
+                        return string.format("%%%02X", string.byte(c))
+                    end))
+                    req:AddHeader("Location", "/accept-legal?next=" .. encoded)
+                    req:SendReplyString(302, "Found", "")
+                else
+                    req:AddHeader("Content-Type", "text/html")
+                    req:SendError(403, "You must accept the updated Terms of Service or Privacy Policy before continuing.")
+                end
+                return
             end
 
             local session_tbl = {}

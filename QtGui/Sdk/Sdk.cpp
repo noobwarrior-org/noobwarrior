@@ -41,6 +41,7 @@
 #include "Dialog/AuthTokenDialog.h"
 #include "Dialog/AboutDialog.h"
 #include "ExecuteSqlDialog.h"
+#include "ScrubDatabaseDialog.h"
 
 #include <NoobWarrior/NoobWarrior.h>
 
@@ -725,6 +726,9 @@ void Sdk::InitMenus() {
     mExecuteSqlAction->setObjectName("RequireProjectButton");
     mToolsMenu->addAction(mExecuteSqlAction);
 
+    mScrubDataAction = new QAction(QIcon(":/images/silk/database_delete.png"), "Scrub Sensitive Data...");
+    mToolsMenu->addAction(mScrubDataAction);
+
     // Works without a project: it previews files straight from disk, no database involved.
     mPreviewFileAction = new QAction(QIcon(":/images/silk/zoom.png"), "Preview Roblox File...");
     mToolsMenu->addAction(mPreviewFileAction);
@@ -819,6 +823,14 @@ launchdialog:
             BackupDialog backupDialog(this);
             backupDialog.exec();
         }
+    });
+
+    connect(mScrubDataAction, &QAction::triggered, [this]() {
+        std::filesystem::path initial;
+        if (auto *emuDbProj = dynamic_cast<EmuDbProject*>(GetFocusedProject()); emuDbProj != nullptr && emuDbProj->GetDb() != nullptr)
+            initial = emuDbProj->GetDb()->GetFilePath();
+        ScrubDatabaseDialog dialog(initial, this);
+        dialog.exec();
     });
 
     connect(mPreviewFileAction, &QAction::triggered, [this]() {

@@ -1,8 +1,8 @@
 -- ////////////////////////////////////////////////////////////////////////////////
 -- noobWarrior
--- Plugin: Documentation
+-- Plugin: HTTP Server Base
 -- File: markdown.lua
--- Description: Converts Markdown documents into HTML for the documentation pages
+-- Description: Converts Markdown documents into HTML (shared by docs, legal pages, and server rules)
 -- Started by: Hattozo
 -- Started on: 10/9/2026
 -- ////////////////////////////////////////////////////////////////////////////////
@@ -451,6 +451,16 @@ renderBlocks = function(lines, tight, ids)
     return table.concat(out, "\n")
 end
 
+function md.Substitute(text: string, vars: { [string]: any }?): string
+    if type(vars) ~= "table" then
+        return text
+    end
+    return (text:gsub("{{([%w_]+)}}", function(key)
+        local val = vars[key]
+        return if val ~= nil then tostring(val) else "{{" .. key .. "}}"
+    end))
+end
+
 function md.ToHtml(text: string): string
     text = text:gsub("\r\n?", "\n"):gsub("\t", "    ")
     local lines = {}
@@ -460,4 +470,9 @@ function md.ToHtml(text: string): string
     return renderBlocks(lines, false, {})
 end
 
+function md.Render(text: string, vars: { [string]: any }?): string
+    return md.ToHtml(md.Substitute(tostring(text or ""), vars))
+end
+
+_G.NW_MARKDOWN = md
 return md

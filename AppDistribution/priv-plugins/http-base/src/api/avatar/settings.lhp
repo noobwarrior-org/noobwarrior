@@ -76,7 +76,7 @@ for _, preset in ipairs({ "default", "guest" }) do
         local name = _POST[preset .. "_color_" .. part] or ""
         local current = reg.GetKeyValue("emu.avatar." .. preset .. ".colors." .. part)
         if not colorNames[name] and name ~= current then
-            back("err", "Pick each body colour from the list.")
+            back("err", "Pick each body color from the list.")
         end
         p.colors[part] = name
     end

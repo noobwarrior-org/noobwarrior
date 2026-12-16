@@ -13,7 +13,7 @@ Players' avatars are built in `AvatarAppearance.cpp`, which the avatar endpoints
 Saving an avatar at `/emu/v1/avatar/mine` goes through `ApplyRules()`. Scales outside their range are clamped, and wearing more of a type than its limit refuses the save with a message saying which type. A worn asset's type comes from the mounted databases; an asset none of them knows counts as a hat.
 
 # Default and guest avatars
-`emu.avatar.default` and `emu.avatar.guest` each hold an `avatar_type`, a BrickColor name for each body part in `colors`, and asset ids in `items`. An account wears the default until its owner first saves an avatar. Saving always writes body colours, so an account with no rows in `UserCharacterBodyColor` has never been changed. Guests, who have negative ids, always wear the guest avatar.
+`emu.avatar.default` and `emu.avatar.guest` each hold an `avatar_type`, a BrickColor name for each body part in `colors`, and asset ids in `items`. An account wears the default until its owner first saves an avatar. Saving always writes body colors, so an account with no rows in `UserCharacterBodyColor` has never been changed. Guests, who have negative ids, always wear the guest avatar.
 
 `emu.avatar.emotes` lists the emotes on every player's emote wheel, as `{ position, asset_id, name }` with positions 1 to 8.
 

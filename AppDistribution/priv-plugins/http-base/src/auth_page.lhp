@@ -61,28 +61,103 @@ else
         echo(table.concat(flash))
         echo('<a class="auth-submit auth-submit-link" href="/login">Go to login</a>')
     else
+        local rules = core.GetRegistrationRules()
         if registrationMode == "invite" then
             echo([[<p class="auth-lead">This server is invite-only. You'll need a key from someone who already plays here.</p>]])
         end
         echo(table.concat(flash))
-        local invite = (tostring(_GET["invite"] or ""):gsub("[^%w%-]", ""))
+
+        local patternHint = "Letters, numbers, and underscores."
+        if rules.username_pattern == "alnum_dash_underscore" then
+            patternHint = "Letters, numbers, hyphens, and underscores."
+        elseif rules.username_pattern == "any" then
+            patternHint = "No spaces."
+        end
+        local usernameHint = string.format("%d–%d characters. %s", rules.username_min_length, rules.username_max_length, patternHint)
+        local passwordHint = rules.password_min_length > 1
+            and string.format('<span class="auth-hint">At least %d characters.</span>', rules.password_min_length)
+            or ""
+
+        local extraFields = {}
+
+        if rules.require_email then
+            local emailReady = core.GetEmailStatus().ready and (reg.GetKeyValue("email.link_url") or "") ~= ""
+            local emailHint = (rules.require_email_verification and emailReady)
+                and '<span class="auth-hint">A confirmation link will be sent to this address.</span>'
+                or '<span class="auth-hint">Used for account recovery and notifications.</span>'
+            extraFields[#extraFields + 1] = string.format([[<div class="auth-field">
+            <label for="auth-email">Email address</label>
+            <input id="auth-email" type="email" name="email" autocomplete="email" required>
+            %s
+        </div>]], emailHint)
+        end
+
+        if registrationMode == "invite" then
+            local invite = (tostring(_GET["invite"] or ""):gsub("[^%w%-]", ""))
+            extraFields[#extraFields + 1] = string.format([[<div class="auth-field">
+            <label for="auth-invite">Invite key</label>
+            <input id="auth-invite" type="text" name="invite" autocomplete="off" spellcheck="false" required value="%s">
+        </div>]], esc(invite))
+        end
+
+        if rules.min_age > 0 then
+            if rules.age_verification == "dob" or rules.age_verification == "dob_store" then
+                local dobHint = rules.age_verification == "dob_store"
+                    and string.format("You must be at least %d years old. Stored on your account.", rules.min_age)
+                    or string.format("You must be at least %d years old. Checked on sign-up and not stored.", rules.min_age)
+                extraFields[#extraFields + 1] = string.format([[<div class="auth-field">
+            <label for="auth-dob">Date of birth</label>
+            <input id="auth-dob" type="date" name="birth_date" autocomplete="bday" required>
+            <span class="auth-hint">%s</span>
+        </div>]], esc(dobHint))
+            else
+                extraFields[#extraFields + 1] = string.format(
+                    '<label class="cp-check auth-check"><input type="checkbox" name="age_confirm" required> I am at least %d years old</label>',
+                    rules.min_age)
+            end
+        end
+
+        if rules.rules_enabled then
+            local defaults = core.GetDefaultRegistrationTemplates()
+            local rawRules = reg.GetKeyValue("emu.registration.rules_text")
+            if type(rawRules) ~= "string" or rawRules:match("^%s*$") then
+                rawRules = defaults.rules
+            end
+            local brandKey = siteTarget == "master" and "master.branding.title" or "emu.branding.title"
+            local siteName = reg.GetKeyValue(brandKey) or reg.GetKeyValue("emu.branding.title") or "noobWarrior"
+            local md = _G.NW_MARKDOWN
+            local renderedRules = md and md.Render(rawRules, { site_name = siteName }) or ("<pre>" .. esc(rawRules) .. "</pre>")
+            extraFields[#extraFields + 1] = string.format([[<div class="auth-field">
+            <label>Server rules</label>
+            <div class="auth-rules-box">%s</div>
+        </div>
+        <label class="cp-check auth-check"><input type="checkbox" name="accept_rules" required> I have read and agree to the server rules</label>]], renderedRules)
+        end
+
+        if rules.tos_enabled then
+            extraFields[#extraFields + 1] = '<label class="cp-check auth-check"><input type="checkbox" name="accept_tos" required> I agree to the <a href="/terms" target="_blank" rel="noopener">Terms of Service</a></label>'
+        end
+        if rules.privacy_enabled then
+            extraFields[#extraFields + 1] = '<label class="cp-check auth-check"><input type="checkbox" name="accept_privacy" required> I have read and agree to the <a href="/privacy" target="_blank" rel="noopener">Privacy Policy</a></label>'
+        end
+
         echo(string.format([[<form class="auth-form" action="%s" method="post">
         <div class="auth-field">
             <label for="auth-username">Username</label>
-            <input id="auth-username" type="text" name="username" maxlength="20" autocomplete="username" autocapitalize="off" spellcheck="false" required autofocus>
-            <span class="auth-hint">Up to 20 characters. Other players will see this.</span>
+            <input id="auth-username" type="text" name="username" minlength="%d" maxlength="%d" autocomplete="username" autocapitalize="off" spellcheck="false" required autofocus>
+            <span class="auth-hint">%s</span>
         </div>
         <div class="auth-field">
             <label for="auth-password">Password</label>
-            <input id="auth-password" type="password" name="password" maxlength="128" autocomplete="new-password" required>
+            <input id="auth-password" type="password" name="password" minlength="%d" maxlength="128" autocomplete="new-password" required>
+            %s
         </div>
         %s
-        <label class="cp-check auth-check"><input type="checkbox" name="iam13" required> I am 13 years or older</label>
         <button type="submit" class="auth-submit">Create account</button>
-    </form>]], esc(authPage.Action), registrationMode == "invite" and string.format([[<div class="auth-field">
-            <label for="auth-invite">Invite key</label>
-            <input id="auth-invite" type="text" name="invite" autocomplete="off" spellcheck="false" required value="%s">
-        </div>]], esc(invite)) or ""))
+    </form>]], esc(authPage.Action),
+            rules.username_min_length, rules.username_max_length, esc(usernameHint),
+            rules.password_min_length, passwordHint,
+            table.concat(extraFields, "\n        ")))
     end
     echo('<p class="auth-switch">Already have an account? <a href="/login">Log in</a></p>')
 end

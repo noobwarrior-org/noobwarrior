@@ -1319,7 +1319,7 @@ a.cp-link-btn.cp-current {
     display: none;
 }
 
-/* Lucide icons (static/img/lucide), drawn as a mask so they take the text colour. Set --icon to the file. */
+/* Lucide icons (static/img/lucide), drawn as a mask so they take the text color. Set --icon to the file. */
 .nw-icon {
     display: inline-block;
     flex: none;

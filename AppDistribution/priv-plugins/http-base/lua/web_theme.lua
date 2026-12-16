@@ -347,7 +347,7 @@ function web_theme.SafeInlineStyle(css)
     return (tostring(css or ""):gsub("</", "<\\2f "))
 end
 
--- A few of a style's colours for previews: backdrop, page, controls, text and accent.
+-- A few of a style's colors for previews: backdrop, page, controls, text and accent.
 function web_theme.Swatches(style)
     local colors = colors_for_scheme(style, only_scheme(style) or "dark")
     local wanted = { "--nw-backdrop-outer", "--nw-content", "--nw-surface", "--nw-text", "--nw-accent" }

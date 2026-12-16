@@ -1,0 +1,45 @@
+<?lua
+-- ////////////////////////////////////////////////////////////////////////////////
+-- noobWarrior
+-- Plugin: HTTP Server Base
+-- File: legal_page.lhp
+-- Description: Renders the server's Terms of Service (/terms) or Privacy Policy (/privacy).
+-- Started by: Hattozo
+-- Started on: 12/16/2026
+-- ////////////////////////////////////////////////////////////////////////////////
+local function esc(v)
+    return (tostring(v or ""):gsub("[&<>\"']", {
+        ["&"] = "&amp;", ["<"] = "&lt;", [">"] = "&gt;", ["\""] = "&quot;", ["'"] = "&#39;"
+    }))
+end
+
+local rules = core.GetRegistrationRules()
+local isPrivacy = _SERVER.LHP_SELF == "/privacy"
+local enabled = isPrivacy and rules.privacy_enabled or rules.tos_enabled
+local version = isPrivacy and rules.privacy_version or rules.tos_version
+local key = isPrivacy and "emu.registration.privacy_text" or "emu.registration.tos_text"
+local title = isPrivacy and "Privacy Policy" or "Terms of Service"
+
+if not enabled then
+    http_response_code(404)
+    echo(string.format('<h1>%s</h1><p>This server has not published a %s.</p>', esc(title), esc(title)))
+    return
+end
+
+local brandKey = (accountSite == "master" or siteTarget == "master") and "master.branding.title" or "emu.branding.title"
+local siteName = reg.GetKeyValue(brandKey) or reg.GetKeyValue("emu.branding.title") or "noobWarrior"
+local defaults = core.GetDefaultRegistrationTemplates()
+local raw = reg.GetKeyValue(key)
+if type(raw) ~= "string" or raw:match("^%s*$") then
+    raw = isPrivacy and defaults.privacy or defaults.tos
+end
+
+local md = _G.NW_MARKDOWN
+local html = md and md.Render(raw, { site_name = siteName }) or ("<pre>" .. esc(raw) .. "</pre>")
+
+echo(string.format([[<link rel="stylesheet" href="/css/auth.css">
+<div class="legal-doc">
+    <div class="legal-meta">Version %d</div>
+    <div class="legal-body">%s</div>
+</div>]], version, html))
+?>

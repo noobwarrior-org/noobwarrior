@@ -3,9 +3,9 @@
 -- noobWarrior
 -- Plugin: HTTP Server Base
 -- File: cp_registration.lhp
--- Description: The control panel's Registration page: whether anybody, only invited people or nobody can
---              make an account, and the limits on players' invite keys. Both websites share it, since
---              they make accounts in the same master database.
+-- Description: The control panel's Registration page: who can register, minimum age & verification
+--              mode, username/password/email rules, Terms of Service & Privacy Policy, custom
+--              server rules, and invite key limits. Both websites share it.
 -- Started by: Hattozo
 -- Started on: 12/6/2026
 -- ////////////////////////////////////////////////////////////////////////////////
@@ -23,6 +23,9 @@ if _GET["msg"] then
 end
 
 local mode = core.GetRegistrationMode()
+local rules = core.GetRegistrationRules()
+local defaults = core.GetDefaultRegistrationTemplates()
+
 local choices = {}
 for _, c in ipairs({
     { "open", "Open", "Anybody can make an account." },
@@ -34,19 +37,127 @@ for _, c in ipairs({
         c[1], mode == c[1] and " checked" or "", c[2], c[3])
 end
 
-local function setting(name, default)
+local ageChoices = {}
+for _, c in ipairs({
+    { "checkbox", "Confirmation checkbox", "Shows a checkbox confirming the user meets the minimum age." },
+    { "dob", "Date of birth (validate only)", "Asks for a date of birth to verify age on sign-up, without storing it." },
+    { "dob_store", "Date of birth (validate and store)", "Asks for a date of birth, verifies age, and saves it on the user's account." },
+}) do
+    ageChoices[#ageChoices + 1] = string.format(
+        [[<label class="cp-check"><input type="radio" name="age_verification" value="%s"%s> <span>%s <span class="cp-sub">%s</span></span></label>]],
+        c[1], rules.age_verification == c[1] and " checked" or "", c[2], c[3])
+end
+
+local patternOptions = {}
+for _, p in ipairs({
+    { "alnum_underscore", "Letters, numbers, and underscores (A-Z, 0-9, _)" },
+    { "alnum_dash_underscore", "Letters, numbers, hyphens, and underscores (A-Z, 0-9, -, _)" },
+    { "any", "Any printable characters (no spaces)" },
+}) do
+    patternOptions[#patternOptions + 1] = string.format(
+        '<option value="%s"%s>%s</option>',
+        p[1], rules.username_pattern == p[1] and " selected" or "", esc(p[2]))
+end
+
+local blockedLines = table.concat(rules.blocked_usernames or {}, "\n")
+
+local tosText = reg.GetKeyValue("emu.registration.tos_text")
+if type(tosText) ~= "string" then tosText = defaults.tos end
+local privacyText = reg.GetKeyValue("emu.registration.privacy_text")
+if type(privacyText) ~= "string" then privacyText = defaults.privacy end
+local rulesText = reg.GetKeyValue("emu.registration.rules_text")
+if type(rulesText) ~= "string" then rulesText = defaults.rules end
+
+local function inviteSetting(name, default)
     return math.max(0, math.floor(tonumber(reg.GetKeyValue("emu.invites." .. name)) or default))
 end
 
 local paused = reg.GetKeyValue("lockdown.pause_signups") == true
+local emailReady = core.GetEmailStatus().ready and (reg.GetKeyValue("email.link_url") or "") ~= ""
 
-echo(string.format([[<p class="cp-note">This applies to both websites, since accounts made on either can sign in to both.</p>
+echo(string.format([[<p class="cp-note">These settings apply to both the server emulator and master server websites, since accounts made on either can sign in to both.</p>
 %s
 <form action="/v1/registration/save" method="post">
 <div class="cp-card">
     <div class="cp-card-head"><strong>Who can make an account</strong></div>
     <div class="cp-form">%s</div>
 </div>
+
+<div class="cp-card">
+    <div class="cp-card-head"><strong>Age requirement</strong> <span class="cp-sub">Default is 13. Set to 0 to disable the age check.</span></div>
+    <div class="cp-form">
+        <div class="cp-inline-form">
+            <div class="cp-field"><label for="reg-min-age">Minimum age (years, 0 to disable)</label><input id="reg-min-age" type="number" name="min_age" value="%d" min="0" max="120" required></div>
+        </div>
+        %s
+    </div>
+</div>
+
+<div class="cp-card">
+    <div class="cp-card-head"><strong>Account requirements</strong> <span class="cp-sub">Username, password, and email rules checked during registration.</span></div>
+    <div class="cp-form">
+        <div class="cp-inline-form">
+            <div class="cp-field"><label for="reg-user-min">Username min length</label><input id="reg-user-min" type="number" name="username_min_length" value="%d" min="1" max="20" required></div>
+            <div class="cp-field"><label for="reg-user-max">Username max length</label><input id="reg-user-max" type="number" name="username_max_length" value="%d" min="1" max="20" required></div>
+            <div class="cp-field"><label for="reg-pass-min">Password min length</label><input id="reg-pass-min" type="number" name="password_min_length" value="%d" min="1" max="128" required></div>
+        </div>
+        <div class="cp-field">
+            <label for="reg-user-pattern">Allowed username characters</label>
+            <select id="reg-user-pattern" name="username_pattern">%s</select>
+        </div>
+        <div class="cp-field">
+            <label for="reg-blocked">Reserved / blocked usernames <span class="cp-sub">(one per line, case-insensitive)</span></label>
+            <textarea id="reg-blocked" name="blocked_usernames" rows="4">%s</textarea>
+        </div>
+        <label class="cp-check"><input type="checkbox" name="require_email"%s> <span>Require an email address on registration</span></label>
+        <label class="cp-check"><input type="checkbox" name="require_email_verification"%s> <span>Send an email confirmation link on registration <span class="cp-sub">%s</span></span></label>
+    </div>
+</div>
+
+<div class="cp-card">
+    <div class="cp-card-head"><strong>Terms of Service</strong> <span class="cp-sub">Version %d &middot; <a href="/terms" target="_blank" rel="noopener">Preview /terms</a></span></div>
+    <div class="cp-form">
+        <label class="cp-check"><input type="checkbox" name="tos_enabled"%s> <span>Require users to accept the Terms of Service and publish /terms</span></label>
+        <div class="cp-field">
+            <label for="reg-tos-text">Terms of Service (Markdown) <span class="cp-sub">Use <code>{{site_name}}</code> for your server's name.</span></label>
+            <textarea id="reg-tos-text" name="tos_text" rows="10">%s</textarea>
+        </div>
+        <div class="cp-inline-form">
+            <label class="cp-check"><input type="checkbox" name="bump_tos_version"> <span>Bump version to v%d (prompt existing signed-in users to re-accept)</span></label>
+            <button type="submit" name="reset_template" value="tos" formnovalidate>Reset to default template</button>
+        </div>
+    </div>
+</div>
+
+<div class="cp-card">
+    <div class="cp-card-head"><strong>Privacy Policy</strong> <span class="cp-sub">Version %d &middot; <a href="/privacy" target="_blank" rel="noopener">Preview /privacy</a></span></div>
+    <div class="cp-form">
+        <label class="cp-check"><input type="checkbox" name="privacy_enabled"%s> <span>Require users to accept the Privacy Policy and publish /privacy</span></label>
+        <div class="cp-field">
+            <label for="reg-privacy-text">Privacy Policy (Markdown) <span class="cp-sub">Use <code>{{site_name}}</code> for your server's name.</span></label>
+            <textarea id="reg-privacy-text" name="privacy_text" rows="10">%s</textarea>
+        </div>
+        <div class="cp-inline-form">
+            <label class="cp-check"><input type="checkbox" name="bump_privacy_version"> <span>Bump version to v%d (prompt existing signed-in users to re-accept)</span></label>
+            <button type="submit" name="reset_template" value="privacy" formnovalidate>Reset to default template</button>
+        </div>
+    </div>
+</div>
+
+<div class="cp-card">
+    <div class="cp-card-head"><strong>Server rules / community guidelines</strong> <span class="cp-sub">Shown directly on the registration form when enabled.</span></div>
+    <div class="cp-form">
+        <label class="cp-check"><input type="checkbox" name="rules_enabled"%s> <span>Show server rules on the registration page and require agreement</span></label>
+        <div class="cp-field">
+            <label for="reg-rules-text">Server rules (Markdown)</label>
+            <textarea id="reg-rules-text" name="rules_text" rows="6">%s</textarea>
+        </div>
+        <div class="cp-inline-form">
+            <button type="submit" name="reset_template" value="rules" formnovalidate>Reset to default template</button>
+        </div>
+    </div>
+</div>
+
 <div class="cp-card">
     <div class="cp-card-head"><strong>Players' invite keys</strong> <span class="cp-sub">Only used while registration is invite only. Staff who can manage invites have no limits.</span></div>
     <div class="cp-form">
@@ -61,6 +172,25 @@ echo(string.format([[<p class="cp-note">This applies to both websites, since acc
 <div class="cp-sticky-actions"><button type="submit">Save changes</button></div>
 </form>]],
     paused and '<p class="cp-flash cp-error">Sign-ups are paused from the Emergency page, so nobody can make an account until that\'s turned off.</p>' or "",
-    table.concat(choices), setting("max_unused", 3), setting("min_account_age_days", 7), setting("expire_days", 14),
+    table.concat(choices),
+    rules.min_age,
+    table.concat(ageChoices),
+    rules.username_min_length, rules.username_max_length, rules.password_min_length,
+    table.concat(patternOptions),
+    esc(blockedLines),
+    rules.require_email and " checked" or "",
+    rules.require_email_verification and " checked" or "",
+    emailReady and "Email sending is configured and ready." or "Configure outbound email under Email to send confirmation links.",
+    rules.tos_version,
+    rules.tos_enabled and " checked" or "",
+    esc(tosText),
+    rules.tos_version + 1,
+    rules.privacy_version,
+    rules.privacy_enabled and " checked" or "",
+    esc(privacyText),
+    rules.privacy_version + 1,
+    rules.rules_enabled and " checked" or "",
+    esc(rulesText),
+    inviteSetting("max_unused", 3), inviteSetting("min_account_age_days", 7), inviteSetting("expire_days", 14),
     esc(core.GetPermissionRank("invites.create") or "?")))
 ?>

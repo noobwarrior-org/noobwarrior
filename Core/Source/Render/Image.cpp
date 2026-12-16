@@ -62,7 +62,7 @@ uint32_t ReadU32(const std::vector<unsigned char> &data, size_t at) {
            (static_cast<uint32_t>(data[at + 2]) << 16) | (static_cast<uint32_t>(data[at + 3]) << 24);
 }
 
-// S3TC blocks: variant 1 is DXT1 (punchThrough lets its 3-colour blocks be transparent), 3 is DXT3,
+// S3TC blocks: variant 1 is DXT1 (punchThrough lets its 3-color blocks be transparent), 3 is DXT3,
 // 5 is DXT5. Returns an empty image when the data is too short.
 Image DecodeS3tc(const unsigned char *data, size_t size, int w, int h, int variant, bool punchThrough) {
     if (w <= 0 || h <= 0 || w > 8192 || h > 8192)

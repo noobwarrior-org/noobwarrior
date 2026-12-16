@@ -37,11 +37,11 @@
 // BrickColor is serialized.
 //
 // The tables were generated from the reference C# rather than typed, because a wrong digit in a
-// colour or a wrong number on a name is invisible until a place file renders wrong.
+// color or a wrong number on a name is invisible until a place file renders wrong.
 namespace NoobWarrior::Roblox::BrickColors {
 using DataTypes::BrickColorId;
 
-// BrickColors.cs stores the colour as a packed 0xRRGGBB uint and BrickColor.cs unpacks it into a
+// BrickColors.cs stores the color as a packed 0xRRGGBB uint and BrickColor.cs unpacks it into a
 // float Color3 in the constructor (BrickColor.cs:250-259). Keeping only the byte form and
 // deriving the float one means the two can never disagree.
 struct BrickColorInfo {
@@ -273,7 +273,7 @@ inline constexpr std::array<BrickColorInfo, 208> kInfoMap { {
     {BrickColorId::Hot_pink,                "Hot pink", {255, 0, 191}},
 } };
 
-// The 128 colours the Studio colour picker offers, in picker order (BrickColors.cs:25-155).
+// The 128 colors the Studio color picker offers, in picker order (BrickColors.cs:25-155).
 // Unrelated to the numbers: this is a display ordering, and Palette(index) indexes it.
 inline constexpr std::array<BrickColorId, 128> kPalette { {
     BrickColorId::Earth_green, BrickColorId::Slime_green, BrickColorId::Bright_bluish_green,
@@ -380,7 +380,7 @@ constexpr const BrickColorInfo &FromBrickColor(DataTypes::BrickColor color) {
 }
 
 // FromRGB (BrickColor.cs:312-335): nearest palette entry by summed per-channel distance, with an
-// early out on an exact match. Not a perceptual metric -- it is reproduced as-is so a colour
+// early out on an exact match. Not a perceptual metric -- it is reproduced as-is so a color
 // converted here lands on the same BrickColor the reference would pick.
 constexpr const BrickColorInfo &FromRGB(float r = 0, float g = 0, float b = 0) {
     const BrickColorInfo *bestMatch = &Default();
@@ -421,7 +421,7 @@ constexpr const BrickColorInfo *Palette(std::size_t index) {
 
 // The named shorthands at the bottom of BrickColor.cs (BrickColor.cs:351-358). Random() is
 // deliberately not ported: it needs an RNG (BrickColor.cs:337-341) and nothing in the file
-// format has any reason to pick a colour at random.
+// format has any reason to pick a color at random.
 constexpr const BrickColorInfo &Red() { return *FindById(BrickColorId::Bright_red); }
 constexpr const BrickColorInfo &Gray() { return *FindById(BrickColorId::Medium_stone_grey); }
 constexpr const BrickColorInfo &Blue() { return *FindById(BrickColorId::Bright_blue); }

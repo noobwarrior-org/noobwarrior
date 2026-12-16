@@ -1,34 +1,34 @@
 <?lua
--- Follows the same registration mode and invite keys as the emulator's native /emu/v1/create-account,
--- since both sites make accounts in the same master database.
+-- Follows the same registration rules, mode and invite keys as the emulator's native
+-- /emu/v1/create-account, since both sites make accounts in the same master database.
 local invite = _POST["invite"] or ""
+local function enc(v)
+    return (tostring(v):gsub("[^%w%-_%.~]", function(c) return string.format("%%%02X", string.byte(c)) end))
+end
 local function fail(reason)
-    local function enc(v)
-        return (tostring(v):gsub("[^%w%-_%.~]", function(c) return string.format("%%%02X", string.byte(c)) end))
-    end
     header("Location: /register?err=" .. enc(reason) .. (invite ~= "" and ("&invite=" .. enc(invite)) or ""))
     http_response_code(302)
     die("")
 end
 
-local username = _POST["username"]
-local password = _POST["password"]
-local iam13   = _POST["iam13"]
+local username = _POST["username"] or ""
+local password = _POST["password"] or ""
+local email = ((_POST["email"] or ""):gsub("%s", ""))
 
-if not username or username:match("^%s*$") then
-    fail("Username cannot be empty.")
-end
-if not password or password:match("^%s*$") then
-    fail("Password cannot be empty.")
-end
-if #username > 20 then
-    fail("Username cannot be longer than 20 characters.")
-end
-if #password > 128 then
-    fail("Password cannot be longer than 128 characters.")
-end
-if iam13 ~= "on" then
-    fail("You must confirm you are 13 years or older.")
+local regInput = {
+    username = username,
+    password = password,
+    email = email,
+    age_confirmed = (_POST["age_confirm"] == "on" or _POST["iam13"] == "on"),
+    birth_date = _POST["birth_date"] or "",
+    tos_accepted = (_POST["accept_tos"] == "on" or _POST["accept_legal"] == "on"),
+    privacy_accepted = (_POST["accept_privacy"] == "on" or _POST["accept_legal"] == "on"),
+    rules_accepted = (_POST["accept_rules"] == "on"),
+}
+
+local valid, problem = core.ValidateRegistration(regInput)
+if not valid then
+    fail(problem)
 end
 
 local mode = core.GetRegistrationMode()
@@ -65,15 +65,29 @@ masterDb:QueryTyped(
     "INSERT INTO User (Name, DisplayName, PasswordHash, PasswordSalt, JoinDate) VALUES (?, ?, ?, ?, unixepoch());",
     username, username, result.hash, result.salt
 )
-if mode == "invite" then
-    local row = masterDb:QueryTyped("SELECT Id FROM User WHERE Name = ? COLLATE NOCASE;", username)
-    if type(row) == "table" and row[1] then
-        core.UseInviteKey(invite, row[1].Id)
+local row = masterDb:QueryTyped("SELECT Id FROM User WHERE Name = ? COLLATE NOCASE;", username)
+local newUserId = type(row) == "table" and row[1] and tonumber(row[1].Id) or nil
+if newUserId then
+    if mode == "invite" then
+        core.UseInviteKey(invite, newUserId)
     end
+    core.RecordRegistrationMetadata(newUserId, regInput)
 end
 masterDb:MarkDirty()
 
-header("Location: /login")
+local location = "/login"
+local rules = core.GetRegistrationRules()
+if newUserId and rules.require_email and rules.require_email_verification and email ~= "" then
+    include("plugin://http-base@noobwarrior.org/src/account_common.lhp")
+    if account and account.email_ready() then
+        local sent = account.send_verify(newUserId, username, email)
+        if sent then
+            location = "/login?msg=" .. enc("Account created. Check your email to confirm your address.")
+        end
+    end
+end
+
+header("Location: " .. location)
 http_response_code(302)
 die("")
 ?>

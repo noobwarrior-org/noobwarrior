@@ -26,6 +26,7 @@
 
 #include <gtest/gtest.h>
 #include <NoobWarrior.hpp>
+#include <NoobWarrior/EmuDb/WorkshopSanitizer.h>
 #include <NoobWarrior/Console/Console.h>
 #include <NoobWarrior/Console/Command/FuncCommand.h>
 #include <NoobWarrior/HttpServer/Emulator/AuthUtil.h>
@@ -943,6 +944,200 @@ TEST(Auth, InviteKeys) {
     EXPECT_TRUE(AuthUtil::DeleteLocalAccount(&db, *inviter));
     EXPECT_EQ(AuthUtil::CheckInviteKey(&db, "MOREMOREMOREMORE"), "That invite key doesn't exist.");
     EXPECT_TRUE(AuthUtil::LocalAccountExists(&db, "invited"));
+}
+
+TEST(Auth, RegistrationRulesValidation) {
+    AuthUtil::RegistrationRules rules;
+    rules.blockedUsernames = AuthUtil::DefaultBlockedUsernames();
+    rules.tosEnabled = true;
+    rules.privacyEnabled = true;
+
+    AuthUtil::RegistrationInput valid;
+    valid.username = "Player_01";
+    valid.password = "hunter22";
+    valid.ageConfirmed = true;
+    valid.tosAccepted = true;
+    valid.privacyAccepted = true;
+    EXPECT_EQ(AuthUtil::ValidateRegistration(rules, valid, 2026, 12, 16), "");
+
+    // Username length, pattern, and blocked list
+    {
+        auto in = valid;
+        in.username = "ab";
+        EXPECT_NE(AuthUtil::ValidateRegistration(rules, in, 2026, 12, 16), "");
+        in.username = "bad-name";
+        EXPECT_NE(AuthUtil::ValidateRegistration(rules, in, 2026, 12, 16), "");
+        in.username = "Admin";
+        EXPECT_EQ(AuthUtil::ValidateRegistration(rules, in, 2026, 12, 16), "That username is not allowed.");
+    }
+    {
+        auto dashRules = rules;
+        dashRules.usernamePattern = "alnum_dash_underscore";
+        auto in = valid;
+        in.username = "good-name_1";
+        EXPECT_EQ(AuthUtil::ValidateRegistration(dashRules, in, 2026, 12, 16), "");
+    }
+
+    // Password minimum length
+    {
+        auto in = valid;
+        in.password = "short";
+        EXPECT_NE(AuthUtil::ValidateRegistration(rules, in, 2026, 12, 16), "");
+    }
+
+    // Email requirement
+    {
+        auto emailRules = rules;
+        emailRules.requireEmail = true;
+        EXPECT_NE(AuthUtil::ValidateRegistration(emailRules, valid, 2026, 12, 16), "");
+        auto in = valid;
+        in.email = "not-an-email";
+        EXPECT_NE(AuthUtil::ValidateRegistration(emailRules, in, 2026, 12, 16), "");
+        in.email = "player@example.com";
+        EXPECT_EQ(AuthUtil::ValidateRegistration(emailRules, in, 2026, 12, 16), "");
+    }
+
+    // Age verification: checkbox, disabled (0), and date of birth
+    {
+        auto in = valid;
+        in.ageConfirmed = false;
+        EXPECT_NE(AuthUtil::ValidateRegistration(rules, in, 2026, 12, 16), "");
+
+        auto noAgeRules = rules;
+        noAgeRules.minAge = 0;
+        EXPECT_EQ(AuthUtil::ValidateRegistration(noAgeRules, in, 2026, 12, 16), "");
+    }
+    {
+        auto dobRules = rules;
+        dobRules.ageVerification = "dob";
+        dobRules.minAge = 13;
+
+        auto in = valid;
+        in.ageConfirmed = false;
+        in.birthDate = "2013-12-16"; // Exactly 13 today
+        EXPECT_EQ(AuthUtil::ValidateRegistration(dobRules, in, 2026, 12, 16), "");
+
+        in.birthDate = "2013-12-17"; // Turns 13 tomorrow
+        EXPECT_NE(AuthUtil::ValidateRegistration(dobRules, in, 2026, 12, 16), "");
+
+        in.birthDate = "2027-01-01"; // Future date
+        EXPECT_NE(AuthUtil::ValidateRegistration(dobRules, in, 2026, 12, 16), "");
+
+        in.birthDate = "2010-02-29"; // Non-leap year Feb 29
+        EXPECT_NE(AuthUtil::ValidateRegistration(dobRules, in, 2026, 12, 16), "");
+
+        in.birthDate = "2012-02-29"; // Leap year Feb 29, 14 years old
+        EXPECT_EQ(AuthUtil::ValidateRegistration(dobRules, in, 2026, 12, 16), "");
+    }
+
+    // TOS, Privacy Policy, and custom rules
+    {
+        auto in = valid;
+        in.tosAccepted = false;
+        EXPECT_NE(AuthUtil::ValidateRegistration(rules, in, 2026, 12, 16), "");
+        in.tosAccepted = true;
+        in.privacyAccepted = false;
+        EXPECT_NE(AuthUtil::ValidateRegistration(rules, in, 2026, 12, 16), "");
+
+        auto customRules = rules;
+        customRules.rulesEnabled = true;
+        EXPECT_NE(AuthUtil::ValidateRegistration(customRules, valid, 2026, 12, 16), "");
+        auto agreed = valid;
+        agreed.rulesAccepted = true;
+        EXPECT_EQ(AuthUtil::ValidateRegistration(customRules, agreed, 2026, 12, 16), "");
+    }
+}
+
+TEST(Auth, RegistrationMetadataAndLegalReacceptance) {
+    EmuDb db(":memory:");
+    ASSERT_FALSE(db.Fail());
+
+    LuaState lua(nullptr);
+    Registry reg("", &lua);
+    ASSERT_EQ(reg.Open(), RegistryResponse::Success);
+    reg.SetKeyValue("emu.registration.tos_enabled", true);
+    reg.SetKeyValue("emu.registration.privacy_enabled", true);
+
+    auto uid = AuthUtil::CreateLocalAccount(&db, "legaluser", "password123");
+    ASSERT_TRUE(uid.has_value());
+
+    // Newly created user with default v1 TOS/Privacy hasn't accepted yet
+    EXPECT_TRUE(AuthUtil::NeedsLegalReacceptance(&db, &reg, *uid));
+
+    // Record registration metadata with dob_store and v1 legal acceptance
+    reg.SetKeyValue<std::string>("emu.registration.age_verification", "dob_store");
+    AuthUtil::RegistrationInput in;
+    in.email = "legal@example.com";
+    in.birthDate = "2005-06-15";
+    in.tosAccepted = true;
+    in.privacyAccepted = true;
+    ASSERT_TRUE(AuthUtil::RecordRegistrationMetadata(&db, *uid, &reg, in));
+
+    EXPECT_FALSE(AuthUtil::NeedsLegalReacceptance(&db, &reg, *uid));
+
+    Statement check = db.PrepareStatement("SELECT Email, BirthDate, TosAcceptedVersion, PrivacyAcceptedVersion FROM User WHERE Id = ?;");
+    check.Bind(1, *uid);
+    ASSERT_EQ(check.Step(), SQLITE_ROW);
+    EXPECT_EQ(check.GetStringFromColumnIndex(0), "legal@example.com");
+    EXPECT_EQ(check.GetStringFromColumnIndex(1), "2005-06-15");
+    EXPECT_EQ(check.GetInt64FromColumnIndex(2), 1);
+    EXPECT_EQ(check.GetInt64FromColumnIndex(3), 1);
+
+    // Bumping TOS version requires re-acceptance
+    reg.SetKeyValue<int64_t>("emu.registration.tos_version", 2);
+    EXPECT_TRUE(AuthUtil::NeedsLegalReacceptance(&db, &reg, *uid));
+
+    ASSERT_TRUE(AuthUtil::AcceptCurrentLegal(&db, &reg, *uid));
+    EXPECT_FALSE(AuthUtil::NeedsLegalReacceptance(&db, &reg, *uid));
+}
+
+TEST(WorkshopSanitizer, ScrubsBirthDateAndLegalFields) {
+    const std::filesystem::path tmp = std::filesystem::temp_directory_path() / "nw_test_scrub_birthdates.nwdb";
+    std::error_code ec;
+    std::filesystem::remove(tmp, ec);
+
+    {
+        EmuDb db(tmp);
+        ASSERT_FALSE(db.Fail());
+        LuaState lua(nullptr);
+        Registry reg("", &lua);
+        ASSERT_EQ(reg.Open(), RegistryResponse::Success);
+        reg.SetKeyValue<std::string>("emu.registration.age_verification", "dob_store");
+
+        auto uid = AuthUtil::CreateLocalAccount(&db, "scrubme", "password123");
+        ASSERT_TRUE(uid.has_value());
+        AuthUtil::RegistrationInput in;
+        in.email = "scrub@example.com";
+        in.birthDate = "2004-03-20";
+        in.tosAccepted = true;
+        in.privacyAccepted = true;
+        ASSERT_TRUE(AuthUtil::RecordRegistrationMetadata(&db, *uid, &reg, in));
+    }
+
+    const WorkshopSanitizer::Result res = WorkshopSanitizer::StripInPlace(tmp);
+    EXPECT_TRUE(res.Ok) << res.Error;
+    bool reportedBirthDates = false;
+    for (const std::string &item : res.Removed) {
+        if (item.find("birth dates") != std::string::npos)
+            reportedBirthDates = true;
+    }
+    EXPECT_TRUE(reportedBirthDates);
+
+    {
+        EmuDb db(tmp);
+        ASSERT_FALSE(db.Fail());
+        Statement s = db.PrepareStatement(
+            "SELECT Email, BirthDate, TosAcceptedVersion, PrivacyAcceptedVersion, LegalAcceptedAt FROM User WHERE Name = 'scrubme';"
+        );
+        ASSERT_EQ(s.Step(), SQLITE_ROW);
+        EXPECT_TRUE(s.GetStringFromColumnIndex(0).empty());
+        EXPECT_TRUE(s.GetStringFromColumnIndex(1).empty());
+        EXPECT_EQ(s.GetInt64FromColumnIndex(2), 0);
+        EXPECT_EQ(s.GetInt64FromColumnIndex(3), 0);
+        EXPECT_EQ(s.GetInt64FromColumnIndex(4), 0);
+    }
+
+    std::filesystem::remove(tmp, ec);
 }
 
 TEST(Auth, CreateAndDeleteLocalAccount) {

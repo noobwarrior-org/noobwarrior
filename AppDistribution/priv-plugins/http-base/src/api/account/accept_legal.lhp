@@ -1,0 +1,60 @@
+<?lua
+-- ////////////////////////////////////////////////////////////////////////////////
+-- noobWarrior
+-- Plugin: HTTP Server Base
+-- File: api/account/accept_legal.lhp
+-- Description: Records the signed-in user's acceptance of the current Terms of Service and Privacy Policy.
+-- Started by: Hattozo
+-- Started on: 12/16/2026
+-- ////////////////////////////////////////////////////////////////////////////////
+local function enc(s)
+    return (tostring(s):gsub("[^%w%-_%.~]", function(c) return string.format("%%%02X", string.byte(c)) end))
+end
+
+if _SERVER.REQUEST_METHOD ~= "POST" then
+    http_response_code(405)
+    die("Request method needs to be POST")
+end
+if _USER == nil or _USER.IsGuest or not _USER.Id or _USER.Id <= 0 then
+    header("Location: /login")
+    http_response_code(302)
+    die("")
+end
+
+local nextUrl = tostring(_POST["next"] or "/")
+if not nextUrl:match("^/") or nextUrl:match("^//") then
+    nextUrl = "/"
+end
+
+local function back(err)
+    header(string.format("Location: /accept-legal?next=%s&err=%s", enc(nextUrl), enc(err)))
+    http_response_code(302)
+    die("")
+end
+
+local rules = core.GetRegistrationRules()
+local db = core.GetMasterDatabase()
+local acceptedTos, acceptedPrivacy = 0, 0
+if db then
+    local rows = db:QueryTyped("SELECT COALESCE(TosAcceptedVersion, 0) AS T, COALESCE(PrivacyAcceptedVersion, 0) AS P FROM User WHERE Id = ?;", _USER.Id)
+    if type(rows) == "table" and rows[1] then
+        acceptedTos = tonumber(rows[1].T) or 0
+        acceptedPrivacy = tonumber(rows[1].P) or 0
+    end
+end
+
+if rules.tos_enabled and acceptedTos < rules.tos_version and _POST["accept_tos"] ~= "on" then
+    back("You must agree to the updated Terms of Service.")
+end
+if rules.privacy_enabled and acceptedPrivacy < rules.privacy_version and _POST["accept_privacy"] ~= "on" then
+    back("You must agree to the updated Privacy Policy.")
+end
+
+if not core.AcceptCurrentLegal(_USER.Id) then
+    back("Could not save your acceptance. Please try again.")
+end
+
+header("Location: " .. nextUrl)
+http_response_code(302)
+die("")
+?>

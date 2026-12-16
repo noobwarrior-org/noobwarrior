@@ -24,6 +24,7 @@
 // Description: Tweaks various parameters of noobWarrior functionality
 #include <NoobWarrior/Registry.h>
 #include <NoobWarrior/EmuDb/UserRank.h>
+#include <NoobWarrior/HttpServer/Emulator/AuthUtil.h>
 #include <NoobWarrior/Macros.h>
 
 #include <cstdint>
@@ -233,6 +234,63 @@ RegistryResponse Registry::Open() {
     
     SetKeyValueIfNotSet<std::string>("emu.auth.registration", "closed");
     SetKeyComment("emu.auth.registration", "Who can make an account on either website: \"open\" for anybody, \"invite\" for people with an invite key, or \"closed\" so only staff can add accounts.");
+
+    SetKeyValueIfNotSet<int64_t>("emu.registration.min_age", 13);
+    SetKeyComment("emu.registration.min_age", "Minimum age in years required to register an account on either website. Set to 0 to disable the age requirement.");
+
+    SetKeyValueIfNotSet<std::string>("emu.registration.age_verification", "checkbox");
+    SetKeyComment("emu.registration.age_verification", "How the minimum age is checked on registration: \"checkbox\" (confirmation checkbox), \"dob\" (date of birth picker, checked on submit and not stored), or \"dob_store\" (date of birth picker, checked and stored on the account).");
+
+    SetKeyValueIfNotSet<int64_t>("emu.registration.username_min_length", 3);
+    SetKeyComment("emu.registration.username_min_length", "Minimum length of usernames created through registration (1 to 20).");
+
+    SetKeyValueIfNotSet<int64_t>("emu.registration.username_max_length", 20);
+    SetKeyComment("emu.registration.username_max_length", "Maximum length of usernames created through registration (1 to 20).");
+
+    SetKeyValueIfNotSet<std::string>("emu.registration.username_pattern", "alnum_underscore");
+    SetKeyComment("emu.registration.username_pattern", "Allowed characters in registered usernames: \"alnum_underscore\" (letters, numbers, underscores), \"alnum_dash_underscore\" (letters, numbers, hyphens, underscores), or \"any\" (any printable non-whitespace ASCII).");
+
+    sol::table blockedNames = mLua->create_table();
+    {
+        int idx = 1;
+        for (const std::string &name : AuthUtil::DefaultBlockedUsernames())
+            blockedNames[idx++] = name;
+    }
+    SetKeyValueIfNotSet("emu.registration.blocked_usernames", blockedNames);
+    SetKeyComment("emu.registration.blocked_usernames", "Case-insensitive list of reserved or blocked usernames that cannot be registered.");
+
+    SetKeyValueIfNotSet<int64_t>("emu.registration.password_min_length", 8);
+    SetKeyComment("emu.registration.password_min_length", "Minimum length of passwords created through registration (1 to 128).");
+
+    SetKeyValueIfNotSet("emu.registration.require_email", false);
+    SetKeyComment("emu.registration.require_email", "If true, new accounts must provide a valid email address during registration.");
+
+    SetKeyValueIfNotSet("emu.registration.require_email_verification", false);
+    SetKeyComment("emu.registration.require_email_verification", "If true and require_email is enabled, a confirmation link is sent when an account registers (requires outbound email to be configured).");
+
+    SetKeyValueIfNotSet("emu.registration.tos_enabled", false);
+    SetKeyComment("emu.registration.tos_enabled", "If true, the Terms of Service page (/terms) is enabled and players must agree to it when registering.");
+
+    SetKeyValueIfNotSet<int64_t>("emu.registration.tos_version", 1);
+    SetKeyComment("emu.registration.tos_version", "Current Terms of Service version. Increasing this number prompts existing signed-in players to re-accept.");
+
+    SetKeyValueIfNotSet<std::string>("emu.registration.tos_text", AuthUtil::DefaultTosTemplate());
+    SetKeyComment("emu.registration.tos_text", "Markdown text of the server's Terms of Service. {{site_name}} is replaced with the server's branding title.");
+
+    SetKeyValueIfNotSet("emu.registration.privacy_enabled", false);
+    SetKeyComment("emu.registration.privacy_enabled", "If true, the Privacy Policy page (/privacy) is enabled and players must agree to it when registering.");
+
+    SetKeyValueIfNotSet<int64_t>("emu.registration.privacy_version", 1);
+    SetKeyComment("emu.registration.privacy_version", "Current Privacy Policy version. Increasing this number prompts existing signed-in players to re-accept.");
+
+    SetKeyValueIfNotSet<std::string>("emu.registration.privacy_text", AuthUtil::DefaultPrivacyTemplate());
+    SetKeyComment("emu.registration.privacy_text", "Markdown text of the server's Privacy Policy. {{site_name}} is replaced with the server's branding title.");
+
+    SetKeyValueIfNotSet("emu.registration.rules_enabled", false);
+    SetKeyComment("emu.registration.rules_enabled", "If true, custom server rules / community guidelines are displayed on the registration page and must be accepted.");
+
+    SetKeyValueIfNotSet<std::string>("emu.registration.rules_text", AuthUtil::DefaultRulesTemplate());
+    SetKeyComment("emu.registration.rules_text", "Markdown text of the custom server rules shown during registration when emu.registration.rules_enabled is true.");
 
     SetKeyValueIfNotSet<int64_t>("emu.invites.max_unused", 3);
     SetKeyComment("emu.invites.max_unused", "How many unused invite keys a player can have at once. Staff with emu.permissions.invites.manage have no limit.");

@@ -45,7 +45,7 @@ void PutVertex(Bytes &out, float x, float y, float z, float u, float v) {
     for (float f : {x, y, z, 0.0f, 0.0f, -1.0f, u, v})
         Put(out, f);
     out.insert(out.end(), {0x7F, 0x7F, 0x00, 0xFE}); // tangent
-    out.insert(out.end(), {255, 255, 255, 255});     // colour
+    out.insert(out.end(), {255, 255, 255, 255});     // color
 }
 
 Bytes Text(const std::string &s) { return Bytes(s.begin(), s.end()); }

@@ -509,7 +509,7 @@ struct ColorSequenceAttributeToken {
     using ValueType = DataTypes::ColorSequence;
     static constexpr AttributeType kAttributeType = AttributeType::ColorSequence;
 
-    // int32 envelope, float time, three float colour channels.
+    // int32 envelope, float time, three float color channels.
     static constexpr size_t kKeypointSize = 20;
 
     static ValueType Read(AttributeReader &reader) {

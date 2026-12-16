@@ -17,6 +17,15 @@
             <div class="footer-band">
                 <div class="footer">
                     <p>Powered by <a href="https://noobwarrior.org">noobWarrior</a> <?lua echo(siteFooterProduct or "") ?></p>
+                    <?lua
+                        local legalRules = core.GetRegistrationRules and core.GetRegistrationRules() or nil
+                        if legalRules and (legalRules.tos_enabled or legalRules.privacy_enabled) then
+                            local links = {}
+                            if legalRules.tos_enabled then links[#links + 1] = '<a href="/terms">Terms of Service</a>' end
+                            if legalRules.privacy_enabled then links[#links + 1] = '<a href="/privacy">Privacy Policy</a>' end
+                            echo('<p>' .. table.concat(links, ' &middot; ') .. '</p>')
+                        end
+                    ?>
                     <p>This page was rendered in <?lua echo(string.format("%.2fms", os.clock() - (startRenderTime or os.clock()))) ?></p>
                 </div>
             </div>

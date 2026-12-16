@@ -203,5 +203,59 @@ std::string CheckInviteKey(EmuDb *master, const std::string &code);
 // Marks the key used by the new account and records who invited it. Returns false if it was already used.
 bool UseInviteKey(EmuDb *master, const std::string &code, int64_t newUserId);
 
+// ---- Registration rules ----
+
+struct RegistrationRules {
+    int minAge {13};                             // 0 disables the age check
+    std::string ageVerification {"checkbox"};    // "checkbox", "dob", or "dob_store"
+    int usernameMinLength {3};
+    int usernameMaxLength {20};
+    std::string usernamePattern {"alnum_underscore"}; // "alnum_underscore", "alnum_dash_underscore", "any"
+    std::vector<std::string> blockedUsernames;
+    int passwordMinLength {8};
+    bool requireEmail {false};
+    bool requireEmailVerification {false};
+    bool tosEnabled {false};
+    int64_t tosVersion {1};
+    bool privacyEnabled {false};
+    int64_t privacyVersion {1};
+    bool rulesEnabled {false};
+};
+
+struct RegistrationInput {
+    std::string username;
+    std::string password;
+    std::string email;
+    bool ageConfirmed {false};
+    std::string birthDate; // YYYY-MM-DD when using dob / dob_store
+    bool tosAccepted {false};
+    bool privacyAccepted {false};
+    bool rulesAccepted {false};
+};
+
+const std::string &DefaultTosTemplate();
+const std::string &DefaultPrivacyTemplate();
+const std::string &DefaultRulesTemplate();
+const std::vector<std::string> &DefaultBlockedUsernames();
+
+RegistrationRules GetRegistrationRules(Registry *reg);
+
+// Validates a registration attempt against the server's configured rules.
+// Returns an empty string if valid, or a human-readable error message.
+std::string ValidateRegistration(Registry *reg, const RegistrationInput &input);
+// Overload allowing tests to supply an explicit current date (YYYY, MM, DD).
+std::string ValidateRegistration(const RegistrationRules &rules, const RegistrationInput &input,
+                                 int todayYear, int todayMonth, int todayDay);
+
+// Records optional email, stored birth date (when age_verification == "dob_store") and accepted
+// TOS/Privacy Policy versions onto a newly created User row.
+bool RecordRegistrationMetadata(EmuDb *master, int64_t userId, Registry *reg, const RegistrationInput &input);
+
+// Returns true if the signed-in user must accept an updated Terms of Service or Privacy Policy.
+bool NeedsLegalReacceptance(EmuDb *master, Registry *reg, int64_t userId);
+
+// Marks the user as having accepted the current Terms of Service and Privacy Policy versions.
+bool AcceptCurrentLegal(EmuDb *master, Registry *reg, int64_t userId);
+
 }
 }

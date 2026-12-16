@@ -1082,7 +1082,7 @@ void FluentStyle::drawPrimitive(PrimitiveElement pe, const QStyleOption *opt, QP
             QPainterPath card;
             card.addRoundedRect(QRectF(opt->rect).adjusted(0.5, 0.5, -0.5, -0.5), kCardRadius, kCardRadius);
             if (w->autoFillBackground()) {
-                // Autofill paints a plain rectangle, so repaint the corners in the parent's colour.
+                // Autofill paints a plain rectangle, so repaint the corners in the parent's color.
                 const QWidget *parent = w->parentWidget();
                 QPainterPath corners;
                 corners.addRect(QRectF(opt->rect));

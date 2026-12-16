@@ -43,7 +43,7 @@ enum class TextureMode {
     Overlay,
     // texture.rgb * Color, texture alpha blends with what is behind. Decals and Textures.
     Decal,
-    // Color * texture.rgb * 2, so mid-grey leaves the colour alone. Studs, inlets and the other
+    // Color * texture.rgb * 2, so mid-grey leaves the color alone. Studs, inlets and the other
     // surface types, from the engine's grey surface atlas.
     Surface,
 };

@@ -1,0 +1,96 @@
+<?lua
+-- ////////////////////////////////////////////////////////////////////////////////
+-- noobWarrior
+-- Plugin: HTTP Server Base
+-- File: accept_legal.lhp
+-- Description: Prompts signed-in users to review and accept updated Terms of Service or Privacy Policy.
+-- Started by: Hattozo
+-- Started on: 12/16/2026
+-- ////////////////////////////////////////////////////////////////////////////////
+local function esc(v)
+    return (tostring(v or ""):gsub("[&<>\"']", {
+        ["&"] = "&amp;", ["<"] = "&lt;", [">"] = "&gt;", ["\""] = "&quot;", ["'"] = "&#39;"
+    }))
+end
+
+if _USER == nil or _USER.IsGuest or not _USER.Id or _USER.Id <= 0 then
+    header("Location: /login")
+    http_response_code(302)
+    die("")
+end
+
+local nextUrl = tostring(_GET["next"] or "/")
+if not nextUrl:match("^/") or nextUrl:match("^//") then
+    nextUrl = "/"
+end
+
+if not core.NeedsLegalReacceptance(_USER.Id) then
+    header("Location: " .. nextUrl)
+    http_response_code(302)
+    die("")
+end
+
+local rules = core.GetRegistrationRules()
+local db = core.GetMasterDatabase()
+local acceptedTos, acceptedPrivacy = 0, 0
+if db then
+    local rows = db:QueryTyped("SELECT COALESCE(TosAcceptedVersion, 0) AS T, COALESCE(PrivacyAcceptedVersion, 0) AS P FROM User WHERE Id = ?;", _USER.Id)
+    if type(rows) == "table" and rows[1] then
+        acceptedTos = tonumber(rows[1].T) or 0
+        acceptedPrivacy = tonumber(rows[1].P) or 0
+    end
+end
+
+local needsTos = rules.tos_enabled and acceptedTos < rules.tos_version
+local needsPrivacy = rules.privacy_enabled and acceptedPrivacy < rules.privacy_version
+
+local brandKey = (accountSite == "master" or siteTarget == "master") and "master.branding.title" or "emu.branding.title"
+local siteName = reg.GetKeyValue(brandKey) or reg.GetKeyValue("emu.branding.title") or "noobWarrior"
+local defaults = core.GetDefaultRegistrationTemplates()
+local md = _G.NW_MARKDOWN
+
+local function renderDoc(key, fallback)
+    local raw = reg.GetKeyValue(key)
+    if type(raw) ~= "string" or raw:match("^%s*$") then raw = fallback end
+    return md and md.Render(raw, { site_name = siteName }) or ("<pre>" .. esc(raw) .. "</pre>")
+end
+
+local flash = ""
+if _GET["err"] then
+    flash = '<p class="cp-flash cp-error">' .. esc(_GET["err"]) .. "</p>"
+end
+
+local sections = {}
+local checks = {}
+if needsTos then
+    sections[#sections + 1] = string.format(
+        '<div class="legal-review"><h3>Terms of Service <span class="legal-ver">(v%d)</span></h3><div class="legal-scroll">%s</div></div>',
+        rules.tos_version, renderDoc("emu.registration.tos_text", defaults.tos))
+    checks[#checks + 1] = '<label class="cp-check auth-check"><input type="checkbox" name="accept_tos" required> I have read and agree to the updated <a href="/terms" target="_blank" rel="noopener">Terms of Service</a></label>'
+end
+if needsPrivacy then
+    sections[#sections + 1] = string.format(
+        '<div class="legal-review"><h3>Privacy Policy <span class="legal-ver">(v%d)</span></h3><div class="legal-scroll">%s</div></div>',
+        rules.privacy_version, renderDoc("emu.registration.privacy_text", defaults.privacy))
+    checks[#checks + 1] = '<label class="cp-check auth-check"><input type="checkbox" name="accept_privacy" required> I have read and agree to the updated <a href="/privacy" target="_blank" rel="noopener">Privacy Policy</a></label>'
+end
+
+local logoutUrl = accountSite == "master" and "/v1/logout" or "/emu/v1/logout"
+
+echo(string.format([[<link rel="stylesheet" href="/css/auth.css">
+<div class="auth-page">
+<section class="auth-card auth-card-wide">
+    <h1>Updated terms</h1>
+    <p class="auth-lead">Before continuing on %s, please review and accept the updated policies below.</p>
+    %s
+    %s
+    <form class="auth-form" action="/v1/account/accept-legal" method="post">
+        <input type="hidden" name="next" value="%s">
+        %s
+        <button type="submit" class="auth-submit">Accept and continue</button>
+    </form>
+    <p class="auth-switch">Don't want to accept? <a href="%s">Log out</a></p>
+</section>
+</div>]],
+    esc(siteName), flash, table.concat(sections), esc(nextUrl), table.concat(checks), esc(logoutUrl)))
+?>

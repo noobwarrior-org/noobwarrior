@@ -380,7 +380,7 @@
         pane.appendChild(listEl);
     }
 
-    // Console output carries terminal colour codes, which a page can't show.
+    // Console output carries terminal color codes, which a page can't show.
     function stripAnsi(text) {
         return String(text).replace(/\x1b\[[0-9;]*m/g, "");
     }

@@ -56,7 +56,7 @@ echo(string.format([[<p class="cp-note">A banner shows under the navigation bar 
     <form action="/v1/banners/save" method="post" class="cp-form" style="max-width: none;">
         <input type="hidden" name="target" value="%s">
         <div class="cp-field"><label for="banner-message">Message</label><input id="banner-message" type="text" name="message" maxlength="300" value="%s" placeholder="e.g. Servers restart at 6 PM for an update."></div>
-        <div class="cp-field"><label>Colour</label><div class="cp-banner-choices">%s</div></div>
+        <div class="cp-field"><label>Color</label><div class="cp-banner-choices">%s</div></div>
         <div class="cp-inline-form">
             <div class="cp-field"><label for="banner-link">Link</label><input id="banner-link" type="text" name="link" maxlength="500" value="%s" placeholder="Optional, e.g. /forums?thread=4"></div>
             <div class="cp-field" style="flex: 0 0 auto;"><label for="banner-for">Show for</label>

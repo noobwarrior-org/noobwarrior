@@ -68,7 +68,7 @@ for _, m in ipairs(MODES) do
 end
 local customCss = web_theme.ReadCustomCss(target)
 local customImages = #web_theme.CustomImages(target)
-local customSummary = customCss == "" and "None yet. Change colours, fonts, spacing or anything else, and upload images to use in it."
+local customSummary = customCss == "" and "None yet. Change colors, fonts, spacing or anything else, and upload images to use in it."
     or string.format("%d line%s of CSS%s.", select(2, customCss:gsub("\n", "")) + 1, customCss:find("\n") and "s" or "",
         customImages > 0 and string.format(" and %d image%s", customImages, customImages == 1 and "" or "s") or "")
 local uploaded = background:match("^/v1/styles/background%?") ~= nil

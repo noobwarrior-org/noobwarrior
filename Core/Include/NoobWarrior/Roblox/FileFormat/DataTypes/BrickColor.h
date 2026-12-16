@@ -246,9 +246,9 @@ enum class BrickColorId : int32_t {
 
 // Serialized as its palette number, which is what the binary format stores. The number is the
 // whole value: Chunks/PROP.cpp reads and writes a BrickColor column as a plain int32, so this
-// type must stay layout-trivial and must not grow a name or colour field.
+// type must stay layout-trivial and must not grow a name or color field.
 //
-// Name/colour resolution is a lookup over that number and lives in
+// Name/color resolution is a lookup over that number and lives in
 // Utility/BrickColors.h (NoobWarrior::Roblox::BrickColors). It is a separate header on purpose:
 // the palette table would otherwise be pulled into every one of the 906 generated class headers
 // that includes DataTypes.h, and almost none of them need it.

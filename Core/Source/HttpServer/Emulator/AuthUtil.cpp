@@ -23,6 +23,7 @@
 // Started on: 7/2/2026
 // Description:
 #include <NoobWarrior/HttpServer/Emulator/AuthUtil.h>
+#include <NoobWarrior/Email/EmailSender.h>
 #include <NoobWarrior/EmuDb/EmuDb.h>
 #include <NoobWarrior/EmuDb/EmuDbManager.h>
 #include <NoobWarrior/Keychain/MasterKeychain.h>
@@ -813,6 +814,338 @@ std::optional<SessionUser> DecodeFederatedTicket(const std::string &ticket) {
     user.displayName = displayName->empty() ? *name : *displayName;
     user.isFederated = true;
     return user;
+}
+
+// ---- Registration rules ----
+
+const std::string &DefaultTosTemplate() {
+    static const std::string kTos =
+        "# Terms of Service\n\n"
+        "Welcome to **{{site_name}}**. By creating an account or using this server, you agree to the following terms.\n\n"
+        "## 1. Eligibility\n\n"
+        "You must meet the minimum age requirement set by this server to create an account. If you are under the age of majority in your jurisdiction, you must have permission from a parent or legal guardian.\n\n"
+        "## 2. Accounts and Security\n\n"
+        "- You are responsible for keeping your login credentials secure and for all activity under your account.\n"
+        "- Do not share your account or impersonate other players or server staff.\n"
+        "- Server administrators reserve the right to reclaim, rename, or suspend accounts that violate these terms.\n\n"
+        "## 3. Acceptable Conduct\n\n"
+        "While using {{site_name}}, you agree not to:\n\n"
+        "- Harass, threaten, or abuse other players.\n"
+        "- Post or upload illegal, explicit, or malicious content.\n"
+        "- Exploit bugs, cheat, disrupt games, or attempt unauthorized access to the server or other users' data.\n"
+        "- Evade bans or moderation actions using alternate accounts.\n\n"
+        "## 4. User Content\n\n"
+        "You retain responsibility for any games, assets, forum posts, or messages you submit. By uploading content to {{site_name}}, you grant the server permission to host and display that content to other users as part of operating the service.\n\n"
+        "## 5. Moderation and Termination\n\n"
+        "Server staff may remove content, mute, suspend, or permanently ban accounts that violate these terms or the server's rules, with or without prior notice.\n\n"
+        "## 6. Changes and Disclaimer\n\n"
+        "This server is provided \"as is\" without warranties of any kind. The server operator may update these terms from time to time; continued use of your account requires accepting the updated terms.\n";
+    return kTos;
+}
+
+const std::string &DefaultPrivacyTemplate() {
+    static const std::string kPrivacy =
+        "# Privacy Policy\n\n"
+        "This Privacy Policy explains what information **{{site_name}}** collects when you register and use this server, and how that information is used.\n\n"
+        "## 1. Information We Collect\n\n"
+        "- **Account information**: Your username, display name, hashed password, join date, and (if provided) email address and date of birth.\n"
+        "- **Activity and content**: Games, assets, avatar settings, forum posts, messages, and chat logs you create on the server.\n"
+        "- **Technical data**: Login session tokens, IP addresses, and basic request logs used for security, rate limiting, and moderation.\n\n"
+        "## 2. How We Use Information\n\n"
+        "- To authenticate your account and keep you signed in.\n"
+        "- To operate multiplayer games, profiles, forums, and chat features.\n"
+        "- To send account-related emails (such as email confirmation or password resets) when configured.\n"
+        "- To enforce server rules, investigate reports, and prevent abuse.\n\n"
+        "## 3. Cookies and Sessions\n\n"
+        "{{site_name}} uses essential cookies to maintain your login session and preferences. We do not use third-party advertising trackers.\n\n"
+        "## 4. Moderation and Visibility\n\n"
+        "Your username, profile, and public posts are visible to other users. Private messages and chat conversations are not end-to-end encrypted and may be reviewed by authorized moderators when handling reports or enforcing server rules.\n\n"
+        "## 5. Data Retention and Deletion\n\n"
+        "Your data is stored on this server for as long as your account remains active or as needed for moderation and security. Contact the server administrator if you have questions about your data or wish to request account deletion.\n\n"
+        "## 6. Updates to This Policy\n\n"
+        "The server operator may revise this Privacy Policy as the server changes. When updated, you may be asked to review and accept the new version.\n";
+    return kPrivacy;
+}
+
+const std::string &DefaultRulesTemplate() {
+    static const std::string kRules =
+        "- Be respectful to other players and staff.\n"
+        "- Do not spam, advertise, or post inappropriate content.\n"
+        "- Do not cheat, exploit glitches, or disrupt games.\n"
+        "- Follow instructions from server moderators.\n";
+    return kRules;
+}
+
+const std::vector<std::string> &DefaultBlockedUsernames() {
+    static const std::vector<std::string> kBlocked = {
+        "admin", "administrator", "moderator", "mod", "staff",
+        "system", "root", "support", "owner", "roblox", "noobwarrior", "guest"
+    };
+    return kBlocked;
+}
+
+static bool IsLeapYear(int year) {
+    return (year % 4 == 0 && year % 100 != 0) || (year % 400 == 0);
+}
+
+static int DaysInMonth(int year, int month) {
+    static constexpr int kDays[] = { 0, 31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31 };
+    if (month < 1 || month > 12) return 0;
+    if (month == 2 && IsLeapYear(year)) return 29;
+    return kDays[month];
+}
+
+static bool ParseIsoDate(const std::string &s, int &year, int &month, int &day) {
+    if (s.size() != 10 || s[4] != '-' || s[7] != '-')
+        return false;
+    auto parsePart = [](std::string_view sv, int &out) -> bool {
+        for (char c : sv)
+            if (c < '0' || c > '9') return false;
+        auto [ptr, ec] = std::from_chars(sv.data(), sv.data() + sv.size(), out);
+        return ec == std::errc() && ptr == sv.data() + sv.size();
+    };
+    if (!parsePart(std::string_view(s).substr(0, 4), year) ||
+        !parsePart(std::string_view(s).substr(5, 2), month) ||
+        !parsePart(std::string_view(s).substr(8, 2), day))
+        return false;
+    if (year < 1900 || year > 2100 || month < 1 || month > 12)
+        return false;
+    return day >= 1 && day <= DaysInMonth(year, month);
+}
+
+static std::string ToLowerAscii(std::string_view sv) {
+    std::string out;
+    out.reserve(sv.size());
+    for (unsigned char c : sv)
+        out += static_cast<char>(std::tolower(c));
+    return out;
+}
+
+RegistrationRules GetRegistrationRules(Registry *reg) {
+    RegistrationRules rules;
+    if (reg == nullptr) {
+        rules.blockedUsernames = DefaultBlockedUsernames();
+        return rules;
+    }
+
+    auto getInt = [&](const char *key, int def, int lo, int hi) -> int {
+        int64_t v = reg->GetKeyValue<int64_t>(key).value_or(def);
+        if (v < lo) v = lo;
+        if (v > hi) v = hi;
+        return static_cast<int>(v);
+    };
+
+    rules.minAge = getInt("emu.registration.min_age", 13, 0, 120);
+    std::string ageVer = reg->GetKeyValue<std::string>("emu.registration.age_verification").value_or("checkbox");
+    rules.ageVerification = (ageVer == "dob" || ageVer == "dob_store") ? ageVer : "checkbox";
+
+    rules.usernameMinLength = getInt("emu.registration.username_min_length", 3, 1, 20);
+    rules.usernameMaxLength = getInt("emu.registration.username_max_length", 20, 1, 20);
+    if (rules.usernameMinLength > rules.usernameMaxLength)
+        rules.usernameMinLength = rules.usernameMaxLength;
+
+    std::string pat = reg->GetKeyValue<std::string>("emu.registration.username_pattern").value_or("alnum_underscore");
+    rules.usernamePattern = (pat == "alnum_dash_underscore" || pat == "any") ? pat : "alnum_underscore";
+
+    if (auto tbl = reg->GetKeyValue<sol::table>("emu.registration.blocked_usernames"); tbl.has_value()) {
+        for (const auto &kv : *tbl) {
+            if (kv.second.is<std::string>()) {
+                std::string name = ToLowerAscii(kv.second.as<std::string>());
+                if (!name.empty())
+                    rules.blockedUsernames.push_back(std::move(name));
+            }
+        }
+    } else {
+        rules.blockedUsernames = DefaultBlockedUsernames();
+    }
+
+    rules.passwordMinLength = getInt("emu.registration.password_min_length", 8, 1, 128);
+    rules.requireEmail = reg->GetKeyValue<bool>("emu.registration.require_email").value_or(false);
+    rules.requireEmailVerification = reg->GetKeyValue<bool>("emu.registration.require_email_verification").value_or(false);
+
+    rules.tosEnabled = reg->GetKeyValue<bool>("emu.registration.tos_enabled").value_or(false);
+    rules.tosVersion = std::max<int64_t>(1, reg->GetKeyValue<int64_t>("emu.registration.tos_version").value_or(1));
+    rules.privacyEnabled = reg->GetKeyValue<bool>("emu.registration.privacy_enabled").value_or(false);
+    rules.privacyVersion = std::max<int64_t>(1, reg->GetKeyValue<int64_t>("emu.registration.privacy_version").value_or(1));
+    rules.rulesEnabled = reg->GetKeyValue<bool>("emu.registration.rules_enabled").value_or(false);
+    return rules;
+}
+
+std::string ValidateRegistration(const RegistrationRules &rules, const RegistrationInput &input,
+                                 int todayYear, int todayMonth, int todayDay) {
+    if (input.username.empty())
+        return "Username cannot be empty.";
+    if (static_cast<int>(input.username.size()) < rules.usernameMinLength)
+        return std::format("Username must be at least {} character{} long.",
+                           rules.usernameMinLength, rules.usernameMinLength == 1 ? "" : "s");
+    if (static_cast<int>(input.username.size()) > rules.usernameMaxLength)
+        return std::format("Username cannot be longer than {} characters.", rules.usernameMaxLength);
+
+    for (unsigned char c : input.username) {
+        bool ok = false;
+        if (rules.usernamePattern == "alnum_underscore") {
+            ok = std::isalnum(c) || c == '_';
+        } else if (rules.usernamePattern == "alnum_dash_underscore") {
+            ok = std::isalnum(c) || c == '-' || c == '_';
+        } else {
+            ok = (c >= 0x21 && c <= 0x7E);
+        }
+        if (!ok) {
+            if (rules.usernamePattern == "alnum_underscore")
+                return "Username can only contain letters, numbers, and underscores.";
+            if (rules.usernamePattern == "alnum_dash_underscore")
+                return "Username can only contain letters, numbers, hyphens, and underscores.";
+            return "Username contains characters that aren't allowed.";
+        }
+    }
+
+    const std::string lowerUser = ToLowerAscii(input.username);
+    for (const std::string &blocked : rules.blockedUsernames) {
+        if (lowerUser == ToLowerAscii(blocked))
+            return "That username is not allowed.";
+    }
+
+    if (input.password.empty())
+        return "Password cannot be empty.";
+    if (static_cast<int>(input.password.size()) < rules.passwordMinLength)
+        return std::format("Password must be at least {} character{} long.",
+                           rules.passwordMinLength, rules.passwordMinLength == 1 ? "" : "s");
+    if (input.password.size() > 128)
+        return "Password cannot be longer than 128 characters.";
+
+    if (rules.requireEmail) {
+        if (input.email.empty())
+            return "An email address is required to register.";
+        if (!EmailSender::IsValidAddress(input.email))
+            return "Enter a valid email address.";
+    } else if (!input.email.empty() && !EmailSender::IsValidAddress(input.email)) {
+        return "Enter a valid email address.";
+    }
+
+    if (rules.minAge > 0) {
+        if (rules.ageVerification == "checkbox") {
+            if (!input.ageConfirmed)
+                return std::format("You must confirm you are at least {} years old.", rules.minAge);
+        } else {
+            int by = 0, bm = 0, bd = 0;
+            if (!ParseIsoDate(input.birthDate, by, bm, bd))
+                return "Enter a valid date of birth.";
+            if (by > todayYear || (by == todayYear && (bm > todayMonth || (bm == todayMonth && bd > todayDay))))
+                return "Enter a valid date of birth.";
+            int age = todayYear - by;
+            if (todayMonth < bm || (todayMonth == bm && todayDay < bd))
+                age--;
+            if (age < rules.minAge)
+                return std::format("You must be at least {} years old to register.", rules.minAge);
+        }
+    }
+
+    if (rules.tosEnabled && !input.tosAccepted)
+        return "You must agree to the Terms of Service.";
+    if (rules.privacyEnabled && !input.privacyAccepted)
+        return "You must agree to the Privacy Policy.";
+    if (rules.rulesEnabled && !input.rulesAccepted)
+        return "You must agree to the server rules.";
+
+    return "";
+}
+
+std::string ValidateRegistration(Registry *reg, const RegistrationInput &input) {
+    std::time_t now = std::time(nullptr);
+    std::tm utc {};
+#ifdef _WIN32
+    gmtime_s(&utc, &now);
+#else
+    gmtime_r(&now, &utc);
+#endif
+    return ValidateRegistration(GetRegistrationRules(reg), input,
+                                utc.tm_year + 1900, utc.tm_mon + 1, utc.tm_mday);
+}
+
+bool RecordRegistrationMetadata(EmuDb *master, int64_t userId, Registry *reg, const RegistrationInput &input) {
+    if (master == nullptr || master->Fail() || userId <= 0)
+        return false;
+    const RegistrationRules rules = GetRegistrationRules(reg);
+
+    std::string storedBirthDate;
+    if (rules.minAge > 0 && rules.ageVerification == "dob_store") {
+        int y = 0, m = 0, d = 0;
+        if (ParseIsoDate(input.birthDate, y, m, d))
+            storedBirthDate = input.birthDate;
+    }
+
+    const int64_t tosVer = (rules.tosEnabled && input.tosAccepted) ? rules.tosVersion : 0;
+    const int64_t privVer = (rules.privacyEnabled && input.privacyAccepted) ? rules.privacyVersion : 0;
+    const bool hasLegal = tosVer > 0 || privVer > 0;
+
+    Statement stmt = master->PrepareStatement(
+        "UPDATE User SET "
+        "Email = CASE WHEN ? != '' THEN ? ELSE Email END, "
+        "EmailVerified = CASE WHEN ? != '' THEN 0 ELSE EmailVerified END, "
+        "BirthDate = CASE WHEN ? != '' THEN ? ELSE BirthDate END, "
+        "TosAcceptedVersion = ?, "
+        "PrivacyAcceptedVersion = ?, "
+        "LegalAcceptedAt = CASE WHEN ? THEN unixepoch() ELSE LegalAcceptedAt END "
+        "WHERE Id = ?;"
+    );
+    stmt.Bind(1, input.email);
+    stmt.Bind(2, input.email);
+    stmt.Bind(3, input.email);
+    stmt.Bind(4, storedBirthDate);
+    stmt.Bind(5, storedBirthDate);
+    stmt.Bind(6, tosVer);
+    stmt.Bind(7, privVer);
+    stmt.Bind(8, hasLegal ? 1 : 0);
+    stmt.Bind(9, userId);
+    if (stmt.Step() != SQLITE_DONE)
+        return false;
+    master->MarkDirty();
+    return true;
+}
+
+bool NeedsLegalReacceptance(EmuDb *master, Registry *reg, int64_t userId) {
+    if (master == nullptr || master->Fail() || userId <= 0)
+        return false;
+    const RegistrationRules rules = GetRegistrationRules(reg);
+    if (!rules.tosEnabled && !rules.privacyEnabled)
+        return false;
+
+    Statement stmt = master->PrepareStatement(
+        "SELECT COALESCE(TosAcceptedVersion, 0), COALESCE(PrivacyAcceptedVersion, 0) FROM User WHERE Id = ?;"
+    );
+    stmt.Bind(1, userId);
+    if (stmt.Step() != SQLITE_ROW)
+        return false;
+
+    const int64_t acceptedTos = stmt.GetInt64FromColumnIndex(0);
+    const int64_t acceptedPrivacy = stmt.GetInt64FromColumnIndex(1);
+    if (rules.tosEnabled && acceptedTos < rules.tosVersion)
+        return true;
+    if (rules.privacyEnabled && acceptedPrivacy < rules.privacyVersion)
+        return true;
+    return false;
+}
+
+bool AcceptCurrentLegal(EmuDb *master, Registry *reg, int64_t userId) {
+    if (master == nullptr || master->Fail() || userId <= 0)
+        return false;
+    const RegistrationRules rules = GetRegistrationRules(reg);
+    Statement stmt = master->PrepareStatement(
+        "UPDATE User SET "
+        "TosAcceptedVersion = CASE WHEN ? THEN ? ELSE TosAcceptedVersion END, "
+        "PrivacyAcceptedVersion = CASE WHEN ? THEN ? ELSE PrivacyAcceptedVersion END, "
+        "LegalAcceptedAt = unixepoch() "
+        "WHERE Id = ?;"
+    );
+    stmt.Bind(1, rules.tosEnabled ? 1 : 0);
+    stmt.Bind(2, rules.tosVersion);
+    stmt.Bind(3, rules.privacyEnabled ? 1 : 0);
+    stmt.Bind(4, rules.privacyVersion);
+    stmt.Bind(5, userId);
+    if (stmt.Step() != SQLITE_DONE)
+        return false;
+    master->MarkDirty();
+    return true;
 }
 
 }

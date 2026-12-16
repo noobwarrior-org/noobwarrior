@@ -2116,6 +2116,77 @@ int LuaState::Open() {
         EmuDb *db = mCore->GetEmuDbManager()->GetMasterDatabase();
         return db != nullptr && !db->Fail() && AuthUtil::UseInviteKey(db, code, newUserId);
     });
+    coreLib.set_function("GetRegistrationRules", [this](sol::this_state state) -> sol::table {
+        sol::state_view lua(state);
+        AuthUtil::RegistrationRules r = AuthUtil::GetRegistrationRules(mCore->GetRegistry());
+        sol::table tbl = lua.create_table();
+        tbl["min_age"] = r.minAge;
+        tbl["age_verification"] = r.ageVerification;
+        tbl["username_min_length"] = r.usernameMinLength;
+        tbl["username_max_length"] = r.usernameMaxLength;
+        tbl["username_pattern"] = r.usernamePattern;
+        sol::table blocked = lua.create_table();
+        for (size_t i = 0; i < r.blockedUsernames.size(); i++)
+            blocked[i + 1] = r.blockedUsernames[i];
+        tbl["blocked_usernames"] = blocked;
+        tbl["password_min_length"] = r.passwordMinLength;
+        tbl["require_email"] = r.requireEmail;
+        tbl["require_email_verification"] = r.requireEmailVerification;
+        tbl["tos_enabled"] = r.tosEnabled;
+        tbl["tos_version"] = r.tosVersion;
+        tbl["privacy_enabled"] = r.privacyEnabled;
+        tbl["privacy_version"] = r.privacyVersion;
+        tbl["rules_enabled"] = r.rulesEnabled;
+        return tbl;
+    });
+    coreLib.set_function("GetDefaultRegistrationTemplates", [](sol::this_state state) -> sol::table {
+        sol::state_view lua(state);
+        sol::table tbl = lua.create_table();
+        tbl["tos"] = AuthUtil::DefaultTosTemplate();
+        tbl["privacy"] = AuthUtil::DefaultPrivacyTemplate();
+        tbl["rules"] = AuthUtil::DefaultRulesTemplate();
+        sol::table blocked = lua.create_table();
+        const auto &defBlocked = AuthUtil::DefaultBlockedUsernames();
+        for (size_t i = 0; i < defBlocked.size(); i++)
+            blocked[i + 1] = defBlocked[i];
+        tbl["blocked_usernames"] = blocked;
+        return tbl;
+    });
+    coreLib.set_function("ValidateRegistration", [this](sol::this_state state, sol::table inputTbl) -> std::tuple<sol::object, std::string> {
+        AuthUtil::RegistrationInput input;
+        input.username = inputTbl.get_or("username", std::string());
+        input.password = inputTbl.get_or("password", std::string());
+        input.email = inputTbl.get_or("email", std::string());
+        input.ageConfirmed = inputTbl.get_or("age_confirmed", false);
+        input.birthDate = inputTbl.get_or("birth_date", std::string());
+        input.tosAccepted = inputTbl.get_or("tos_accepted", false);
+        input.privacyAccepted = inputTbl.get_or("privacy_accepted", false);
+        input.rulesAccepted = inputTbl.get_or("rules_accepted", false);
+        std::string problem = AuthUtil::ValidateRegistration(mCore->GetRegistry(), input);
+        if (!problem.empty())
+            return { sol::lua_nil, problem };
+        return { sol::make_object(state, true), "" };
+    });
+    coreLib.set_function("RecordRegistrationMetadata", [this](int64_t userId, sol::table inputTbl) -> bool {
+        EmuDb *db = mCore->GetEmuDbManager()->GetMasterDatabase();
+        if (db == nullptr || db->Fail())
+            return false;
+        AuthUtil::RegistrationInput input;
+        input.email = inputTbl.get_or("email", std::string());
+        input.birthDate = inputTbl.get_or("birth_date", std::string());
+        input.tosAccepted = inputTbl.get_or("tos_accepted", false);
+        input.privacyAccepted = inputTbl.get_or("privacy_accepted", false);
+        input.rulesAccepted = inputTbl.get_or("rules_accepted", false);
+        return AuthUtil::RecordRegistrationMetadata(db, userId, mCore->GetRegistry(), input);
+    });
+    coreLib.set_function("NeedsLegalReacceptance", [this](int64_t userId) -> bool {
+        EmuDb *db = mCore->GetEmuDbManager()->GetMasterDatabase();
+        return AuthUtil::NeedsLegalReacceptance(db, mCore->GetRegistry(), userId);
+    });
+    coreLib.set_function("AcceptCurrentLegal", [this](int64_t userId) -> bool {
+        EmuDb *db = mCore->GetEmuDbManager()->GetMasterDatabase();
+        return AuthUtil::AcceptCurrentLegal(db, mCore->GetRegistry(), userId);
+    });
     coreLib.set_function("IsValidEmail", [](const std::string &address) -> bool {
         return EmailSender::IsValidAddress(address);
     });
