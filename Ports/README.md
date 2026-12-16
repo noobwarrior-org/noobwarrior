@@ -19,7 +19,7 @@ Builds `noobwarrior-git` from the latest GitHub master. The build downloads the 
 ```sh
 sudo apt install build-essential devscripts debhelper cmake ninja-build pkgconf git git-lfs \
     libssl-dev libglib2.0-dev libsecret-1-dev libssh2-1-dev libbz2-dev liblzma-dev libgl-dev \
-    qt6-base-dev qt6-multimedia-dev
+    qt6-base-dev qt6-multimedia-dev qt6-svg-dev
 Ports/Debian/build.sh
 ```
 
@@ -30,7 +30,7 @@ Needs GCC 14 or newer (Debian 13, Ubuntu 24.10+). The `.deb` ends up in `Ports/d
 ```sh
 sudo dnf install rpm-build systemd-rpm-macros cmake ninja-build gcc-c++ libstdc++-static git git-lfs \
     openssl-devel glib2-devel libsecret-devel libssh2-devel bzip2-devel xz-devel libglvnd-devel \
-    qt6-qtbase-devel qt6-qtmultimedia-devel
+    qt6-qtbase-devel qt6-qtmultimedia-devel qt6-qtsvg-devel
 Ports/RedHat/build.sh
 ```
 

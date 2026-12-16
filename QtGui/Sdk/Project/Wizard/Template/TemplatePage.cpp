@@ -23,6 +23,7 @@
 // Started on: 2/2/2026
 // Description:
 #include "TemplatePage.h"
+#include "../../../../Style/FluentIcon.h"
 #include <qobject.h>
 
 using namespace NoobWarrior;
@@ -40,5 +41,5 @@ QString TemplatePage::GetDescription() {
 }
 
 QIcon TemplatePage::GetIcon() {
-    return QIcon(":/images/silk/paper_64x64.png");
+    return FluentIcon("document");
 }

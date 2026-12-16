@@ -23,6 +23,7 @@
 // Started on: 5/30/2026
 // Description: Implements the Set type for ItemDialog
 #include "ItemDialog.h"
+#include "../../Style/FluentIcon.h"
 #include "ItemOpenSaveDialog.h"
 
 #include <QRegularExpressionValidator>
@@ -56,7 +57,7 @@ void ItemDialog::Set_AddFields() {
 
     mSet_AssetList = new ItemListWidget(nullptr, db);
     mSet_AssetList->SetOnContextMenuShown([this](QMenu* menu, ItemWidget* item) {
-        QAction* removeAction = menu->addAction(QIcon(":/images/silk/cross.png"), "Remove From List");
+        QAction* removeAction = menu->addAction(FluentIcon("dismiss"), "Remove From List");
         connect(removeAction, &QAction::triggered, [this, item]() {
             int64_t assetId = item->GetId();
             mSet_AssetList->Remove(item->GetType(), assetId);

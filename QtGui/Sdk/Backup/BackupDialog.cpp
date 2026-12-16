@@ -23,6 +23,7 @@
 // Started on: 11/3/2025
 // Description:
 #include "BackupDialog.h"
+#include "../../Style/FluentIcon.h"
 #include "Application.h"
 #include "BackupTask.h"
 #include "Sdk/Sdk.h"
@@ -48,7 +49,7 @@ BackupDialog::BackupDialog(QWidget *parent) : QDialog(parent),
     mItemType(ItemType::Universe)
 {
     setWindowTitle(tr("Backup from Roblox"));
-    setWindowIcon(QIcon(":/images/roblox_backup.png"));
+    setWindowIcon(FluentIcon("cloud_arrow_down"));
     setSizePolicy(QSizePolicy::Minimum, QSizePolicy::Minimum);
     InitWidgets();
 }

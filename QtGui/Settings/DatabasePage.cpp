@@ -25,6 +25,7 @@
 #include "DatabasePage.h"
 
 #include "../Application.h"
+#include "../Style/FluentIcon.h"
 
 #include <QGroupBox>
 #include <QComboBox>
@@ -70,5 +71,5 @@ const QString DatabasePage::GetDescription() {
 }
 
 const QIcon DatabasePage::GetIcon() {
-    return QIcon(":/images/silk/database.png");
+    return FluentIcon("database");
 }

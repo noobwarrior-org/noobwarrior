@@ -23,6 +23,7 @@
 // Started on: 2/2/2024
 // Description:
 #include "PluginListWidget.h"
+#include "../Style/FluentIcon.h"
 
 #include "../Application.h"
 #include <NoobWarrior/NoobWarrior.h>
@@ -158,7 +159,7 @@ void PluginListWidget::AddPlugin(const Plugin::Properties& props, bool locked) {
             icon = QIcon(pixmap);
     }
     if (icon.isNull())
-        icon = QIcon(":/images/silk/plugin.png");
+        icon = FluentIcon("puzzle_piece");
 
     QString fileName = FileNameOf(props);
     QString filePath = QString::fromStdString(props.FilePath.string());

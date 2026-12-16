@@ -23,6 +23,7 @@
 // Started on: 8/29/2026
 // Description: Standalone window that allows you to preview Roblox files by grouping Explorer and Properties widgets together
 #include "RobloxFilePreviewWindow.h"
+#include "../../Style/FluentIcon.h"
 #include <NoobWarrior/EmuDb/EmuDbManager.h>
 #include "Application.h"
 
@@ -57,7 +58,7 @@ RobloxFilePreviewWindow::RobloxFilePreviewWindow(std::unique_ptr<Roblox::RobloxF
 {
     setAttribute(Qt::WA_DeleteOnClose);
     setWindowTitle(QString("%1[*] - Preview").arg(QFileInfo(filePath).fileName()));
-    setWindowIcon(QIcon(":/images/silk/zoom.png"));
+    setWindowIcon(FluentIcon("document_search"));
     resize(1180, 760);
     setDockNestingEnabled(true);
 
@@ -92,7 +93,7 @@ RobloxFilePreviewWindow::RobloxFilePreviewWindow(std::unique_ptr<Roblox::RobloxF
     splitDockWidget(mExplorerDock, mPropertiesDock, Qt::Vertical);
 
     QMenu* fileMenu = menuBar()->addMenu("&File");
-    QAction* save = fileMenu->addAction(QIcon(":/images/silk/disk.png"), "Save");
+    QAction* save = fileMenu->addAction(FluentIcon("save"), "Save");
     save->setShortcut(QKeySequence::Save);
     QAction* saveAs = fileMenu->addAction("Save As...");
     connect(save, &QAction::triggered, [this]() { Save(mFilePath); });
@@ -104,10 +105,10 @@ RobloxFilePreviewWindow::RobloxFilePreviewWindow(std::unique_ptr<Roblox::RobloxF
     });
 
     QMenu* editMenu = menuBar()->addMenu("&Edit");
-    mUndoAction = editMenu->addAction(QIcon(":/images/silk/arrow_undo.png"), "Undo");
+    mUndoAction = editMenu->addAction(FluentIcon("arrow_undo"), "Undo");
     mUndoAction->setShortcuts(QKeySequence::Undo);
     mUndoAction->setEnabled(false);
-    mRedoAction = editMenu->addAction(QIcon(":/images/silk/arrow_redo.png"), "Redo");
+    mRedoAction = editMenu->addAction(FluentIcon("arrow_redo"), "Redo");
     mRedoAction->setShortcuts(QKeySequence::Redo);
     mRedoAction->setEnabled(false);
     connect(mUndoAction, &QAction::triggered, this, [this]() { ApplyHistory(false); });

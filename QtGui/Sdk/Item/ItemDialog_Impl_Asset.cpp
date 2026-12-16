@@ -23,6 +23,7 @@
 // Started on: 3/25/2026
 // Description: An unholy abomination that implements the Asset type for ItemDialog
 #include "ItemDialog.h"
+#include "../../Style/FluentIcon.h"
 #include "ItemOpenSaveDialog.h"
 #include "AssetDataFileType.h"
 #include "Sdk/CreatorInfoWidget.h"
@@ -199,8 +200,8 @@ void ItemDialog::Asset_AddFields() {
         QPoint globalPos = mAsset_DataView->viewport()->mapToGlobal(point);
 
         QMenu myMenu;
-        QAction* save = myMenu.addAction(QIcon(":/images/silk/disk.png"), "Export");
-        QAction* del = myMenu.addAction(QIcon(":/images/silk/cross.png"), "Delete");
+        QAction* save = myMenu.addAction(FluentIcon("arrow_download"), "Export");
+        QAction* del = myMenu.addAction(FluentIcon("delete"), "Delete");
 
         connect(save, &QAction::triggered, [this, index]() {
             if (!mId.has_value()) {
@@ -367,8 +368,8 @@ void ItemDialog::Asset_AddFields() {
     // A saved asset can be looked at in 3D and given a rendered thumbnail.
     if (mId.has_value()) {
         auto *renderRow = new QHBoxLayout();
-        auto *previewButton = new QPushButton(QIcon(":/images/silk/zoom.png"), "Preview in 3D");
-        auto *thumbnailButton = new QPushButton(QIcon(":/images/silk/camera.png"), "Render Thumbnail");
+        auto *previewButton = new QPushButton(FluentIcon("eye"), "Preview in 3D");
+        auto *thumbnailButton = new QPushButton(FluentIcon("camera"), "Render Thumbnail");
         thumbnailButton->setToolTip("Render this asset and keep the picture as its thumbnail");
         connect(previewButton, &QPushButton::clicked, [this]() {
             auto *dialog = new QDialog(this);
@@ -473,7 +474,7 @@ void ItemDialog::Asset_AddFields_Place() {
             return;
 
         QMenu menu;
-        QAction* del = menu.addAction(QIcon(":/images/silk/cross.png"), "Remove Thumbnail");
+        QAction* del = menu.addAction(FluentIcon("dismiss"), "Remove Thumbnail");
         connect(del, &QAction::triggered, [this, item]() {
             int64_t thumbnailId = item->data(Qt::UserRole).toLongLong();
             bool isPendingAdd = item->data(Qt::UserRole + 1).toBool();
@@ -708,7 +709,7 @@ void ItemDialog::Asset_AddFields_MediaPreview() {
     mAsset_MediaSeekSlider->setRange(0, 0);
 
     auto *volumeIcon = new QLabel();
-    volumeIcon->setPixmap(QPixmap(":/images/silk/sound.png"));
+    volumeIcon->setPixmap(FluentIcon("speaker_2").pixmap(16, 16));
     mAsset_MediaVolumeSlider = new QSlider(Qt::Horizontal);
     mAsset_MediaVolumeSlider->setRange(0, 100);
     mAsset_MediaVolumeSlider->setValue(100);

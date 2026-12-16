@@ -24,6 +24,7 @@
 // Description:
 #include "AccountsPage.h"
 #include "Application.h"
+#include "Style/FluentIcon.h"
 #include "Dialog/AuthTokenDialog.h"
 #include "OnlineWindow/MasterLoginDialog.h"
 
@@ -312,10 +313,10 @@ QWidget* AccountsPage::BuildRobloxSection() {
         int idx = primary->data().toInt();
 
         QMenu menu(this);
-        QAction* setActive = menu.addAction(QIcon(":/images/silk/user_go.png"), "Set as active account");
-        QAction* signOut = menu.addAction(QIcon(":/images/silk/cross.png"), "Use no account (sign out)");
+        QAction* setActive = menu.addAction(FluentIcon("person_arrow_right"), "Set as active account");
+        QAction* signOut = menu.addAction(FluentIcon("sign_out"), "Use no account (sign out)");
         menu.addSeparator();
-        QAction* del = menu.addAction(QIcon(":/images/silk/user_delete.png"), "Delete account");
+        QAction* del = menu.addAction(FluentIcon("person_delete"), "Delete account");
 
         connect(setActive, &QAction::triggered, this, [this, idx]() {
             RbxKeychain* auth = gApp->GetCore()->GetRbxKeychain();
@@ -400,10 +401,10 @@ QWidget* AccountsPage::BuildMasterSection() {
         int idx = primary->data().toInt();
 
         QMenu menu(this);
-        QAction* setActive = menu.addAction(QIcon(":/images/silk/user_go.png"), "Set as active account");
-        QAction* signOut = menu.addAction(QIcon(":/images/silk/cross.png"), "Use no account (sign out)");
+        QAction* setActive = menu.addAction(FluentIcon("person_arrow_right"), "Set as active account");
+        QAction* signOut = menu.addAction(FluentIcon("sign_out"), "Use no account (sign out)");
         menu.addSeparator();
-        QAction* remove = menu.addAction(QIcon(":/images/silk/user_delete.png"), "Remove account");
+        QAction* remove = menu.addAction(FluentIcon("person_delete"), "Remove account");
 
         connect(setActive, &QAction::triggered, this, [this, idx]() {
             MasterKeychain* kc = gApp->GetCore()->GetMasterKeychain();
@@ -525,7 +526,7 @@ QWidget* AccountsPage::BuildEmuSection() {
         int idx = primary->data().toInt();
 
         QMenu menu(this);
-        QAction* remove = menu.addAction(QIcon(":/images/silk/user_delete.png"), "Forget this login");
+        QAction* remove = menu.addAction(FluentIcon("person_delete"), "Forget this login");
         connect(remove, &QAction::triggered, this, [this, idx]() {
             EmuKeychain* kc = gApp->GetCore()->GetEmuKeychain();
             if (idx >= static_cast<int>(kc->GetAccounts().size()))
@@ -551,7 +552,7 @@ void AccountsPage::RefreshRobloxAccounts() {
         hidden->setData(i);
         QList<QStandardItem*> row;
         row << hidden
-            << new QStandardItem(QIcon(auth->GetActiveAccount() == &acc ? ":/images/silk/tick.png" : ""), "")
+            << new QStandardItem(auth->GetActiveAccount() == &acc ? FluentIcon("checkmark") : QIcon(), "")
             << new QStandardItem(acc.Id > -1 ? QString::number(acc.Id) : "N/A")
             << new QStandardItem(!acc.Name.empty() ? QString::fromStdString(acc.Name) : "N/A")
             << new QStandardItem(auth->HasAccountExpired(acc) ? "Yes" : "No");
@@ -569,7 +570,7 @@ void AccountsPage::RefreshMasterAccounts() {
         hidden->setData(i);
         QList<QStandardItem*> row;
         row << hidden
-            << new QStandardItem(QIcon(kc->GetActiveAccount() == &acc ? ":/images/silk/tick.png" : ""), "")
+            << new QStandardItem(kc->GetActiveAccount() == &acc ? FluentIcon("checkmark") : QIcon(), "")
             << new QStandardItem(!acc.Name.empty() ? QString::fromStdString(acc.Name) : "N/A")
             << new QStandardItem(QString::fromStdString(acc.Url));
         mMasterModel->appendRow(row);
@@ -603,5 +604,5 @@ const QString AccountsPage::GetDescription() {
 }
 
 const QIcon AccountsPage::GetIcon() {
-    return QIcon(":/images/silk/folder_user.png");
+    return FluentIcon("person_accounts");
 }

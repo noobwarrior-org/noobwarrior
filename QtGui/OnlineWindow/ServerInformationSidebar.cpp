@@ -23,6 +23,7 @@
 // Started on: 4/24/2026
 // Description: Details of the game server selected in the server list
 #include "ServerInformationSidebar.h"
+#include "../Style/FluentIcon.h"
 #include "../Application.h"
 
 #include <QDateTime>
@@ -83,7 +84,7 @@ void ServerInformationSidebar::InitWidgets() {
     mAccessLabel = AddRow(form, "Access");
     mUptimeLabel = AddRow(form, "Announced");
 
-    mJoinButton = new QPushButton(QIcon(":/images/silk/controller.png"), "Join", mDetails);
+    mJoinButton = new QPushButton(FluentIcon("games"), "Join", mDetails);
     connect(mJoinButton, &QPushButton::clicked, this, [this]() {
         if (!mHasCurrent || mCurrent.EmulatorIp.isEmpty())
             return;

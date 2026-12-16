@@ -37,6 +37,7 @@
 #include "Sdk/Studio/RobloxFilePreviewWindow.h"
 #include "Sdk/Project/Wizard/ProjectWizard.h"
 #include "Application.h"
+#include "Style/FluentIcon.h"
 #include <NoobWarrior/EmuDb/EmuDbManager.h>
 #include "Dialog/AuthTokenDialog.h"
 #include "Dialog/AboutDialog.h"
@@ -84,19 +85,19 @@
 
 using namespace NoobWarrior;
 
-static QString GetIconFileFromItemType(ItemType type) {
+static QIcon GetIconFromItemType(ItemType type) {
     switch (type) {
-    case ItemType::Asset: return ":/images/silk/brick_add.png";
-    case ItemType::Badge: return ":/images/silk/medal_gold_add.png";
-    case ItemType::Bundle: return ":/images/silk/package_add.png";
-    case ItemType::DevProduct: return ":/images/silk/key_add.png";
-    case ItemType::Group: return ":/images/silk/group.png";
-    case ItemType::Outfit: return ":/images/silk/user_female.png";
-    case ItemType::Pass: return ":/images/silk/vcard_add.png";
-    case ItemType::Set: return ":/images/silk/bricks.png";
-    case ItemType::Universe: return ":/images/silk/world_add.png";
-    case ItemType::User: return ":/images/silk/user_add.png";
-    default: return ":/images/silk/page_white.png";
+    case ItemType::Asset: return FluentIcon("cube_add");
+    case ItemType::Badge: return FluentIcon("ribbon_add");
+    case ItemType::Bundle: return FluentIcon("box_multiple");
+    case ItemType::DevProduct: return FluentIcon("key_multiple");
+    case ItemType::Group: return FluentIcon("people_team");
+    case ItemType::Outfit: return FluentIcon("clothes_hanger");
+    case ItemType::Pass: return FluentIcon("ticket_diagonal");
+    case ItemType::Set: return FluentIcon("cube_multiple");
+    case ItemType::Universe: return FluentIcon("globe_add");
+    case ItemType::User: return FluentIcon("person_add");
+    default: return FluentIcon("document");
     }
 };
 
@@ -633,22 +634,22 @@ void Sdk::AddRecentProject(const std::filesystem::path &path) {
 }
 
 void Sdk::InitMenus() {
-    mNewProjectAction = new QAction(QIcon(":/images/silk/page_white_add.png"), "New Project");
-    mOpenProjectAction = new QAction(QIcon(":/images/silk/page_white_edit.png"), "Open Project");
+    mNewProjectAction = new QAction(FluentIcon("document_add"), "New Project");
+    mOpenProjectAction = new QAction(FluentIcon("folder_open"), "Open Project");
 
-    mSaveProjectAction = new QAction(QIcon(":/images/silk/page_white_copy.png"), "Save Project");
+    mSaveProjectAction = new QAction(FluentIcon("save"), "Save Project");
     mSaveProjectAction->setObjectName("RequireProjectButton");
 
-    mSaveAsProjectAction = new QAction(QIcon(":/images/silk/page_white_copy.png"), "Save Project As...");
+    mSaveAsProjectAction = new QAction(FluentIcon("save_edit"), "Save Project As...");
     mSaveAsProjectAction->setObjectName("RequireProjectButton");
 
-    mBackupAction = new QAction(QIcon(":/images/roblox_backup.png"), "Backup from Roblox");
+    mBackupAction = new QAction(FluentIcon("cloud_arrow_down"), "Backup from Roblox");
     mBackupAction->setObjectName("RequireProjectButton");
 
-    mCloseProjectAction = new QAction(QIcon(":/images/silk/page_white_delete.png"), "Close Current Project");
+    mCloseProjectAction = new QAction(FluentIcon("document_dismiss"), "Close Current Project");
     mCloseProjectAction->setObjectName("RequireProjectButton");
 
-    mPublishAction = new QAction(QIcon(":/images/silk/world_add.png"), "Publish to Workshop...");
+    mPublishAction = new QAction(FluentIcon("cloud_arrow_up"), "Publish to Workshop...");
     mPublishAction->setObjectName("RequireProjectButton");
 
 #if !defined(__APPLE__) // disable this on mac since it creates fucky behaviors and crashes
@@ -680,20 +681,20 @@ void Sdk::InitMenus() {
     mFileMenu->addSeparator();
         mFileMenu->addAction(mCloseProjectAction);
     mFileMenu->addSeparator();
-        mOpenPreviewAction = new QAction(QIcon(":/images/silk/chart_organisation.png"), "Open Item in Explorer...");
+        mOpenPreviewAction = new QAction(FluentIcon("text_bullet_list_tree"), "Open Item in Explorer...");
         mOpenPreviewAction->setObjectName("RequireProjectButton");
-        mSavePreviewAction = new QAction(QIcon(":/images/silk/disk.png"), "Save Preview to Database");
-        mClosePreviewAction = new QAction(QIcon(":/images/silk/cross.png"), "Close Preview File");
+        mSavePreviewAction = new QAction(FluentIcon("save"), "Save Preview to Database");
+        mClosePreviewAction = new QAction(FluentIcon("dismiss"), "Close Preview File");
         mFileMenu->addAction(mOpenPreviewAction);
         mFileMenu->addAction(mSavePreviewAction);
         mFileMenu->addAction(mClosePreviewAction);
     mFileMenu->addSeparator();
         mFileMenu->addAction(mExitAction);
 
-    mUndoAction = new QAction(QIcon(":/images/silk/arrow_undo.png"), "Undo", this);
+    mUndoAction = new QAction(FluentIcon("arrow_undo"), "Undo", this);
     mUndoAction->setShortcuts(QKeySequence::Undo);
     mUndoAction->setEnabled(false);
-    mRedoAction = new QAction(QIcon(":/images/silk/arrow_redo.png"), "Redo", this);
+    mRedoAction = new QAction(FluentIcon("arrow_redo"), "Redo", this);
     mRedoAction->setShortcuts(QKeySequence::Redo);
     mRedoAction->setEnabled(false);
     connect(mUndoAction, &QAction::triggered, this, [this]() { UndoFocusedProject(false); });
@@ -703,11 +704,11 @@ void Sdk::InitMenus() {
     mEditMenu->addAction(mUndoAction);
     mEditMenu->addAction(mRedoAction);
 
-    mItemBrowserViewAction = new QAction(QIcon(":/images/silk/application_view_icons.png"), "Content Browser");
-    mFileManagerViewAction = new QAction(QIcon(":/images/silk/folder_page.png"), "File Manager");
-    mPreviewDockViewAction = new QAction(QIcon(":/images/silk/chart_organisation.png"), "Explorer && Properties");
-    mOutputViewAction = new QAction(QIcon(":/images/silk/application_xp_terminal.png"), "Output");
-    mShellViewAction = new QAction(QIcon(":/images/silk/application_osx_terminal.png"), "Shell");
+    mItemBrowserViewAction = new QAction(FluentIcon("grid"), "Content Browser");
+    mFileManagerViewAction = new QAction(FluentIcon("folder"), "File Manager");
+    mPreviewDockViewAction = new QAction(FluentIcon("text_bullet_list_tree"), "Explorer && Properties");
+    mOutputViewAction = new QAction(FluentIcon("document_text"), "Output");
+    mShellViewAction = new QAction(FluentIcon("window_console"), "Shell");
 
     mViewMenu = menuBar()->addMenu(tr("&View"));
     mViewMenu->addAction(mItemBrowserViewAction);
@@ -722,15 +723,15 @@ void Sdk::InitMenus() {
 
     mToolsMenu = menuBar()->addMenu(tr("&Tools"));
 
-    mExecuteSqlAction = new QAction(QIcon(":/images/silk/database_gear.png"), "Execute SQL");
+    mExecuteSqlAction = new QAction(FluentIcon("database_lightning"), "Execute SQL");
     mExecuteSqlAction->setObjectName("RequireProjectButton");
     mToolsMenu->addAction(mExecuteSqlAction);
 
-    mScrubDataAction = new QAction(QIcon(":/images/silk/database_delete.png"), "Scrub Sensitive Data...");
+    mScrubDataAction = new QAction(FluentIcon("eraser"), "Scrub Sensitive Data...");
     mToolsMenu->addAction(mScrubDataAction);
 
     // Works without a project: it previews files straight from disk, no database involved.
-    mPreviewFileAction = new QAction(QIcon(":/images/silk/zoom.png"), "Preview Roblox File...");
+    mPreviewFileAction = new QAction(FluentIcon("document_search"), "Preview Roblox File...");
     mToolsMenu->addAction(mPreviewFileAction);
 
     // mPluginsMenu = menuBar()->addMenu(tr("&Plugins"));
@@ -897,7 +898,7 @@ void Sdk::InitWidgets() {
     for (int i = 0; i < ItemTypeCount; i++) {
         ItemType itemType = static_cast<ItemType>(i);
         QString itemTypeName = QString::fromStdString(GetTableNameFromItemType(itemType));
-        auto itemTypeInsertAction = new QAction(QIcon(GetIconFileFromItemType(itemType)), itemTypeName, mInsertMenu);
+        auto itemTypeInsertAction = new QAction(GetIconFromItemType(itemType), itemTypeName, mInsertMenu);
         itemTypeInsertAction->setObjectName("RequireProjectButton");
         mInsertMenu->addAction(itemTypeInsertAction);
         connect(itemTypeInsertAction, &QAction::triggered, [this, itemType]() {

@@ -24,6 +24,7 @@
 // Description:
 #include "ServerEmulatorPage.h"
 #include "Application.h"
+#include "Style/FluentIcon.h"
 #include "Sdk/EmuDbComboBox.h"
 
 #include <NoobWarrior/NoobWarrior.h>
@@ -205,7 +206,7 @@ const QString ServerEmulatorPage::GetDescription() {
 }
 
 const QIcon ServerEmulatorPage::GetIcon() {
-    return QIcon(":/images/silk/drive_web.png");
+    return FluentIcon("server");
 }
 
 void ServerEmulatorPage::Deserialize(Registry* reg) {

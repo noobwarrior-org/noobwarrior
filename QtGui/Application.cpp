@@ -26,6 +26,7 @@
 #include <cpr/cpr.h>
 
 #include "Application.h"
+#include "Style/FluentIcon.h"
 #include "LoadingDialog.h"
 #include "Sdk/OutputDockWidget.h"
 #include "OnlineWindow/MasterServerStore.h"
@@ -192,7 +193,7 @@ int Application::Run() {
         robloxProcessesAction->setDisabled(true);
     */
     mTrayMenu->addSeparator();
-        QAction* openLauncherAction = mTrayMenu->addAction(QIcon(":/images/silk/application_view_list.png"), "Open Launcher", [this]() {
+        QAction* openLauncherAction = mTrayMenu->addAction(FluentIcon("apps_list"), "Open Launcher", [this]() {
             if (mLauncher == nullptr) {
                 mLauncher = new Launcher();
                 mLauncher->setAttribute(Qt::WA_DeleteOnClose);
@@ -205,7 +206,7 @@ int Application::Run() {
             }
         });
     mTrayMenu->addSeparator();
-        mTrayMenu->addAction(QIcon(":/images/silk/cross.png"), "Quit", [this]() {
+        mTrayMenu->addAction(FluentIcon("power"), "Quit", [this]() {
             RequestQuit();
         });
     mTrayIcon = new QSystemTrayIcon(this);

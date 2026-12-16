@@ -34,6 +34,7 @@
 #include "Dialog/SelectStudioVersionDialog.h"
 #include "ServerHost/HostServerDialog.h"
 #include "Shell/ShellWidget.h"
+#include "Style/FluentIcon.h"
 
 #include <memory>
 
@@ -45,7 +46,7 @@
 #include <QDesktopServices>
 
 #define ADD_BUTTONS(arr) for (int i = 0; i < NOOBWARRIOR_ARRAY_SIZE(arr); i++) { \
-    auto *button = CreateLauncherRow(QIcon((const char*)arr[i][2]), (const char*)arr[i][0], (const char*)arr[i][3], this); \
+    auto *button = CreateLauncherRow(FluentIcon((const char*)arr[i][2]), (const char*)arr[i][0], (const char*)arr[i][3], this); \
     QObject::connect(button, &QPushButton::clicked, [&, i]() { if (arr[i][1] != nullptr) ((void(*)(Launcher&))arr[i][1])(*this); else QMessageBox::critical(this, "Error", "This function is currently not supported!"); }); \
     frameGrid->addWidget(button); \
 }
@@ -178,7 +179,7 @@ static void LaunchShell(Launcher &launcher) {
     auto *shell = new ShellWidget(nullptr);
     shell->setAttribute(Qt::WA_DeleteOnClose);
     shell->setWindowTitle("Shell");
-    shell->setWindowIcon(QIcon(":/images/silk/application_osx_terminal.png"));
+    shell->setWindowIcon(FluentIcon("window_console"));
     shell->resize(760, 440);
     shell->show();
     shell->setFocus();
@@ -194,16 +195,16 @@ static const char* sCategoryNames[] = {
 };
 
 static const void* sPlay[][4] = {
-    {"Online", (void*)&ShowJoinServer, ":/images/silk/world.png", "Browse and join servers"},
-    {"Start Game Server", (void*)&ShowStartGame, ":/images/silk/controller.png", "Host a place for others to join"},
-    {"Launch App", (void*)&LaunchApp, ":/images/silk/application.png", "Open the Roblox app"}
+    {"Online", (void*)&ShowJoinServer, "globe", "Browse and join servers"},
+    {"Start Game Server", (void*)&ShowStartGame, "games", "Host a place for others to join"},
+    {"Launch App", (void*)&LaunchApp, "app_generic", "Open the Roblox app"}
 };
 
 static const void* sTools[][4] = {
-    {"Launch SDK", (void*)&LaunchDatabaseEditor, ":/images/sdk.png", "Edit databases and plugins"},
-    {"Launch Studio", (void*)&LaunchOfflineStudio, ":/images/silk/application_side_tree.png", "Open Roblox Studio offline"},
-    {"Traffic Inspector", (void*)&ShowTrafficInspector, ":/images/silk/monitor.png", "Inspect live emulator HTTP requests"},
-    {"Shell", (void*)&LaunchShell, ":/images/silk/application_osx_terminal.png", "Run noobWarrior commands"}
+    {"Launch SDK", (void*)&LaunchDatabaseEditor, "toolbox", "Edit databases and plugins"},
+    {"Launch Studio", (void*)&LaunchOfflineStudio, "window_dev_tools", "Open Roblox Studio offline"},
+    {"Traffic Inspector", (void*)&ShowTrafficInspector, "desktop_pulse", "Inspect live emulator HTTP requests"},
+    {"Shell", (void*)&LaunchShell, "window_console", "Run noobWarrior commands"}
     // {"Download Asset(s)", (void*)&ShowDownloadAssetDialog, ":/images/silk/page_save.png"},
     // {"Model/Place Explorer", nullptr, ":/images/silk/bricks.png"},
     // {"Scan Roblox Clients", nullptr, ":/images/silk/drive_magnify.png"},
@@ -213,11 +214,11 @@ static const void* sTools[][4] = {
 static const void* sApplication[][4] = {
     // WIP, uncomment these when they are completed for later
     // {"Lua Shell", nullptr, ":/images/lua16.png"},
-    {"Databases", (void*)&ShowDatabaseMenu, ":/images/silk/database.png", "Choose which databases are mounted"},
-    {"Plugins", (void*)&ShowPluginMenu, ":/images/silk/plugin.png", "Enable and order plugins"},
-    {"Player", (void*)&ShowLocalPlayer, ":/images/silk/user.png", "Change your avatar and identity"},
-    {"Settings", (void*)&ShowSettings, ":/images/silk/cog.png", "Configure noobWarrior"},
-    {"About", (void*)&ShowAboutDialog, ":/images/silk/help.png", "Version and credits"}
+    {"Databases", (void*)&ShowDatabaseMenu, "database", "Choose which databases are mounted"},
+    {"Plugins", (void*)&ShowPluginMenu, "puzzle_piece", "Enable and order plugins"},
+    {"Player", (void*)&ShowLocalPlayer, "person", "Change your avatar and identity"},
+    {"Settings", (void*)&ShowSettings, "settings", "Configure noobWarrior"},
+    {"About", (void*)&ShowAboutDialog, "question_circle", "Version and credits"}
 };
 
 Launcher::Launcher(QWidget *parent) : QDialog(parent),
@@ -327,7 +328,7 @@ Launcher::Launcher(QWidget *parent) : QDialog(parent),
     /*
     auto *button = new QPushButton(this);
     button->setText("whatever");
-    button->setIcon(QIcon(":/images/silk/vcard.png"));
+    button->setIcon(FluentIcon("contact_card"));
     button->setStyleSheet("text-align: left;");
     QObject::connect(button, &QPushButton::clicked, []() {
         

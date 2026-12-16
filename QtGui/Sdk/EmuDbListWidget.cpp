@@ -23,6 +23,7 @@
 // Started on: 2/2/2024
 // Description:
 #include "EmuDbListWidget.h"
+#include "../Style/FluentIcon.h"
 
 #include "../Application.h"
 #include <NoobWarrior/NoobWarrior.h>
@@ -50,7 +51,7 @@ QIcon EmuDbListWidget::IconFromData(const std::vector<unsigned char> &iconData) 
     const std::vector<unsigned char> fallback = EmuDb::GetDefaultIconData();
     if (pixmap.loadFromData(fallback.data(), static_cast<uint>(fallback.size())))
         return QIcon(pixmap);
-    return QIcon(":/images/silk/database.png");
+    return FluentIcon("database");
 }
 
 EmuDbListWidget::EmuDbListWidget(Mode mode, QWidget* parent) : QListWidget(parent),

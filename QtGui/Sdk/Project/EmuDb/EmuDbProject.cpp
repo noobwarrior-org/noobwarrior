@@ -23,6 +23,7 @@
 // Started on: 2/2/2026
 // Description:
 #include "EmuDbProject.h"
+#include "../../../Style/FluentIcon.h"
 #include "NoobWarrior/EmuDb/EmuDb.h"
 #include "Sdk/Sdk.h"
 #include "Application.h"
@@ -138,7 +139,7 @@ QString EmuDbProject::GetTitle() {
 }
 
 QIcon EmuDbProject::GetIcon() {
-    return QIcon(":/images/silk/database.png");
+    return FluentIcon("database");
 }
 
 bool EmuDbProject::IsDirty() {

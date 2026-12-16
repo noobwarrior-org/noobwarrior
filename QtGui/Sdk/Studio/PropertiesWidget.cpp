@@ -23,6 +23,7 @@
 // Started on: 8/29/2026
 // Description: A poor replication of Roblox Studio's Properties widget
 #include "PropertiesWidget.h"
+#include "../../Style/FluentIcon.h"
 #include "ExplorerWidget.h"
 
 #include "Sdk/Item/AssetDataFileType.h"
@@ -608,7 +609,7 @@ public:
         row->setSpacing(4);
 
         mPlayButton = new QToolButton(this);
-        mPlayButton->setIcon(QIcon(":/images/silk/control_play.png"));
+        mPlayButton->setIcon(FluentIcon("play"));
         mPlayButton->setAutoRaise(true);
         mPlayButton->setToolTip("Play");
         row->addWidget(mPlayButton);
@@ -660,8 +661,8 @@ private:
         mPlayer->setAudioOutput(mAudioOutput);
         connect(mPlayer, &QMediaPlayer::playbackStateChanged, this, [this](QMediaPlayer::PlaybackState state) {
             bool playing = state == QMediaPlayer::PlayingState;
-            mPlayButton->setIcon(QIcon(playing ? ":/images/silk/control_pause.png"
-                                               : ":/images/silk/control_play.png"));
+            mPlayButton->setIcon(playing ? FluentIcon("pause")
+                                               : FluentIcon("play"));
             mPlayButton->setToolTip(playing ? "Pause" : "Play");
         });
         connect(mPlayer, &QMediaPlayer::durationChanged, this, [this](qint64 duration) {

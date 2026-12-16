@@ -16,7 +16,8 @@ Build-Depends: debhelper-compat (= 13),
                liblzma-dev,
                libgl-dev,
                qt6-base-dev,
-               qt6-multimedia-dev
+               qt6-multimedia-dev,
+               qt6-svg-dev
 Standards-Version: 4.7.0
 Homepage: https://github.com/noobWarrior-org/noobWarrior
 Rules-Requires-Root: no

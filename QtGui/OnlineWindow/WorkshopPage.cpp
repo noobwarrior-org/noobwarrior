@@ -25,6 +25,7 @@
 #include <cpr/cpr.h>
 
 #include "WorkshopPage.h"
+#include "../Style/FluentIcon.h"
 #include "MasterHttp.h"
 #include "MasterServerStore.h"
 #include "../Application.h"
@@ -167,17 +168,17 @@ QWidget *WorkshopPage::BuildTopBar() {
     connect(mSearch, &QLineEdit::returnPressed, this, &WorkshopPage::FetchList);
     layout->addWidget(mSearch, 1);
 
-    auto *searchButton = new QPushButton(QIcon(":/images/silk/magnifier.png"), "Search", bar);
+    auto *searchButton = new QPushButton(FluentIcon("search"), "Search", bar);
     connect(searchButton, &QPushButton::clicked, this, &WorkshopPage::FetchList);
     layout->addWidget(searchButton);
 
-    auto *refreshButton = new QPushButton(QIcon(":/images/silk/arrow_refresh.png"), "Refresh", bar);
+    auto *refreshButton = new QPushButton(FluentIcon("arrow_clockwise"), "Refresh", bar);
     connect(refreshButton, &QPushButton::clicked, this, &WorkshopPage::FetchList);
     layout->addWidget(refreshButton);
 
     // Uploading runs as a chunked start/stream/end session driven by the master's own JavaScript;
     // hand that page to the browser rather than duplicating the protocol here.
-    mUploadButton = new QPushButton(QIcon(":/images/silk/package_add.png"), "Upload...", bar);
+    mUploadButton = new QPushButton(FluentIcon("arrow_upload"), "Upload...", bar);
     connect(mUploadButton, &QPushButton::clicked, this, [this]() {
         if (mMasterUrl.isEmpty())
             return;
@@ -241,11 +242,11 @@ QWidget *WorkshopPage::BuildDetails() {
     connect(mSubscribeButton, &QPushButton::clicked, this, [this]() { LaunchWorkshopAction("subscribe"); });
     buttons->addWidget(mSubscribeButton);
 
-    mDownloadButton = new QPushButton(QIcon(":/images/silk/package_go.png"), "Download", mDetails);
+    mDownloadButton = new QPushButton(FluentIcon("arrow_download"), "Download", mDetails);
     connect(mDownloadButton, &QPushButton::clicked, this, &WorkshopPage::Download);
     buttons->addWidget(mDownloadButton);
 
-    mDeleteButton = new QPushButton(QIcon(":/images/silk/package_delete.png"), "Delete", mDetails);
+    mDeleteButton = new QPushButton(FluentIcon("delete"), "Delete", mDetails);
     mDeleteButton->setVisible(false); // only shown once the item is known to be ours
     connect(mDeleteButton, &QPushButton::clicked, this, &WorkshopPage::DeleteSelected);
     buttons->addWidget(mDeleteButton);

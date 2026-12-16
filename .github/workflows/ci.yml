@@ -264,6 +264,7 @@ jobs:
             mingw-w64-clang-x86_64-openssl
             mingw-w64-clang-x86_64-qt6-base
             mingw-w64-clang-x86_64-qt6-multimedia
+            mingw-w64-clang-x86_64-qt6-svg
 
       - name: Cache CPM sources
         uses: actions/cache@v4

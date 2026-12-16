@@ -23,6 +23,7 @@
 // Started on: 11/27/2025
 // Description: Starting page for Database Editor
 #include "WelcomeWidget.h"
+#include "../Style/FluentIcon.h"
 
 #include "Sdk.h"
 #include "EmuDbListWidget.h"
@@ -229,7 +230,7 @@ void WelcomeWidget::InitDatabasesSection() {
     mDatabasesHint->setWordWrap(true);
     bottomLayout->addWidget(mDatabasesHint, 1);
 
-    mOpenFolderButton = new QPushButton(QIcon(":/images/silk/folder_database.png"),
+    mOpenFolderButton = new QPushButton(FluentIcon("folder_open"),
                                         "Open Databases Folder", bottomFrame);
     connect(mOpenFolderButton, &QPushButton::clicked, this, []() {
         std::filesystem::path dbDir = gApp->GetCore()->GetUserDataDir() / NW_PATH_DATABASES;
@@ -279,7 +280,7 @@ void WelcomeWidget::RefreshRecent() {
 
         QString title = exists ? QString::fromStdString(EmuDb::ProbeTitle(fsPath)) : QString();
         QIcon icon = exists ? EmuDbListWidget::IconFromData(EmuDb::ProbeIcon(fsPath))
-                            : QIcon(":/images/silk/database_error.png");
+                            : FluentIcon("database_warning");
         
         auto* item = new QListWidgetItem(icon, info.fileName(), mRecentList);
         item->setData(RecentPathRole, path);
@@ -334,11 +335,11 @@ void WelcomeWidget::OnRecentContextMenu(const QPoint &pos) {
     QMenu menu(this);
 
     if (!path.isEmpty()) {
-        QAction* openAction = menu.addAction(QIcon(":/images/silk/database_go.png"), "Open");
+        QAction* openAction = menu.addAction(FluentIcon("database_arrow_right"), "Open");
         connect(openAction, &QAction::triggered, this, [this, path]() { OpenPath(path, true); });
         openAction->setEnabled(mSdk != nullptr);
 
-        QAction* folderAction = menu.addAction(QIcon(":/images/silk/folder_database.png"),
+        QAction* folderAction = menu.addAction(FluentIcon("folder_open"),
                                                "Open Containing Folder");
         connect(folderAction, &QAction::triggered, this, [path]() {
             QDesktopServices::openUrl(QUrl::fromLocalFile(QFileInfo(path).absolutePath()));
@@ -347,7 +348,7 @@ void WelcomeWidget::OnRecentContextMenu(const QPoint &pos) {
 
         menu.addSeparator();
 
-        QAction* removeAction = menu.addAction(QIcon(":/images/silk/database_delete.png"),
+        QAction* removeAction = menu.addAction(FluentIcon("dismiss"),
                                                "Remove from Recent List");
         connect(removeAction, &QAction::triggered, this, [this, path]() { RemoveRecentEntry(path); });
     }

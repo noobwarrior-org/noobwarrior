@@ -23,6 +23,7 @@
 // Started on: 11/30/2025
 // Description:
 #include "ItemListWidget.h"
+#include "../../Style/FluentIcon.h"
 #include "ItemWidget.h"
 #include "Sdk/Item/ItemWidget.h"
 #include "Sdk/Item/AssetDataFileType.h"
@@ -98,11 +99,11 @@ ItemListWidget::ItemListWidget(QWidget *parent, EmuDb* db) : QListWidget(parent)
         item->Configure();
     };
     mOnContextMenuShown = [this](QMenu* menu, ItemWidget* item) {
-        QAction* config = menu->addAction(QIcon(":/images/silk/cog.png"), "Configure Item");
-        QAction* copyId = menu->addAction(QIcon(":/images/silk/page_white_copy.png"), "Copy ID");
+        QAction* config = menu->addAction(FluentIcon("settings"), "Configure Item");
+        QAction* copyId = menu->addAction(FluentIcon("copy"), "Copy ID");
 
         if (item && item->GetType() == ItemType::Asset) {
-            QAction* download = menu->addAction(QIcon(":/images/silk/disk.png"), "Export Asset Data");
+            QAction* download = menu->addAction(FluentIcon("arrow_download"), "Export Asset Data");
             connect(download, &QAction::triggered, [this]() {
                 DownloadSelectedAssetData();
             });
@@ -115,7 +116,7 @@ ItemListWidget::ItemListWidget(QWidget *parent, EmuDb* db) : QListWidget(parent)
                     previewType = static_cast<Roblox::AssetType>(typeStmt.GetIntFromColumnIndex(0));
             }
             if (IsPreviewableAssetType(previewType)) {
-                QAction* preview = menu->addAction(QIcon(":/images/silk/zoom.png"), "Preview");
+                QAction* preview = menu->addAction(FluentIcon("eye"), "Preview");
                 connect(preview, &QAction::triggered, [this, item]() {
                     // Re-resolve through the owning project on every use; mLastOptions.Database
                     // outlives the project's EmuDb.
@@ -137,12 +138,12 @@ ItemListWidget::ItemListWidget(QWidget *parent, EmuDb* db) : QListWidget(parent)
         }
 
         menu->addSeparator();
-        QAction* copy = menu->addAction(QIcon(":/images/silk/page_copy.png"), "Copy");
-        QAction* cut = menu->addAction(QIcon(":/images/silk/cut.png"), "Cut");
+        QAction* copy = menu->addAction(FluentIcon("copy"), "Copy");
+        QAction* cut = menu->addAction(FluentIcon("cut"), "Cut");
 
         menu->addSeparator();
-        QAction* del = menu->addAction(QIcon(":/images/silk/cross.png"), "Delete Item");
-        QAction* rename = menu->addAction(QIcon(":/images/silk/pencil.png"), "Rename");
+        QAction* del = menu->addAction(FluentIcon("delete"), "Delete Item");
+        QAction* rename = menu->addAction(FluentIcon("rename"), "Rename");
 
         connect(copyId, &QAction::triggered, [this, item]() {
             QClipboard* clipboard = QApplication::clipboard();
@@ -480,7 +481,7 @@ void ItemListWidget::ShowContextMenu(QPoint point) {
         // Right-clicked a blank area: offer paste only (and only when there's something to paste).
         if (sClipboard.empty())
             return;
-        QAction* paste = menu.addAction(QIcon(":/images/silk/paste_plain.png"), "Paste");
+        QAction* paste = menu.addAction(FluentIcon("clipboard_paste"), "Paste");
         connect(paste, &QAction::triggered, [this]() { PasteItems(); });
     }
 

@@ -23,6 +23,7 @@
 // Started on: 11/6/2025
 // Description: Window that contains features that the master server can present
 #include "OnlineWindow.h"
+#include "../Style/FluentIcon.h"
 #include "DirectConnectDialog.h"
 
 #include <QAction>
@@ -45,14 +46,14 @@ void OnlineWindow::InitWidgets() {
     mToolBar->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
     addToolBar(mToolBar);
 
-    QAction *directConnect = mToolBar->addAction(QIcon(":/images/silk/connect.png"), "Direct Connect");
+    QAction *directConnect = mToolBar->addAction(FluentIcon("plug_connected"), "Direct Connect");
     connect(directConnect, &QAction::triggered, this, []() {
         DirectConnectDialog dialog;
         dialog.exec();
     });
 
-    QAction *addMaster = mToolBar->addAction(QIcon(":/images/silk/server_add.png"), "Add Master Server");
-    mRefreshAction = mToolBar->addAction(QIcon(":/images/silk/arrow_refresh.png"), "Refresh");
+    QAction *addMaster = mToolBar->addAction(FluentIcon("globe_add"), "Add Master Server");
+    mRefreshAction = mToolBar->addAction(FluentIcon("arrow_clockwise"), "Refresh");
     connect(mRefreshAction, &QAction::triggered, this, &OnlineWindow::RefreshCurrentPage);
 
     // Central area: one page per sidebar node kind, all pointed at the selected master.

@@ -23,6 +23,7 @@
 // Started on: 8/29/2026
 // Description: A poor replication of Roblox Studio's Explorer widget
 #include "ExplorerWidget.h"
+#include "../../Style/FluentIcon.h"
 
 #include <NoobWarrior/Roblox/FileFormat/BinaryFormat/BinaryRobloxFile.h>
 #include <NoobWarrior/Roblox/FileFormat/DataTypes/DataTypes.h>
@@ -198,7 +199,7 @@ QIcon NoobWarrior::StudioIconForClassName(const std::string& className, bool isS
         break;
 #endif
     }
-    return QIcon(":/images/silk/shape_square.png");
+    return FluentIcon("square");
 }
 
 ExplorerWidget::ExplorerWidget(QWidget* parent) : QWidget(parent) {
@@ -461,10 +462,10 @@ void ExplorerWidget::ShowContextMenu(const QPoint& point) {
         if (!mOpenMenuEnabled)
             return;
         QMenu openMenu;
-        QAction* fromDb = openMenu.addAction(QIcon(":/images/silk/database_gear.png"),
+        QAction* fromDb = openMenu.addAction(FluentIcon("database"),
                                              "Open from Database...");
         connect(fromDb, &QAction::triggered, [this]() { emit OpenFromDatabaseRequested(); });
-        QAction* fromFile = openMenu.addAction(QIcon(":/images/silk/folder_page.png"),
+        QAction* fromFile = openMenu.addAction(FluentIcon("folder_open"),
                                                "Open from File...");
         connect(fromFile, &QAction::triggered, [this]() { emit OpenFromFileRequested(); });
         openMenu.exec(mTree->mapToGlobal(point));
@@ -574,25 +575,25 @@ void ExplorerWidget::ShowContextMenu(const QPoint& point) {
     QMenu menu;
 
     if (IsFileRoot(instance)) {
-        QAction* saveFile = menu.addAction(QIcon(":/images/silk/disk.png"), "Save File");
+        QAction* saveFile = menu.addAction(FluentIcon("save"), "Save File");
         connect(saveFile, &QAction::triggered,
                 [this, clickedFile]() { emit FileSaveRequested(clickedFile); });
-        QAction* closeFile = menu.addAction(QIcon(":/images/silk/cross.png"), "Close File");
+        QAction* closeFile = menu.addAction(FluentIcon("dismiss"), "Close File");
         connect(closeFile, &QAction::triggered,
                 [this, clickedFile]() { emit FileCloseRequested(clickedFile); });
         menu.addSeparator();
     }
 
-    QAction* cut = menu.addAction(QIcon(":/images/silk/cut.png"), "Cut");
+    QAction* cut = menu.addAction(FluentIcon("cut"), "Cut");
     cut->setEnabled(!targets.isEmpty());
     connect(cut, &QAction::triggered, [&]() {
         sExplorerClipboard = snapshotTargets();
         deleteTargets("Cut");
     });
-    QAction* copy = menu.addAction(QIcon(":/images/silk/page_copy.png"), "Copy");
+    QAction* copy = menu.addAction(FluentIcon("copy"), "Copy");
     copy->setEnabled(!targets.isEmpty());
     connect(copy, &QAction::triggered, [&]() { sExplorerClipboard = snapshotTargets(); });
-    QAction* pasteInto = menu.addAction(QIcon(":/images/silk/paste_plain.png"), "Paste Into");
+    QAction* pasteInto = menu.addAction(FluentIcon("clipboard_paste"), "Paste Into");
     pasteInto->setEnabled(!sExplorerClipboard.empty());
     connect(pasteInto, &QAction::triggered, [&]() {
         const std::vector<size_t> parentPath = InstancePathOf(clickedFile, instance);
@@ -627,7 +628,7 @@ void ExplorerWidget::ShowContextMenu(const QPoint& point) {
             mTree->setCurrentItem(pastedItems.first(), 0, QItemSelectionModel::NoUpdate);
         emit TreeEdited(clickedFile);
     });
-    QAction* duplicate = menu.addAction(QIcon(":/images/silk/page_white_copy.png"), "Duplicate");
+    QAction* duplicate = menu.addAction(FluentIcon("copy_add"), "Duplicate");
     duplicate->setEnabled(!targets.isEmpty());
     connect(duplicate, &QAction::triggered, [&]() {
         ChangeHistory::ScopedRecording rec(historyFor(clickedFile), "Duplicate");
@@ -662,10 +663,10 @@ void ExplorerWidget::ShowContextMenu(const QPoint& point) {
         }
         rec.Commit();
     });
-    QAction* del = menu.addAction(QIcon(":/images/silk/cross.png"), "Delete");
+    QAction* del = menu.addAction(FluentIcon("delete"), "Delete");
     del->setEnabled(!targets.isEmpty());
     connect(del, &QAction::triggered, [&]() { deleteTargets("Delete"); });
-    QAction* rename = menu.addAction(QIcon(":/images/silk/pencil.png"), "Rename");
+    QAction* rename = menu.addAction(FluentIcon("rename"), "Rename");
     rename->setEnabled(!instance->IsService && !IsFileRoot(instance) && targets.size() == 1);
     connect(rename, &QAction::triggered, [&]() {
         bool ok = false;
@@ -699,7 +700,7 @@ void ExplorerWidget::ShowContextMenu(const QPoint& point) {
 
     menu.addSeparator();
 
-    QAction* group = menu.addAction(QIcon(":/images/silk/bricks.png"), "Group");
+    QAction* group = menu.addAction(FluentIcon("group"), "Group");
     group->setEnabled(!targets.isEmpty());
     connect(group, &QAction::triggered, [&]() {
         Roblox::Instance* first = InstanceForItem(targets.first());
@@ -755,7 +756,7 @@ void ExplorerWidget::ShowContextMenu(const QPoint& point) {
         RefreshFileNode(file); // structural change: rebuild wholesale
         emit TreeEdited(file);
     });
-    QAction* ungroup = menu.addAction(QIcon(":/images/silk/bricks.png"), "Ungroup");
+    QAction* ungroup = menu.addAction(FluentIcon("group_dismiss"), "Ungroup");
     ungroup->setEnabled(targets.size() == 1 &&
                         (instance->ClassName == "Model" || instance->ClassName == "Folder"));
     connect(ungroup, &QAction::triggered, [&]() {
@@ -840,7 +841,7 @@ void ExplorerWidget::ShowContextMenu(const QPoint& point) {
         QAction* entry = insertObject->addAction(StudioIconForClassName(className, false), className);
         connect(entry, &QAction::triggered, [&insertClass, className]() { insertClass(className); });
     }
-    QAction* insertFromFile = menu.addAction(QIcon(":/images/silk/folder_page.png"), "Insert from File...");
+    QAction* insertFromFile = menu.addAction(FluentIcon("folder_open"), "Insert from File...");
     connect(insertFromFile, &QAction::triggered, [&]() {
         QString path = QFileDialog::getOpenFileName(this, "Insert from File", QString(),
             "Roblox files (*.rbxm *.rbxmx *.rbxl *.rbxlx);;All files (*.*)");
@@ -881,7 +882,7 @@ void ExplorerWidget::ShowContextMenu(const QPoint& point) {
 
     menu.addSeparator();
 
-    QAction* saveToFile = menu.addAction(QIcon(":/images/silk/disk.png"), "Save to File...");
+    QAction* saveToFile = menu.addAction(FluentIcon("save"), "Save to File...");
     saveToFile->setEnabled(!targets.isEmpty());
     connect(saveToFile, &QAction::triggered, [&]() {
         QString path = QFileDialog::getSaveFileName(this, "Save to File", QString(),

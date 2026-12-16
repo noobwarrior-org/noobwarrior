@@ -23,6 +23,7 @@
 // Started on: 12/16/2026
 // Description: Registers noobWarrior SDK tools and resources on Core's HTTP MCP server.
 #include "Sdk.h"
+#include "../Style/FluentIcon.h"
 #include "Application.h"
 #include "Sdk/Project/EmuDb/EmuDbProject.h"
 #include "Sdk/Studio/SourceEditorContainer.h"
@@ -551,14 +552,14 @@ void Sdk::UpdateMcpStatusButton() {
         const QString url = QString("http://%1:%2/mcp")
             .arg(QString::fromStdString(mcp->GetAddress()))
             .arg(mcp->GetBoundPort());
-        mMcpStatusButton->setIcon(QIcon(":/images/silk/bullet_green.png"));
+        mMcpStatusButton->setIcon(FluentIcon("circle_small_filled"));
         mMcpStatusButton->setText(QString("MCP: %1").arg(url));
         mMcpStatusButton->setToolTip(
             QString("HTTP MCP server running (%1 tools, %2 resources). Click for status and settings.")
                 .arg(mcp->GetToolCount())
                 .arg(mcp->GetResourceCount()));
     } else {
-        mMcpStatusButton->setIcon(QIcon(":/images/silk/bullet_black.png"));
+        mMcpStatusButton->setIcon(FluentIcon("circle_small"));
         mMcpStatusButton->setText("MCP: Off");
         mMcpStatusButton->setToolTip("HTTP MCP server is stopped. Click for status and settings.");
     }

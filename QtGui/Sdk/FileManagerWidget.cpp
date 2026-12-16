@@ -26,6 +26,7 @@
 // seeing in the SQLite database. This lets you organize it yourself, just like a traditional file manager: tree
 // views, folders, documents, and shortcuts to Roblox items, all backed by the database's FsNode table.
 #include "FileManagerWidget.h"
+#include "../Style/FluentIcon.h"
 #include "Sdk.h"
 #include "Sdk/Project/EmuDb/EmuDbProject.h"
 #include "Sdk/Item/ItemDialog.h"
@@ -194,16 +195,16 @@ void FileManagerWidget::InitWidgets() {
 
     auto makeToolButton = [this](const QString &icon, const QString &tip) {
         auto btn = new QToolButton(MainWidget);
-        btn->setIcon(QIcon(icon));
+        btn->setIcon(FluentIcon(icon));
         btn->setToolTip(tip);
         btn->setAutoRaise(true);
         return btn;
     };
 
-    BackButton = makeToolButton(":/images/silk/arrow_left.png", "Back");
-    ForwardButton = makeToolButton(":/images/silk/arrow_right.png", "Forward");
-    UpButton = makeToolButton(":/images/silk/arrow_up.png", "Up one level");
-    RefreshButton = makeToolButton(":/images/silk/arrow_refresh.png", "Refresh");
+    BackButton = makeToolButton("arrow_left", "Back");
+    ForwardButton = makeToolButton("arrow_right", "Forward");
+    UpButton = makeToolButton("arrow_up", "Up one level");
+    RefreshButton = makeToolButton("arrow_clockwise", "Refresh");
 
     AddressBar = new QLineEdit(MainWidget);
     AddressBar->setPlaceholderText("/");
@@ -563,12 +564,12 @@ QString FileManagerWidget::NodeTypeText(const EmuDbFileSystem::Node &node) {
 QIcon FileManagerWidget::NodeIcon(const EmuDbFileSystem::Node &node) {
     switch (node.Type) {
     case EmuDbFileSystem::NodeType::Directory:
-        return QIcon(":/images/silk/folder.png");
+        return FluentIcon("folder");
     case EmuDbFileSystem::NodeType::Shortcut:
-        return QIcon(":/images/silk/brick_link.png");
+        return FluentIcon("cube_link");
     case EmuDbFileSystem::NodeType::File:
     default:
-        return QIcon(":/images/silk/page_white.png");
+        return FluentIcon("document");
     }
 }
 
@@ -626,13 +627,13 @@ void FileManagerWidget::ShowContextMenu(const QPoint &globalPos, bool onItem) {
         connect(openAct, &QAction::triggered, this, [this, id = selected.front()]() { ActivateNode(id); });
         openAct->setEnabled(single);
 
-        QAction* downloadAct = menu.addAction(QIcon(":/images/silk/disk.png"), "Download...");
+        QAction* downloadAct = menu.addAction(FluentIcon("arrow_download"), "Download...");
         connect(downloadAct, &QAction::triggered, this, [this, selected]() { DoDownload(selected); });
 
         menu.addSeparator();
         QAction* cutAct = menu.addAction("Cut");
         connect(cutAct, &QAction::triggered, this, [this, selected]() { DoCopy(selected, true); });
-        QAction* copyAct = menu.addAction(QIcon(":/images/silk/page_copy.png"), "Copy");
+        QAction* copyAct = menu.addAction(FluentIcon("copy"), "Copy");
         connect(copyAct, &QAction::triggered, this, [this, selected]() { DoCopy(selected, false); });
 
         if (single && first && first->Type == EmuDbFileSystem::NodeType::Directory && !mClipboardIds.empty()) {
@@ -647,7 +648,7 @@ void FileManagerWidget::ShowContextMenu(const QPoint &globalPos, bool onItem) {
         connect(renameAct, &QAction::triggered, this, [this, id = selected.front()]() { DoRename(id); });
         renameAct->setEnabled(single);
 
-        QAction* deleteAct = menu.addAction(QIcon(":/images/silk/cross.png"), "Delete");
+        QAction* deleteAct = menu.addAction(FluentIcon("delete"), "Delete");
         connect(deleteAct, &QAction::triggered, this, [this, selected]() { DoDelete(selected); });
 
         menu.addSeparator();
@@ -656,11 +657,11 @@ void FileManagerWidget::ShowContextMenu(const QPoint &globalPos, bool onItem) {
         propsAct->setEnabled(single);
     } else {
         QMenu* newMenu = menu.addMenu("New");
-        QAction* newFolder = newMenu->addAction(QIcon(":/images/silk/folder_add.png"), "New Folder");
+        QAction* newFolder = newMenu->addAction(FluentIcon("folder_add"), "New Folder");
         connect(newFolder, &QAction::triggered, this, [this]() { DoNewFolder(); });
-        QAction* newDoc = newMenu->addAction(QIcon(":/images/silk/page_white_add.png"), "New Document");
+        QAction* newDoc = newMenu->addAction(FluentIcon("document_add"), "New Document");
         connect(newDoc, &QAction::triggered, this, [this]() { DoNewDocument(); });
-        QAction* newShortcut = newMenu->addAction(QIcon(":/images/silk/brick_link.png"), "New Item Shortcut");
+        QAction* newShortcut = newMenu->addAction(FluentIcon("cube_link"), "New Item Shortcut");
         connect(newShortcut, &QAction::triggered, this, [this]() { DoNewShortcut(); });
 
         QAction* pasteAct = menu.addAction("Paste");
@@ -694,7 +695,7 @@ void FileManagerWidget::ShowContextMenu(const QPoint &globalPos, bool onItem) {
         addSort("Size", 4);
 
         menu.addSeparator();
-        QAction* refreshAct = menu.addAction(QIcon(":/images/silk/arrow_refresh.png"), "Refresh");
+        QAction* refreshAct = menu.addAction(FluentIcon("arrow_clockwise"), "Refresh");
         connect(refreshAct, &QAction::triggered, this, [this]() { Populate(); });
     }
 

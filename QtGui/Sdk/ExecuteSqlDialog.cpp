@@ -23,6 +23,7 @@
 // Started on: 2/13/2026
 // Description: lets you execute sql code into the emulator database
 #include "ExecuteSqlDialog.h"
+#include "../Style/FluentIcon.h"
 
 #include <NoobWarrior/EmuDb/EmuDb.h>
 
@@ -105,7 +106,7 @@ void ExecuteSqlDialog::InitWidgets() {
     note->setWordWrap(true);
     buttonLayout->addWidget(note, 1);
 
-    mExecuteButton = new QPushButton(QIcon(":/images/silk/lightning.png"), "Execute", this);
+    mExecuteButton = new QPushButton(FluentIcon("flash"), "Execute", this);
     mExecuteButton->setShortcut(QKeySequence(Qt::Key_F5));
     mExecuteButton->setDefault(true);
     connect(mExecuteButton, &QPushButton::clicked, this, &ExecuteSqlDialog::Execute);

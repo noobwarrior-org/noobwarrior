@@ -25,6 +25,7 @@
 #include "PluginPage.h"
 
 #include "../Application.h"
+#include "../Style/FluentIcon.h"
 
 #include <QGroupBox>
 #include <QComboBox>
@@ -70,5 +71,5 @@ const QString PluginPage::GetDescription() {
 }
 
 const QIcon PluginPage::GetIcon() {
-    return QIcon(":/images/silk/plugin.png");
+    return FluentIcon("puzzle_piece");
 }

@@ -23,6 +23,7 @@
 // Started on: 8/23/2026
 // Description: Your account on one master server: sign in, and what that master knows about you
 #include "ProfilePage.h"
+#include "../Style/FluentIcon.h"
 #include "MasterHttp.h"
 #include "MasterServerStore.h"
 #include "../Application.h"
@@ -103,7 +104,7 @@ QWidget *ProfilePage::BuildSignInPage() {
     connect(mPassword, &QLineEdit::returnPressed, this, &ProfilePage::AttemptSignIn);
 
     auto *buttons = new QHBoxLayout();
-    mSignInButton = new QPushButton(QIcon(":/images/silk/door_in.png"), "Sign In", page);
+    mSignInButton = new QPushButton(FluentIcon("door_arrow_right"), "Sign In", page);
     connect(mSignInButton, &QPushButton::clicked, this, &ProfilePage::AttemptSignIn);
     buttons->addWidget(mSignInButton);
     
@@ -166,14 +167,14 @@ QWidget *ProfilePage::BuildDetailsPage() {
 
     auto *buttons = new QHBoxLayout();
 
-    mBackButton = new QPushButton(QIcon(":/images/silk/arrow_left.png"), "Back", page);
+    mBackButton = new QPushButton(FluentIcon("arrow_left"), "Back", page);
     connect(mBackButton, &QPushButton::clicked, this, [this]() {
         ViewSelf();
         emit BackRequested();
     });
     buttons->addWidget(mBackButton);
 
-    mRefreshButton = new QPushButton(QIcon(":/images/silk/arrow_refresh.png"), "Refresh", page);
+    mRefreshButton = new QPushButton(FluentIcon("arrow_clockwise"), "Refresh", page);
     connect(mRefreshButton, &QPushButton::clicked, this, &ProfilePage::FetchProfile);
     buttons->addWidget(mRefreshButton);
 
@@ -188,7 +189,7 @@ QWidget *ProfilePage::BuildDetailsPage() {
     });
     buttons->addWidget(openButton);
 
-    mSignOutButton = new QPushButton(QIcon(":/images/silk/door_out.png"), "Sign Out", page);
+    mSignOutButton = new QPushButton(FluentIcon("sign_out"), "Sign Out", page);
     connect(mSignOutButton, &QPushButton::clicked, this, &ProfilePage::SignOut);
     buttons->addWidget(mSignOutButton);
 

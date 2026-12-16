@@ -24,6 +24,7 @@
 // Description: Settings page for configuring the Streamable HTTP MCP server.
 #include "McpPage.h"
 #include "../Application.h"
+#include "../Style/FluentIcon.h"
 
 #include <NoobWarrior/HttpServer/Emulator/AuthUtil.h>
 #include <NoobWarrior/Mcp/McpServer.h>
@@ -48,7 +49,7 @@ const QString McpPage::GetDescription() {
 }
 
 const QIcon McpPage::GetIcon() {
-    return QIcon(":/images/silk/plugin.png");
+    return FluentIcon("plug_connected");
 }
 
 void McpPage::InitWidgets() {

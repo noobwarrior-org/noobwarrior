@@ -23,6 +23,7 @@
 // Started on: 6/17/2026
 // Description: Corner toast notifications and the manager that stacks them.
 #include "Notification.h"
+#include "../../Style/FluentIcon.h"
 #include "Application.h"
 
 #include <QLabel>
@@ -77,7 +78,7 @@ Notification::Notification(const QString& title, const QString& message,
     titleRow->addStretch(1);
 
     auto* closeButton = new QToolButton(this);
-    closeButton->setIcon(QIcon(":/images/silk/cross.png"));
+    closeButton->setIcon(FluentIcon("dismiss"));
     closeButton->setIconSize(QSize(12, 12));
     closeButton->setFixedSize(QSize(18, 18));
     closeButton->setAutoRaise(true);
@@ -295,7 +296,7 @@ bool NotificationManager::eventFilter(QObject* watched, QEvent* event) {
 NotificationHistoryButton::NotificationHistoryButton(NotificationManager* manager, QWidget* parent)
     : QToolButton(parent), mManager(manager)
 {
-    setIcon(QIcon(":/images/silk/bell.png"));
+    setIcon(FluentIcon("alert"));
     setIconSize(QSize(16, 16));
     setAutoRaise(true);
     setCursor(Qt::PointingHandCursor);

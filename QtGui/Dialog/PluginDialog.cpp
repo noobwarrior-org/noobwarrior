@@ -23,6 +23,7 @@
 // Started on: 12/8/2025
 // Description:
 #include "PluginDialog.h"
+#include "../Style/FluentIcon.h"
 
 #include "../Application.h"
 #include "NoobWarrior/Plugin.h"
@@ -305,7 +306,7 @@ void PluginDialog::OnContextMenuRequested(const QPoint& pos) {
     // menu anyway, greyed out, so right-clicking one answers the question instead of doing nothing.
     if (PluginListWidget::IsItemLocked(clicked)) {
         QMenu lockedMenu;
-        QAction* lockedAction = lockedMenu.addAction(QIcon(":/images/silk/cross.png"), "Delete");
+        QAction* lockedAction = lockedMenu.addAction(FluentIcon("delete"), "Delete");
         lockedAction->setEnabled(false);
         lockedMenu.addSeparator();
         lockedMenu.addAction("Built-in plugin, always enabled")->setEnabled(false);
@@ -324,7 +325,7 @@ void PluginDialog::OnContextMenuRequested(const QPoint& pos) {
     }
 
     QMenu menu;
-    QAction* deleteAction = menu.addAction(QIcon(":/images/silk/cross.png"), "Delete");
+    QAction* deleteAction = menu.addAction(FluentIcon("delete"), "Delete");
     connect(deleteAction, &QAction::triggered, this, [this, items]() {
         DeletePlugins(items);
     });

@@ -24,6 +24,7 @@
 // Description: Stands in for the window of a game server started headless: its details, players,
 //              output and a command bar that runs Luau on it.
 #include "ServerStatusWindow.h"
+#include "../Style/FluentIcon.h"
 
 #include <NoobWarrior/NoobWarrior.h>
 #include <NoobWarrior/EmuDb/EmuDbManager.h>
@@ -103,7 +104,7 @@ QLineEdit *ReadOnlyField() {
 ServerStatusWindow::ServerStatusWindow(Core *core, uint64_t sessionId, QWidget *parent)
     : QWidget(parent, Qt::Window), mCore(core), mSessionId(sessionId) {
     setAttribute(Qt::WA_DeleteOnClose);
-    setWindowIcon(QIcon(":/images/silk/server.png"));
+    setWindowIcon(FluentIcon("server"));
     resize(560, 440);
 
     mTabs = new QTabWidget();

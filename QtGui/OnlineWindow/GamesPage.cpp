@@ -23,6 +23,7 @@
 // Started on: 12/12/2026
 // Description: Browse and play one master server's Games directory
 #include "GamesPage.h"
+#include "../Style/FluentIcon.h"
 #include "MasterHttp.h"
 #include "../Application.h"
 
@@ -103,7 +104,7 @@ void GamesPage::InitWidgets() {
     mSearch->setClearButtonEnabled(true);
     connect(mSearch, &QLineEdit::returnPressed, this, &GamesPage::FetchList);
     barLayout->addWidget(mSearch, 1);
-    auto *searchButton = new QPushButton(QIcon(":/images/silk/magnifier.png"), "Search", bar);
+    auto *searchButton = new QPushButton(FluentIcon("search"), "Search", bar);
     connect(searchButton, &QPushButton::clicked, this, &GamesPage::FetchList);
     barLayout->addWidget(searchButton);
     layout->addWidget(bar);
@@ -161,7 +162,7 @@ QWidget *GamesPage::BuildDetails() {
     layout->addWidget(mStatus);
 
     auto *buttons = new QHBoxLayout();
-    mPlayButton = new QPushButton(QIcon(":/images/silk/controller.png"), "Play", details);
+    mPlayButton = new QPushButton(FluentIcon("games"), "Play", details);
     connect(mPlayButton, &QPushButton::clicked, this, [this]() { Launch("play"); });
     buttons->addWidget(mPlayButton);
     mPlaySoloButton = new QPushButton("Play Solo", details);

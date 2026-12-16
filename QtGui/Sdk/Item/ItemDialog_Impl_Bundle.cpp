@@ -23,6 +23,7 @@
 // Started on: 5/30/2026
 // Description: Implements the Bundle type for ItemDialog
 #include "ItemDialog.h"
+#include "../../Style/FluentIcon.h"
 #include "ItemOpenSaveDialog.h"
 
 #include <NoobWarrior/Roblox/Api/Bundle.h>
@@ -110,7 +111,7 @@ void ItemDialog::Bundle_AddFields() {
 
     mBundle_AssetList = new ItemListWidget(nullptr, db);
     mBundle_AssetList->SetOnContextMenuShown([this](QMenu* menu, ItemWidget* item) {
-        QAction* removeAction = menu->addAction(QIcon(":/images/silk/cross.png"), "Remove From List");
+        QAction* removeAction = menu->addAction(FluentIcon("dismiss"), "Remove From List");
         connect(removeAction, &QAction::triggered, [this, item]() {
             int64_t assetId = item->GetId();
             mBundle_AssetList->Remove(item->GetType(), assetId);

@@ -23,6 +23,7 @@
 // Started on: 11/6/2025
 // Description: Widget that contains a list of master servers and their pages
 #include "OnlineSidebar.h"
+#include "../Style/FluentIcon.h"
 #include "AddMasterServerDialog.h"
 #include "MasterHttp.h"
 #include "MasterServerStore.h"
@@ -42,7 +43,7 @@ static constexpr int kRoleMasterUrl = Qt::UserRole + 2;
 
 static QStandardItem *MakeItem(const char *icon, const QString &text, OnlineNodeKind kind,
                                const QString &masterUrl) {
-    auto *item = new QStandardItem(QIcon(icon), text);
+    auto *item = new QStandardItem(FluentIcon(icon), text);
     item->setEditable(false);
     item->setData(static_cast<int>(kind), kRoleNodeKind);
     item->setData(masterUrl, kRoleMasterUrl);
@@ -72,14 +73,14 @@ void OnlineSidebar::InitWidgets() {
 }
 
 QStandardItem *OnlineSidebar::AppendMaster(const QString &url, const QString &name, const QString &tooltip) {
-    QStandardItem *masterRow = MakeItem(":/images/silk/server.png", name, OnlineNodeKind::MasterRoot, url);
+    QStandardItem *masterRow = MakeItem("server", name, OnlineNodeKind::MasterRoot, url);
     if (!tooltip.isEmpty())
         masterRow->setToolTip(tooltip);
 
-    masterRow->appendRow(MakeItem(":/images/silk/controller.png", "Servers", OnlineNodeKind::Servers, url));
-    masterRow->appendRow(MakeItem(":/images/silk/controller.png", "Games", OnlineNodeKind::Games, url));
-    masterRow->appendRow(MakeItem(":/images/silk/report_user.png", "Profile", OnlineNodeKind::Profile, url));
-    masterRow->appendRow(MakeItem(":/images/silk/package.png", "Workshop", OnlineNodeKind::Workshop, url));
+    masterRow->appendRow(MakeItem("games", "Servers", OnlineNodeKind::Servers, url));
+    masterRow->appendRow(MakeItem("games", "Games", OnlineNodeKind::Games, url));
+    masterRow->appendRow(MakeItem("person_info", "Profile", OnlineNodeKind::Profile, url));
+    masterRow->appendRow(MakeItem("box", "Workshop", OnlineNodeKind::Workshop, url));
 
     mModel->invisibleRootItem()->appendRow(masterRow);
     return masterRow;
@@ -94,9 +95,9 @@ void OnlineSidebar::Reload() {
     mModel->clear();
 
     mModel->invisibleRootItem()->appendRow(
-        MakeItem(":/images/silk/house.png", "Favorites & LAN Servers", OnlineNodeKind::Favorites, QString()));
+        MakeItem("home", "Favorites & LAN Servers", OnlineNodeKind::Favorites, QString()));
     mModel->invisibleRootItem()->appendRow(
-        MakeItem(":/images/silk/time.png", "Recently Played Servers", OnlineNodeKind::Recents, QString()));
+        MakeItem("history", "Recently Played Servers", OnlineNodeKind::Recents, QString()));
 
     for (const MasterServerEntry &entry : MasterServerStore::Load()) {
         QString tooltip = entry.Url;
@@ -152,7 +153,7 @@ void OnlineSidebar::OnContextMenu(const QPoint &pos) {
     QModelIndex index = mView->indexAt(pos);
     QMenu menu(this);
 
-    QAction *addAction = menu.addAction(QIcon(":/images/silk/server_add.png"), "Add Master Server...");
+    QAction *addAction = menu.addAction(FluentIcon("globe_add"), "Add Master Server...");
     connect(addAction, &QAction::triggered, this, &OnlineSidebar::PromptAddMaster);
 
     QString masterUrl = index.isValid() ? index.data(kRoleMasterUrl).toString() : QString();
@@ -160,13 +161,13 @@ void OnlineSidebar::OnContextMenu(const QPoint &pos) {
         menu.addSeparator();
 
         if (MasterHttp::IsSignedIn(masterUrl)) {
-            QAction *signOut = menu.addAction(QIcon(":/images/silk/door_out.png"), "Sign Out");
+            QAction *signOut = menu.addAction(FluentIcon("sign_out"), "Sign Out");
             connect(signOut, &QAction::triggered, this, [this, masterUrl]() {
                 MasterHttp::SignOut(masterUrl);
                 emit MastersChanged();
             });
         } else {
-            QAction *signIn = menu.addAction(QIcon(":/images/silk/door_in.png"), "Sign In...");
+            QAction *signIn = menu.addAction(FluentIcon("door_arrow_right"), "Sign In...");
             connect(signIn, &QAction::triggered, this, [this, masterUrl]() {
                 MasterLoginDialog dialog(this, "Sign in", QString(), masterUrl, false);
                 if (dialog.exec() != QDialog::Accepted)
@@ -183,10 +184,10 @@ void OnlineSidebar::OnContextMenu(const QPoint &pos) {
             });
         }
 
-        QAction *refresh = menu.addAction(QIcon(":/images/silk/arrow_refresh.png"), "Refresh Details");
+        QAction *refresh = menu.addAction(FluentIcon("arrow_clockwise"), "Refresh Details");
         connect(refresh, &QAction::triggered, this, [this, masterUrl]() { RefreshBranding(masterUrl); });
 
-        QAction *remove = menu.addAction(QIcon(":/images/silk/server_delete.png"), "Remove Master Server");
+        QAction *remove = menu.addAction(FluentIcon("delete"), "Remove Master Server");
         connect(remove, &QAction::triggered, this, [this, masterUrl]() { RemoveMaster(masterUrl); });
     }
 

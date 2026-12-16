@@ -24,6 +24,7 @@
 #include <cpr/cpr.h>
 
 #include "ServerListWidget.h"
+#include "../Style/FluentIcon.h"
 #include "MasterServerStore.h"
 #include "../Application.h"
 
@@ -254,7 +255,7 @@ void ServerListWidget::Populate(const std::vector<GameServerInfo> &servers) {
 
         auto *lockedItem = new QStandardItem();
         if (info.RequiresAccount()) {
-            lockedItem->setIcon(QIcon(":/images/silk/lock.png"));
+            lockedItem->setIcon(FluentIcon("lock_closed"));
             lockedItem->setToolTip("You need an account on this host to join.");
         } else if (info.AuthEnabled) {
             lockedItem->setToolTip("Sign in, or join as a guest.");
@@ -348,7 +349,7 @@ void ServerListWidget::OnContextMenu(const QPoint &pos) {
     const GameServerInfo info = mServers[serverIndex];
 
     QMenu menu(this);
-    QAction *join = menu.addAction(QIcon(":/images/silk/controller.png"), "Join Server");
+    QAction *join = menu.addAction(FluentIcon("games"), "Join Server");
     connect(join, &QAction::triggered, this, [info]() {
         if (info.EmulatorIp.isEmpty())
             return;
@@ -356,7 +357,7 @@ void ServerListWidget::OnContextMenu(const QPoint &pos) {
     });
 
     if (!info.HostIdentity.isEmpty()) {
-        QAction *profile = menu.addAction(QIcon(":/images/silk/report_user.png"),
+        QAction *profile = menu.addAction(FluentIcon("person_info"),
                                           QString("View Profile of %1").arg(info.HostIdentity));
         connect(profile, &QAction::triggered, this,
                 [this, identity = info.HostIdentity]() { emit HostProfileRequested(identity); });

@@ -8,6 +8,7 @@ set(SOURCES
     Style/DarculaStyle.cpp
     Style/DarculaTheme.cpp
     Style/FluentStyle.cpp
+    Style/FluentIcon.cpp
     Style/FluentTheme.cpp
     Settings/SettingsDialog.cpp
     Settings/SettingsPage.cpp
@@ -128,7 +129,7 @@ set_target_properties(NoobWarrior.QtGui PROPERTIES
     OUTPUT_NAME "${NOOBWARRIOR_GUI_OUTPUT_NAME}"
     WIN32_EXECUTABLE ON
 )
-target_link_libraries(NoobWarrior.QtGui PUBLIC NoobWarrior.Core NoobWarrior.QtShared Qt6::Core Qt6::Widgets Qt6::Multimedia Qt6::MultimediaWidgets Qt6::Network)
+target_link_libraries(NoobWarrior.QtGui PUBLIC NoobWarrior.Core NoobWarrior.QtShared Qt6::Core Qt6::Widgets Qt6::Multimedia Qt6::MultimediaWidgets Qt6::Network Qt6::Svg)
 if (WIN32)
     target_link_libraries(NoobWarrior.QtGui PRIVATE dwmapi)
 endif()

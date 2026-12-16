@@ -23,6 +23,7 @@
 // Started on: 2/2/2026
 // Description:
 #include "PluginProject.h"
+#include "../../../Style/FluentIcon.h"
 #include <NoobWarrior/FileSystem/VirtualFileSystem.h>
 
 using namespace NoobWarrior;
@@ -59,7 +60,7 @@ QString PluginProject::GetTitle() {
 }
 
 QIcon PluginProject::GetIcon() {
-    return QIcon(":/images/silk/plugin.png");
+    return FluentIcon("puzzle_piece");
 }
 
 bool PluginProject::IsDirty() {

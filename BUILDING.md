@@ -21,7 +21,7 @@ Also install CMake: ``pacman -S mingw-w64-clang-x86_64-cmake``
 
 And install a build system, like Ninja: ``pacman -S mingw-w64-clang-x86_64-ninja``
 
-Lastly, install Qt 6: ``pacman -S mingw-w64-clang-x86_64-qt6-base mingw-w64-clang-x86_64-qt6-multimedia``
+Lastly, install Qt 6: ``pacman -S mingw-w64-clang-x86_64-qt6-base mingw-w64-clang-x86_64-qt6-multimedia mingw-w64-clang-x86_64-qt6-svg``
 
 ### Adding MSYS2 to PATH
 You need a way for your computer to find where all these programs are. That's where the PATH comes into play.

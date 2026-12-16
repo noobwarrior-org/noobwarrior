@@ -31,6 +31,7 @@ BuildRequires:  xz-devel
 BuildRequires:  libglvnd-devel
 BuildRequires:  qt6-qtbase-devel
 BuildRequires:  qt6-qtmultimedia-devel
+BuildRequires:  qt6-qtsvg-devel
 
 %{?sysusers_requires_compat}
 

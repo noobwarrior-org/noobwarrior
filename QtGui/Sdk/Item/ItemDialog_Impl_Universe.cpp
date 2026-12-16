@@ -23,6 +23,7 @@
 // Started on: 4/19/2026
 // Description:
 #include "ItemDialog.h"
+#include "../../Style/FluentIcon.h"
 #include "ItemOpenSaveDialog.h"
 
 #include <NoobWarrior/Roblox/Api/User.h>
@@ -251,7 +252,7 @@ void ItemDialog::Universe_AddFields() {
             return;
 
         QMenu menu;
-        QAction* del = menu.addAction(QIcon(":/images/silk/cross.png"), "Remove Social Link");
+        QAction* del = menu.addAction(FluentIcon("dismiss"), "Remove Social Link");
         connect(del, &QAction::triggered, [this, row = index.row()]() {
             mUniverse_SocialLinkTable->removeRow(row);
         });
@@ -287,7 +288,7 @@ void ItemDialog::Universe_AddFields() {
     mUniverse_PlaceList->setUniformItemSizes(false); // So "(Start Place)" text can show without being truncated
     mUniverse_PlaceList->SetOnContextMenuShown([this](QMenu* menu, ItemWidget* item) {
         QAction* startPlaceAction = menu->addAction(QIcon(":/images/spawn_16x16.png"), "Set as Start Place");
-        QAction* removeAction = menu->addAction(QIcon(":/images/silk/cross.png"), "Remove From List");
+        QAction* removeAction = menu->addAction(FluentIcon("dismiss"), "Remove From List");
 
         connect(startPlaceAction, &QAction::triggered, [this, item]() {
             for (int i = 0; i < mUniverse_PlaceList->count(); i++) {

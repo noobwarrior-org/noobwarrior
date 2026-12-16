@@ -23,6 +23,7 @@
 // Started on: 4/3/2026
 // Description:
 #include "ItemDialog.h"
+#include "../../Style/FluentIcon.h"
 #include "ItemOpenSaveDialog.h"
 #include "Application.h"
 #include "Sdk/CreatorInfoWidget.h"
@@ -224,7 +225,7 @@ void ItemDialog::User_AddFields() {
 
     mUser_CharacterItemList = new ItemListWidget(nullptr, GetDatabase());
     mUser_CharacterItemList->SetOnContextMenuShown([this](QMenu* menu, ItemWidget* item) {
-        QAction* removeAction = menu->addAction(QIcon(":/images/silk/cross.png"), "Remove From List");
+        QAction* removeAction = menu->addAction(FluentIcon("dismiss"), "Remove From List");
         connect(removeAction, &QAction::triggered, [this, item]() {
             int64_t assetId = item->GetId();
             mUser_CharacterItemList->Remove(item->GetType(), assetId);

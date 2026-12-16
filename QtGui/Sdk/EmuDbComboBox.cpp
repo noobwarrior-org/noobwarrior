@@ -23,6 +23,7 @@
 // Started on: 5/27/2026
 // Description:
 #include "EmuDbComboBox.h"
+#include "../Style/FluentIcon.h"
 #include "Application.h"
 
 #include <NoobWarrior/EmuDb/EmuDbManager.h>
@@ -113,7 +114,7 @@ void EmuDbComboBox::Refresh() {
 void EmuDbComboBox::AddDatabase(EmuDb* db, bool isTemp) {
     if (db->Fail())
         return;
-    QIcon icon(":/images/silk/database.png");
+    QIcon icon = FluentIcon("database");
     std::vector<unsigned char> iconData = db->GetIcon();
     if (iconData.empty())
         iconData = EmuDb::GetDefaultIconData();

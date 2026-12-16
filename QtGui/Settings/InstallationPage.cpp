@@ -23,6 +23,7 @@
 // Started on: 8/8/2025
 // Description:
 #include "InstallationPage.h"
+#include "../Style/FluentIcon.h"
 #include "../Application.h"
 
 #include <NoobWarrior/Engine.h>
@@ -459,5 +460,5 @@ const QString InstallationPage::GetDescription() {
 }
 
 const QIcon InstallationPage::GetIcon() {
-    return QIcon(":/images/roblox_folder.png");
+    return FluentIcon("app_folder");
 }

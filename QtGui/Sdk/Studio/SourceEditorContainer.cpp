@@ -23,6 +23,7 @@
 // Started on: 8/29/2026
 // Description:
 #include "SourceEditorContainer.h"
+#include "../../Style/FluentIcon.h"
 
 #include <QVBoxLayout>
 #include <QTabWidget>
@@ -37,7 +38,7 @@ SourceEditorContainer::SourceEditorContainer(QWidget* parent) : QWidget(parent) 
     layout->setSpacing(2);
 
     auto* header = new QHBoxLayout();
-    ApplyButton = new QPushButton(QIcon(":/images/silk/accept.png"), "Apply Changes", this);
+    ApplyButton = new QPushButton(FluentIcon("checkmark"), "Apply Changes", this);
     ApplyButton->setShortcut(QKeySequence::Save);
     header->addWidget(ApplyButton);
     header->addStretch(1);

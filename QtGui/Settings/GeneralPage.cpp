@@ -25,6 +25,7 @@
 #include "GeneralPage.h"
 
 #include "../Application.h"
+#include "../Style/FluentIcon.h"
 #include "../Style/DarculaTheme.h"
 #include "../Style/FluentTheme.h"
 
@@ -142,7 +143,7 @@ const QString GeneralPage::GetDescription() {
 }
 
 const QIcon GeneralPage::GetIcon() {
-    return QIcon(":/images/silk/cog.png");
+    return FluentIcon("settings");
 }
 
 void GeneralPage::Deserialize(Registry* reg) {

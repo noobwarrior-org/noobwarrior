@@ -23,6 +23,7 @@
 // Started on: 12/8/2025
 // Description:
 #include "DatabaseDialog.h"
+#include "../Style/FluentIcon.h"
 #include "Application.h"
 #include <NoobWarrior/EmuDb/EmuDbManager.h>
 #include <NoobWarrior/PluginManager.h>
@@ -318,7 +319,7 @@ void DatabaseDialog::OnContextMenuRequested(const QPoint& pos) {
     }
 
     QMenu menu;
-    QAction* deleteAction = menu.addAction(QIcon(":/images/silk/cross.png"), "Delete");
+    QAction* deleteAction = menu.addAction(FluentIcon("delete"), "Delete");
     if (deletable.isEmpty()) {
         deleteAction->setEnabled(false);
         deleteAction->setText("Delete (provided by a plugin)");

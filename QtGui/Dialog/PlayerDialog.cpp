@@ -23,6 +23,7 @@
 // Started on: 4/23/2026
 // Description:
 #include "PlayerDialog.h"
+#include "../Style/FluentIcon.h"
 #include "AvatarBackend.h"
 #include "AvatarPreviewWidget.h"
 #include "../Application.h"
@@ -230,7 +231,7 @@ void PlayerDialog::InitWidgets() {
     mFormLayout->addRow("Name", mNameInput);
     mFormLayout->addRow("Display Name", mDisplayNameInput);
 
-    QPushButton* importButton = new QPushButton(QIcon(":/images/roblox_backup.png"), "Import Avatar from Database…");
+    QPushButton* importButton = new QPushButton(FluentIcon("arrow_import"), "Import Avatar from Database…");
     connect(importButton, &QPushButton::clicked, this, &PlayerDialog::ImportAvatarFromDatabase);
 
     mAvatarPreview = new AvatarPreviewWidget;
@@ -266,7 +267,7 @@ QWidget* PlayerDialog::BuildTargetRow() {
     lay->setContentsMargins(0, 0, 0, 0);
     lay->addWidget(new QLabel("Editing:"));
 
-    mTargetButton = new QPushButton(QIcon(":/images/silk/user.png"), CurrentTargetName());
+    mTargetButton = new QPushButton(FluentIcon("person"), CurrentTargetName());
     mTargetMenu = new QMenu(mTargetButton);
     connect(mTargetMenu, &QMenu::aboutToShow, this, &PlayerDialog::PopulateTargetMenu);
     mTargetButton->setMenu(mTargetMenu);
@@ -279,7 +280,7 @@ void PlayerDialog::PopulateTargetMenu() {
     mTargetMenu->clear();
     Core* core = gApp->GetCore();
 
-    QAction* local = mTargetMenu->addAction(QIcon(":/images/silk/user.png"), "Local Player");
+    QAction* local = mTargetMenu->addAction(FluentIcon("person"), "Local Player");
     local->setCheckable(true);
     local->setChecked(mLocal);
     connect(local, &QAction::triggered, this, [this]() { SwitchTarget(nullptr); });
@@ -292,7 +293,7 @@ void PlayerDialog::PopulateTargetMenu() {
         for (Account& acc : emu) {
             std::string label = (acc.DisplayName.empty() ? acc.Name : acc.DisplayName) + " on " + acc.Name;
             std::string base = "https://" + acc.Name, token = acc.Token;
-            QAction* a = mTargetMenu->addAction(QIcon(":/images/silk/user.png"), QString::fromStdString(label));
+            QAction* a = mTargetMenu->addAction(FluentIcon("person"), QString::fromStdString(label));
             a->setCheckable(true);
             a->setChecked(!mLocal && CurrentTargetName() == QString::fromStdString(label));
             connect(a, &QAction::triggered, this, [this, base, token, label]() {
@@ -308,7 +309,7 @@ void PlayerDialog::PopulateTargetMenu() {
         mTargetMenu->addAction("Master server accounts")->setEnabled(false);
         for (Account& acc : master) {
             std::string url = acc.Url, token = acc.Token, name = acc.Name;
-            QAction* a = mTargetMenu->addAction(QIcon(":/images/silk/user.png"), QString::fromStdString(name));
+            QAction* a = mTargetMenu->addAction(FluentIcon("person"), QString::fromStdString(name));
             a->setCheckable(true);
             a->setChecked(!mLocal && CurrentTargetName() == QString::fromStdString(name));
             connect(a, &QAction::triggered, this, [this, url, token, name]() {

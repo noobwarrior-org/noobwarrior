@@ -23,6 +23,7 @@
 // Started on: 7/4/2025
 // Description: The page that you see that details all the statistics when you open a database in the editor.
 #include "OverviewWidget.h"
+#include "../../../../Style/FluentIcon.h"
 
 #include "Sdk/ExecuteSqlDialog.h"
 #include "Sdk/Sdk.h"
@@ -56,19 +57,19 @@ using namespace NoobWarrior;
 
 static constexpr qint64 kMaxIconBytes = 4 * 1024 * 1024;
 
-static QString GetIconFileFromItemType(ItemType type) {
+static QIcon GetIconFromItemType(ItemType type) {
     switch (type) {
-    case ItemType::Asset: return ":/images/silk/brick.png";
-    case ItemType::Badge: return ":/images/silk/medal_gold_1.png";
-    case ItemType::Bundle: return ":/images/silk/package.png";
-    case ItemType::DevProduct: return ":/images/silk/key.png";
-    case ItemType::Group: return ":/images/silk/group.png";
-    case ItemType::Outfit: return ":/images/silk/user_female.png";
-    case ItemType::Pass: return ":/images/silk/vcard.png";
-    case ItemType::Set: return ":/images/silk/bricks.png";
-    case ItemType::Universe: return ":/images/silk/world.png";
-    case ItemType::User: return ":/images/silk/user.png";
-    default: return ":/images/silk/page_white.png";
+    case ItemType::Asset: return FluentIcon("cube");
+    case ItemType::Badge: return FluentIcon("ribbon");
+    case ItemType::Bundle: return FluentIcon("box_multiple");
+    case ItemType::DevProduct: return FluentIcon("key_multiple");
+    case ItemType::Group: return FluentIcon("people_team");
+    case ItemType::Outfit: return FluentIcon("clothes_hanger");
+    case ItemType::Pass: return FluentIcon("ticket_diagonal");
+    case ItemType::Set: return FluentIcon("cube_multiple");
+    case ItemType::Universe: return FluentIcon("globe");
+    case ItemType::User: return FluentIcon("person");
+    default: return FluentIcon("document");
     }
 }
 
@@ -194,7 +195,7 @@ void OverviewWidget::InitContentsBox() {
     titleLayout->addWidget(MakeSectionTitle("Contents", contentsBox));
     titleLayout->addStretch();
 
-    auto *refreshButton = new QPushButton(QIcon(":/images/silk/arrow_refresh.png"), "", contentsBox);
+    auto *refreshButton = new QPushButton(FluentIcon("arrow_clockwise"), "", contentsBox);
     refreshButton->setToolTip("Recount the items and re-measure the file.");
     refreshButton->setFlat(true);
     connect(refreshButton, &QPushButton::clicked, this, &OverviewWidget::RefreshStatistics);
@@ -209,7 +210,7 @@ void OverviewWidget::InitContentsBox() {
 
         auto *button = new QToolButton(contentsBox);
         button->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
-        button->setIcon(QIcon(GetIconFileFromItemType(type)));
+        button->setIcon(GetIconFromItemType(type));
         button->setAutoRaise(true);
         button->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
         button->setStyleSheet("QToolButton { padding: 3px; text-align: left; }");
@@ -257,7 +258,7 @@ void OverviewWidget::InitSettingsBox() {
     });
     settingsMainLayout->addWidget(mMutableCheckBox);
 
-    auto *sqlButton = new QPushButton(QIcon(":/images/silk/database_gear.png"), "Execute SQL", settingsBox);
+    auto *sqlButton = new QPushButton(FluentIcon("database_lightning"), "Execute SQL", settingsBox);
     sqlButton->setToolTip("Run SQL directly against this database.");
     connect(sqlButton, &QPushButton::clicked, this, &OverviewWidget::OpenSqlConsole);
     settingsMainLayout->addWidget(sqlButton, 0, Qt::AlignLeft);
