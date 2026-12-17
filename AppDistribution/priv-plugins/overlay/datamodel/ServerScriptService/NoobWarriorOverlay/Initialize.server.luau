@@ -130,11 +130,11 @@ local function hasCap(player, capName)
     return session.Capabilities and session.Capabilities[capName] == true
 end
 
-local CommandRegistry = require(script:WaitForChild("CommandRegistry"))
+local CommandRegistry = require(script.Parent:WaitForChild("CommandRegistry"))
 local Commands = CommandRegistry.new({
     hasCap = hasCap
 })
-Commands:RegisterCommandsIn(script:WaitForChild("Commands"))
+Commands:RegisterCommandsIn(script.Parent:WaitForChild("Commands"))
 
 -- RemoteFunction handlers
 RegisterFunc("GetSessionInfo", function(player)

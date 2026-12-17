@@ -527,7 +527,8 @@ public:
                     std::vector<StudioServerModel> *models) :
         mVfs(vfs),
         mIdentifier(std::move(identifier)),
-        mModels(models) {}
+        mModels(models)
+    {}
 
     json BuildRoot(const std::string &submittedRoot) {
         std::string root = NormalizePath(submittedRoot);
@@ -698,8 +699,8 @@ private:
         json children = json::array();
         for (const FSEntryInfo &entry : ListDirect(directory)) {
             if (entry.Name == "default.project.json" || EndsWithInsensitive(entry.Name, ".meta.json") ||
-                entry.Name == "init.lua" || entry.Name == "init.server.lua" ||
-                entry.Name == "init.client.lua") {
+                entry.Name == "init.lua" || entry.Name == "init.server.lua" || entry.Name == "init.server.luau" ||
+                entry.Name == "init.client.lua" || entry.Name == "init.client.luau") {
                 continue;
             }
 
@@ -738,10 +739,13 @@ private:
             {"children", json::array()},
         };
 
-        const std::array<std::pair<const char *, const char *>, 3> initScripts = {{
+        const std::array<std::pair<const char *, const char *>, 6> initScripts = {{
             {"init.server.lua", "Script"},
+            {"init.server.luau", "Script"},
             {"init.client.lua", "LocalScript"},
+            {"init.client.luau", "LocalScript"},
             {"init.lua", "ModuleScript"},
+            {"init.luau", "ModuleScript"},
         }};
         bool foundInit = false;
         for (const auto &[fileName, className] : initScripts) {
@@ -778,6 +782,15 @@ private:
             className = "LocalScript";
         } else if (EndsWithInsensitive(fileName, ".lua")) {
             name = StripSuffix(fileName, ".lua");
+            className = "ModuleScript";
+        } else if (EndsWithInsensitive(fileName, ".server.luau")) {
+            name = StripSuffix(fileName, ".server.luau");
+            className = "Script";
+        } else if (EndsWithInsensitive(fileName, ".client.luau")) {
+            name = StripSuffix(fileName, ".client.luau");
+            className = "LocalScript";
+        } else if (EndsWithInsensitive(fileName, ".luau")) {
+            name = StripSuffix(fileName, ".luau");
             className = "ModuleScript";
         } else if (EndsWithInsensitive(fileName, ".rbxmx")) {
             return BuildXmlModel(path, overrideName);
