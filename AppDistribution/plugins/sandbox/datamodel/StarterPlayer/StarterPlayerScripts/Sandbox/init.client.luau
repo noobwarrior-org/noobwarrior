@@ -6,3 +6,6 @@
 -- Started by: Hattozo
 -- Started on: 12/17/2026
 -- ////////////////////////////////////////////////////////////////////////////////
+local SpawnMenu = require(script.SpawnMenu)
+
+SpawnMenu.Open()
