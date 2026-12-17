@@ -1,7 +1,7 @@
 -- ////////////////////////////////////////////////////////////////////////////////
 -- noobWarrior
 -- Plugin: Overlay
--- File: init.server.lua
+-- File: Initialize.server.lua
 -- Description: Server-side bridge for the in-game admin overlay (permissions,
 --              admin commands, Luau execution, host CLI, spawn menu, and tools).
 -- Started by: Hattozo
