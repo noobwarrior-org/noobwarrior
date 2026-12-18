@@ -75,6 +75,7 @@
 #include <charconv>
 #include <functional>
 #include <cstring>
+#include <stdexcept>
 #include <algorithm>
 #include <chrono>
 #include <condition_variable>
@@ -545,14 +546,14 @@ int LuaState::Open() {
 
     auto overlayFsType = new_usertype<OverlayFileSystem>("OverlayFileSystem", sol::constructors<OverlayFileSystem()>(), sol::base_classes, sol::bases<VirtualFileSystem>());
     auto stdFsType = new_usertype<StdFileSystem>("StdFileSystem", sol::no_constructor, sol::base_classes, sol::bases<VirtualFileSystem>());
-    stdFsType["new"] = [this](sol::this_state state, const std::filesystem::path &path) {
+    stdFsType["new"] = [this](sol::this_state state, const std::string &path) {
         RequirePermission(state, CallingLuaEnv(state), Permission::AccessLocalFile, "StdFileSystem.new");
-        return std::make_unique<StdFileSystem>(path);
+        return std::make_unique<StdFileSystem>(std::filesystem::path(path));
     };
     auto zipFsType = new_usertype<ZipFileSystem>("ZipFileSystem", sol::no_constructor, sol::base_classes, sol::bases<VirtualFileSystem>());
-    zipFsType["new"] = [this](sol::this_state state, const std::filesystem::path &path) {
+    zipFsType["new"] = [this](sol::this_state state, const std::string &path) {
         RequirePermission(state, CallingLuaEnv(state), Permission::AccessLocalFile, "ZipFileSystem.new");
-        return std::make_unique<ZipFileSystem>(path);
+        return std::make_unique<ZipFileSystem>(std::filesystem::path(path));
     };
 
     auto sqlDbType = new_usertype<SqlDb>("SqlDb", sol::no_constructor);
@@ -2776,13 +2777,11 @@ void LuaState::RequirePermission(lua_State *L, const sol::table &env, Permission
     ReportDenied(L, owner, api, reason);
 }
 
-void LuaState::ReportDenied(lua_State *L, const EnvOwner &owner, std::string_view api, const std::string &reason) {
+void LuaState::ReportDenied(lua_State *, const EnvOwner &owner, std::string_view api, const std::string &reason) {
     const std::string who = owner.Owner != nullptr ? owner.Owner->GetIdentifier() : std::string("<no plugin>");
     Registry *reg = mCore->GetRegistry();
-    if (reg != nullptr && reg->GetKeyValue<bool>("plugins.enforce_permissions").value_or(true)) {
-        const std::string message = std::format("{} was refused: {}", api, reason);
-        luaL_error(L, "%s", message.c_str());
-    }
+    if (reg != nullptr && reg->GetKeyValue<bool>("plugins.enforce_permissions").value_or(true))
+        throw std::runtime_error(std::format("{} was refused: {}", api, reason));
     if (mReportedPermissionMisses.insert(std::format("{}\n{}", who, api)).second)
         mCore->Out("Permissions", "[{}] {} would be refused: {}", who, api, reason);
 }
