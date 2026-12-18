@@ -5,6 +5,7 @@ return {
     description = "Adds a spawn menu and some tools to your game server.",
     authors = { "hattozo@noobwarrior.org" },
     autorun = { "luau/main.luau" },
+    permissions = { "Registry", "Database", "NetServer" },
     datamodel = {
         {
             dir = "datamodel",

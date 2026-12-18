@@ -84,11 +84,27 @@ for _, p in ipairs(plugins) do
             <input type="hidden" name="file" value="%s"><input type="hidden" name="enabled" value="%s">
             <button type="submit">%s</button></form>]],
             esc(p.FileName), wanted and "0" or "1", wanted and "Disable" or "Enable")
+        if p.HasPendingPermissions and has_permission("control_panel.execute") then
+            action = action .. string.format([[<form action="/v1/plugins/accept" method="post">
+            <input type="hidden" name="file" value="%s"><button type="submit">Accept permissions</button></form>]], esc(p.FileName))
+        end
     end
 
     local description = (p.Description or "") ~= "" and ("<p>" .. esc(p.Description) .. "</p>") or ""
-    echo(string.format('<tr><td class="cp-num">%s</td><td><b>%s</b><span class="cp-sub">%s</span>%s</td><td>%s</td><td>%s</td></tr>',
-        icon, esc(p.Title), table.concat(byline, " &middot; "), description, status, action))
+    local permissions = ""
+    if p.Permissions and #p.Permissions > 0 then
+        local badges = {}
+        for _, perm in ipairs(p.Permissions) do
+            local label = esc(perm.Name) .. (perm.Pending and " (not accepted)" or "")
+            badges[#badges + 1] = string.format('<span class="cp-badge%s">%s</span>', (perm.Dangerous or perm.Pending) and " cp-warn" or "", label)
+        end
+        permissions = "<p>Permissions: " .. table.concat(badges, " ") .. "</p>"
+        if p.HasPendingPermissions then
+            permissions = permissions .. "<p>An update asks for more permissions. Until you accept them, calls that need them are refused.</p>"
+        end
+    end
+    echo(string.format('<tr><td class="cp-num">%s</td><td><b>%s</b><span class="cp-sub">%s</span>%s%s</td><td>%s</td><td>%s</td></tr>',
+        icon, esc(p.Title), table.concat(byline, " &middot; "), description, permissions, status, action))
 end
 echo("</tbody></table></div>")
 ?>

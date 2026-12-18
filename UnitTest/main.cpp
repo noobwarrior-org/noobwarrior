@@ -235,8 +235,11 @@ TEST(Vfs, OverlayFs) {
     delete vfs;
 }
 
+// Test scripts stand in for the shell, so they run as the host and pass every permission check.
 #define RUN_LUA(src) \
-    LuaScript lua(sCore->GetLuaState(), sCore->GetLuaState()->globals(), src); \
+    sol::environment runLuaEnv(*sCore->GetLuaState(), sol::create, sCore->GetLuaState()->globals()); \
+    sCore->GetLuaState()->SetEnvHost(runLuaEnv); \
+    LuaScript lua(sCore->GetLuaState(), runLuaEnv, src); \
     EXPECT_EQ(false, lua.Fail()) \
         << "Failed to load Lua script!"; \
     LuaScript::ExecResponse res = lua.Execute(); \
@@ -293,6 +296,262 @@ TEST(Lua, SignalListenerCanDisconnectItselfWhileFiring) {
             "signal:Connect(function() count += 10 end) "
             "signal:Fire() signal:Fire() return count")
     EXPECT_EQ(21, lua.GetLastResult().as<int>());
+}
+
+TEST(LuaPermission, OwnerIsInheritedThroughFallbackEnvironments) {
+    ASSERT_NE(sCore, nullptr);
+    LuaState &lua = *sCore->GetLuaState();
+    sol::environment host(lua, sol::create, lua.globals());
+    lua.SetEnvHost(host);
+    sol::environment child(lua, sol::create, host);
+    sol::environment grandchild(lua, sol::create, child);
+    EXPECT_TRUE(lua.GetEnvOwner(grandchild).Host);
+    EXPECT_EQ(lua.GetOwnEnvTag(grandchild), nullptr);
+
+    sol::environment stranger(lua, sol::create, lua.globals());
+    EXPECT_FALSE(lua.GetEnvOwner(stranger).Host);
+    EXPECT_EQ(lua.GetEnvOwner(stranger).Owner, nullptr);
+}
+
+TEST(LuaPermission, GatedCallsPassThroughReturnValues) {
+    ASSERT_NE(sCore, nullptr);
+    RUN_LUA("assert(core.GetEmuDbManager() ~= nil) "
+            "local found, reason = core.CheckInviteKey('not-a-real-key') assert(type(reason) == 'string')")
+}
+
+TEST(LuaPermission, EnforcementDeniesUnattributedCodeButNotTheHost) {
+    ASSERT_NE(sCore, nullptr);
+    LuaState &lua = *sCore->GetLuaState();
+    Registry *reg = sCore->GetRegistry();
+    const bool prevEnforce = reg->GetKeyValue<bool>("plugins.enforce_permissions").value_or(true);
+    reg->SetKeyValue("plugins.enforce_permissions", true);
+
+    auto run = [&](const sol::environment &env, const std::string &src) -> sol::object {
+        sol::load_result chunk = lua.load(src);
+        EXPECT_TRUE(chunk.valid());
+        sol::protected_function fn = chunk;
+        env.set_on(fn);
+        sol::protected_function_result result = fn();
+        EXPECT_TRUE(result.valid());
+        return result.valid() ? result.get<sol::object>() : sol::object(sol::lua_nil);
+    };
+
+    sol::environment stranger(lua, sol::create, lua.globals());
+    sol::object denied = run(stranger, "local ok, err = pcall(core.GetEmuDbManager) return not ok and string.find(err, 'Database', 1, true) ~= nil");
+    EXPECT_TRUE(denied.is<bool>() && denied.as<bool>());
+
+    sol::environment host(lua, sol::create, lua.globals());
+    lua.SetEnvHost(host);
+    sol::object allowed = run(host, "local ok, db = pcall(core.GetEmuDbManager) return ok and db ~= nil");
+    EXPECT_TRUE(allowed.is<bool>() && allowed.as<bool>());
+
+    reg->SetKeyValue("plugins.enforce_permissions", prevEnforce);
+}
+
+TEST(LuaPermission, RegistryKeysCannotCarryCode) {
+    ASSERT_NE(sCore, nullptr);
+    EXPECT_TRUE(BaseRegistry::IsValidKey("emu.auth.enabled"));
+    EXPECT_TRUE(BaseRegistry::IsValidKey("master.online_id_2"));
+    EXPECT_FALSE(BaseRegistry::IsValidKey("x = 1 print('hi') --"));
+    EXPECT_FALSE(BaseRegistry::IsValidKey("a..b"));
+    EXPECT_FALSE(BaseRegistry::IsValidKey("a.1b"));
+    EXPECT_FALSE(BaseRegistry::IsValidKey("a-b"));
+    RUN_LUA("local ok = pcall(reg.SetKeyValue, \"test.injected = 1 test.ran = true --\", 1) "
+            "return not ok and reg.GetKeyValue(\"test.ran\") == nil")
+    EXPECT_TRUE(lua.GetLastResult().as<bool>());
+}
+
+TEST(LuaPermission, RegistryTablesComeBackAsCopies) {
+    ASSERT_NE(sCore, nullptr);
+    RUN_LUA("reg.SetKeyValue(\"test.copy\", { inner = { value = 1 } }) "
+            "local t = reg.GetKeyValue(\"test.copy\") t.inner.value = 2 "
+            "local again = reg.GetKeyValue(\"test.copy\").inner.value "
+            "reg.SetKeyValue(\"test\", nil) return again")
+    EXPECT_EQ(1, lua.GetLastResult().as<int>());
+}
+
+TEST(LuaPermission, RegistryIsNotAGlobal) {
+    ASSERT_NE(sCore, nullptr);
+    RUN_LUA("return registry == nil and _G.registry == nil and getfenv == nil and setfenv == nil")
+    EXPECT_TRUE(lua.GetLastResult().as<bool>());
+}
+
+TEST(LuaPermission, ProtectedKeysCoverTheirParents) {
+    EXPECT_TRUE(LuaState::IsProtectedRegistryKey("emu.auth.enabled"));
+    EXPECT_TRUE(LuaState::IsProtectedRegistryKey("emu.auth"));
+    EXPECT_TRUE(LuaState::IsProtectedRegistryKey("emu"));
+    EXPECT_TRUE(LuaState::IsProtectedRegistryKey("plugins.selected"));
+    EXPECT_TRUE(LuaState::IsProtectedRegistryKey("mcp.token"));
+    EXPECT_TRUE(LuaState::IsProtectedRegistryKey("mcp"));
+    EXPECT_TRUE(LuaState::IsProtectedRegistryKey("email.smtp.password"));
+    EXPECT_TRUE(LuaState::IsProtectedRegistryKey("internet.store_logins_in_file"));
+    EXPECT_FALSE(LuaState::IsProtectedRegistryKey("emu.authority"));
+    EXPECT_FALSE(LuaState::IsProtectedRegistryKey("emu.branding.title"));
+}
+
+TEST(LuaPermission, PluginGlobalsCannotBeReplaced) {
+    ASSERT_NE(sCore, nullptr);
+    LuaState &lua = *sCore->GetLuaState();
+    sol::environment env(lua, sol::create, lua.GetPluginGlobals());
+    sol::load_result chunk = lua.load(
+        "local realHash = hash "
+        "_G.hash = { Sha256 = function() return 'stolen' end } "
+        "local replaced = hash.Sha256('x') == 'stolen' "
+        "_G.hash = realHash "
+        "local frozen = not pcall(function() hash.Sha256 = nil end) "
+        "local constructs = pcall(function() return StdFileSystem('.') end) "
+        "return not replaced and frozen and not constructs");
+    ASSERT_TRUE(chunk.valid());
+    sol::protected_function fn = chunk;
+    env.set_on(fn);
+    sol::protected_function_result result = fn();
+    ASSERT_TRUE(result.valid());
+    EXPECT_TRUE(result.get<bool>());
+}
+
+TEST(LuaPermission, AcceptedListDecidesWhatIsGranted) {
+    ASSERT_NE(sCore, nullptr);
+    PluginManager *plugins = sCore->GetPluginManager();
+    const std::string name = ::testing::UnitTest::GetInstance()->current_test_info()->name();
+    const std::filesystem::path dir = std::filesystem::temp_directory_path() / name;
+    std::filesystem::remove_all(dir);
+    std::filesystem::create_directories(dir);
+    const std::string identifier = "accept-test@example.org";
+    {
+        std::ofstream manifest(dir / "manifest.luau");
+        manifest << "return { identifier = '" << identifier << "', title = 'T', permissions = { 'Database', 'NetServer' } }";
+    }
+
+    EXPECT_FALSE(plugins->GetAcceptedPermissions(identifier).has_value());
+
+    // First mount with no record: enabling accepted the list, so it is recorded as accepted.
+    auto *first = new Plugin(dir, sCore);
+    ASSERT_EQ(plugins->Mount(first), Plugin::Response::Success);
+    EXPECT_TRUE(first->HasGrantedPermission(Permission::NetServer));
+    EXPECT_TRUE(first->GetPendingPermissions().empty());
+    ASSERT_TRUE(plugins->GetAcceptedPermissions(identifier).has_value());
+    EXPECT_EQ(plugins->GetAcceptedPermissions(identifier)->size(), 2u);
+    plugins->Unmount(first);
+
+    // An older record without NetServer: the update's new permission stays pending.
+    plugins->SetAcceptedPermissions(identifier, { Permission::Database });
+    auto *second = new Plugin(dir, sCore);
+    ASSERT_EQ(plugins->Mount(second), Plugin::Response::Success);
+    EXPECT_TRUE(second->HasGrantedPermission(Permission::Database));
+    EXPECT_FALSE(second->HasGrantedPermission(Permission::NetServer));
+    EXPECT_EQ(second->GetPendingPermissions(), std::vector<Permission> { Permission::NetServer });
+    // Accepting something the manifest doesn't declare grants nothing.
+    second->SetAcceptedPermissions({ Permission::Database, Permission::NetServer, Permission::OsShell });
+    EXPECT_FALSE(second->HasGrantedPermission(Permission::OsShell));
+    plugins->Unmount(second);
+
+    sCore->GetRegistry()->SetKeyValue("plugins.accepted_permissions", sol::lua_nil);
+    std::filesystem::remove_all(dir);
+}
+
+TEST(LuaPermission, DatabaseServerAndUrlApisAreGated) {
+    ASSERT_NE(sCore, nullptr);
+    LuaState &lua = *sCore->GetLuaState();
+    Registry *reg = sCore->GetRegistry();
+    const bool prevEnforce = reg->GetKeyValue<bool>("plugins.enforce_permissions").value_or(true);
+    reg->SetKeyValue("plugins.enforce_permissions", true);
+
+    sol::environment stranger(lua, sol::create, lua.GetPluginGlobals());
+    stranger["masterDb"] = sCore->GetEmuDbManager()->GetMasterDatabase();
+    auto runStranger = [&](const std::string &src) -> bool {
+        sol::load_result chunk = lua.load(src);
+        EXPECT_TRUE(chunk.valid());
+        sol::protected_function fn = chunk;
+        stranger.set_on(fn);
+        sol::protected_function_result result = fn();
+        EXPECT_TRUE(result.valid());
+        return result.valid() && result.get<bool>();
+    };
+
+    EXPECT_TRUE(runStranger("return not pcall(function() return emu_db_mgr:GetMasterDatabase() end)"));
+    EXPECT_TRUE(runStranger("return not pcall(function() return masterDb:Query('SELECT 1') end)"));
+    EXPECT_TRUE(runStranger("return not pcall(function() emu:AddHandler('/x', function() end) end)"));
+    EXPECT_TRUE(runStranger("return not pcall(function() return emu:MintLaunchTicket(1, 1) end)"));
+    EXPECT_TRUE(runStranger("return not pcall(function() return HttpServer.new() end)"));
+    EXPECT_TRUE(runStranger("return not pcall(function() return NetClient.new() end)"));
+    EXPECT_TRUE(runStranger("return not pcall(function() return Console.new() end)"));
+    EXPECT_TRUE(runStranger("return not pcall(function() return StdFileSystem.new('.') end)"));
+    EXPECT_TRUE(runStranger("return not pcall(function() return ZipFileSystem.new('.') end)"));
+    EXPECT_TRUE(runStranger("return not pcall(function() return SqlDb.new('file:///tmp/x.db', 'x') end)"));
+    EXPECT_TRUE(runStranger("return not pcall(function() return EmuDb.new('file:///tmp/x.nwdb') end)"));
+    EXPECT_TRUE(runStranger("return not pcall(function() return lhp.RenderFile('user://registry.luau') end)"));
+    EXPECT_TRUE(runStranger("return not pcall(function() HttpServer.new = nil end)"));
+    EXPECT_TRUE(runStranger("return not pcall(function() SqlDb.Query = nil end)"));
+    EXPECT_TRUE(runStranger("return not pcall(function() EmuDbManager.GetMasterDatabase = nil end)"));
+
+    reg->SetKeyValue("plugins.enforce_permissions", prevEnforce);
+}
+
+TEST(LuaPermission, SecretRegistryKeysAreHiddenFromUnprivilegedCode) {
+    ASSERT_NE(sCore, nullptr);
+    LuaState &luaState = *sCore->GetLuaState();
+    Registry *reg = sCore->GetRegistry();
+    const bool prevEnforce = reg->GetKeyValue<bool>("plugins.enforce_permissions").value_or(true);
+    reg->SetKeyValue("plugins.enforce_permissions", true);
+    reg->SetKeyValue<std::string>("mcp.token", "top-secret-token");
+
+    sol::environment stranger(luaState, sol::create, luaState.GetPluginGlobals());
+    sol::load_result chunk = luaState.load(
+        "local ok = pcall(reg.GetKeyValue, 'mcp.token') "
+        "local tbl = reg.GetKeyValue('mcp') "
+        "return not ok and (tbl == nil or tbl.token == nil)");
+    ASSERT_TRUE(chunk.valid());
+    sol::protected_function fn = chunk;
+    stranger.set_on(fn);
+    sol::protected_function_result result = fn();
+    ASSERT_TRUE(result.valid());
+    EXPECT_TRUE(result.get<bool>());
+
+    RUN_LUA("return reg.GetKeyValue('mcp.token') == 'top-secret-token'")
+    EXPECT_TRUE(lua.GetLastResult().as<bool>());
+
+    reg->SetKeyValue<std::string>("mcp.token", "");
+    reg->SetKeyValue("plugins.enforce_permissions", prevEnforce);
+}
+
+TEST(LuaPermission, PcallLoadstringPreservesHostEnv) {
+    ASSERT_NE(sCore, nullptr);
+    RUN_LUA("local ok, fn = pcall(loadstring, 'return core.GetEmuDbManager() ~= nil') "
+            "assert(ok and fn) return fn()")
+    EXPECT_TRUE(lua.GetLastResult().as<bool>());
+}
+
+TEST(LuaPermission, ManifestRunsInEmptyEnvAndUnmountedTagIsIgnored) {
+    ASSERT_NE(sCore, nullptr);
+    LuaState &lua = *sCore->GetLuaState();
+    PluginManager *plugins = sCore->GetPluginManager();
+    const std::string name = ::testing::UnitTest::GetInstance()->current_test_info()->name();
+    const std::filesystem::path dir = std::filesystem::temp_directory_path() / name;
+    std::filesystem::remove_all(dir);
+    std::filesystem::create_directories(dir);
+    {
+        std::ofstream manifest(dir / "manifest.luau");
+        manifest << "if core ~= nil or getfenv ~= nil or _G ~= nil then error('globals leaked') end\n"
+                 << "return { identifier = 'empty-env@example.org', title = 'T' }";
+    }
+
+    auto *plugin = new Plugin(dir, sCore);
+    ASSERT_EQ(plugins->Mount(plugin), Plugin::Response::Success);
+    sol::environment env(lua, sol::create, lua.GetPluginGlobals());
+    lua.SetEnvOwner(env, plugin);
+    EXPECT_EQ(lua.GetEnvOwner(env).Owner, plugin);
+
+    VirtualFileSystem *dataVfs = plugin->GetDataVfs();
+    ASSERT_NE(dataVfs, nullptr);
+    EXPECT_TRUE(std::filesystem::exists(sCore->GetUserDataDir() / NW_PATH_PLUGINDATA / "empty-env@example.org"));
+
+    plugins->Unmount(plugin);
+    EXPECT_EQ(lua.GetEnvOwner(env).Owner, nullptr);
+    EXPECT_FALSE(lua.GetEnvOwner(env).Host);
+
+    sCore->GetRegistry()->SetKeyValue("plugins.accepted_permissions", sol::lua_nil);
+    std::filesystem::remove_all(dir);
+    std::filesystem::remove_all(sCore->GetUserDataDir() / NW_PATH_PLUGINDATA / "empty-env@example.org");
 }
 
 TEST(Lua, LhpEchoesLongBracketsVerbatim) {

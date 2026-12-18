@@ -19,6 +19,8 @@ A list of tables with these fields:
 | `Privileged` | `boolean` | Whether it is a built-in plugin from `priv-plugins`, which always loads. |
 | `Mounted` | `boolean` | Whether it is loaded right now. |
 | `HasIcon` | `boolean` | Whether it has an icon. See [GetPluginIcon](/api/luau/libraries/core/GetPluginIcon). |
+| `Permissions` | `{ { Name: string, Dangerous: boolean, Accepted: boolean, Pending: boolean } }` | The manifest's `permissions`, as [Permission](/api/luau/enums/Permission) names. Unknown names are left out. `Dangerous` is true for permissions that amount to full control. `Accepted` is true once the user accepted it, and `Pending` when an update added it and it's still waiting. A plugin that was never enabled has neither. |
+| `HasPendingPermissions` | `boolean` | Whether any of its permissions is `Pending`. |
 
 # Example
 ```luau

@@ -113,8 +113,10 @@ LuaScript::ExecResponse LuaScript::Execute() {
     sol::environment sandbox = sol::environment(*mLua, sol::create, mBaseEnv);
     sandbox["script"] = this;
     
-    if (Plugin* owner = mLua->GetCore()->GetPluginManager()->GetPluginFromUrl(mUrl))
+    if (Plugin* owner = mLua->GetCore()->GetPluginManager()->GetPluginFromUrl(mUrl)) {
         sandbox["plugin"] = owner;
+        mLua->SetEnvOwner(sandbox, owner);
+    }
     
     sandbox["print"] = [this](sol::this_state state, sol::variadic_args args) {
         sol::state_view lua(state);

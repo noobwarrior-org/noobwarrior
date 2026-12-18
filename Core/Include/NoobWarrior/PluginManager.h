@@ -30,6 +30,7 @@
 #include <string>
 #include <cstdint>
 #include <filesystem>
+#include <optional>
 #include <vector>
 
 namespace NoobWarrior {
@@ -104,6 +105,19 @@ public:
      */
     void SetPluginSelected(const std::string &fileName, bool selected);
 
+    /**
+     * @brief The permissions the user accepted for a plugin, from plugins.accepted_permissions.
+     * nullopt means none were ever recorded, which is the case until the plugin is first enabled.
+     */
+    std::optional<std::vector<Permission>> GetAcceptedPermissions(const std::string &identifier);
+    void SetAcceptedPermissions(const std::string &identifier, const std::vector<Permission> &accepted);
+
+    /**
+     * @brief Accepts everything a user plugin's manifest declares, including on its mounted copy so
+     * the change applies at once. Returns false for an unknown or built-in plugin.
+     */
+    bool AcceptDeclaredPermissions(const std::string &fileName);
+
     Plugin* GetPluginFromIdentifier(const std::string &identifier);
 
     /**
@@ -120,6 +134,7 @@ public:
      * @brief Gets all loaded plugins. This does not include plugins that are not loaded (enabled)
      */
     std::vector<Plugin*> GetMountedPlugins();
+    bool HasMountedPlugin(const Plugin *plugin) const;
 
     /**
      * @brief Gets properties of all plugins found in the install & userdata directories
@@ -129,6 +144,7 @@ public:
     std::vector<Plugin::Properties> GetPrivilegedPluginProperties();
 protected:
     void MountPrivilegedPlugins();
+    void ApplyAcceptedPermissions(Plugin *plugin);
 private:
     Core* mCore;
     std::vector<Plugin*> mMountedPlugins;

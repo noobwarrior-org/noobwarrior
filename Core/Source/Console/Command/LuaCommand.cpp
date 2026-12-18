@@ -40,6 +40,7 @@ sol::environment &LuaCommand::GetEnvironment(Console *console) {
     if (!mEnv.has_value()) {
         LuaState *lua = console->GetCore()->GetLuaState();
         mEnv.emplace(*lua, sol::create, lua->globals());
+        lua->SetEnvHost(*mEnv);
         // print goes to whoever is typing, not to the log.
         (*mEnv)["print"] = [console](sol::this_state state, sol::variadic_args args) {
             sol::state_view view(state);

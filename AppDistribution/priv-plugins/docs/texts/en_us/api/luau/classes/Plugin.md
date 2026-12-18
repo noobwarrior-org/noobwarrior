@@ -16,6 +16,13 @@ Plugin:GetVfs(): VirtualFileSystem
 
 Returns a [VirtualFileSystem](/api/luau/classes/VirtualFileSystem) for the plugin's files. It works the same whether the plugin is a folder or a `.zip`, which makes it the safe way to read your own files.
 
+## GetDataVfs
+```luau
+Plugin:GetDataVfs(): VirtualFileSystem
+```
+
+Returns a writable [VirtualFileSystem](/api/luau/classes/VirtualFileSystem) rooted at `<userdata>/data/<identifier>`, and creates the folder if it isn't there yet. Calling it doesn't require a permission, unlike `data://` URLs and `core.GetPluginDataDir()`.
+
 # Example
 ```luau
 local vfs = plugin:GetVfs()

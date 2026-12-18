@@ -2,7 +2,7 @@
 A plugin is a folder or `.zip` with a manifest at its root. The loading code is `Plugin` (one plugin) and `PluginManager` (all of them), in `Core/Source/Plugin.cpp` and `PluginManager.cpp`.
 
 # Where plugins come from
-Built-in plugins sit in `priv-plugins/` in the install folder. They load in the order listed by `priv-plugins/loadlist.lua`, which returns an array of folder names: `http-base`, `emu-frontend`, `master-server`, `docs`, `overlay` and `bundled-styles`. A plugin counts as privileged when its parent folder is named `priv-plugins`. That only changes how it's listed: nothing else in the code treats privileged plugins differently yet.
+Built-in plugins sit in `priv-plugins/` in the install folder. They load in the order listed by `priv-plugins/loadlist.lua`, which returns an array of folder names: `http-base`, `emu-frontend`, `master-server`, `docs`, `overlay` and `bundled-styles`. A plugin counts as privileged when its parent folder is named `priv-plugins`. Built-in plugins always load, get the permissions they declare without asking, and can access protected and secret registry keys.
 
 User plugins load after the built-in ones, in the order of the `plugins.selected` registry key. Each entry is a file name, looked up first in `<userdata>/plugins/` and then in the install folder's `plugins/`. The user's copy wins, which makes it easy to override a shipped plugin. Order matters because later plugins overwrite what earlier ones put into a place, so enabling a plugin adds it to the end of the list and disabling one leaves the others where they were. Read the list by index: iterating a Luau table with `pairs` loses the order.
 
@@ -19,10 +19,39 @@ User plugins load after the built-in ones, in the order of the `plugins.selected
 | `datamodel` | No | Studio server place preparation. |
 | `engine_autorun` | No | Studio server place preparation. |
 | `styles` | No | `Plugin::GetDeclaredStyles()`, for the desktop app's Theme list. |
+| `permissions` | No | The plugin list. See the `Permission` enum. |
 
-Unknown fields are ignored, and there is no schema or manifest version. `permissions` appears in every shipped manifest, but nothing reads it, and the `Permission` enum has no checks behind it. Adding real permissions means writing both the parsing and the enforcement.
+Unknown fields are ignored, and there is no schema or manifest version. `permissions` is parsed once, when the manifest loads, by `Plugin::ParseDeclaredPermissions()`. Names map to the `Permission` enum in `Core/Include/NoobWarrior/Permission.h`, and unknown ones are logged and skipped. The result goes into `Plugin::Properties::DeclaredPermissions` and out through `core.GetPlugins()`. A plugin that calls an API without the matching permission can be refused; see Permission checks below.
 
 The manifest runs before the `emu` global exists, because the server emulator is created later in startup. Manifests are plain tables, so they don't need it.
+
+# Permission checks
+At the end of `LuaState::Open()`, `LuaState::GateFunction()` wraps each library function listed in `kGatedApis` so it calls `LuaState::RequirePermission()` before the real function. Functions a build doesn't bind are skipped. Usertype constructors and methods (`HttpServer`, `ServerEmulator`, `SqlDb`, `EmuDbManager`, `NetClient`, `Console`, `StdFileSystem` and `ZipFileSystem`) call `RequirePermission()` directly in their C++ bindings, because sol2's C++ method table takes precedence over Lua-side replacements.
+
+To know whose code is calling, every environment that runs plugin code carries an owner tag. It's stored under a light userdata key, which Luau code can't create:
+
+- `Plugin::OpenEnv()` tags the plugin's environment.
+- `LuaScript::Execute()` tags each script's environment with the plugin its URL belongs to, so a module required from another plugin runs as the plugin it came from.
+- `Lhp::Render()` tags a page with the page file's plugin, and restores the previous tag after an `include()`.
+- `LuaCommand` tags the shell's environment as the host.
+
+`GetEnvOwner()` follows `__index` fallbacks, so environments built on a tagged one, like `Script.new` or `lhp.Render`, inherit its owner. The check looks for the nearest Luau function on the stack, so `pcall(core.X)` is checked against the code that called `pcall`.
+
+A plugin passes if it declares the permission and has it accepted (`Plugin::HasGrantedPermission`). The host always passes, and code with no owner always fails. With `plugins.enforce_permissions` on, the default, a failed check raises a Luau error. With it off, the check logs `[plugin] api would be refused: reason` once per plugin and API and lets the call run.
+
+# Accepted permissions
+`plugins.accepted_permissions` maps each user plugin's identifier to the permission names the user accepted. `PluginManager::ApplyAcceptedPermissions()` sets them on every plugin it mounts. Built-in plugins get everything they declare. A user plugin with no record gets its declared list, which is then recorded, since a plugin only mounts once someone enabled it. Whatever a plugin declares beyond its record is pending: it's logged at startup and listed on the Plugins page, and calls that need it fail.
+
+`PluginManager::AcceptDeclaredPermissions()` writes the whole declared list as the record, and updates the mounted copy so the change applies without a restart. `SetPluginSelected(..., true)` calls it, and so does the desktop dialog for plugins that weren't enabled before. A plugin that stays enabled never gets new permissions this way; it takes `core.AcceptPluginPermissions`, the control panel's Accept permissions button, or Accept new permissions in the desktop dialog's right-click menu. There are no per-permission switches, because a plugin that's missing a permission it was written to rely on simply breaks.
+
+`url.GetVfs`, `HttpServer:MountVolume`, `lhp.RenderFile`, `include()`, `SqlDb.new`, `EmuDb.new` and `EmuDb:SaveAs` go through `RequireUrlAccess()`, which picks the permission from the URL's protocol. A VFS from `url.GetVfs` covers the whole folder behind the protocol, so `data://` needs `AccessAllPluginDataUrl`, whatever the host. A plugin's own data folder is reachable through `plugin:GetDataVfs()` without a permission, and its own `plugin://` files need nothing. `Lhp::Render()` also refuses to elevate a user plugin's owner tag to a built-in plugin when it renders another plugin's `.lhp` file. `require` isn't checked: reading another plugin's code is how http-base gets used.
+
+Registry access has two more rules. `LuaState::RequireProtectedKey()` keeps `plugins`, `emu.auth`, `emu.permissions`, `emu.roles`, `shell`, `mcp`, `email.smtp.password` and `internet.store_logins_in_file` (and their parents) for the host and built-in plugins, even when a plugin holds `Registry`. `LuaState::RequireSecretKeyRead()` stops user plugins from reading `mcp.token` and `email.smtp.password`, and table copies from `reg.GetKeyValue` drop those fields. The registry table itself sits in a private environment inside `BaseRegistry`, so no plugin can reach it as a global, and `reg.GetKeyValue` hands out copies of tables.
+
+# Plugin globals
+Plugin environments fall back to `LuaState::GetPluginGlobals()`, which `PluginManager::ExecutePlugins()` seals just before any plugin code runs. Sealing copies every global into a read-only table whose `__index` is the real globals, freezes the library tables (`core`, `reg`, `hash`, `string` and the rest), and replaces `__newindex` on every usertype metatable (`HttpServer`, `EmuDb`, `SqlDb`, `EmuDbManager` and the rest) so plugins can't overwrite methods on them. Names that existed at sealing time can't be replaced for other plugins: `_G.hash = mine` only affects code with no plugin. Names added later, like the `_G.NW_*` tables plugins share, still go through the real globals. `getfenv` and `setfenv` are removed in `LuaState::Open()`, before any manifest runs.
+
+Manifests run in an empty environment with no globals, so a manifest can only return a plain table. Owner tags on environments are checked against `PluginManager::HasMountedPlugin()`, so an unmounted plugin's tag never resolves to a freed pointer.
 
 # Startup
 `Core`'s constructor splits plugin loading in two, with databases in between:
@@ -36,7 +65,7 @@ The manifest runs before the `emu` global exists, because the server emulator is
 Plugin code runs last so it finds its databases mounted and `emu` available. `MountPlugins()` must not call `ExecutePlugins()`.
 
 # The script environment
-Each plugin gets one `sol::environment` whose fallback is the Luau globals, with `plugin` set to the plugin. Every script that plugin runs gets its own environment on top of that one, holding `script`, `plugin`, `print` and `require` (see `LuaScript::Execute()`). Writing a global from a script stays in that script's environment, while `_G` is shared by everything.
+Each plugin gets one `sol::environment` whose fallback is `LuaState::GetPluginGlobals()`, with `plugin` set to the plugin. Every script that plugin runs gets its own environment on top of that one, holding `script`, `plugin`, `print` and `require` (see `LuaScript::Execute()`). Writing a global from a script stays in that script's environment, while `_G` is shared by everything.
 
 `require()` caches modules by resolved URL in `LuaState`, so a module runs once however many plugins require it. A module that requires itself, directly or through others, raises an error.
 

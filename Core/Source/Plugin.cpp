@@ -38,6 +38,7 @@
 #include <algorithm>
 #include <array>
 #include <cctype>
+#include <format>
 #include <fstream>
 #include <iterator>
 #include <limits>
@@ -117,7 +118,10 @@ Plugin::Plugin(const std::filesystem::path &filePath, Core* core) :
     while (mVfs->ReadHandleLine(mVfsHandle, &buf))
         pluginLuaString.append(buf + '\n');
 
-    sol::protected_function_result res = mCore->GetLuaState()->safe_script(pluginLuaString);
+    // Manifests are plain data tables, so they run in an empty environment with no globals.
+    LuaState &lua = *mCore->GetLuaState();
+    sol::environment manifestEnv(lua, sol::create);
+    sol::protected_function_result res = lua.safe_script(pluginLuaString, manifestEnv, sol::script_pass_on_error);
     if (!res.valid()) {
         sol::error err = res;
         mCore->Out("Plugin", ERR_LOG_TEMPLATE "manifest file failed with error: {}", GetFileName(), err.what());
@@ -145,6 +149,14 @@ Plugin::Plugin(const std::filesystem::path &filePath, Core* core) :
         mResponse = Response::Failed;
         return;
     }
+
+    sol::object permissions = mManifestTbl["permissions"];
+    if (permissions.valid() && permissions.get_type() != sol::type::lua_nil && permissions.get_type() != sol::type::table)
+        mCore->Out("Plugin", "[{}] \"permissions\" is not a table, so no permissions are declared.", *identifier);
+    std::vector<std::string> unknownPermissions;
+    mDeclaredPermissions = ParseDeclaredPermissions(permissions, &unknownPermissions);
+    for (const std::string &name : unknownPermissions)
+        mCore->Out("Plugin", "[{}] Ignoring unknown permission \"{}\" in the manifest.", *identifier, name);
 
     mResponse = Response::Success;
     OpenEnv();
@@ -202,6 +214,22 @@ Plugin::Response Plugin::GetInitResponse() {
 
 VirtualFileSystem* Plugin::GetVfs() {
     return mVfs;
+}
+
+VirtualFileSystem* Plugin::GetDataVfs() {
+    if (mDataVfs == nullptr) {
+        const std::string id = GetIdentifier();
+        if (id.empty() || id.find("..") != std::string::npos ||
+            id.find('/') != std::string::npos || id.find('\\') != std::string::npos)
+            return nullptr;
+        std::filesystem::path dir = mCore->GetUserDataDir() / NW_PATH_PLUGINDATA / id;
+        std::error_code ec;
+        std::filesystem::create_directories(dir, ec);
+        if (ec)
+            return nullptr;
+        mDataVfs = std::make_unique<StdFileSystem>(dir);
+    }
+    return mDataVfs.get();
 }
 
 std::filesystem::path Plugin::GetFilePath() {
@@ -610,15 +638,71 @@ const Plugin::Properties Plugin::GetProperties() {
         }
     }
 
-    props.IsPrivileged = mFilePath.parent_path().filename().compare("priv-plugins") == 0;
+    props.DeclaredPermissions = mDeclaredPermissions;
+    props.IsPrivileged = IsPrivileged();
 
     return props;
+}
+
+std::vector<Permission> Plugin::ParseDeclaredPermissions(const sol::object &value, std::vector<std::string> *unknown) {
+    std::vector<Permission> declared;
+    if (!value.valid() || value.get_type() != sol::type::table)
+        return declared;
+    sol::table tbl = value.as<sol::table>();
+    for (size_t i = 1; i <= tbl.size(); i++) {
+        sol::object entry = tbl[i];
+        if (entry.get_type() != sol::type::string) {
+            if (unknown != nullptr)
+                unknown->push_back(std::format("<{} at index {}>", sol::type_name(tbl.lua_state(), entry.get_type()), i));
+            continue;
+        }
+        std::string name = entry.as<std::string>();
+        std::optional<Permission> perm = PermissionFromName(name);
+        if (!perm) {
+            if (unknown != nullptr)
+                unknown->push_back(std::move(name));
+            continue;
+        }
+        if (std::ranges::find(declared, *perm) == declared.end())
+            declared.push_back(*perm);
+    }
+    return declared;
+}
+
+bool Plugin::IsPrivileged() const {
+    return mFilePath.parent_path().filename() == "priv-plugins";
+}
+
+bool Plugin::HasDeclaredPermission(Permission perm) const {
+    return std::ranges::find(mDeclaredPermissions, perm) != mDeclaredPermissions.end();
+}
+
+const std::vector<Permission> &Plugin::GetDeclaredPermissions() const {
+    return mDeclaredPermissions;
+}
+
+void Plugin::SetAcceptedPermissions(std::vector<Permission> accepted) {
+    mAcceptedPermissions = std::move(accepted);
+}
+
+bool Plugin::HasGrantedPermission(Permission perm) const {
+    return HasDeclaredPermission(perm) && std::ranges::find(mAcceptedPermissions, perm) != mAcceptedPermissions.end();
+}
+
+std::vector<Permission> Plugin::GetPendingPermissions() const {
+    std::vector<Permission> pending;
+    for (Permission perm : mDeclaredPermissions) {
+        if (std::ranges::find(mAcceptedPermissions, perm) == mAcceptedPermissions.end())
+            pending.push_back(perm);
+    }
+    return pending;
 }
 
 void Plugin::OpenEnv() {
     if (Fail())
         return;
 
-    mEnv = sol::environment(*mCore->GetLuaState(), sol::create, mCore->GetLuaState()->globals());
+    mEnv = sol::environment(*mCore->GetLuaState(), sol::create, mCore->GetLuaState()->GetPluginGlobals());
     mEnv.set("plugin", this);
+    mCore->GetLuaState()->SetEnvOwner(mEnv, this);
 }

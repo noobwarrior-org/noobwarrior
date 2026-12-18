@@ -5,7 +5,7 @@ core.SetPluginSelected(fileName: string, selected: boolean): boolean
 # Description
 Adds a plugin to `plugins.selected` or removes it, the same as ticking it in the desktop app's plugin list. The change applies the next time noobWarrior starts. Call `reg.Save()` afterwards to write it to disk.
 
-Built-in plugins always load, so they can't be changed this way.
+Enabling a plugin also accepts every permission its manifest lists, the same as in the desktop app. Built-in plugins always load, so they can't be changed this way.
 
 # Arguments
 1. `fileName: string`: the plugin's `FileName` from [GetPlugins](/api/luau/libraries/core/GetPlugins).

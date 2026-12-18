@@ -5,6 +5,7 @@ return {
     description = "Provides an in-game overlay and console for noobWarrior.",
     authors = { "hattozo@noobwarrior.org" },
     autorun = { "lua/main.lua" },
+    permissions = { "Registry", "Accounts", "NoobShell", "NetServer" },
     datamodel = {
         {
             dir = "datamodel",

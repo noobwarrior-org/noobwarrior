@@ -24,8 +24,10 @@
 // Description:
 #pragma once
 #include <NoobWarrior/FileSystem/VirtualFileSystem.h>
+#include <NoobWarrior/FileSystem/StdFileSystem.h>
 #include <NoobWarrior/Log.h>
 #include <NoobWarrior/Lua/LuaScript.h>
+#include <NoobWarrior/Permission.h>
 #include <NoobWarrior/PluginDataModel.h>
 #include <NoobWarrior/PluginStyle.h>
 
@@ -54,6 +56,7 @@ public:
         std::string IconFileName;
         std::vector<unsigned char> IconData;
         std::vector<std::string> Authors;
+        std::vector<Permission> DeclaredPermissions;
         bool IsPrivileged;
     };
 
@@ -74,10 +77,6 @@ public:
         bool Writable { false };
     };
 
-    enum class Permission {
-        NoSandbox
-    };
-    
     enum class Response {
         Failed,
         Success,
@@ -101,6 +100,7 @@ public:
     Response GetInitResponse();
 
     VirtualFileSystem* GetVfs();
+    VirtualFileSystem* GetDataVfs();
 
     std::vector<unsigned char> GetIconData();
     std::filesystem::path GetFilePath();
@@ -116,6 +116,21 @@ public:
     std::vector<DeclaredDatabase> GetDeclaredDatabases();
 
     std::vector<DeclaredStyle> GetDeclaredStyles();
+
+    /**
+     * @brief Reads a manifest's `permissions` array. Unknown names go to `unknown` and duplicates are
+     * dropped. Declaring a permission does not grant it.
+     */
+    static std::vector<Permission> ParseDeclaredPermissions(const sol::object &value, std::vector<std::string> *unknown);
+    bool HasDeclaredPermission(Permission perm) const;
+    const std::vector<Permission> &GetDeclaredPermissions() const;
+    // The permissions the user accepted. A plugin may use a permission only when it both declares
+    // it and has it accepted; the rest of what it declares is pending.
+    void SetAcceptedPermissions(std::vector<Permission> accepted);
+    bool HasGrantedPermission(Permission perm) const;
+    std::vector<Permission> GetPendingPermissions() const;
+    // A plugin is built in when it sits in the install folder's priv-plugins.
+    bool IsPrivileged() const;
 
     bool ReadFile(const std::string &path, std::vector<unsigned char> *data);
 
@@ -140,12 +155,15 @@ private:
     Core* mCore;
     std::filesystem::path mFilePath;
     VirtualFileSystem* mVfs;
+    std::unique_ptr<StdFileSystem> mDataVfs;
     FSEntryHandle mVfsHandle;
     bool mIncludedInInstall;
 
     std::vector<std::unique_ptr<LuaScript>> mScripts;
 
     sol::table mManifestTbl;
+    std::vector<Permission> mDeclaredPermissions;
+    std::vector<Permission> mAcceptedPermissions;
     sol::environment mEnv;
 };
 }

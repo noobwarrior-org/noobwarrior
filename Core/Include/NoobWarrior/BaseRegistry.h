@@ -62,6 +62,9 @@ public:
     std::vector<std::string> ListLeafKeys();
 
     std::optional<sol::object> RawGetKeyObject(const std::string &key);
+    static bool IsValidKey(const std::string &key);
+    // Sets key to value. Fails, and fills in error, for an invalid key or a closed registry.
+    bool SetKeyObject(const std::string &key, const sol::object &value, std::string *error);
     bool HasKey(const std::string &key);
 
     template <typename T>
@@ -78,13 +81,9 @@ public:
             Out("BaseRegistry", "Error setting value for key \"{}\": key cannot end with a period", key);
             return;
         }
-        (*mLua)["__REG_BUF"] = value;
-        sol::protected_function_result res = mLua->safe_script(std::format("{}.{} = __REG_BUF", mGlobalName, key));
-        if (!res.valid()) {
-            const sol::error err = res;
-            Out("BaseRegistry", "Error setting value for key \"{}\": \"{}\"", key, err.what());
-        }
-        (*mLua)["__REG_BUF"] = sol::lua_nil;
+        std::string error;
+        if (!SetKeyObject(key, sol::make_object(mLua->lua_state(), value), &error))
+            Out("BaseRegistry", "Error setting value for key \"{}\": \"{}\"", key, error);
     }
 
     template <typename T>
@@ -128,6 +127,7 @@ protected:
     std::string             mLastError;
     std::filesystem::path   mFilePath;
     LuaState*               mLua;
+    sol::environment        mEnv;
     
     std::map<std::string, std::string> mKeyComments;
 

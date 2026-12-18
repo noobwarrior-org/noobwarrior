@@ -587,6 +587,7 @@ local sitemap = {
     ["/v1/databases/icon"] = { Page = "plugin://http-base@noobwarrior.org/src/api/databases/icon.lhp", Permission = "items.write" },
     ["/v1/databases/download"] = { Page = "plugin://http-base@noobwarrior.org/src/api/databases/download.lhp", Permission = "databases.download" },
     ["/v1/plugins/set"] = { Page = "plugin://http-base@noobwarrior.org/src/api/plugins/set.lhp", Permission = "control_panel.execute" },
+    ["/v1/plugins/accept"] = { Page = "plugin://http-base@noobwarrior.org/src/api/plugins/accept.lhp", Permission = "control_panel.execute" },
     ["/v1/plugins/upload"] = { Page = "plugin://http-base@noobwarrior.org/src/api/plugins/upload.lhp", Permission = "control_panel.execute" },
     ["/v1/databases/upload"] = { Page = "plugin://http-base@noobwarrior.org/src/api/databases/upload.lhp", Permission = "control_panel.execute" },
     ["/v1/plugins/icon"] = { Page = "plugin://http-base@noobwarrior.org/src/api/plugins/icon.lhp", Permission = "items.write" },

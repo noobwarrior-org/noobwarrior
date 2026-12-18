@@ -119,6 +119,9 @@ RegistryResponse Registry::Open() {
     SetKeyValueIfNotSet("allow_multiple_instances", false);
     SetKeyComment("allow_multiple_instances", "If true, lets more than one copy of " NOOBWARRIOR_BRAND " run at once instead of blocking the second one. Only enable this if you know what you're doing!");
 
+    SetKeyValueIfNotSet("plugins.enforce_permissions", true);
+    SetKeyComment("plugins.enforce_permissions", "If true, a plugin that calls an API needing a permission it has not declared, or that you have not accepted, gets an error. If false, the call goes through and is only logged.");
+
     SetKeyValueIfNotSet("gui.handle_join_links", true);
     SetKeyComment("gui.handle_join_links", "If true, the desktop app registers itself for noobwarrior:// links when it starts, so Play buttons on websites open it. Portable copies never register.");
 

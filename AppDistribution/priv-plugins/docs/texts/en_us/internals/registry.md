@@ -2,9 +2,9 @@
 The registry holds noobWarrior's settings in `<userdata>/registry.luau`. It is a Luau table, not the Windows registry. The generic code is `BaseRegistry` (`Core/Source/BaseRegistry.cpp`), and `Registry` (`Core/Source/Registry.cpp`) adds noobWarrior's own settings.
 
 # How it's stored
-The registry lives as a global table inside the program's Luau state. `Open()` runs `registry.luau` and stores the table it returns. The file has to `return` a table: a file that assigns globals instead produces an empty registry, and anything other than a table fails with `ReturningWrongType`. A missing file starts an empty registry.
+The registry table lives in a private environment of `BaseRegistry` (`mEnv`), not in the globals, where any plugin could reach it. `Open()` runs `registry.luau` in an empty environment and stores the table it returns. The file has to `return` a table: a file that assigns globals instead produces an empty registry, and anything other than a table fails with `ReturningWrongType`. A missing file starts an empty registry.
 
-Keys are dotted paths, so `emu.auth.enabled` is `registry.emu.auth.enabled`. After loading, `Open()` gives every table a metatable that creates a missing table the moment it's indexed. That is what lets `SetKeyValue("a.b.c", 1)` work when `a` doesn't exist yet. Reads go through `RawGetKeyObject()`, which uses `rawget` and so never creates anything.
+Keys are dotted paths, so `emu.auth.enabled` is `registry.emu.auth.enabled`. Writes splice the key into Luau source, so `BaseRegistry::IsValidKey()` only accepts parts made of letters, digits and underscores. After loading, `Open()` gives every table a metatable that creates a missing table the moment it's indexed. That is what lets `SetKeyValue("a.b.c", 1)` work when `a` doesn't exist yet. Reads go through `RawGetKeyObject()`, which uses `rawget` and so never creates anything.
 
 `Save()` removes empty tables (the metatable leaves plenty behind), turns the table into source code with Serpent, inserts the comments from `SetKeyComment()` above their keys, and writes `return <table>`. `Close()` saves too.
 

@@ -28,6 +28,7 @@
 
 #include <NoobWarrior/Lua/LuaScript.h>
 #include <NoobWarrior/Lua/Lhp.h>
+#include <NoobWarrior/Permission.h>
 
 #include <chrono>
 #include <cstdint>
@@ -38,6 +39,7 @@
 
 namespace NoobWarrior {
 class Core;
+class Plugin;
 class ShellSession;
 enum class LuaContext {
     NoPlugin,
@@ -66,6 +68,40 @@ public:
     void UnmarkScriptLoading(const std::string& resolvedUrl);
     void CacheModule(const std::string& resolvedUrl, std::unique_ptr<LuaScript> module);
     LuaScript* RetrieveCachedModuleFromResolvedUrl(const std::string& resolvedUrl) const;
+
+    // Who Luau code is acting for. Owner set means that plugin; Host means the shell or a task,
+    // checked against the console account instead; neither means nothing tagged the environment.
+    struct EnvOwner {
+        class Plugin *Owner { nullptr };
+        bool Host { false };
+    };
+
+    // Tags env with its owner under a key Luau code cannot construct. Lookups walk the __index chain,
+    // so environments created on top of a tagged one inherit its owner unless tagged themselves.
+    void SetEnvOwner(const sol::table &env, Plugin *owner);
+    void SetEnvHost(const sol::table &env);
+    void *GetOwnEnvTag(const sol::table &env);
+    void SetOwnEnvTag(const sol::table &env, void *tag);
+    EnvOwner GetEnvOwner(const sol::table &env);
+
+    // Checks that the code calling api may use perm. While plugins.enforce_permissions is off, a
+    // missing permission is only logged (once per plugin and api); when on, it raises a Luau error.
+    void RequirePermission(lua_State *L, const sol::table &env, Permission perm, std::string_view api);
+    // Replaces tbl[key] with a wrapper that calls RequirePermission before the original function.
+    void GateFunction(sol::table tbl, const std::string &key, Permission perm, const std::string &api);
+    // Settings only the host and built-in plugins may write, such as plugins.* and emu.auth.*.
+    static bool IsProtectedRegistryKey(std::string_view key);
+    static bool IsSecretRegistryKey(std::string_view key);
+    // Checks access to whatever url points at: local files, user://, install://, data://, db://, or
+    // another plugin's plugin:// files.
+    void RequireUrlAccess(lua_State *L, const Url &url, std::string_view api);
+    void RequireProtectedKey(lua_State *L, const std::string &key, std::string_view api);
+    void RequireSecretKeyRead(lua_State *L, const std::string &key, std::string_view api);
+    // What plugin environments fall back to. Until SealPluginGlobals() it passes every lookup to the
+    // real globals; after, it is a read-only copy of them, so no plugin can replace core or hash for
+    // the others. PluginManager seals it just before plugin code first runs.
+    sol::table GetPluginGlobals();
+    void SealPluginGlobals();
 private:
     Core* mCore;
     Lhp mLhp;
@@ -78,5 +114,9 @@ private:
     uint64_t mNextCallbackId { 1 };
     std::unordered_map<uint64_t, sol::protected_function> mPendingCallbacks;
     std::vector<std::weak_ptr<ShellSession>> mShellSessions;
+    void ReportDenied(lua_State *L, const EnvOwner &owner, std::string_view api, const std::string &reason);
+    sol::table mPluginGlobals;
+    bool mPluginGlobalsSealed { false };
+    std::unordered_set<std::string> mReportedPermissionMisses;
 };
 }

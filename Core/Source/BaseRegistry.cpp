@@ -45,10 +45,13 @@ NoobWarrior::BaseRegistry::BaseRegistry(std::string globalName, std::filesystem:
 NoobWarrior::RegistryResponse NoobWarrior::BaseRegistry::Open() {
     sol::state& lua = *mLua;
     mLastError = "";
+    // The table lives in an environment of its own rather than in the globals, where any plugin could
+    // reach it and write past the reg library.
+    mEnv = sol::environment(lua, sol::create, lua.globals());
 
     if (!std::filesystem::exists(mFilePath)) {
         // file doesn't exist, create a new empty table.
-        lua[mGlobalName] = lua.create_table();
+        mEnv[mGlobalName] = lua.create_table();
     } else {
         sol::load_result chunk = lua.load_file(mFilePath.generic_string());
         if (!chunk.valid()) {
@@ -63,6 +66,7 @@ NoobWarrior::RegistryResponse NoobWarrior::BaseRegistry::Open() {
         }
 
         sol::protected_function loaded = chunk;
+        sol::environment(lua, sol::create).set_on(loaded);
         sol::protected_function_result res = loaded();
         if (!res.valid()) {
             sol::error err = res;
@@ -78,7 +82,7 @@ NoobWarrior::RegistryResponse NoobWarrior::BaseRegistry::Open() {
         }
 
         // set our global as what our registry file returned, a table.
-        lua[mGlobalName] = ret;
+        mEnv[mGlobalName] = ret;
     }
 
     // Attach a metatable to our registry table that will make it so that if you index anything in it, it will make it a table if its nil.
@@ -89,7 +93,7 @@ NoobWarrior::RegistryResponse NoobWarrior::BaseRegistry::Open() {
     // doesn't look godawful when you open it in your text editor
     char buf[2048];
     snprintf(buf, sizeof(buf), registry_metatable_lua, mGlobalName.c_str());
-    if (sol::protected_function_result metaRes = lua.safe_script(buf, sol::script_pass_on_error); !metaRes.valid()) {
+    if (sol::protected_function_result metaRes = lua.safe_script(buf, mEnv, sol::script_pass_on_error); !metaRes.valid()) {
         sol::error err = metaRes;
         mLastError = err.what();
         return RegistryResponse::ErrorDuringExecution;
@@ -103,8 +107,9 @@ std::optional<sol::object> NoobWarrior::BaseRegistry::RawGetKeyObject(const std:
     if (key.empty())
         return std::nullopt;
 
-    sol::state &lua = *mLua;
-    sol::object cursor = lua[mGlobalName];
+    if (!mEnv.valid())
+        return std::nullopt;
+    sol::object cursor = mEnv[mGlobalName];
 
     size_t start = 0;
     while (start <= key.size()) {
@@ -154,7 +159,7 @@ NoobWarrior::RegistryResponse NoobWarrior::BaseRegistry::Save() {
         prune({});
     )", mGlobalName);
 
-    if (sol::protected_function_result pruneRes = lua.safe_script(pruneSrc, sol::script_pass_on_error); !pruneRes.valid()) {
+    if (sol::protected_function_result pruneRes = lua.safe_script(pruneSrc, mEnv, sol::script_pass_on_error); !pruneRes.valid()) {
         sol::error err = pruneRes;
         mLastError = err.what();
         return RegistryResponse::ErrorDuringExecution;
@@ -189,7 +194,7 @@ NoobWarrior::RegistryResponse NoobWarrior::BaseRegistry::Save() {
     opts["indent"] = "    ";
     opts["comment"] = false;
 
-    sol::object registryTable = lua[mGlobalName];
+    sol::object registryTable = mEnv[mGlobalName];
     sol::protected_function_result blockRes = block(registryTable, opts);
     if (!blockRes.valid()) {
         sol::error err = blockRes;
@@ -276,7 +281,7 @@ std::vector<std::string> NoobWarrior::BaseRegistry::ListLeafKeys() {
                 keys.push_back(path);
         });
     };
-    sol::object root = (*mLua)[mGlobalName];
+    sol::object root = mEnv[mGlobalName];
     if (root.get_type() == sol::type::table)
         walk(root.as<sol::table>(), "");
     std::sort(keys.begin(), keys.end());
@@ -366,6 +371,50 @@ std::string NoobWarrior::BaseRegistry::ApplyKeyComments(const std::string &seria
             result += '\n';
     }
     return result;
+}
+
+bool NoobWarrior::BaseRegistry::IsValidKey(const std::string &key) {
+    // Keys are spliced into Luau source as registry.<key>, so each segment must be a plain identifier.
+    if (key.empty())
+        return false;
+    size_t start = 0;
+    while (true) {
+        const size_t dot = key.find('.', start);
+        const std::string_view segment = std::string_view(key).substr(start, dot == std::string::npos ? std::string::npos : dot - start);
+        if (segment.empty() || std::isdigit(static_cast<unsigned char>(segment.front())))
+            return false;
+        for (char c : segment) {
+            if (!std::isalnum(static_cast<unsigned char>(c)) && c != '_')
+                return false;
+        }
+        if (dot == std::string::npos)
+            return true;
+        start = dot + 1;
+    }
+}
+
+bool NoobWarrior::BaseRegistry::SetKeyObject(const std::string &key, const sol::object &value, std::string *error) {
+    if (!IsValidKey(key)) {
+        if (error != nullptr)
+            *error = "keys are names made of letters, digits and underscores, separated by periods";
+        return false;
+    }
+    if (!mEnv.valid()) {
+        if (error != nullptr)
+            *error = "the registry is not open";
+        return false;
+    }
+    mEnv["__REG_BUF"] = value;
+    sol::protected_function_result res = mLua->safe_script(std::format("{}.{} = __REG_BUF", mGlobalName, key), mEnv, sol::script_pass_on_error);
+    mEnv["__REG_BUF"] = sol::lua_nil;
+    if (!res.valid()) {
+        if (error != nullptr) {
+            sol::error err = res;
+            *error = err.what();
+        }
+        return false;
+    }
+    return true;
 }
 
 std::string NoobWarrior::BaseRegistry::GetGlobalName() {

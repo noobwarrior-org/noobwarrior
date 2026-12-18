@@ -32,7 +32,7 @@ return {
                 Fallback = "Libraries",
                 Children = {
                     library("core", {
-                        "AvatarAssetTypeKey", "BuildAvatarFetchJson", "CheckInviteKey", "ConsoleAdded", "CopyFiles",
+                        "AcceptPluginPermissions", "AvatarAssetTypeKey", "BuildAvatarFetchJson", "CheckInviteKey", "ConsoleAdded", "CopyFiles",
                         "CreateFolder", "DeleteFiles", "DeleteLogFile", "DeleteTask", "GetAccount", "GetAvatarRulesJson",
                         "GetEmailStatus", "GetEmuDbManager", "GetInstallDataDir", "GetLogFiles", "GetMasterDatabase",
                         "GetPermissionRank", "GetPluginDataDir", "GetPluginIcon", "GetPlugins", "GetRegistrationMode",

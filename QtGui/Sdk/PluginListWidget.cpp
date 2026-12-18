@@ -47,6 +47,8 @@ using namespace NoobWarrior;
 static constexpr int RoleFileName = Qt::UserRole;
 static constexpr int RoleFilePath = Qt::UserRole + 1;
 static constexpr int RoleLocked   = Qt::UserRole + 2;
+static constexpr int RolePending  = Qt::UserRole + 3;
+static constexpr int RoleTitle    = Qt::UserRole + 4;
 
 // Plugin::GetFileName() splits on '/' only, so on Windows it hands back the whole path. Everything
 // that keys on a file name (plugins.selected, PluginManager::MountPlugins) goes through the path's
@@ -182,6 +184,28 @@ void PluginListWidget::AddPlugin(const Plugin::Properties& props, bool locked) {
         toolTip = QString("By %1\n%2").arg(authors, toolTip);
     if (!props.Description.empty())
         toolTip = QString("%1\n\n%2").arg(QString::fromStdString(props.Description), toolTip);
+    // Mirrors core.GetPlugins: with no record the plugin was never enabled, and enabling it accepts
+    // the whole list, so nothing is pending.
+    PluginManager* plugins = gApp->GetCore()->GetPluginManager();
+    std::optional<std::vector<Permission>> accepted = plugins->GetAcceptedPermissions(props.Identifier);
+    QStringList permissionNames;
+    bool hasPending = false;
+    for (Permission perm : props.DeclaredPermissions) {
+        const PermissionInfo& info = GetPermissionInfo(perm);
+        QString name = QString::fromUtf8(info.Name.data(), static_cast<qsizetype>(info.Name.size()));
+        if (info.Dangerous)
+            name += " (dangerous)";
+        const bool pending = !locked && accepted.has_value() && std::ranges::find(*accepted, perm) == accepted->end();
+        if (pending) {
+            name += " (not accepted)";
+            hasPending = true;
+        }
+        permissionNames << name;
+    }
+    if (!permissionNames.isEmpty())
+        toolTip = QString("Permissions: %1\n\n%2").arg(permissionNames.join(", "), toolTip);
+    if (hasPending)
+        toolTip = QString("An update asks for more permissions. Right-click to accept them.\n\n%1").arg(toolTip);
     if (locked)
         toolTip = QString("Built-in plugin, always enabled.\n\n%1").arg(toolTip);
 
@@ -189,6 +213,12 @@ void PluginListWidget::AddPlugin(const Plugin::Properties& props, bool locked) {
     item->setData(RoleFileName, fileName);
     item->setData(RoleFilePath, filePath);
     item->setData(RoleLocked, locked);
+    item->setData(RolePending, hasPending);
+    item->setData(RoleTitle, title);
+    // On a second line, so the narrow Selected list doesn't cut it off.
+    if (hasPending)
+        title += "\nNew permissions to accept";
+    item->setText(title);
     item->setToolTip(toolTip);
 
     // Built-in plugins can be highlighted, clicking one has to give some feedback, but never
@@ -241,6 +271,18 @@ QString PluginListWidget::GetItemFilePath(const QListWidgetItem* item) {
 
 bool PluginListWidget::IsItemLocked(const QListWidgetItem* item) {
     return item != nullptr && item->data(RoleLocked).toBool();
+}
+
+QString PluginListWidget::GetItemTitle(const QListWidgetItem* item) {
+    return item != nullptr ? item->data(RoleTitle).toString() : QString();
+}
+
+QStringList PluginListWidget::ReadSavedSelection() {
+    return ReadSelectionFromRegistry();
+}
+
+bool PluginListWidget::HasPendingPermissions(const QListWidgetItem* item) {
+    return item != nullptr && item->data(RolePending).toBool();
 }
 
 // A plugin is either a .zip archive or a directory holding a manifest.luau, so both are droppable.

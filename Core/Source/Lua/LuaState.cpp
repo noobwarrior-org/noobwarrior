@@ -73,6 +73,8 @@
 #include <array>
 #include <atomic>
 #include <charconv>
+#include <functional>
+#include <cstring>
 #include <algorithm>
 #include <chrono>
 #include <condition_variable>
@@ -92,6 +94,8 @@
 #include "files/json.lua.inc.cpp"
 
 using namespace NoobWarrior;
+
+static sol::table CallingLuaEnv(lua_State *L);
 
 static std::string HexEncode(const unsigned char *data, size_t len) {
     std::string out;
@@ -361,8 +365,14 @@ int LuaState::Open() {
     new_enum("Permission",
         "AccessAllPluginDataUrl", Permission::AccessAllPluginDataUrl,
         "AccessAllPluginUrl", Permission::AccessAllPluginUrl,
-        "AccessDbUrl", Permission::AccessDbUrl,
         "AccessLocalFile", Permission::AccessLocalFile,
+        "Database", Permission::Database,
+        "Registry", Permission::Registry,
+        "Accounts", Permission::Accounts,
+        "Email", Permission::Email,
+        "FileBrowser", Permission::FileBrowser,
+        "ManagePlugins", Permission::ManagePlugins,
+        "Engine", Permission::Engine,
         "NetServer", Permission::NetServer,
         "NetClient", Permission::NetClient,
         "OsShell", Permission::OsShell,
@@ -372,9 +382,10 @@ int LuaState::Open() {
     );
 
     auto scriptType = new_usertype<LuaScript>("Script", sol::no_constructor);
-    scriptType["new"] = [this](sol::this_environment thisEnv, std::string src) {
-        if (thisEnv.env.has_value())
-            return std::make_unique<LuaScript>(this, thisEnv.env.value(), src);
+    scriptType["new"] = [this](sol::this_state state, std::string src) {
+        sol::table env = CallingLuaEnv(state);
+        if (env.valid())
+            return std::make_unique<LuaScript>(this, sol::environment(state, env), src);
         return std::make_unique<LuaScript>(this, this->globals(), src);
     };
     scriptType["GetUrl"] = &LuaScript::GetUrl;
@@ -382,6 +393,7 @@ int LuaState::Open() {
     auto pluginType = new_usertype<Plugin>("Plugin", sol::no_constructor);
     pluginType["GetIdentifier"] = &Plugin::GetIdentifier;
     pluginType["GetVfs"] = &Plugin::GetVfs;
+    pluginType["GetDataVfs"] = &Plugin::GetDataVfs;
 
     auto signalListenerType = new_usertype<LuaSignalListener>("SignalListener", sol::no_constructor);
     signalListenerType["Disconnect"] = &LuaSignalListener::Disconnect;
@@ -392,78 +404,54 @@ int LuaState::Open() {
 
     sol::table regLib = create_table();
     regLib["SetKeyValue"] = [this](sol::this_state state, std::string key, sol::object value) {
-        lua_State* L = state;
-        Registry* reg = mCore->GetRegistry();
-        if (key.empty()) {
-            luaL_error(L, "error setting value for key \"%s\": key is empty", key.c_str());
-            return;
-        }
-        if (key.starts_with('.')) {
-            luaL_error(L, "error setting value for key \"%s\": key cannot start with a period", key.c_str());
-            return;
-        }
-        if (key.ends_with('.')) {
-            luaL_error(L, "error setting value for key \"%s\": key cannot end with a period", key.c_str());
-            return;
-        }
-        (*this)["__REG_BUF"] = value;
-        sol::protected_function_result res = safe_script(std::format("{}.{} = __REG_BUF", reg->GetGlobalName(), key));
-        if (!res.valid()) {
-            luaL_error(L, "error setting value for key \"%s\": failed to run script", key.c_str());
-            return;
-        }
-        (*this)["__REG_BUF"] = sol::lua_nil;
+        RequireProtectedKey(state, key, "reg.SetKeyValue");
+        std::string error;
+        if (!mCore->GetRegistry()->SetKeyObject(key, value, &error))
+            luaL_error(state, "error setting value for key \"%s\": %s", key.c_str(), error.c_str());
     };
+    // Tables come back as copies. Handing out the live table would let a plugin change settings by
+    // writing into it, past every check SetKeyValue makes.
     regLib["GetKeyValue"] = [this](sol::this_state state, std::string key) -> sol::object {
-        lua_State* L = state;
-        Registry* reg = mCore->GetRegistry();
-        if (key.empty()) {
-            luaL_error(L, "error getting value for key \"%s\": key is empty", key.c_str());
-            return sol::lua_nil;
-        }
-        if (key.starts_with('.')) {
-            luaL_error(L, "error getting value for key \"%s\": key cannot start with a period", key.c_str());
-            return sol::lua_nil;
-        }
-        if (key.ends_with('.')) {
-            luaL_error(L, "error getting value for key \"%s\": key cannot end with a period", key.c_str());
-            return sol::lua_nil;
-        }
-        std::optional<sol::object> obj = reg->RawGetKeyObject(key);
+        if (!BaseRegistry::IsValidKey(key))
+            luaL_error(state, "error getting value for key \"%s\": not a valid key", key.c_str());
+        RequireSecretKeyRead(state, key, "reg.GetKeyValue");
+        std::optional<sol::object> obj = mCore->GetRegistry()->RawGetKeyObject(key);
         if (!obj.has_value())
             return sol::lua_nil;
-        return *obj;
+        if (obj->get_type() != sol::type::table)
+            return *obj;
+        const EnvOwner caller = GetEnvOwner(CallingLuaEnv(state));
+        const bool canReadSecrets = caller.Host || (caller.Owner != nullptr && caller.Owner->IsPrivileged());
+        std::function<sol::table(const sol::table &, const std::string &, int)> copy =
+            [&](const sol::table &src, const std::string &prefix, int depth) -> sol::table {
+            sol::table out = sol::state_view(state).create_table();
+            if (depth > 32)
+                return out;
+            src.for_each([&](const sol::object &k, const sol::object &v) {
+                std::string childPath;
+                if (k.get_type() == sol::type::string)
+                    childPath = prefix + "." + k.as<std::string>();
+                if (!canReadSecrets && !childPath.empty() && IsSecretRegistryKey(childPath))
+                    return;
+                if (v.get_type() == sol::type::table)
+                    out.raw_set(k, copy(v.as<sol::table>(), childPath.empty() ? prefix : childPath, depth + 1));
+                else
+                    out.raw_set(k, v);
+            });
+            return out;
+        };
+        return copy(obj->as<sol::table>(), key, 0);
     };
     regLib["SetKeyValueIfNotSet"] = [this](sol::this_state state, std::string key, sol::object value) {
-        lua_State* L = state;
-        Registry* reg = mCore->GetRegistry();
-        if (key.empty()) {
-            luaL_error(L, "error setting value for key \"%s\": key is empty", key.c_str());
+        Registry *reg = mCore->GetRegistry();
+        if (!BaseRegistry::IsValidKey(key))
+            luaL_error(state, "error setting value for key \"%s\": not a valid key", key.c_str());
+        if (reg->RawGetKeyObject(key).has_value())
             return;
-        }
-        if (key.starts_with('.')) {
-            luaL_error(L, "error setting value for key \"%s\": key cannot start with a period", key.c_str());
-            return;
-        }
-        if (key.ends_with('.')) {
-            luaL_error(L, "error setting value for key \"%s\": key cannot end with a period", key.c_str());
-            return;
-        }
-        sol::protected_function_result res = safe_script(std::format("return rawget_path({}, '{}')", reg->GetGlobalName(), key), sol::script_pass_on_error);
-        if (!res.valid()) {
-            luaL_error(L, "error setting value for key \"%s\": failed to run script", key.c_str());
-            return;
-        }
-        if (res.get_type() != sol::type::lua_nil) {
-            return;
-        }
-        (*this)["__REG_BUF"] = value;
-        sol::protected_function_result res2 = safe_script(std::format("{}.{} = __REG_BUF", reg->GetGlobalName(), key));
-        if (!res2.valid()) {
-            luaL_error(L, "error setting value for key \"%s\": failed to run script", key.c_str());
-            return;
-        }
-        (*this)["__REG_BUF"] = sol::lua_nil;
+        RequireProtectedKey(state, key, "reg.SetKeyValueIfNotSet");
+        std::string error;
+        if (!reg->SetKeyObject(key, value, &error))
+            luaL_error(state, "error setting value for key \"%s\": %s", key.c_str(), error.c_str());
     };
     regLib["Save"] = [this]() -> bool {
         Registry* reg = mCore->GetRegistry();
@@ -556,26 +544,46 @@ int LuaState::Open() {
     };
 
     auto overlayFsType = new_usertype<OverlayFileSystem>("OverlayFileSystem", sol::constructors<OverlayFileSystem()>(), sol::base_classes, sol::bases<VirtualFileSystem>());
-    auto stdFsType = new_usertype<StdFileSystem>("StdFileSystem", sol::constructors<StdFileSystem(const std::filesystem::path&)>(), sol::base_classes, sol::bases<VirtualFileSystem>());
-    auto zipFsType = new_usertype<ZipFileSystem>("ZipFileSystem", sol::constructors<ZipFileSystem(const std::filesystem::path&)>(), sol::base_classes, sol::bases<VirtualFileSystem>());
+    auto stdFsType = new_usertype<StdFileSystem>("StdFileSystem", sol::no_constructor, sol::base_classes, sol::bases<VirtualFileSystem>());
+    stdFsType["new"] = [this](sol::this_state state, const std::filesystem::path &path) {
+        RequirePermission(state, CallingLuaEnv(state), Permission::AccessLocalFile, "StdFileSystem.new");
+        return std::make_unique<StdFileSystem>(path);
+    };
+    auto zipFsType = new_usertype<ZipFileSystem>("ZipFileSystem", sol::no_constructor, sol::base_classes, sol::bases<VirtualFileSystem>());
+    zipFsType["new"] = [this](sol::this_state state, const std::filesystem::path &path) {
+        RequirePermission(state, CallingLuaEnv(state), Permission::AccessLocalFile, "ZipFileSystem.new");
+        return std::make_unique<ZipFileSystem>(path);
+    };
 
     auto sqlDbType = new_usertype<SqlDb>("SqlDb", sol::no_constructor);
-    sqlDbType["new"] = [this](std::string url, std::string logName, sol::optional<bool> readOnly) {
-        std::filesystem::path path = Url(url).ResolveAsLocalPath(mCore);
+    sqlDbType["new"] = [this](sol::this_state state, std::string url, std::string logName, sol::optional<bool> readOnly) {
+        Url parsed(url);
+        RequireUrlAccess(state, parsed, "SqlDb.new");
+        std::filesystem::path path = parsed.ResolveAsLocalPath(mCore);
         return std::make_unique<SqlDb>(path.string(), !logName.empty() ? logName : "SqlDb",
             readOnly.value_or(false) ? SqlDb::OpenMode::ReadOnly : SqlDb::OpenMode::ReadWrite);
     };
     sqlDbType["Fail"] = &SqlDb::Fail;
-    sqlDbType["Close"] = &SqlDb::Close;
-    sqlDbType["ExecStatement"] = &SqlDb::ExecStatement;
-    sqlDbType["SetPragma"] = &SqlDb::SetPragma;
+    sqlDbType["Close"] = [this](sol::this_state state, SqlDb &db) {
+        RequirePermission(state, CallingLuaEnv(state), Permission::Database, "SqlDb.Close");
+        return db.Close();
+    };
+    sqlDbType["ExecStatement"] = [this](sol::this_state state, SqlDb &db, const std::string &stmt) {
+        RequirePermission(state, CallingLuaEnv(state), Permission::Database, "SqlDb.ExecStatement");
+        return db.ExecStatement(stmt);
+    };
+    sqlDbType["SetPragma"] = [this](sol::this_state state, SqlDb &db, const std::string &pragma, const std::string &value) {
+        RequirePermission(state, CallingLuaEnv(state), Permission::Database, "SqlDb.SetPragma");
+        return db.SetPragma(pragma, value);
+    };
     sqlDbType["GetFileName"] = &SqlDb::GetFileName;
     sqlDbType["IsReadOnly"] = &SqlDb::IsReadOnly;
     sqlDbType["GetLastErrorMsg"] = &SqlDb::GetLastErrorMsg;
     sqlDbType["GetFilePath"] = [](SqlDb &db) -> std::string { return db.GetFilePath().string(); };
 
     // This method works similarly to https://wiki.facepunch.com/gmod/sql.Query
-    sqlDbType["Query"] = [this](SqlDb &db, const std::string &stmtStr) -> sol::object {
+    sqlDbType["Query"] = [this](sol::this_state state, SqlDb &db, const std::string &stmtStr) -> sol::object {
+        RequirePermission(state, CallingLuaEnv(state), Permission::Database, "SqlDb.Query");
         bool failed = false;
         SqlRows rows = db.Query(stmtStr, &failed);
         if (failed)
@@ -594,7 +602,8 @@ int LuaState::Open() {
     };
 
     // This method also works similarly to https://wiki.facepunch.com/gmod/sql.QueryTyped
-    sqlDbType["QueryTyped"] = [this](SqlDb &db, const std::string &stmtStr, sol::variadic_args va) -> sol::object {
+    sqlDbType["QueryTyped"] = [this](sol::this_state state, SqlDb &db, const std::string &stmtStr, sol::variadic_args va) -> sol::object {
+        RequirePermission(state, CallingLuaEnv(state), Permission::Database, "SqlDb.QueryTyped");
         SqlRows rows;
         Statement stmt = db.PrepareStatement(stmtStr);
         if (stmt.Fail())
@@ -676,8 +685,10 @@ int LuaState::Open() {
     };
 
     auto emuDbType = new_usertype<EmuDb>("EmuDb", sol::no_constructor, sol::base_classes, sol::bases<SqlDb>());
-    emuDbType["new"] = [this](std::string url, sol::variadic_args va) {
-        std::filesystem::path path = Url(url).ResolveAsLocalPath(mCore);
+    emuDbType["new"] = [this](sol::this_state state, std::string url, sol::variadic_args va) {
+        Url parsed(url);
+        RequireUrlAccess(state, parsed, "EmuDb.new");
+        std::filesystem::path path = parsed.ResolveAsLocalPath(mCore);
         const bool readOnly = va.size() > 1 && va.get<bool>(1);
         return std::make_unique<EmuDb>(path.string(), va.size() > 0 ? va.get<bool>(0) : false,
             readOnly ? SqlDb::OpenMode::ReadOnly : SqlDb::OpenMode::ReadWrite);
@@ -692,8 +703,10 @@ int LuaState::Open() {
 
     emuDbType["GetMigrationVersion"] = &EmuDb::GetMigrationVersion;
     emuDbType["GetMigrationFailMsg"] = &EmuDb::GetMigrationFailMsg;
-    emuDbType["SaveAs"] = [this](EmuDb &db, std::string url) {
-        return db.SaveAs(Url(url).ResolveAsLocalPath(mCore).string());
+    emuDbType["SaveAs"] = [this](sol::this_state state, EmuDb &db, std::string url) {
+        Url parsed(url);
+        RequireUrlAccess(state, parsed, "EmuDb:SaveAs");
+        return db.SaveAs(parsed.ResolveAsLocalPath(mCore).string());
     };
     emuDbType["WriteChangesToDisk"] = &EmuDb::WriteChangesToDisk;
     emuDbType["IsDirty"] = &EmuDb::IsDirty;
@@ -854,38 +867,68 @@ int LuaState::Open() {
     };
 
     auto emuDbMgrType = new_usertype<EmuDbManager>("EmuDbManager", sol::no_constructor);
-    emuDbMgrType["GetMasterDatabase"] = &EmuDbManager::GetMasterDatabase;
+    emuDbMgrType["GetMasterDatabase"] = [this](sol::this_state state, EmuDbManager &mgr) {
+        RequirePermission(state, CallingLuaEnv(state), Permission::Database, "EmuDbManager.GetMasterDatabase");
+        return mgr.GetMasterDatabase();
+    };
     // Return a plain Lua array (1-indexed) of EmuDb* so it can be iterated with
     // ipairs(); a raw std::vector return is exposed as userdata that ipairs rejects.
-    emuDbMgrType["GetMountedDatabases"] = [this](EmuDbManager &mgr) -> sol::table {
+    emuDbMgrType["GetMountedDatabases"] = [this](sol::this_state state, EmuDbManager &mgr) -> sol::table {
+        RequirePermission(state, CallingLuaEnv(state), Permission::Database, "EmuDbManager.GetMountedDatabases");
         sol::table t = create_table();
         for (EmuDb *db : mgr.GetMountedDatabases())
             t.add(db);
         return t;
     };
-    emuDbMgrType["GetFirstDbWhereItemExists"] = &EmuDbManager::GetFirstDbWhereItemExists;
-    emuDbMgrType["GetDbFromFileName"] = &EmuDbManager::GetDbFromFileName;
-    emuDbMgrType["GetUniverseIdForPlace"] = &EmuDbManager::GetUniverseIdForPlace;
-    emuDbMgrType["GetStartPlaceIdForUniverse"] = &EmuDbManager::GetStartPlaceIdForUniverse;
-    emuDbMgrType["GetItemName"] = &EmuDbManager::GetItemName;
-    emuDbMgrType["GetCreatorUserId"] = &EmuDbManager::GetCreatorUserId;
-    emuDbMgrType["SearchAssetIds"] = &EmuDbManager::SearchAssetIds;
-    emuDbMgrType["GetAssetSummary"] = [assetSummaryToTable](EmuDbManager &mgr, int64_t id) -> sol::object {
+    emuDbMgrType["GetFirstDbWhereItemExists"] = [this](sol::this_state state, EmuDbManager &mgr, ItemType type, int64_t id) {
+        RequirePermission(state, CallingLuaEnv(state), Permission::Database, "EmuDbManager.GetFirstDbWhereItemExists");
+        return mgr.GetFirstDbWhereItemExists(type, id);
+    };
+    emuDbMgrType["GetDbFromFileName"] = [this](sol::this_state state, EmuDbManager &mgr, const std::string &fileName) {
+        RequirePermission(state, CallingLuaEnv(state), Permission::Database, "EmuDbManager.GetDbFromFileName");
+        return mgr.GetDbFromFileName(fileName);
+    };
+    emuDbMgrType["GetUniverseIdForPlace"] = [this](sol::this_state state, EmuDbManager &mgr, int64_t placeId) {
+        RequirePermission(state, CallingLuaEnv(state), Permission::Database, "EmuDbManager.GetUniverseIdForPlace");
+        return mgr.GetUniverseIdForPlace(placeId);
+    };
+    emuDbMgrType["GetStartPlaceIdForUniverse"] = [this](sol::this_state state, EmuDbManager &mgr, int64_t universeId) {
+        RequirePermission(state, CallingLuaEnv(state), Permission::Database, "EmuDbManager.GetStartPlaceIdForUniverse");
+        return mgr.GetStartPlaceIdForUniverse(universeId);
+    };
+    emuDbMgrType["GetItemName"] = [this](sol::this_state state, EmuDbManager &mgr, ItemType type, int64_t id) {
+        RequirePermission(state, CallingLuaEnv(state), Permission::Database, "EmuDbManager.GetItemName");
+        return mgr.GetItemName(type, id);
+    };
+    emuDbMgrType["GetCreatorUserId"] = [this](sol::this_state state, EmuDbManager &mgr, ItemType type, int64_t id) {
+        RequirePermission(state, CallingLuaEnv(state), Permission::Database, "EmuDbManager.GetCreatorUserId");
+        return mgr.GetCreatorUserId(type, id);
+    };
+    emuDbMgrType["SearchAssetIds"] = [this](sol::this_state state, EmuDbManager &mgr, Roblox::AssetType type, const std::string &keyword, int limit, int offset) {
+        RequirePermission(state, CallingLuaEnv(state), Permission::Database, "EmuDbManager.SearchAssetIds");
+        return mgr.SearchAssetIds(type, keyword, limit, offset);
+    };
+    emuDbMgrType["GetAssetSummary"] = [this, assetSummaryToTable](sol::this_state state, EmuDbManager &mgr, int64_t id) -> sol::object {
+        RequirePermission(state, CallingLuaEnv(state), Permission::Database, "EmuDbManager.GetAssetSummary");
         std::optional<EmuDb::AssetSummary> summary = mgr.GetAssetSummary(id);
         if (!summary.has_value())
             return sol::lua_nil;
         return assetSummaryToTable(summary.value());
     };
-    emuDbMgrType["RetrieveImageData"] = [bytesToString](EmuDbManager &mgr, ItemType type, int64_t id) -> std::string {
+    emuDbMgrType["RetrieveImageData"] = [this, bytesToString](sol::this_state state, EmuDbManager &mgr, ItemType type, int64_t id) -> std::string {
+        RequirePermission(state, CallingLuaEnv(state), Permission::Database, "EmuDbManager.RetrieveImageData");
         return bytesToString(mgr.RetrieveImageData(type, id));
     };
-    emuDbMgrType["RetrievePlaceThumbnailData"] = [bytesToString](EmuDbManager &mgr, int64_t placeId) -> std::string {
+    emuDbMgrType["RetrievePlaceThumbnailData"] = [this, bytesToString](sol::this_state state, EmuDbManager &mgr, int64_t placeId) -> std::string {
+        RequirePermission(state, CallingLuaEnv(state), Permission::Database, "EmuDbManager.RetrievePlaceThumbnailData");
         return bytesToString(mgr.RetrievePlaceThumbnailData(placeId));
     };
-    emuDbMgrType["RetrieveUserHeadshotData"] = [bytesToString](EmuDbManager &mgr, int64_t userId) -> std::string {
+    emuDbMgrType["RetrieveUserHeadshotData"] = [this, bytesToString](sol::this_state state, EmuDbManager &mgr, int64_t userId) -> std::string {
+        RequirePermission(state, CallingLuaEnv(state), Permission::Database, "EmuDbManager.RetrieveUserHeadshotData");
         return bytesToString(mgr.RetrieveUserHeadshotData(userId));
     };
-    emuDbMgrType["RetrieveAssetData"] = [bytesToString](EmuDbManager &mgr, int64_t id, int version) -> std::tuple<SqlDb::Response, std::string, std::string> {
+    emuDbMgrType["RetrieveAssetData"] = [this, bytesToString](sol::this_state state, EmuDbManager &mgr, int64_t id, int version) -> std::tuple<SqlDb::Response, std::string, std::string> {
+        RequirePermission(state, CallingLuaEnv(state), Permission::Database, "EmuDbManager.RetrieveAssetData");
         std::vector<unsigned char> data;
         std::string hash;
         SqlDb::Response res = mgr.RetrieveAssetData(id, version, &data, &hash);
@@ -899,13 +942,15 @@ int LuaState::Open() {
     };
     emuDbMgrType["IsLocked"] = &EmuDbManager::IsLocked;
     // Frees the database, so the caller's handle is dead afterwards.
-    emuDbMgrType["UnmountDatabase"] = [](EmuDbManager &mgr, EmuDb *db) -> bool {
+    emuDbMgrType["UnmountDatabase"] = [this](sol::this_state state, EmuDbManager &mgr, EmuDb *db) -> bool {
+        RequirePermission(state, CallingLuaEnv(state), Permission::Database, "EmuDbManager.UnmountDatabase");
         if (db == nullptr || mgr.IsLocked(db) || !mgr.Unmount(db))
             return false;
         delete db;
         return true;
     };
-    emuDbMgrType["MoveDatabase"] = [](EmuDbManager &mgr, EmuDb *db, int newIndex) -> bool {
+    emuDbMgrType["MoveDatabase"] = [this](sol::this_state state, EmuDbManager &mgr, EmuDb *db, int newIndex) -> bool {
+        RequirePermission(state, CallingLuaEnv(state), Permission::Database, "EmuDbManager.MoveDatabase");
         std::vector<EmuDb*> order = mgr.GetMountedDatabases();
         auto it = std::find(order.begin(), order.end(), db);
         if (it == order.end() || newIndex < 1 || newIndex > static_cast<int>(order.size()))
@@ -915,14 +960,16 @@ int LuaState::Open() {
         mgr.SetMountOrder(order);
         return true;
     };
-    emuDbMgrType["GetAvailableDatabaseFiles"] = [this](EmuDbManager &mgr) -> sol::table {
+    emuDbMgrType["GetAvailableDatabaseFiles"] = [this](sol::this_state state, EmuDbManager &mgr) -> sol::table {
+        RequirePermission(state, CallingLuaEnv(state), Permission::Database, "EmuDbManager.GetAvailableDatabaseFiles");
         sol::table files = create_table();
         for (const std::filesystem::path &path : mgr.GetAvailableDatabaseFiles())
             files.add(path.string());
         return files;
     };
     // Only files GetAvailableDatabaseFiles() lists can be mounted, so a caller cannot open arbitrary paths.
-    emuDbMgrType["MountDatabaseFile"] = [](EmuDbManager &mgr, const std::string &path) -> bool {
+    emuDbMgrType["MountDatabaseFile"] = [this](sol::this_state state, EmuDbManager &mgr, const std::string &path) -> bool {
+        RequirePermission(state, CallingLuaEnv(state), Permission::Database, "EmuDbManager.MountDatabaseFile");
         for (const std::filesystem::path &available : mgr.GetAvailableDatabaseFiles()) {
             if (available.string() == path)
                 return mgr.Mount(available, static_cast<unsigned int>(mgr.GetMountedDatabases().size())) == SqlDb::FailReason::None;
@@ -987,22 +1034,35 @@ int LuaState::Open() {
     };
 
     auto srvType = new_usertype<HttpServer>("HttpServer", sol::no_constructor);
-    srvType["new"] = [this](sol::optional<std::string> logName) {
+    srvType["new"] = [this](sol::this_state state, sol::optional<std::string> logName) {
+        RequirePermission(state, CallingLuaEnv(state), Permission::NetServer, "HttpServer.new");
         if (logName && !logName->empty())
             return std::make_unique<HttpServer>(mCore, *logName);
         else return std::make_unique<HttpServer>(mCore);
     };
-    srvType["Start"] = &HttpServer::Start;
-    srvType["Stop"] = &HttpServer::Stop;
-    srvType["StartSecure"] = &HttpServer::StartSecure;
-    srvType["StopSecure"] = &HttpServer::StopSecure;
+    srvType["Start"] = [this](sol::this_state state, HttpServer &srv, int port) {
+        RequirePermission(state, CallingLuaEnv(state), Permission::NetServer, "HttpServer.Start");
+        return srv.Start(port);
+    };
+    srvType["Stop"] = [this](sol::this_state state, HttpServer &srv) {
+        RequirePermission(state, CallingLuaEnv(state), Permission::NetServer, "HttpServer.Stop");
+        return srv.Stop();
+    };
+    srvType["StartSecure"] = [this](sol::this_state state, HttpServer &srv, int port) {
+        RequirePermission(state, CallingLuaEnv(state), Permission::NetServer, "HttpServer.StartSecure");
+        return srv.StartSecure(port);
+    };
+    srvType["StopSecure"] = [this](sol::this_state state, HttpServer &srv) {
+        RequirePermission(state, CallingLuaEnv(state), Permission::NetServer, "HttpServer.StopSecure");
+        return srv.StopSecure();
+    };
     srvType["GetVfs"] = &HttpServer::GetVfs;
-    srvType["MountVolume"] = [](sol::this_state state, sol::this_environment tenv, HttpServer& self, std::string root, std::string realPath) -> void {
+    srvType["MountVolume"] = [this](sol::this_state state, HttpServer& self, std::string root, std::string realPath) -> void {
         lua_State* L = state;
-        sol::environment env = tenv;
+        sol::table callerEnv = CallingLuaEnv(L);
 
         UrlContext ctx {};
-        LuaScript* callingScript = env["script"].get_or<LuaScript*>(nullptr);
+        LuaScript* callingScript = callerEnv.valid() ? callerEnv["script"].get_or<LuaScript*>(nullptr) : nullptr;
         if (callingScript != nullptr) {
             Url callingScriptUrl = callingScript->GetUrl();
             ctx = {
@@ -1012,12 +1072,15 @@ int LuaState::Open() {
             };
         }
 
-        VirtualFileSystem::Response res = self.MountVolume(root, Url(realPath, ctx));
+        Url volume(realPath, ctx);
+        RequireUrlAccess(L, volume, "HttpServer:MountVolume");
+        VirtualFileSystem::Response res = self.MountVolume(root, volume);
         if (res != VirtualFileSystem::Response::Success) {
             luaL_error(L, "failed to mount volume");
         }
     };
-    srvType["UnmountVolume"] = [](sol::this_state state, HttpServer& self, std::string root, std::string realPath) -> void {
+    srvType["UnmountVolume"] = [this](sol::this_state state, HttpServer& self, std::string root, std::string realPath) -> void {
+        RequirePermission(state, CallingLuaEnv(state), Permission::NetServer, "HttpServer.UnmountVolume");
         lua_State* L = state;
         VirtualFileSystem::Response res = self.UnmountVolume(root, Url(realPath));
         if (res != VirtualFileSystem::Response::Success) {
@@ -1039,11 +1102,13 @@ int LuaState::Open() {
     srvType["OnRequest"] = sol::property([](HttpServer &srv) {
         return srv.GetOnRequestSignal();
     });
-    srvType["AddHandler"] = [](HttpServer &srv, std::string route, sol::protected_function callback) {
+    srvType["AddHandler"] = [this](sol::this_state state, HttpServer &srv, std::string route, sol::protected_function callback) {
+        RequirePermission(state, CallingLuaEnv(state), Permission::NetServer, "HttpServer.AddHandler");
         srv.AddLuaRouteHandler(std::move(route), std::move(callback));
     };
-    srvType["RegisterWasmProxySession"] = [](HttpServer &srv, const std::string &host, uint16_t port,
+    srvType["RegisterWasmProxySession"] = [this](sol::this_state state, HttpServer &srv, const std::string &host, uint16_t port,
                                              sol::optional<std::string> cookie) {
+        RequirePermission(state, CallingLuaEnv(state), Permission::NetServer, "HttpServer.RegisterWasmProxySession");
         return srv.RegisterWasmProxySession(host, port, cookie.value_or(std::string()));
     };
 
@@ -1067,7 +1132,8 @@ int LuaState::Open() {
     };
     // For a website's Play button: a ticket for the desktop app's noobwarrior:// link. nil when the account
     // has made too many that haven't been used yet.
-    srvEmuType["MintLaunchTicket"] = [](sol::this_state state, ServerEmulator &emu, int64_t userId, int64_t placeId) -> sol::object {
+    srvEmuType["MintLaunchTicket"] = [this](sol::this_state state, ServerEmulator &emu, int64_t userId, int64_t placeId) -> sol::object {
+        RequirePermission(state, CallingLuaEnv(state), Permission::Accounts, "ServerEmulator.MintLaunchTicket");
         std::string ticket = emu.MintLaunchTicket(userId, placeId);
         if (ticket.empty())
             return sol::lua_nil;
@@ -1117,9 +1183,10 @@ int LuaState::Open() {
             "Id", user.id, "Name", user.name, "DisplayName", user.displayName, "Rank", user.rank));
     });
 
-    auto consoleType = new_usertype<Console>("Console");
-    consoleType["RegisterCommand"] = [](Console& console, std::string name, sol::protected_function func, std::string desc,
+    auto consoleType = new_usertype<Console>("Console", sol::no_constructor);
+    consoleType["RegisterCommand"] = [this](sol::this_state state, Console& console, std::string name, sol::protected_function func, std::string desc,
                                         sol::optional<std::string> permission) {
+        RequirePermission(state, CallingLuaEnv(state), Permission::NoobShell, "Console.RegisterCommand");
         auto cmd = std::make_unique<FuncCommand>(func);
         console.RegisterCommand(name, std::move(cmd), desc, permission.value_or(""));
     };
@@ -1130,7 +1197,11 @@ int LuaState::Open() {
     shellSessionType["IsRunning"] = &ShellSession::IsRunning;
     shellSessionType["Close"] = &ShellSession::Close;
 
-    auto netClientType = new_usertype<LuaNetClient>("NetClient");
+    auto netClientType = new_usertype<LuaNetClient>("NetClient", sol::no_constructor);
+    netClientType["new"] = [this](sol::this_state state) {
+        RequirePermission(state, CallingLuaEnv(state), Permission::NetClient, "NetClient.new");
+        return std::make_unique<LuaNetClient>();
+    };
     netClientType["SetTimeout"] = [](LuaNetClient& cli, long secs) { cli.timeout = secs > 0 ? secs : 1; };
     netClientType["SetConnectTimeout"] = [](LuaNetClient& cli, long secs) { cli.connectTimeout = secs > 0 ? secs : 1; };
     netClientType["SetVerifySsl"] = [](LuaNetClient& cli, bool verify) { cli.verifySsl = verify; };
@@ -1280,10 +1351,11 @@ int LuaState::Open() {
     };
 
     sol::table lhpLib = create_table();
-    lhpLib.set_function("Render", [this](sol::this_state state, sol::this_environment thisEnv, std::string input, const std::optional<sol::table> &globalsList) -> std::string {
+    lhpLib.set_function("Render", [this](sol::this_state state, std::string input, const std::optional<sol::table> &globalsList) -> std::string {
         lua_State* L = state;
-        sol::environment& env = thisEnv;
-        sol::environment globalsEnv = sol::environment(*this, sol::create, env);
+        sol::table callerEnv = CallingLuaEnv(L);
+        sol::table fallback = callerEnv.valid() ? callerEnv : sol::table(globals());
+        sol::environment globalsEnv = sol::environment(*this, sol::create, fallback);
         if (globalsList.has_value()) {
             for (const auto &kv : globalsList.value()) {
                 globalsEnv[kv.first] = kv.second;
@@ -1297,10 +1369,11 @@ int LuaState::Open() {
         }
         return output;
     });
-    lhpLib.set_function("RenderFile", [this](sol::this_state state, sol::this_environment thisEnv, std::string fileLocation, const std::optional<sol::table> &globalsList) -> std::string {
+    lhpLib.set_function("RenderFile", [this](sol::this_state state, std::string fileLocation, const std::optional<sol::table> &globalsList) -> std::string {
         lua_State* L = state;
-        sol::environment& env = thisEnv;
-        sol::environment globalsEnv = sol::environment(*this, sol::create, env);
+        sol::table callerEnv = CallingLuaEnv(L);
+        sol::table fallback = callerEnv.valid() ? callerEnv : sol::table(globals());
+        sol::environment globalsEnv = sol::environment(*this, sol::create, fallback);
         if (globalsList.has_value()) {
             for (const auto &kv : globalsList.value()) {
                 globalsEnv[kv.first] = kv.second;
@@ -1308,7 +1381,7 @@ int LuaState::Open() {
         }
         
         UrlContext ctx {};
-        sol::object scriptObj = env["script"];
+        sol::object scriptObj = fallback["script"];
         if (scriptObj.get_type() == sol::type::userdata) {
             LuaScript& script = scriptObj.as<LuaScript&>();
             ctx.DefaultProtocolType = script.GetUrl().GetProtocol();
@@ -1317,6 +1390,7 @@ int LuaState::Open() {
         }
 
         Url url(fileLocation, ctx);
+        RequireUrlAccess(L, url, "lhp.RenderFile");
 
         std::string output;
         Lhp::RenderResponse res = mLhp.Render(globalsEnv, url, &output);
@@ -2265,11 +2339,26 @@ int LuaState::Open() {
             sol::table authors = lua.create_table();
             for (const std::string &author : props.Authors)
                 authors.add(author);
+            // A plugin that was never enabled has no record, so nothing of it is pending yet: enabling
+            // it accepts the whole list.
+            const std::optional<std::vector<Permission>> accepted = plugins->GetAcceptedPermissions(props.Identifier);
+            sol::table permissions = lua.create_table();
+            bool hasPending = false;
+            for (Permission perm : props.DeclaredPermissions) {
+                const PermissionInfo &info = GetPermissionInfo(perm);
+                const bool isAccepted = props.IsPrivileged || (accepted.has_value() && std::ranges::find(*accepted, perm) != accepted->end());
+                const bool isPending = !props.IsPrivileged && accepted.has_value() && !isAccepted;
+                hasPending = hasPending || isPending;
+                permissions.add(lua.create_table_with("Name", info.Name, "Dangerous", info.Dangerous,
+                    "Accepted", isAccepted, "Pending", isPending));
+            }
             sol::table entry = lua.create_table_with("FileName", props.FilePath.filename().string(), "Identifier", props.Identifier,
                 "Title", props.Title, "Version", props.Version, "Description", props.Description,
                 "Privileged", props.IsPrivileged, "Mounted", plugins->IsPluginMounted(props.Identifier),
                 "HasIcon", !props.IconData.empty());
             entry["Authors"] = authors;
+            entry["Permissions"] = permissions;
+            entry["HasPendingPermissions"] = hasPending;
             result.add(entry);
         }
         return result;
@@ -2280,6 +2369,9 @@ int LuaState::Open() {
                 return bytesToString(props.IconData);
         }
         return "";
+    });
+    coreLib.set_function("AcceptPluginPermissions", [this](const std::string &fileName) -> bool {
+        return mCore->GetPluginManager()->AcceptDeclaredPermissions(fileName);
     });
     // Takes effect on the next launch, like the desktop plugin list. Privileged plugins always load.
     coreLib.set_function("SetPluginSelected", [this](const std::string &fileName, bool selected) -> bool {
@@ -2371,8 +2463,12 @@ int LuaState::Open() {
         return Url(url).ResolveAsLocalPath(mCore).string();
     });
     // Returns the VFS backing a URL (works for plugin:// and data://), or nil.
-    urlLib.set_function("GetVfs", [this](const std::string &url) -> VirtualFileSystem* {
-        return Url(url).GetVfs(mCore);
+    // The VFS returned covers the whole folder behind the protocol (all of user://, every plugin's
+    // data://), so the check goes by protocol rather than by path.
+    urlLib.set_function("GetVfs", [this](sol::this_state state, const std::string &url) -> VirtualFileSystem* {
+        Url parsed(url);
+        RequireUrlAccess(state, parsed, "url.GetVfs");
+        return parsed.GetVfs(mCore);
     });
     // Resolves a (possibly relative or host-less) URL against the script that called into the
     // current plugin, like the nearest function on the Lua call stack that belongs to a
@@ -2449,20 +2545,91 @@ int LuaState::Open() {
         return sol::lua_nil;
     });
 
-    set("loadstring", [this](sol::this_state state, sol::this_environment tenv, const std::string &src, sol::optional<std::string> chunkName) -> std::tuple<sol::object, sol::object> {
+    set("loadstring", [this](sol::this_state state, const std::string &src, sol::optional<std::string> chunkName) -> std::tuple<sol::object, sol::object> {
         sol::load_result res = load(src, chunkName.value_or("=loadstring"), sol::load_mode::text);
         if (!res.valid()) {
             sol::error err = res;
             return { sol::lua_nil, sol::make_object(state, err.what()) };
         }
         sol::protected_function fn = res;
-        if (tenv) {
-            sol::environment &env = tenv;
-            env.set_on(fn);
-        }
+        sol::table callerEnv = CallingLuaEnv(state);
+        if (callerEnv.valid())
+            sol::environment(state, callerEnv).set_on(fn);
         return { fn, sol::lua_nil };
     });
-    
+
+    globals()["getfenv"] = sol::lua_nil;
+    globals()["setfenv"] = sol::lua_nil;
+
+    struct GatedApi {
+        const char *Table;
+        const char *Key;
+        Permission Perm;
+    };
+    static constexpr GatedApi kGatedApis[] {
+        { "core", "GetEmuDbManager", Permission::Database },
+        { "core", "GetMasterDatabase", Permission::Database },
+        { "reg", "SetKeyValue", Permission::Registry },
+        { "reg", "SetKeyValueIfNotSet", Permission::Registry },
+        { "reg", "SetKeyComment", Permission::Registry },
+        { "reg", "Save", Permission::Registry },
+        { "core", "GetAccount", Permission::Accounts },
+        { "core", "CheckInviteKey", Permission::Accounts },
+        { "core", "UseInviteKey", Permission::Accounts },
+        { "core", "ValidateRegistration", Permission::Accounts },
+        { "core", "RecordRegistrationMetadata", Permission::Accounts },
+        { "core", "NeedsLegalReacceptance", Permission::Accounts },
+        { "core", "AcceptCurrentLegal", Permission::Accounts },
+        { "core", "MintShellTicket", Permission::Accounts },
+        { "core", "SendEmail", Permission::Email },
+        { "core", "SetEmailPassword", Permission::Email },
+        { "core", "GetEmailStatus", Permission::Email },
+        { "core", "GetUserDataDir", Permission::FileBrowser },
+        { "core", "GetInstallDataDir", Permission::FileBrowser },
+        { "core", "GetLogFiles", Permission::FileBrowser },
+        { "core", "ReadLogFile", Permission::FileBrowser },
+        { "core", "DeleteLogFile", Permission::FileBrowser },
+        { "core", "ListFiles", Permission::FileBrowser },
+        { "core", "StatFile", Permission::FileBrowser },
+        { "core", "SearchFiles", Permission::FileBrowser },
+        { "core", "MeasureFiles", Permission::FileBrowser },
+        { "core", "CreateFolder", Permission::FileBrowser },
+        { "core", "RenameFile", Permission::FileBrowser },
+        { "core", "DeleteFiles", Permission::FileBrowser },
+        { "core", "CopyFiles", Permission::FileBrowser },
+        { "core", "MoveFiles", Permission::FileBrowser },
+        { "core", "SaveFile", Permission::FileBrowser },
+        { "core", "AppendFile", Permission::FileBrowser },
+        { "core", "ReadFileHead", Permission::FileBrowser },
+        { "core", "MoveFile", Permission::FileBrowser },
+        { "core", "StripWorkshopDatabaseAsync", Permission::FileBrowser },
+        { "core", "ReadArchiveFile", Permission::FileBrowser },
+        { "core", "ZipFiles", Permission::FileBrowser },
+        { "core", "GetPluginDataDir", Permission::AccessAllPluginDataUrl },
+        { "core", "SetPluginSelected", Permission::ManagePlugins },
+        { "core", "AcceptPluginPermissions", Permission::ManagePlugins },
+        { "core", "LaunchUser", Permission::Engine },
+        { "core", "RunConsoleCommand", Permission::NoobShell },
+        { "core", "OpenShellSession", Permission::NoobShell },
+        { "core", "GetTasks", Permission::NoobShell },
+        { "core", "GetTask", Permission::NoobShell },
+        { "core", "SaveTask", Permission::NoobShell },
+        { "core", "DeleteTask", Permission::NoobShell },
+        { "core", "RunTask", Permission::NoobShell },
+        { "os", "Screenshot", Permission::ScreenRecord },
+    };
+    for (const GatedApi &gated : kGatedApis) {
+        sol::object tbl = (*this)[gated.Table];
+        if (tbl.get_type() != sol::type::table)
+            continue;
+        GateFunction(tbl.as<sol::table>(), gated.Key, gated.Perm, std::format("{}.{}", gated.Table, gated.Key));
+    }
+    mPluginGlobals = create_table();
+    sol::table pluginGlobalsMeta = create_table();
+    pluginGlobalsMeta["__index"] = globals();
+    pluginGlobalsMeta["__metatable"] = false;
+    mPluginGlobals[sol::metatable_key] = pluginGlobalsMeta;
+
     mCore->Out("Lua", "Initialized Lua");
     return 1;
 }
@@ -2498,6 +2665,294 @@ void LuaState::ClearTimeLimit() {
 
 Lhp *LuaState::GetLhp() {
     return &mLhp;
+}
+
+// Only their addresses matter. Luau code cannot make a light userdata, so it cannot name the key or
+// forge a tag.
+static char sEnvOwnerKey;
+static char sEnvHostTag;
+
+void *LuaState::GetOwnEnvTag(const sol::table &env) {
+    lua_State *L = env.lua_state();
+    env.push();
+    lua_pushlightuserdata(L, &sEnvOwnerKey);
+    lua_rawget(L, -2);
+    void *tag = lua_islightuserdata(L, -1) ? lua_touserdata(L, -1) : nullptr;
+    lua_pop(L, 2);
+    return tag;
+}
+
+void LuaState::SetOwnEnvTag(const sol::table &env, void *tag) {
+    lua_State *L = env.lua_state();
+    env.push();
+    lua_pushlightuserdata(L, &sEnvOwnerKey);
+    if (tag != nullptr)
+        lua_pushlightuserdata(L, tag);
+    else
+        lua_pushnil(L);
+    lua_rawset(L, -3);
+    lua_pop(L, 1);
+}
+
+void LuaState::SetEnvOwner(const sol::table &env, Plugin *owner) {
+    SetOwnEnvTag(env, owner);
+}
+
+void LuaState::SetEnvHost(const sol::table &env) {
+    SetOwnEnvTag(env, &sEnvHostTag);
+}
+
+LuaState::EnvOwner LuaState::GetEnvOwner(const sol::table &env) {
+    lua_State *L = env.lua_state();
+    env.push();
+    // sol::environment(..., fallback) chains through a metatable whose __index is the fallback table.
+    for (int depth = 0; depth < 32 && lua_istable(L, -1); depth++) {
+        lua_pushlightuserdata(L, &sEnvOwnerKey);
+        lua_rawget(L, -2);
+        if (lua_islightuserdata(L, -1)) {
+            void *tag = lua_touserdata(L, -1);
+            lua_pop(L, 2);
+            if (tag == &sEnvHostTag)
+                return { .Host = true };
+            auto *plugin = static_cast<Plugin *>(tag);
+            PluginManager *plugins = mCore->GetPluginManager();
+            if (plugins != nullptr && plugins->HasMountedPlugin(plugin))
+                return { .Owner = plugin };
+            return {};
+        }
+        lua_pop(L, 1);
+        if (lua_getmetatable(L, -1) == 0)
+            break;
+        lua_pushstring(L, "__index");
+        lua_rawget(L, -2);
+        lua_remove(L, -2);
+        lua_remove(L, -2);
+    }
+    lua_pop(L, 1);
+    return {};
+}
+
+// The environment of the nearest Luau function on the stack. sol::this_environment looks only at the
+// immediate caller, which for pcall(core.X) or xpcall is a C function running in the global table.
+static sol::table CallingLuaEnv(lua_State *L) {
+    for (int level = 1; level < 64; level++) {
+        lua_Debug ar {};
+#if defined(LUA_UTAG_LIMIT)
+        if (lua_getinfo(L, level, "sf", &ar) == 0)
+            break;
+#else
+        if (lua_getstack(L, level, &ar) == 0 || lua_getinfo(L, "Sf", &ar) == 0)
+            break;
+#endif
+        if (ar.what != nullptr && std::strcmp(ar.what, "C") == 0) {
+            lua_pop(L, 1);
+            continue;
+        }
+        lua_getfenv(L, -1);
+        sol::table env;
+        if (lua_istable(L, -1))
+            env = sol::table(L, -1);
+        lua_pop(L, 2);
+        return env;
+    }
+    return sol::table();
+}
+
+void LuaState::RequirePermission(lua_State *L, const sol::table &env, Permission perm, std::string_view api) {
+    const EnvOwner owner = env.valid() ? GetEnvOwner(env) : EnvOwner {};
+    if (owner.Host)
+        return;
+    if (owner.Owner != nullptr && owner.Owner->HasGrantedPermission(perm))
+        return;
+
+    const std::string_view name = GetPermissionInfo(perm).Name;
+    std::string reason;
+    if (owner.Owner == nullptr)
+        reason = std::format("it needs the {} permission, and the calling code belongs to no plugin", name);
+    else if (owner.Owner->HasDeclaredPermission(perm))
+        reason = std::format("it needs the {} permission, which {} asks for but the user has not accepted", name, owner.Owner->GetIdentifier());
+    else
+        reason = std::format("it needs the {} permission, which {} does not declare", name, owner.Owner->GetIdentifier());
+    ReportDenied(L, owner, api, reason);
+}
+
+void LuaState::ReportDenied(lua_State *L, const EnvOwner &owner, std::string_view api, const std::string &reason) {
+    const std::string who = owner.Owner != nullptr ? owner.Owner->GetIdentifier() : std::string("<no plugin>");
+    Registry *reg = mCore->GetRegistry();
+    if (reg != nullptr && reg->GetKeyValue<bool>("plugins.enforce_permissions").value_or(true)) {
+        const std::string message = std::format("{} was refused: {}", api, reason);
+        luaL_error(L, "%s", message.c_str());
+    }
+    if (mReportedPermissionMisses.insert(std::format("{}\n{}", who, api)).second)
+        mCore->Out("Permissions", "[{}] {} would be refused: {}", who, api, reason);
+}
+
+// Settings that decide who can do what. A plugin holding Registry still cannot change them unless it
+// is built in. Writing a parent such as "emu" would replace them too, so parents count as well.
+static constexpr std::string_view kProtectedRegistryKeys[] {
+    "plugins", "emu.auth", "emu.permissions", "emu.roles", "shell", "mcp",
+    "email.smtp.password", "internet.store_logins_in_file",
+};
+
+static constexpr std::string_view kSecretRegistryKeys[] {
+    "mcp.token", "email.smtp.password",
+};
+
+bool LuaState::IsProtectedRegistryKey(std::string_view key) {
+    for (std::string_view prefix : kProtectedRegistryKeys) {
+        if (key == prefix)
+            return true;
+        if (key.size() > prefix.size() && key.starts_with(prefix) && key[prefix.size()] == '.')
+            return true;
+        if (prefix.size() > key.size() && prefix.starts_with(key) && prefix[key.size()] == '.')
+            return true;
+    }
+    return false;
+}
+
+bool LuaState::IsSecretRegistryKey(std::string_view key) {
+    for (std::string_view secret : kSecretRegistryKeys) {
+        if (key == secret)
+            return true;
+        if (key.size() > secret.size() && key.starts_with(secret) && key[secret.size()] == '.')
+            return true;
+    }
+    return false;
+}
+
+void LuaState::RequireProtectedKey(lua_State *L, const std::string &key, std::string_view api) {
+    if (!IsProtectedRegistryKey(key))
+        return;
+    const EnvOwner owner = GetEnvOwner(CallingLuaEnv(L));
+    if (owner.Host || (owner.Owner != nullptr && owner.Owner->IsPrivileged()))
+        return;
+    ReportDenied(L, owner, std::format("{}(\"{}\")", api, key), "only built-in plugins can change this setting");
+}
+
+void LuaState::RequireSecretKeyRead(lua_State *L, const std::string &key, std::string_view api) {
+    if (!IsSecretRegistryKey(key))
+        return;
+    const EnvOwner owner = GetEnvOwner(CallingLuaEnv(L));
+    if (owner.Host || (owner.Owner != nullptr && owner.Owner->IsPrivileged()))
+        return;
+    ReportDenied(L, owner, std::format("{}(\"{}\")", api, key), "only built-in plugins can read this setting");
+}
+
+void LuaState::RequireUrlAccess(lua_State *L, const Url &url, std::string_view api) {
+    const std::string label = std::format("{}({}://)", api, url.GetProtocolString());
+    switch (url.GetProtocol()) {
+    case ProtocolType::File:
+        RequirePermission(L, CallingLuaEnv(L), Permission::AccessLocalFile, label);
+        break;
+    case ProtocolType::User:
+    case ProtocolType::Install:
+        RequirePermission(L, CallingLuaEnv(L), Permission::FileBrowser, label);
+        break;
+    case ProtocolType::Data:
+        RequirePermission(L, CallingLuaEnv(L), Permission::AccessAllPluginDataUrl, label);
+        break;
+    case ProtocolType::Database:
+        RequirePermission(L, CallingLuaEnv(L), Permission::Database, label);
+        break;
+    case ProtocolType::Plugin: {
+        const sol::table env = CallingLuaEnv(L);
+        const EnvOwner owner = env.valid() ? GetEnvOwner(env) : EnvOwner {};
+        if (owner.Owner != nullptr && mCore->GetPluginManager()->GetPluginFromUrl(url) == owner.Owner)
+            break;
+        RequirePermission(L, env, Permission::AccessAllPluginUrl, label);
+        break;
+    }
+    default:
+        break;
+    }
+}
+
+void LuaState::GateFunction(sol::table tbl, const std::string &key, Permission perm, const std::string &api) {
+    sol::object original = tbl[key];
+    if (original.get_type() == sol::type::lua_nil)
+        return;
+    if (original.get_type() != sol::type::function) {
+        mCore->Out("Permissions", "Cannot gate {}: it is not a function", api);
+        return;
+    }
+    sol::unsafe_function fn = original.as<sol::unsafe_function>();
+    tbl[key] = [this, fn, perm, api](sol::this_state state, sol::variadic_args args) -> sol::variadic_results {
+        RequirePermission(state, CallingLuaEnv(state), perm, api);
+        sol::unsafe_function local(state, fn);
+        sol::unsafe_function_result result = local(sol::as_args(args));
+        sol::variadic_results out;
+        for (int i = 0; i < result.return_count(); i++)
+            out.push_back(result.get<sol::object>(i));
+        return out;
+    };
+}
+
+static int ReadOnlyUsertypeNewIndex(lua_State *L) {
+    luaL_error(L, "attempt to modify a read-only usertype");
+    return 0;
+}
+
+void LuaState::SealPluginGlobals() {
+    lua_State *L = lua_state();
+    if (mPluginGlobalsSealed)
+        return;
+    mPluginGlobalsSealed = true;
+    // getfenv(2) inside a callback hands over the caller's environment, owner tag included.
+    globals()["getfenv"] = sol::lua_nil;
+    globals()["setfenv"] = sol::lua_nil;
+
+    static constexpr const char *kLibraries[] {
+        "string", "table", "math", "os", "coroutine", "utf8", "bit32", "buffer", "debug", "vector",
+        "core", "reg", "url", "hash", "crypto", "lhp", "lang", "render", "json", "serpent",
+    };
+    for (const char *name : kLibraries) {
+        sol::object lib = globals()[name];
+        if (lib.get_type() != sol::type::table)
+            continue;
+        lib.push(L);
+        lua_setreadonly(L, -1, 1);
+        lua_pop(L, 1);
+    }
+
+    // sol2 usertypes are empty proxy tables with a __newindex metatable, so lua_setreadonly alone
+    // doesn't stop assignments to them; replace __newindex on their metatable as well.
+    static constexpr const char *kUsertypes[] {
+        "Script", "Plugin", "Signal", "SignalListener", "VirtualFileSystem", "OverlayFileSystem",
+        "StdFileSystem", "ZipFileSystem", "SqlDb", "EmuDb", "EmuDbManager", "HttpServer",
+        "ServerEmulator", "CommandContext", "Console", "ShellSession", "NetClient",
+    };
+    for (const char *name : kUsertypes) {
+        sol::object ut = globals()[name];
+        if (ut.get_type() != sol::type::table && ut.get_type() != sol::type::userdata)
+            continue;
+        ut.push(L);
+        if (lua_getmetatable(L, -1) != 0) {
+            lua_pushstring(L, "__newindex");
+            lua_pushcfunction(L, ReadOnlyUsertypeNewIndex, "ReadOnlyUsertypeNewIndex");
+            lua_rawset(L, -3);
+            lua_pushstring(L, "__metatable");
+            lua_pushboolean(L, 0);
+            lua_rawset(L, -3);
+            lua_pop(L, 1);
+        }
+        if (ut.get_type() == sol::type::table)
+            lua_setreadonly(L, -1, 1);
+        lua_pop(L, 1);
+    }
+
+    // Plugins read every name that exists now from this read-only copy, and anything else from the
+    // real globals. A plugin can still share state through _G.X, but assigning _G.core or _G.hash
+    // only changes what code with no plugin sees.
+    globals().for_each([&](const sol::object &key, const sol::object &value) {
+        mPluginGlobals.raw_set(key, value);
+    });
+    mPluginGlobals.push(L);
+    lua_setreadonly(L, -1, 1);
+    lua_pop(L, 1);
+}
+
+sol::table LuaState::GetPluginGlobals() {
+    return mPluginGlobals;
 }
 
 Core *LuaState::GetCore() {

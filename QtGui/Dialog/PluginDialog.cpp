@@ -325,6 +325,22 @@ void PluginDialog::OnContextMenuRequested(const QPoint& pos) {
     }
 
     QMenu menu;
+    QList<QListWidgetItem*> pendingItems;
+    for (QListWidgetItem* item : items) {
+        if (PluginListWidget::HasPendingPermissions(item))
+            pendingItems << item;
+    }
+    if (!pendingItems.isEmpty()) {
+        QAction* acceptAction = menu.addAction("Accept new permissions");
+        connect(acceptAction, &QAction::triggered, this, [this, pendingItems]() {
+            PluginManager* plugins = gApp->GetCore()->GetPluginManager();
+            for (QListWidgetItem* item : pendingItems)
+                plugins->AcceptDeclaredPermissions(PluginListWidget::GetItemFileName(item).toStdString());
+            gApp->GetCore()->GetRegistry()->Save();
+            RefreshLists();
+        });
+        menu.addSeparator();
+    }
     QAction* deleteAction = menu.addAction(FluentIcon("delete"), "Delete");
     connect(deleteAction, &QAction::triggered, this, [this, items]() {
         DeletePlugins(items);
@@ -338,7 +354,7 @@ void PluginDialog::DeletePlugins(const QList<QListWidgetItem*>& items) {
 
     QString message;
     if (items.size() == 1)
-        message = QString("Are you sure you want to permanently delete \"%1\"?").arg(items.first()->text());
+        message = QString("Are you sure you want to permanently delete \"%1\"?").arg(PluginListWidget::GetItemTitle(items.first()));
     else
         message = QString("Are you sure you want to permanently delete these %1 plugins?").arg(items.size());
     message += "\n\nThis removes the plugin from your computer and cannot be undone.";
@@ -407,6 +423,15 @@ void PluginDialog::closeEvent(QCloseEvent* event) {
 
 void PluginDialog::SaveToRegistry() {
     NotifyRestartRequired();
+
+    // Enabling a plugin accepts the permissions it lists. One that stays enabled keeps what was
+    // accepted before, so saving never accepts an update's new permissions behind the user's back.
+    PluginManager* plugins = gApp->GetCore()->GetPluginManager();
+    const QStringList before = PluginListWidget::ReadSavedSelection();
+    for (const QString& fileName : mSelection) {
+        if (!before.contains(fileName))
+            plugins->AcceptDeclaredPermissions(fileName.toStdString());
+    }
 
     LuaState* lua = gApp->GetCore()->GetLuaState();
     sol::table selectedTbl = lua->create_table();

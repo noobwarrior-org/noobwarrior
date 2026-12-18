@@ -101,8 +101,18 @@ Lhp::RenderResponse Lhp::Render(sol::environment env, const std::string &input, 
         ? nullptr
         : mLua->GetCore()->GetPluginManager()->GetPluginFromUrl(path);
     sol::object prevPlugin = lhpEnv["plugin"];
-    if (owner != nullptr)
+    void *prevOwnerTag = mLua->GetOwnEnvTag(lhpEnv);
+    const LuaState::EnvOwner caller = mLua->GetEnvOwner(lhpEnv);
+    const bool allowOwnerSwitch = owner != nullptr && (
+        caller.Host ||
+        caller.Owner == owner ||
+        (caller.Owner == nullptr && !isRecursive) ||
+        (caller.Owner != nullptr && caller.Owner->IsPrivileged())
+    );
+    if (allowOwnerSwitch) {
         lhpEnv["plugin"] = owner;
+        mLua->SetEnvOwner(lhpEnv, owner);
+    }
 
     sol::object prevInclude = lhpEnv["include"];
     lhpEnv["include"] = [this, lhpEnv, output, path](sol::this_state state, std::string fileLocation) mutable -> void {
@@ -114,6 +124,7 @@ Lhp::RenderResponse Lhp::Render(sol::environment env, const std::string &input, 
 
         lua_State* L = state;
         Url includeUrl(fileLocation, ctx);
+        mLua->RequireUrlAccess(L, includeUrl, "include");
 
         // The recursive Render call overwrites die/exit in the shared lhpEnv with lambdas
         // that capture &includeOutput. Save and restore them so that after the include
@@ -141,8 +152,10 @@ Lhp::RenderResponse Lhp::Render(sol::environment env, const std::string &input, 
 
     auto restoreEnv = [&]() {
         lhpEnv["include"] = prevInclude;
-        if (owner != nullptr)
+        if (allowOwnerSwitch) {
             lhpEnv["plugin"] = prevPlugin;
+            mLua->SetOwnEnvTag(lhpEnv, prevOwnerTag);
+        }
     };
 
     lhpEnv["exit"] = [output](sol::this_state state , std::string msg) {

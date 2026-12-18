@@ -41,6 +41,7 @@ Plugin::Response PluginManager::Mount(Plugin *plugin, int priority) {
     Plugin::Response res = plugin->GetInitResponse();
     if (res != Plugin::Response::Success)
         return res;
+    ApplyAcceptedPermissions(plugin);
     mMountedPlugins.push_back(plugin);
     if (Language *language = mCore->GetLanguage())
         language->AddSource(plugin->GetIdentifier(), plugin->GetVfs());
@@ -108,14 +109,88 @@ void PluginManager::SetPluginSelected(const std::string &fileName, bool selected
             fileNames.push_back(std::move(name));
     }
     // A newly enabled plugin mounts last, so it wins against everything already in the list.
-    if (selected)
+    // Enabling a plugin accepts the permissions its manifest lists.
+    if (selected) {
         fileNames.push_back(fileName);
+        AcceptDeclaredPermissions(fileName);
+    }
 
     sol::table tbl = mCore->GetLuaState()->create_table();;
     for (std::size_t i = 0; i < fileNames.size(); i++)
         tbl.add(fileNames[i]);
 
     mCore->GetRegistry()->SetKeyValue<sol::table>("plugins.selected", tbl);
+}
+
+// Built-in plugins get what they declare. A user plugin gets what the user accepted; one with no
+// record yet was enabled before records existed, or by hand in registry.luau, and enabling a plugin
+// accepts its list, so it is recorded as accepted now.
+void PluginManager::ApplyAcceptedPermissions(Plugin *plugin) {
+    const std::vector<Permission> &declared = plugin->GetDeclaredPermissions();
+    if (plugin->IsPrivileged()) {
+        plugin->SetAcceptedPermissions(declared);
+        return;
+    }
+    std::optional<std::vector<Permission>> accepted = GetAcceptedPermissions(plugin->GetIdentifier());
+    if (!accepted.has_value()) {
+        accepted = declared;
+        SetAcceptedPermissions(plugin->GetIdentifier(), declared);
+    }
+    plugin->SetAcceptedPermissions(*accepted);
+
+    std::string pending;
+    for (Permission perm : plugin->GetPendingPermissions()) {
+        if (!pending.empty())
+            pending += ", ";
+        pending += GetPermissionInfo(perm).Name;
+    }
+    if (!pending.empty())
+        mCore->Out("PluginManager", "[{}] asks for permissions you have not accepted: {}. Accept them on the Plugins page.", plugin->GetIdentifier(), pending);
+}
+
+std::optional<std::vector<Permission>> PluginManager::GetAcceptedPermissions(const std::string &identifier) {
+    auto all = mCore->GetRegistry()->GetKeyValue<sol::table>("plugins.accepted_permissions");
+    if (!all.has_value())
+        return std::nullopt;
+    sol::optional<sol::table> list = all->get<sol::optional<sol::table>>(identifier);
+    if (!list.has_value())
+        return std::nullopt;
+    std::vector<Permission> accepted;
+    for (std::size_t i = 1; i <= list->size(); i++) {
+        sol::optional<std::string> name = list->get<sol::optional<std::string>>(i);
+        if (!name.has_value())
+            continue;
+        if (std::optional<Permission> perm = PermissionFromName(*name))
+            accepted.push_back(*perm);
+    }
+    return accepted;
+}
+
+void PluginManager::SetAcceptedPermissions(const std::string &identifier, const std::vector<Permission> &accepted) {
+    LuaState *lua = mCore->GetLuaState();
+    sol::table all = lua->create_table();
+    if (auto existing = mCore->GetRegistry()->GetKeyValue<sol::table>("plugins.accepted_permissions")) {
+        existing->for_each([&](const sol::object &key, const sol::object &value) {
+            all.raw_set(key, value);
+        });
+    }
+    sol::table list = lua->create_table();
+    for (Permission perm : accepted)
+        list.add(std::string(GetPermissionInfo(perm).Name));
+    all.raw_set(identifier, list);
+    mCore->GetRegistry()->SetKeyValue<sol::table>("plugins.accepted_permissions", all);
+}
+
+bool PluginManager::AcceptDeclaredPermissions(const std::string &fileName) {
+    for (const Plugin::Properties &props : GetPluginProperties()) {
+        if (props.IsPrivileged || props.FilePath.filename().string() != fileName)
+            continue;
+        SetAcceptedPermissions(props.Identifier, props.DeclaredPermissions);
+        if (Plugin *mounted = GetPluginFromIdentifier(props.Identifier))
+            mounted->SetAcceptedPermissions(mounted->GetDeclaredPermissions());
+        return true;
+    }
+    return false;
 }
 
 void PluginManager::MountPlugins() {
@@ -153,8 +228,13 @@ void PluginManager::MountPlugins() {
 }
 
 void PluginManager::ExecutePlugins() {
+    mCore->GetLuaState()->SealPluginGlobals();
     for (Plugin* plugin : mMountedPlugins)
         plugin->Execute();
+}
+
+bool PluginManager::HasMountedPlugin(const Plugin *plugin) const {
+    return plugin != nullptr && std::ranges::find(mMountedPlugins, plugin) != mMountedPlugins.end();
 }
 
 // Turns a declared entry into a real path SQLite can open, without ever modifying the plugin.

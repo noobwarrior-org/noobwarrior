@@ -6,5 +6,5 @@ return {
     icon = "icon.png",
     authors = { "hattozo@noobwarrior.org" },
     autorun = {},
-    permissions = {  }
+    permissions = { "Database", "Registry", "Accounts", "Email", "FileBrowser", "AccessAllPluginDataUrl", "AccessAllPluginUrl", "ManagePlugins", "Engine", "NetServer", "NoobShell" }
 }

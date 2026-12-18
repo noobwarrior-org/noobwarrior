@@ -6,5 +6,5 @@ return {
     icon = "icon.png",
     authors = { "hattozo@noobwarrior.org" },
     autorun = { "lua/main.lua" },
-    permissions = {  }
+    permissions = { "Database", "Registry", "Accounts", "FileBrowser", "AccessAllPluginDataUrl", "AccessAllPluginUrl", "NetServer", "NetClient", "NoobShell" }
 }

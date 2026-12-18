@@ -8,6 +8,7 @@ target_sources(NoobWarrior.UnitTest PRIVATE
     PluginDataModelTest.cpp
     PluginDatabaseTest.cpp
     PluginStyleTest.cpp
+    PluginPermissionTest.cpp
     BinaryFileIoTest.cpp
     BinaryFileChunkTest.cpp
     BinaryRobloxFileTest.cpp
