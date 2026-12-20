@@ -52,8 +52,27 @@ void EmuLoginHandler::OnRequest(evhttp_request *req, void *userdata) {
     auto passIt = params.find("password");
     auto rememberIt = params.find("remember");
 
+    std::string returnUrl;
+    if (auto it = params.find("returnUrl"); it != params.end() && it->second.starts_with("/") && !it->second.starts_with("//")
+            && it->second.find_first_of("\r\n\\") == std::string::npos)
+        returnUrl = it->second;
+    auto fail = [&](int status, const char *message) {
+        if (returnUrl.empty()) {
+            evhttp_send_error(req, status, message);
+            return;
+        }
+        char *encoded = evhttp_encode_uri(message);
+        const std::string location = std::format("{}{}loginError={}", returnUrl,
+            returnUrl.find('?') == std::string::npos ? '?' : '&', encoded != nullptr ? encoded : "");
+        free(encoded);
+        evhttp_add_header(evhttp_request_get_output_headers(req), "Location", location.c_str());
+        evbuffer *reply = evbuffer_new();
+        evhttp_send_reply(req, 302, "Found", reply);
+        evbuffer_free(reply);
+    };
+
     if (userIt == params.end() || passIt == params.end()) {
-        evhttp_send_error(req, HTTP_BADREQUEST, "Missing username or password");
+        fail(HTTP_BADREQUEST, "Missing username or password");
         return;
     }
 
@@ -62,7 +81,7 @@ void EmuLoginHandler::OnRequest(evhttp_request *req, void *userdata) {
 
     // An empty password is allowed: staff can give an account a blank one.
     if (username.empty()) {
-        evhttp_send_error(req, HTTP_BADREQUEST, "Username cannot be empty");
+        fail(HTTP_BADREQUEST, "Username cannot be empty");
         return;
     }
 
@@ -71,7 +90,7 @@ void EmuLoginHandler::OnRequest(evhttp_request *req, void *userdata) {
     // Password login can be turned off in favor of OAuth2-only auth.
     if (registry != nullptr &&
         !registry->GetKeyValue<bool>("emu.auth.password_based").value_or(true)) {
-        evhttp_send_error(req, HTTP_FORBIDDEN, "Password-based login is disabled on this server");
+        fail(HTTP_FORBIDDEN, "Password-based login is disabled on this server");
         return;
     }
 
@@ -100,7 +119,7 @@ void EmuLoginHandler::OnRequest(evhttp_request *req, void *userdata) {
     );
     lookupStmt.Bind(1, username);
     if (lookupStmt.Step() != SQLITE_ROW) {
-        evhttp_send_error(req, HTTP_FORBIDDEN, "Invalid username or password");
+        fail(HTTP_FORBIDDEN, "Invalid username or password");
         return;
     }
 
@@ -109,7 +128,7 @@ void EmuLoginHandler::OnRequest(evhttp_request *req, void *userdata) {
     std::string storedSalt = lookupStmt.GetStringFromColumnIndex(2);
 
     if (!AuthUtil::VerifyPassword(password, storedSalt, storedHash)) {
-        evhttp_send_error(req, HTTP_FORBIDDEN, "Invalid username or password");
+        fail(HTTP_FORBIDDEN, "Invalid username or password");
         return;
     }
 
@@ -145,7 +164,7 @@ void EmuLoginHandler::OnRequest(evhttp_request *req, void *userdata) {
         cookie += "; Max-Age=2592000";
 
     evhttp_add_header(evhttp_request_get_output_headers(req), "Set-Cookie", cookie.c_str());
-    evhttp_add_header(evhttp_request_get_output_headers(req), "Location", "/");
+    evhttp_add_header(evhttp_request_get_output_headers(req), "Location", returnUrl.empty() ? "/" : returnUrl.c_str());
     evbuffer *reply = evbuffer_new();
     evhttp_send_reply(req, 302, "Found", reply);
     evbuffer_free(reply);

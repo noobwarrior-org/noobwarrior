@@ -1,0 +1,73 @@
+<?lua
+-- ////////////////////////////////////////////////////////////////////////////////
+-- noobWarrior
+-- Plugin: Server Emulator Frontend
+-- File: ide_common.lhp
+-- Description: What the legacy Studio web views share: escaping, who is viewing, and a sign-in form.
+-- Started by: Hattozo
+-- Started on: 12/19/2026
+-- ////////////////////////////////////////////////////////////////////////////////
+ide = {}
+
+function ide.esc(v)
+    return (tostring(v or ""):gsub("[&<>\"']", {
+        ["&"] = "&amp;", ["<"] = "&lt;", [">"] = "&gt;", ["\""] = "&quot;", ["'"] = "&#39;"
+    }))
+end
+
+function ide.enc(v)
+    return (tostring(v or ""):gsub("[^%w%-_%.~]", function(c) return string.format("%%%02X", string.byte(c)) end))
+end
+
+ide.authEnabled = reg.GetKeyValue("emu.auth.enabled") == true
+
+if _USER ~= nil and not _USER.IsGuest and tonumber(_USER.Id) then
+    ide.viewer = _USER
+elseif not ide.authEnabled then
+    local id = tonumber(reg.GetKeyValue("user.id")) or 1
+    ide.viewer = { Id = id, Name = tostring(reg.GetKeyValue("user.name") or "Player") }
+end
+ide.viewerId = ide.viewer and tonumber(ide.viewer.Id) or nil
+
+function ide.safeHost()
+    local host = tostring(_SERVER["HTTP_HOST"] or "")
+    if host ~= "" and host:match("^[%w%.%-:%[%]]+$") then
+        return host
+    end
+    return "www.roblox.com"
+end
+
+function ide.returnUrl()
+    local selfPath = tostring(_SERVER["LHP_SELF"] or "/"):gsub("^/+", "/")
+    local query = tostring(_SERVER["QUERY_STRING"] or ""):gsub("&?loginError=[^&]*", ""):gsub("^&", "")
+    return selfPath .. (query ~= "" and ("?" .. query) or "")
+end
+
+function ide.signout_url()
+    return "/emu/v1/logout?returnUrl=" .. ide.enc(ide.returnUrl())
+end
+
+ide.SIGNIN_CSS = [[
+.signin { width: 260px; margin: 24px auto; padding: 16px; border: 1px solid #dcdcdc; background: #f3f3f3; }
+.signin h2 { margin: 0 0 10px; font-size: 1.3em; font-weight: normal; }
+.signin label { display: block; margin: 8px 0 3px; font-size: 0.9em; color: rgb(50, 50, 50); }
+.signin input.text { display: block; width: 100%; height: 26px; padding: 0 6px; border: 1px solid #c4c4c4; background: #fff; font: inherit; box-sizing: border-box; }
+.signin .go { margin-top: 12px; padding: 5px 16px; border: 1px solid #4d5156; background: #5f6368; color: #ffffff; font: inherit; cursor: pointer; }
+.signin .err { margin: 0 0 8px; padding: 6px 8px; border: 1px solid #e8a9a3; background: #f9e0dc; color: #a8231f; font-size: 0.9em; }
+]]
+
+function ide.signin_form(prompt)
+    echo('<form class="signin" method="post" action="/emu/v1/login">')
+    echo('<h2>Sign in</h2>')
+    echo('<p>' .. ide.esc(prompt) .. '</p>')
+    if _GET["loginError"] and _GET["loginError"] ~= "" then
+        echo('<div class="err">' .. ide.esc(_GET["loginError"]) .. '</div>')
+    end
+    echo('<input type="hidden" name="returnUrl" value="' .. ide.esc(ide.returnUrl()) .. '">')
+    echo('<input type="hidden" name="remember" value="1">')
+    echo('<label for="username">Username</label><input class="text" type="text" id="username" name="username">')
+    echo('<label for="password">Password</label><input class="text" type="password" id="password" name="password">')
+    echo('<input class="go" type="submit" value="Sign in">')
+    echo('</form>')
+end
+?>

@@ -84,6 +84,38 @@ TEST(XmlPropertyTokens, RegistryCoversEveryTokenName) {
     EXPECT_EQ(nullptr, FindToken("NotARealToken"));
 }
 
+TEST(XmlPropertyTokens, PreservesLegacyContentBinaryHashPackedColor3AndSubnormalFloat) {
+    auto roundTrip = [](const char *xml) -> std::string {
+        pugi::xml_document in;
+        EXPECT_TRUE(in.load_string(xml));
+        pugi::xml_node source = in.first_child();
+        const IXmlPropertyToken *token = FindToken(source.name());
+        EXPECT_NE(nullptr, token);
+        Property property;
+        EXPECT_TRUE(token->ReadProperty(property, source));
+
+        pugi::xml_document out;
+        pugi::xml_node written = out.append_child(source.name());
+        if (const pugi::xml_attribute name = source.attribute("name"))
+            written.append_attribute("name").set_value(name.as_string());
+        token->WriteProperty(property, written);
+        return Serialize(written);
+    };
+
+    EXPECT_EQ(roundTrip(R"(<Content name="SoundId"><binary>UklGRg==</binary></Content>)"),
+              R"(<Content name="SoundId"><binary>UklGRg==</binary></Content>)");
+    EXPECT_EQ(roundTrip(R"(<Content name="MeshId"><hash>0ba4d3aaca0b58356bcd64e9cb854adc</hash></Content>)"),
+              R"(<Content name="MeshId"><hash>0ba4d3aaca0b58356bcd64e9cb854adc</hash></Content>)");
+    EXPECT_EQ(roundTrip(R"(<Content name="Texture"><url>http://www.roblox.com/asset/?id=1</url></Content>)"),
+              R"(<Content name="Texture"><url>http://www.roblox.com/asset/?id=1</url></Content>)");
+    EXPECT_EQ(roundTrip(R"(<Color3 name="Color">4284887808</Color3>)"),
+              R"(<Color3 name="Color">4284887808</Color3>)");
+
+    const std::string subnormal = roundTrip(R"(<float name="BaseAngle">9.80908925e-045</float>)");
+    EXPECT_NE(subnormal, R"(<float name="BaseAngle" />)");
+    EXPECT_NE(subnormal, R"(<float name="BaseAngle"></float>)");
+}
+
 TEST(XmlPropertyTokens, RoundTripRepositoryModels) {
     const char *root = std::getenv("NOOBWARRIOR_REPO_DIR");
     if (root == nullptr)

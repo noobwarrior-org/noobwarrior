@@ -1,0 +1,125 @@
+<?lua
+-- ////////////////////////////////////////////////////////////////////////////////
+-- noobWarrior
+-- Plugin: Server Emulator Frontend
+-- File: ide_places.lhp
+-- Description: /My/Places.aspx, the "My Places" page legacy Studio shows in its web view.
+--              Studio embeds IE, so this keeps to ES3 and plain CSS with the site's light colors.
+-- Started by: Hattozo
+-- Started on: 12/18/2026
+-- ////////////////////////////////////////////////////////////////////////////////
+include("ide_common.lhp")
+local esc = ide.esc
+
+local brandTitle = tostring(reg.GetKeyValue("emu.branding.title") or "")
+if brandTitle == "" or brandTitle == "noobWarrior Server Emulator" then
+    brandTitle = "noobWarrior"
+end
+
+local host = ide.safeHost()
+local userId = ide.viewerId
+local dbm = core.GetEmuDbManager()
+
+local places, seen = {}, {}
+for _, db in ipairs(dbm and dbm:GetMountedDatabases() or {}) do
+    local ok, rows = false, nil
+    if userId then
+        ok, rows = pcall(db.QueryTyped, db, "SELECT Id, Name, Updated, Public FROM Asset WHERE Type = 9 AND UserId = ?;", userId)
+    end
+    for _, p in ipairs((ok and type(rows) == "table") and rows or {}) do
+        local id = tonumber(p.Id)
+        if id and not seen[id] then
+            seen[id] = true
+            places[#places + 1] = {
+                Id = id,
+                Name = (p.Name and p.Name ~= "") and p.Name or ("Place " .. id),
+                Updated = tonumber(p.Updated) or 0,
+                Public = tonumber(p.Public) ~= 0,
+            }
+        end
+    end
+end
+table.sort(places, function(a, b) return a.Updated > b.Updated end)
+
+header("Content-Type: text/html; charset=UTF-8")
+?><!DOCTYPE html>
+<html>
+<head>
+<meta http-equiv="X-UA-Compatible" content="IE=edge">
+<meta http-equiv="Content-Type" content="text/html; charset=UTF-8">
+<title>My Places</title>
+<style type="text/css">
+@font-face { font-family: "Source Sans Pro"; src: url("/fonts/SourceSansPro-Regular.ttf") format("truetype"); font-weight: normal; font-style: normal; }
+@font-face { font-family: "Source Sans Pro"; src: url("/fonts/SourceSansPro-Bold.ttf") format("truetype"); font-weight: bold; font-style: normal; }
+html, body { margin: 0; padding: 0; background: #ffffff; color: #000; }
+body { font: 15px "Source Sans Pro", Helvetica, Arial, sans-serif; }
+a, a:visited { color: #000; }
+a:hover { color: rgb(50, 50, 50); }
+.band { border-bottom: 1px solid #dcdcdc; }
+.column { padding: 0 2em; }
+.site-header { padding-top: 0.8em; padding-bottom: 0.5em; }
+.site-header img { width: 48px; height: 48px; vertical-align: middle; margin-right: 6px; }
+.site-header span { font-size: 1.5em; vertical-align: middle; }
+.tab { margin-top: 1em; border-bottom: 1px solid #dcdcdc; }
+.tab span { display: inline-block; padding: 0.6em 0; margin-bottom: -1px; font-weight: bold; border-bottom: 1px solid #000; }
+.newview, .newview:visited { float: right; padding: 0.6em 0; color: #1955b9; text-decoration: none; }
+.newview:hover { text-decoration: underline; }
+.heading { margin: 0.8em 0 0.4em; font-size: 1.6em; font-weight: normal; }
+.who { color: #808080; font-size: 0.88em; margin: 0 0 0.6em; }
+.list { width: 100%; border-collapse: collapse; }
+.list td { padding: 10px 0; border-top: 1px solid #dcdcdc; vertical-align: middle; }
+.list tr.last td { border-bottom: 1px solid #dcdcdc; }
+.thumb { width: 142px; }
+.thumb img { display: block; width: 128px; height: 72px; border: 1px solid #dcdcdc; background: #f7f7f7; }
+.name { font-size: 1.05em; }
+.detail { font-size: 0.85em; color: rgb(50, 50, 50); }
+.label { color: #808080; }
+.actions { width: 90px; text-align: right; }
+.btn, .btn:visited { display: inline-block; padding: 5px 14px; border: 1px solid #4d5156; background: #5f6368; color: #ffffff; font-size: 0.9em; text-decoration: none; cursor: pointer; }
+.btn:hover { background: #4d5156; color: #ffffff; }
+.empty { color: rgb(50, 50, 50); }
+.footer { margin-top: 2em; padding: 1em 0; text-align: center; color: rgb(50, 50, 50); font-size: 0.88em; border-top: 1px solid #dcdcdc; }
+<?lua echo(ide.SIGNIN_CSS) ?>
+</style>
+<script type="text/javascript">
+function editPlace(id) {
+    var script = "http://<?lua echo(esc(host)) ?>/Game/Edit.ashx?PlaceID=" + id + "&upload=" + id;
+    try {
+        window.external.StartGame("", "", script);
+    } catch (e) {
+        alert("Could not open this place in Studio.");
+    }
+    return false;
+}
+</script>
+</head>
+<body>
+<div class="band"><div class="column site-header">
+<img src="/emu/icon" alt=""><span><?lua echo(esc(brandTitle)) ?></span>
+</div></div>
+<div class="column">
+<div class="tab"><span>My Places</span><a class="newview" href="/ide/welcome">Switch to New View</a></div>
+<h1 class="heading">Places</h1>
+<?lua if userId == nil then ide.signin_form("Sign in to see and edit your places.") else ?>
+<p class="who">Signed in as <?lua echo(esc(ide.viewer.Name)) ?><?lua if ide.authEnabled then ?> &middot; <a href="<?lua echo(esc(ide.signout_url())) ?>">Sign out</a><?lua end ?></p>
+<?lua if #places == 0 then ?>
+<p class="empty">You haven't made any places yet.</p>
+<?lua else ?>
+<table class="list" cellspacing="0" cellpadding="0">
+<?lua for i, p in ipairs(places) do ?>
+<tr<?lua if i == #places then echo(' class="last"') end ?>>
+<td class="thumb"><img src="/emu-thumbnail?assetId=<?lua echo(tostring(p.Id)) ?>&amp;type=GameThumbnail" alt="" onerror="this.onerror = null; this.src = '/emu-thumbnail?assetId=<?lua echo(tostring(p.Id)) ?>&amp;type=GameIcon';"></td>
+<td>
+<div class="name"><?lua echo(esc(p.Name)) ?></div>
+<div class="detail"><span class="label">Place ID:</span> <?lua echo(tostring(p.Id)) ?> &middot; <?lua echo(p.Public and "Public" or "Private") ?><?lua if p.Updated > 0 then ?> &middot; <span class="label">Updated:</span> <?lua echo(os.date("%m/%d/%Y", p.Updated)) ?><?lua end ?></div>
+</td>
+<td class="actions"><a class="btn" href="#" onclick="return editPlace(<?lua echo(tostring(p.Id)) ?>);">Edit</a></td>
+</tr>
+<?lua end ?>
+</table>
+<?lua end ?>
+<?lua end ?>
+<div class="footer">Powered by noobWarrior Server Emulator</div>
+</div>
+</body>
+</html>

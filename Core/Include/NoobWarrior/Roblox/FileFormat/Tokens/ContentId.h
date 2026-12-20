@@ -47,23 +47,36 @@ public:
 
     bool ReadProperty(Property &property, const pugi::xml_node &node) const override {
         property.Type = PropertyType::String;
-        property.Value = ContentId(InnerText(node));
+        const pugi::xml_node child = node.first_child();
+        if (child && child.type() == pugi::node_element) {
+            const std::string_view kind = child.name();
+            std::string tag;
+            if (kind == "binary" || kind == "hash")
+                tag = std::string(kind);
+            property.Value = ContentId(child.text().as_string(), std::move(tag));
+        } else {
+            property.Value = ContentId(node.text().as_string());
+        }
         return true;
     }
 
     void WriteProperty(const Property &property, pugi::xml_node node) const override {
         std::string uri;
-        if (const auto *value = property.CastValue<ContentId>())
+        std::string tag = "url";
+        if (const auto *value = property.CastValue<ContentId>()) {
             uri = value->Uri;
-        else if (const auto *value = property.CastValue<std::string>())
+            if (!value->XmlTag.empty())
+                tag = value->XmlTag;
+        } else if (const auto *value = property.CastValue<std::string>()) {
             uri = *value;
-        else if (const auto *value = property.CastValue<Content>())
+        } else if (const auto *value = property.CastValue<Content>()) {
             uri = value->Uri;
+        }
 
         if (uri.empty())
             node.append_child("null");
         else
-            node.append_child("url").text().set(uri.c_str());
+            node.append_child(tag.c_str()).text().set(uri.c_str());
     }
 };
 }

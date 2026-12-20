@@ -422,6 +422,7 @@ target_sources(NoobWarrior.Core PRIVATE
     Source/RccServiceManager.cpp
     Source/Engine.cpp
     Source/PeFile.cpp
+    Source/ScriptSigning.cpp
     Source/Backup.cpp
     Source/HttpServer/Base/HttpServer.cpp
     Source/HttpServer/Base/Handler.cpp
@@ -464,6 +465,7 @@ target_sources(NoobWarrior.Core PRIVATE
     Source/HttpServer/Emulator/ClientSettingsV2StudioHandler.cpp
     Source/HttpServer/Emulator/ClientSettingsV2DesktopHandler.cpp
     Source/HttpServer/Emulator/StudioEditHandler.cpp
+    Source/HttpServer/Emulator/LegacyStudioHandler.cpp
     Source/HttpServer/Emulator/StudioOpenPlaceHandler.cpp
     Source/HttpServer/Emulator/NegotiateHandler.cpp
     Source/HttpServer/Emulator/PlaceLauncherHandler.cpp

@@ -50,7 +50,7 @@ if gotHistory and type(history) == "table" then
     end
 end
 
-LogService.MessageOut:Connect(function(message, messageType)
+LogService.MessageOut:connect(function(message, messageType)
     push(typeNames[messageType] or "Output", message)
 end)
 
@@ -68,10 +68,18 @@ local function runCommand(source)
     end)
 end
 
+local function getUserId(player)
+    local ok, id = pcall(function() return player.UserId end)
+    if ok and type(id) == "number" then
+        return id
+    end
+    return player.userId
+end
+
 local function playerList()
     local list = {}
     for _, player in ipairs(Players:GetPlayers()) do
-        list[#list + 1] = { UserId = player.UserId, Name = player.Name }
+        list[#list + 1] = { UserId = getUserId(player), Name = player.Name }
     end
     return list
 end

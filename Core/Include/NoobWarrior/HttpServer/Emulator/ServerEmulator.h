@@ -81,6 +81,7 @@
 #include "UserProfilesHandler.h"
 #include "PlaceDetailsHandler.h"
 #include "PlaceUniverseHandler.h"
+#include "LegacyStudioHandler.h"
 #include "OpenCloudAssetHandler.h"
 #include "MarketplaceProductInfoHandler.h"
 #include "ToolboxServiceHandler.h"
@@ -98,6 +99,7 @@
 #include "ClientSettingsV2DesktopHandler.h"
 #include "OAuthDiscoveryHandler.h"
 #include "OAuthTokenHandler.h"
+#include "StaticJsonHandler.h"
 #include "OAuthUserInfoHandler.h"
 #include "StudioLoginHandler.h"
 #include "ClientVersionStudioHandler.h"
@@ -381,6 +383,10 @@ public:
     // .ROBLOSECURITY cookie. Assumes one local launch at a time.
     void SetCurrentLaunchUser(const AuthUtil::SessionUser &user);
     std::optional<AuthUtil::SessionUser> GetCurrentLaunchUser() const;
+    // Era (second version number) of the Player launched most recently, -1 before any. A 2016
+    // Player builds its character from a CharacterFetch.ashx URL in the join script.
+    void SetCurrentLaunchEra(int era);
+    int GetCurrentLaunchEra() const;
 
     // The identity joining this server: the just-launched local client's identity (from its redeemed
     // launch ticket), else the joiner's forwarded .ROBLOSECURITY cookie (a remote proxied join). The
@@ -443,6 +449,7 @@ private:
     UserProfilesHandler mUserProfilesHandler;
     PlaceDetailsHandler mPlaceDetailsHandler;
     PlaceUniverseHandler mPlaceUniverseHandler;
+    LegacyStudioHandler mLegacyStudioHandler;
     OpenCloudAssetHandler mOpenCloudAssetHandler;
     MarketplaceProductInfoHandler mMarketplaceProductInfoHandler;
     ToolboxServiceHandler mToolboxServiceHandler;
@@ -476,6 +483,7 @@ private:
     OAuthDiscoveryHandler mOAuthDiscoveryHandler;
     OAuthAuthorizeHandler mOAuthAuthorizeHandler;
     OAuthTokenHandler mOAuthTokenHandler;
+    StaticJsonHandler mClientAppSettingsHandler;
     OAuthUserInfoHandler mOAuthUserInfoHandler;
     StudioLoginHandler mStudioLoginHandler;
     StudioOpenPlaceHandler mStudioOpenPlaceHandler;
@@ -540,6 +548,7 @@ private:
 
     mutable std::mutex mCurrentLaunchUserMutex;
     std::optional<AuthUtil::SessionUser> mCurrentLaunchUser;
+    int mCurrentLaunchEra = -1;
 
     AssetEnricher mAssetEnricher;
     VideoTranscoder mVideoTranscoder;

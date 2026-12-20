@@ -29,6 +29,7 @@
 
 #include <winsock2.h>
 #include <ws2tcpip.h>
+#include <mswsock.h>
 #include <winhttp.h>
 
 #define SECURITY_WIN32
@@ -101,6 +102,7 @@ char *GetProductVersion() {
         goto cleanup;
 
     if (VerQueryValueA(versionInfo, "\\StringFileInfo\\040904E4\\ProductVersion", (LPVOID*)&buffer, &bufferLength) ||
+        VerQueryValueA(versionInfo, "\\StringFileInfo\\040904B0\\ProductVersion", (LPVOID*)&buffer, &bufferLength) ||
         VerQueryValueA(versionInfo, "\\StringFileInfo\\000004B0\\ProductVersion", (LPVOID*)&buffer, &bufferLength)) {
         strncpy_s(gVersionStringBuf, sizeof(gVersionStringBuf), reinterpret_cast<char*>(buffer), _TRUNCATE);
         found = true;
@@ -266,6 +268,42 @@ static int WSAAPI MyWSAConnect(SOCKET s, const sockaddr* name, int namelen,
     return pOrigWSAConnect(s, name, namelen, callerData, calleeData, sqos, gqos);
 }
 
+// WinInet connects with ConnectEx, which is not exported, so the pointer is fetched from a socket.
+static LPFN_CONNECTEX pOrigConnectEx;
+
+static BOOL PASCAL MyConnectEx(SOCKET s, const sockaddr* name, int namelen, PVOID sendBuffer,
+                               DWORD sendLength, LPDWORD bytesSent, LPOVERLAPPED overlapped) {
+    sockaddr_in redirected;
+    if (RedirectConnectAddr("ConnectEx", s, name, &redirected))
+        return pOrigConnectEx(s, (sockaddr*)&redirected, sizeof(redirected), sendBuffer, sendLength, bytesSent, overlapped);
+    return pOrigConnectEx(s, name, namelen, sendBuffer, sendLength, bytesSent, overlapped);
+}
+
+static void HookConnectEx() {
+    WSADATA wsa;
+    if (WSAStartup(MAKEWORD(2, 2), &wsa) != 0)
+        return;
+    SOCKET s = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+    if (s == INVALID_SOCKET) {
+        WSACleanup();
+        return;
+    }
+    GUID guid = WSAID_CONNECTEX;
+    LPFN_CONNECTEX connectEx = nullptr;
+    DWORD bytes = 0;
+    WSAIoctl(s, SIO_GET_EXTENSION_FUNCTION_POINTER, &guid, sizeof(guid), &connectEx, sizeof(connectEx),
+             &bytes, nullptr, nullptr);
+    closesocket(s);
+    WSACleanup();
+    if (connectEx == nullptr) {
+        Out("MinHook", "ConnectEx pointer unavailable");
+        return;
+    }
+    const MH_STATUS st = MH_CreateHook(reinterpret_cast<LPVOID>(connectEx), reinterpret_cast<LPVOID>(&MyConnectEx),
+                                       reinterpret_cast<LPVOID*>(&pOrigConnectEx));
+    Out("MinHook", "CreateHook(ConnectEx) = %d (%s)", (int)st, st == MH_OK ? "ok" : "FAILED");
+}
+
 static bool IsEmulatedHost(const char* host) {
     if (host == nullptr || *host == 0)
         return false;
@@ -328,6 +366,35 @@ static INT WSAAPI MyGetAddrInfoW(PCWSTR node, PCWSTR service, const ADDRINFOW* h
         return pOrigGetAddrInfoW(own ? L"203.0.113.80" : L"127.0.0.1", service, &local, result);
     }
     return pOrigGetAddrInfoW(node, service, hints, result);
+}
+
+static INT (WSAAPI* pOrigGetAddrInfoExW)(PCWSTR, PCWSTR, DWORD, LPGUID, const ADDRINFOEXW*, PADDRINFOEXW*,
+                                         timeval*, LPOVERLAPPED, LPLOOKUPSERVICE_COMPLETION_ROUTINE, LPHANDLE);
+
+static INT WSAAPI MyGetAddrInfoExW(PCWSTR name, PCWSTR service, DWORD nameSpace, LPGUID nspId,
+                                   const ADDRINFOEXW* hints, PADDRINFOEXW* result, timeval* timeout,
+                                   LPOVERLAPPED overlapped, LPLOOKUPSERVICE_COMPLETION_ROUTINE completion,
+                                   LPHANDLE handle) {
+    char narrow[256] = {0};
+    if (name != nullptr)
+        WideCharToMultiByte(CP_UTF8, 0, name, -1, narrow, sizeof(narrow) - 1, nullptr, nullptr);
+    if (IsEmulatedHost(narrow)) {
+        const bool own = IsNoobWarriorHost(narrow);
+        Out("GetAddrInfoExW", "%s -> %s (resolved locally)", narrow, own ? "203.0.113.80" : "127.0.0.1");
+        if (overlapped != nullptr || completion != nullptr) {
+            const ADDRINFOEXW* passHints = (hints != nullptr && (hints->ai_family == AF_UNSPEC || hints->ai_family == AF_INET))
+                ? hints : nullptr;
+            return pOrigGetAddrInfoExW(own ? L"203.0.113.80" : L"127.0.0.1", service, nameSpace, nspId, passHints,
+                                       result, timeout, overlapped, completion, handle);
+        }
+        ADDRINFOEXW local {};
+        if (hints != nullptr)
+            local = *hints;
+        local.ai_family = AF_INET;
+        return pOrigGetAddrInfoExW(own ? L"203.0.113.80" : L"127.0.0.1", service, nameSpace, nspId, &local,
+                                   result, timeout, overlapped, completion, handle);
+    }
+    return pOrigGetAddrInfoExW(name, service, nameSpace, nspId, hints, result, timeout, overlapped, completion, handle);
 }
 
 static HINTERNET (WINAPI* pOrigInternetConnectW)(HINTERNET, LPCWSTR, INTERNET_PORT, LPCWSTR, LPCWSTR, DWORD, DWORD, DWORD_PTR);
@@ -487,6 +554,78 @@ static const wchar_t* ResolveCaRedirect(LPCWSTR requested) {
 // NOOBHOOK_HEADLESS (set by the injector's --headless) marks a game server noobWarrior shows its
 // own status window for, so the engine's window must never appear.
 static bool gHeadless = false;
+static HMODULE gSelfModule = nullptr;
+
+static const wchar_t* PathFileName(const wchar_t* path) {
+    const wchar_t* name = path;
+    for (const wchar_t* p = path; *p; p++)
+        if (*p == L'\\' || *p == L'/')
+            name = p + 1;
+    return name;
+}
+
+// Studio opens a second place by starting another copy of itself, which would otherwise run unhooked.
+static bool IsStudioChild(LPCWSTR application, LPCWSTR commandLine) {
+    std::wstring target;
+    if (application != nullptr && *application) {
+        target = application;
+    } else if (commandLine != nullptr) {
+        const wchar_t* p = commandLine;
+        while (*p == L' ') p++;
+        const wchar_t end = *p == L'"' ? L'"' : L' ';
+        if (*p == L'"') p++;
+        while (*p && *p != end) target += *p++;
+    }
+    return !target.empty() && _wcsicmp(PathFileName(target.c_str()), L"RobloxStudioBeta.exe") == 0;
+}
+
+static bool InjectSelf(HANDLE process, DWORD pid) {
+    wchar_t dllPath[MAX_PATH] = {};
+    if (gSelfModule == nullptr || GetModuleFileNameW(gSelfModule, dllPath, MAX_PATH) == 0)
+        return false;
+    wchar_t readyName[64];
+    swprintf(readyName, 64, L"Local\\NoobHookReady-%lu", pid);
+    HANDLE ready = CreateEventW(nullptr, TRUE, FALSE, readyName);
+
+    bool ok = false;
+    const SIZE_T bytes = (wcslen(dllPath) + 1) * sizeof(wchar_t);
+    if (void* remote = VirtualAllocEx(process, nullptr, bytes, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE)) {
+        if (WriteProcessMemory(process, remote, dllPath, bytes, nullptr)) {
+            auto loadLibrary = reinterpret_cast<LPTHREAD_START_ROUTINE>(
+                GetProcAddress(GetModuleHandleW(L"kernel32.dll"), "LoadLibraryW"));
+            if (HANDLE thread = CreateRemoteThread(process, nullptr, 0, loadLibrary, remote, 0, nullptr)) {
+                ok = WaitForSingleObject(thread, 15000) == WAIT_OBJECT_0;
+                CloseHandle(thread);
+            }
+        }
+        VirtualFreeEx(process, remote, 0, MEM_RELEASE);
+    }
+    if (ready != nullptr) {
+        if (ok && WaitForSingleObject(ready, 10000) != WAIT_OBJECT_0)
+            Out("CreateProcessW", "child %lu didn't report its hooks ready; resuming anyway", pid);
+        CloseHandle(ready);
+    }
+    return ok;
+}
+
+static BOOL (WINAPI* pOrigCreateProcessW)(LPCWSTR, LPWSTR, LPSECURITY_ATTRIBUTES, LPSECURITY_ATTRIBUTES, BOOL,
+                                          DWORD, LPVOID, LPCWSTR, LPSTARTUPINFOW, LPPROCESS_INFORMATION);
+static BOOL WINAPI MyCreateProcessW(LPCWSTR application, LPWSTR commandLine, LPSECURITY_ATTRIBUTES processAttributes,
+                                    LPSECURITY_ATTRIBUTES threadAttributes, BOOL inheritHandles, DWORD flags,
+                                    LPVOID environment, LPCWSTR directory, LPSTARTUPINFOW startup,
+                                    LPPROCESS_INFORMATION info) {
+    if (info == nullptr || !IsStudioChild(application, commandLine))
+        return pOrigCreateProcessW(application, commandLine, processAttributes, threadAttributes, inheritHandles,
+                                   flags, environment, directory, startup, info);
+    if (!pOrigCreateProcessW(application, commandLine, processAttributes, threadAttributes, inheritHandles,
+                             flags | CREATE_SUSPENDED, environment, directory, startup, info))
+        return FALSE;
+    const bool injected = InjectSelf(info->hProcess, info->dwProcessId);
+    Out("CreateProcessW", "Studio child %lu: %s", info->dwProcessId, injected ? "hooked" : "injection FAILED");
+    if (!(flags & CREATE_SUSPENDED))
+        ResumeThread(info->hThread);
+    return TRUE;
+}
 
 // NOOBHOOK_FLAGS_FILE (the injector's --flagsfile) is a JSON object of fast flags meant for this
 // process alone, such as a hosting Studio's RbxTransport port or the no-graphics flag of a headless
@@ -840,6 +979,8 @@ DWORD WINAPI Thread(LPVOID param) {
     hook(L"ws2_32", "WSAConnect", MyWSAConnect, (LPVOID*)&pOrigWSAConnect);
     hook(L"ws2_32", "getaddrinfo", MyGetAddrInfo, (LPVOID*)&pOrigGetAddrInfo);
     hook(L"ws2_32", "GetAddrInfoW", MyGetAddrInfoW, (LPVOID*)&pOrigGetAddrInfoW);
+    hook(L"ws2_32", "GetAddrInfoExW", MyGetAddrInfoExW, (LPVOID*)&pOrigGetAddrInfoExW);
+    HookConnectEx();
     hook(L"wininet", "InternetConnectW", MyInternetConnectW, (LPVOID*)&pOrigInternetConnectW);
     hook(L"winhttp", "WinHttpConnect", MyWinHttpConnect, (LPVOID*)&pOrigWinHttpConnect);
     hook(L"winhttp", "WinHttpSendRequest", MyWinHttpSendRequest, (LPVOID*)&pOrigWinHttpSendRequest);
@@ -847,6 +988,12 @@ DWORD WINAPI Thread(LPVOID param) {
     hook(L"kernel32", "CreateFileA", MyCreateFileA, (LPVOID*)&pOrigCreateFileA);
     hook(L"ntdll", "NtCreateFile", MyNtCreateFile, (LPVOID*)&pOrigNtCreateFile);
     hook(L"ntdll", "NtOpenFile", MyNtOpenFile, (LPVOID*)&pOrigNtOpenFile);
+    {
+        wchar_t self[MAX_PATH] = {};
+        GetModuleFileNameW(nullptr, self, MAX_PATH);
+        if (_wcsicmp(PathFileName(self), L"RobloxStudioBeta.exe") == 0)
+            hook(L"kernel32", "CreateProcessW", MyCreateProcessW, (LPVOID*)&pOrigCreateProcessW);
+    }
     hook(L"kernel32", "ExitProcess", MyExitProcess, (LPVOID*)&pOrigExitProcess);
     hook(L"ntdll", "RtlExitUserProcess", MyRtlExitUserProcess, (LPVOID*)&pOrigRtlExitUserProcess);
     LoadLibraryW(L"crypt32.dll");
@@ -939,6 +1086,7 @@ BOOL APIENTRY DllMain(HINSTANCE hModule, DWORD reason, LPVOID lpReserved) {
     HANDLE hThread = NULL;
     switch (reason) {
     case DLL_PROCESS_ATTACH:
+        gSelfModule = hModule;
         {
             wchar_t configuredLog[MAX_PATH] = {};
             DWORD configuredLogLength = GetEnvironmentVariableW(
@@ -967,6 +1115,7 @@ BOOL APIENTRY DllMain(HINSTANCE hModule, DWORD reason, LPVOID lpReserved) {
         Out("DllMain", "Applying patches...");
         Patches::RemoveTrustCheck();
         Patches::RemoveSignatureCheck();
+        Patches::AllowLocalRccClients();
         Patches::RemoveTLSVerification();
         Patches::FixSettingsKeyMustBeDefined();
         Patches::FixInsertObjects();

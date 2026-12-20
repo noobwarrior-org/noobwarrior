@@ -34,6 +34,7 @@
 #include <NoobWarrior/HttpServer/Emulator/VideoHandler.h>
 #include <NoobWarrior/HttpServer/Base/HttpRange.h>
 #include <NoobWarrior/HttpServer/Emulator/EmulatorProxy.h>
+#include <NoobWarrior/Render/Image.h>
 
 
 #include "../../algorithm/gzip.h"
@@ -438,6 +439,50 @@ void AssetHandler::AddPlaceIdHeader(evhttp_request *req) {
     evhttp_add_header(evhttp_request_get_output_headers(req), "Roblox-Place-Id", value.c_str());
 }
 
+static bool IsKtx11(const unsigned char *data, size_t size) {
+    static constexpr unsigned char kMagic[12] = {0xAB, 'K', 'T', 'X', ' ', '1', '1', 0xBB, '\r', '\n', 0x1A, '\n'};
+    return size >= sizeof(kMagic) && std::memcmp(data, kMagic, sizeof(kMagic)) == 0;
+}
+
+static bool RequestAcceptsKtx(evhttp_request *req) {
+    const char *accept = evhttp_find_header(evhttp_request_get_input_headers(req), "Accept");
+    if (accept == nullptr)
+        return false;
+    const std::string_view sv(accept);
+    return sv.find("ktx") != std::string_view::npos || sv.starts_with("rbx-format/");
+}
+
+static bool HasLegacyEngine(ServerEmulator *emu) {
+    if (emu == nullptr)
+        return false;
+    const auto running = emu->GetRunningInstances();
+    if (!running.empty()) {
+        for (const auto &inst : running) {
+            const int instEra = ParseEraVersion(inst.Version);
+            if (instEra >= 0 && instEra < 463)
+                return true;
+        }
+        return false;
+    }
+    const int era = emu->GetCurrentLaunchEra();
+    return era >= 0 && era < 463;
+}
+
+static bool HasPendingLegacyRccLoad(ServerEmulator *emu, int64_t placeId) {
+    if (emu == nullptr || emu->GetServerConsole() == nullptr)
+        return false;
+    for (const ServerConsoleSession &session : emu->GetServerConsole()->GetSessions()) {
+        if (session.PlaceId != placeId || session.Ended || session.Preparing || session.LastContact != 0)
+            continue;
+        if (session.Engine.Side != EngineSide::Server)
+            continue;
+        const int era = ParseEraVersion(session.Engine.Version);
+        if (era >= 0 && era < 463)
+            return true;
+    }
+    return false;
+}
+
 void AssetHandler::ReplyWithAsset(evhttp_request *req, SqlDb::Response res,
                                   const std::vector<unsigned char> &data, const std::string &hash) {
     std::string contentDispositionVal;
@@ -462,6 +507,17 @@ void AssetHandler::ReplyWithAsset(evhttp_request *req, SqlDb::Response res,
             inflated = GzipInflate(data.data(), data.size());
             if (!inflated.empty())
                 out = &inflated;
+        }
+
+        // Older clients cannot decode KTX textures grabbed by newer builds, so hand them PNG instead.
+        std::vector<unsigned char> transcoded;
+        if (IsKtx11(out->data(), out->size()) && !RequestAcceptsKtx(req) && HasLegacyEngine(mServerEmulator)) {
+            const Render::Image img = Render::Image::Decode(*out);
+            if (!img.Empty()) {
+                transcoded = img.EncodePng();
+                if (!transcoded.empty())
+                    out = &transcoded;
+            }
         }
 
         contentDispositionVal = std::format("attachment; filename=\"{}\"", !hash.empty() ? hash : "asset");
@@ -685,6 +741,24 @@ void AssetHandler::OnRequest(evhttp_request *req, void *userdata) {
         /* strtoll failed */
         evhttp_send_error(req, 400, "Invalid ID");
         return;
+    }
+
+    // Pre-463 RCCService loads places from /asset/?id= directly instead of PlaceFetchUrl,
+    // so serve the prepared place with the server console script while it is still booting.
+    if (!bypassForMaterial && ver == 0 && IsLoopbackOrEmpty(peer_address ? peer_address : "")
+        && HasPendingLegacyRccLoad(mServerEmulator, id)) {
+        const std::filesystem::path rccPlace = mCore->GetRccServerPlacePath(id);
+        std::error_code ec;
+        const auto fileSize = std::filesystem::file_size(rccPlace, ec);
+        if (!ec && fileSize > 0) {
+            std::ifstream stream(rccPlace, std::ios::binary);
+            std::vector<unsigned char> rccData(static_cast<size_t>(fileSize));
+            if (stream.read(reinterpret_cast<char *>(rccData.data()), static_cast<std::streamsize>(fileSize))) {
+                mCore->Out("AssetHandler", "  serving prepared RCC place {}", rccPlace.string());
+                ReplyWithAsset(req, SqlDb::Response::Success, rccData, "");
+                return;
+            }
+        }
     }
 
     /* A video the engine wants as HLS gets sent to VideoHandler instead of answered here.

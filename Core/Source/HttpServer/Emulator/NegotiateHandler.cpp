@@ -23,11 +23,16 @@
 // Started on: 3/22/2026
 // Description:
 #include <NoobWarrior/HttpServer/Emulator/NegotiateHandler.h>
+#include <NoobWarrior/HttpServer/Emulator/ServerEmulator.h>
+#include <NoobWarrior/HttpServer/Emulator/AuthUtil.h>
 #include <NoobWarrior/NoobWarrior.h>
+#include <NoobWarrior/Registry.h>
+
+#include <cstring>
 
 using namespace NoobWarrior;
 
-NegotiateHandler::NegotiateHandler() {
+NegotiateHandler::NegotiateHandler(ServerEmulator *emu) : mEmu(emu) {
 
 }
 
@@ -41,6 +46,31 @@ void NegotiateHandler::OnRequest(evhttp_request *req, void *userdata) {
     if (conn != NULL)
         evhttp_connection_get_peer(conn, &peer_address, &peer_port);
     mCore->Out("NegotiateHandler", "{}:{} requested {}", peer_address, peer_port, uri);
+
+    // Old-scheme Players (-a/-t) hand their launch ticket only to this URL, as suggest=, before they
+    // ask PlaceLauncher and Join.ashx, which then read the launch user. The client asks twice, so a
+    // ticket already used leaves the identity it set alone.
+    Registry *reg = mEmu->GetCore()->GetRegistry();
+    const bool localPeer = peer_address != nullptr &&
+        (strcmp(peer_address, "127.0.0.1") == 0 || strcmp(peer_address, "::1") == 0);
+    evkeyvalq query;
+    if (localPeer && reg != nullptr && reg->GetKeyValue<bool>("emu.auth.enabled").value_or(false) &&
+        Handler::ParseQuery(uri, &query) == 0) {
+        ScopedHeaders queryGuard(&query);
+        const char *suggest = evhttp_find_header(&query, "suggest");
+        const std::string ticket = suggest != nullptr ? suggest : "";
+        std::optional<AuthUtil::SessionUser> user;
+        if (auto guest = AuthUtil::DecodeGuestTicket(ticket))
+            user = guest;
+        else if (auto federated = AuthUtil::DecodeFederatedTicket(ticket))
+            user = federated;
+        else if (EmuDb *master = mEmu->GetCore()->GetEmuDbManager()->GetMasterDatabase(); master && ticket.size() > 1)
+            user = AuthUtil::RedeemAuthTicket(master, ticket, reg->GetKeyValue<int64_t>("emu.auth.ticket_ttl").value_or(120));
+        if (user) {
+            mEmu->SetCurrentLaunchUser(*user);
+            mCore->Out("NegotiateHandler", "Launch ticket is {} (id {})", user->name, user->id);
+        }
+    }
 
     evhttp_add_header(evhttp_request_get_output_headers(req), "Content-Type", "text/plain");
     evbuffer* reply = evbuffer_new();

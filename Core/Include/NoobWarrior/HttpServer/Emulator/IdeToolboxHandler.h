@@ -21,7 +21,7 @@
 // File: IdeToolboxHandler.h
 // Started by: Hattozo
 // Started on: 6/6/2026
-// Description: Legacy Studio toolbox endpoints: /IDE/Toolbox/Items.aspx (JSON) and /IDE/ClientToolbox.aspx (HTML).
+// Description: Legacy Studio toolbox endpoint /IDE/Toolbox/Items.aspx (JSON).
 #pragma once
 #include <NoobWarrior/HttpServer/Base/Handler.h>
 #include <NoobWarrior/EmuDb/EmuDbManager.h>
@@ -33,7 +33,6 @@ public:
     void OnRequest(evhttp_request *req, void *userdata) override;
 private:
     void HandleItemsJson(evhttp_request *req);
-    void HandleClientToolboxHtml(evhttp_request *req);
 
     EmuDbManager *mEmuDbManager;
 };

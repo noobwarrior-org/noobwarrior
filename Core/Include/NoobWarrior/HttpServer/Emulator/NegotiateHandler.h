@@ -26,9 +26,13 @@
 #include <NoobWarrior/HttpServer/Base/Handler.h>
 
 namespace NoobWarrior {
+class ServerEmulator;
+
 class NegotiateHandler : public Handler {
 public:
-    NegotiateHandler();
+    NegotiateHandler(ServerEmulator *emu);
     void OnRequest(evhttp_request *req, void *userdata) override;
+private:
+    ServerEmulator *mEmu;
 };
 }

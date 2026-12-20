@@ -157,9 +157,10 @@ bool XmlRobloxFile::Save(std::vector<unsigned char> &output, std::string *error)
     if (!sharedStrings.empty())
         XmlRobloxFileWriter::WriteSharedStrings(roblox, sharedStrings);
 
+    // Roblox's legacy TextXmlParser rejects self-closing tags like "<null />" as an unknown tag.
     std::ostringstream stream;
     document.save(stream, XmlRobloxFileWriter::kIndentChars,
-                  pugi::format_default | pugi::format_no_declaration,
+                  pugi::format_default | pugi::format_no_declaration | pugi::format_no_empty_element_tags,
                   pugi::encoding_utf8);
     const std::string serialized = stream.str();
     output.assign(serialized.begin(), serialized.end());

@@ -1,0 +1,164 @@
+<?lua
+-- ////////////////////////////////////////////////////////////////////////////////
+-- noobWarrior
+-- Plugin: Server Emulator Frontend
+-- File: ide_welcome.lhp
+-- Description: /ide/welcome, the start page legacy Studio opens on launch.
+--              Studio embeds an old web view, so this keeps to ES3 and plain CSS with the site's light colors.
+-- Started by: Hattozo
+-- Started on: 12/19/2026
+-- ////////////////////////////////////////////////////////////////////////////////
+include("ide_common.lhp")
+local esc, enc = ide.esc, ide.enc
+
+local brandTitle = tostring(reg.GetKeyValue("emu.branding.title") or "")
+if brandTitle == "" or brandTitle == "noobWarrior Server Emulator" then
+    brandTitle = "noobWarrior"
+end
+
+local TABS = {
+    { Key = "new", Label = "New Project" },
+    { Key = "games", Label = "Games" },
+    { Key = "projects", Label = "My Projects" },
+}
+local tab = TABS[1]
+for _, t in ipairs(TABS) do
+    if _GET["tab"] == t.Key then tab = t end
+end
+
+local TEMPLATES = {
+    { Key = "baseplate", Label = "Baseplate", Image = "/img/ide/baseplate.png" },
+    { Key = "flatterrain", Label = "Flat Terrain", Image = "/img/ide/flatterrain.png" },
+}
+
+local host = ide.safeHost()
+local userId = ide.viewerId
+local dbm = core.GetEmuDbManager()
+
+local places = {}
+if userId and tab.Key ~= "new" then
+    local seen = {}
+    local sql = tab.Key == "projects"
+        and "SELECT Id, Name, Updated FROM Asset WHERE Type = 9 AND UserId = ? ORDER BY Updated DESC LIMIT 100;"
+        or "SELECT Id, Name, Updated FROM Asset WHERE Type = 9 AND COALESCE(Public, 1) <> 0 ORDER BY Updated DESC LIMIT 100;"
+    for _, db in ipairs(dbm and dbm:GetMountedDatabases() or {}) do
+        local ok, rows
+        if tab.Key == "projects" then
+            ok, rows = pcall(db.QueryTyped, db, sql, userId)
+        else
+            ok, rows = pcall(db.QueryTyped, db, sql)
+        end
+        for _, p in ipairs((ok and type(rows) == "table") and rows or {}) do
+            local id = tonumber(p.Id)
+            if id and not seen[id] then
+                seen[id] = true
+                places[#places + 1] = { Id = id, Name = (p.Name and p.Name ~= "") and p.Name or ("Place " .. id), Updated = tonumber(p.Updated) or 0 }
+            end
+        end
+    end
+    table.sort(places, function(a, b) return a.Updated > b.Updated end)
+end
+
+local function tabUrl(key)
+    return "/ide/welcome?tab=" .. enc(key)
+end
+
+header("Content-Type: text/html; charset=UTF-8")
+?><!DOCTYPE html>
+<html>
+<head>
+<meta http-equiv="X-UA-Compatible" content="IE=edge">
+<meta http-equiv="Content-Type" content="text/html; charset=UTF-8">
+<title>Start Page</title>
+<style type="text/css">
+@font-face { font-family: "Source Sans Pro"; src: url("/fonts/SourceSansPro-Regular.ttf") format("truetype"); font-weight: normal; font-style: normal; }
+@font-face { font-family: "Source Sans Pro"; src: url("/fonts/SourceSansPro-Bold.ttf") format("truetype"); font-weight: bold; font-style: normal; }
+html, body { height: 100%; margin: 0; padding: 0; background: #ffffff; color: #000; }
+body { font: 15px "Source Sans Pro", Helvetica, Arial, sans-serif; }
+a, a:visited { color: #000; }
+a:hover { color: rgb(50, 50, 50); }
+.top { width: 100%; border-collapse: collapse; background: #f3f3f3; border-bottom: 1px solid #dcdcdc; }
+.top td { padding: 14px 16px; vertical-align: middle; }
+.brand img { width: 52px; height: 52px; vertical-align: middle; margin-right: 8px; }
+.brand .title { font-size: 2.1em; font-weight: bold; vertical-align: middle; }
+.brand .studio { font-size: 2.1em; vertical-align: middle; color: rgb(50, 50, 50); }
+.classic, .classic:visited { margin-left: 36px; vertical-align: middle; color: #1955b9; font-size: 1.05em; text-decoration: none; }
+.classic:hover { text-decoration: underline; }
+.account { text-align: right; white-space: nowrap; }
+.account a.login, .account a.login:visited { display: inline-block; padding: 4px 12px; border: 1px solid #c4c4c4; background: #fff; text-decoration: none; }
+.account a.signout, .account a.signout:visited { margin-left: 10px; color: #1955b9; text-decoration: none; }
+.account a.signout:hover { text-decoration: underline; }
+.layout { width: 100%; border-collapse: collapse; }
+.layout td { vertical-align: top; padding: 0; }
+.nav { width: 150px; padding-top: 18px !important; border-right: 1px solid #dcdcdc; }
+.nav a, .nav a:visited { display: block; padding: 4px 14px; font-size: 1.1em; text-decoration: none; }
+.nav a:hover { background: #f3f3f3; }
+.nav a.on { background: #e6e6e6; border-top: 1px solid #dcdcdc; border-bottom: 1px solid #dcdcdc; }
+.main { padding: 22px 20px !important; }
+h1 { margin: 0 0 16px; font-size: 1.15em; font-weight: bold; text-transform: uppercase; }
+.subtabs { margin-bottom: 14px; }
+.subtabs span { margin-right: 16px; font-weight: bold; }
+.tile { display: inline-block; *display: inline; *zoom: 1; width: 196px; margin: 0 24px 18px 0; vertical-align: top; text-align: center; text-decoration: none; }
+.tile img { display: block; width: 196px; height: 114px; border: 1px solid #c4c4c4; background: #f7f7f7; }
+.tile .label { display: block; margin-top: 5px; font-weight: bold; font-size: 0.92em; color: #000; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.tile:hover img { border-color: #5f6368; }
+.empty { color: rgb(50, 50, 50); }
+<?lua echo(ide.SIGNIN_CSS) ?>
+</style>
+<script type="text/javascript">
+var editBase = "http://<?lua echo(esc(host)) ?>/Game/Edit.ashx";
+function openScript(url) {
+    try {
+        window.external.StartGame("", "", url);
+    } catch (e) {
+        alert("Could not open this in Studio.");
+    }
+    return false;
+}
+function editPlace(id) {
+    return openScript(editBase + "?PlaceID=" + id + "&upload=" + id);
+}
+function newFromTemplate(key) {
+    return openScript(editBase + "?template=" + key);
+}
+</script>
+</head>
+<body>
+<table class="top" cellspacing="0" cellpadding="0"><tr>
+<td class="brand"><img src="/emu/icon" alt=""><span class="title"><?lua echo(esc(brandTitle)) ?></span> <span class="studio">STUDIO</span><a class="classic" href="/My/Games.aspx">Switch to Classic View</a></td>
+<td class="account">
+<?lua if userId then ?>
+Signed in as <b><?lua echo(esc(ide.viewer.Name)) ?></b><?lua if ide.authEnabled then ?> <a class="signout" href="<?lua echo(esc(ide.signout_url())) ?>">Sign out</a><?lua end ?>
+<?lua elseif ide.authEnabled then ?>
+<a class="login" href="<?lua echo(esc(tabUrl("projects"))) ?>">Login</a>
+<?lua end ?>
+</td>
+</tr></table>
+<table class="layout" cellspacing="0" cellpadding="0"><tr>
+<td class="nav">
+<?lua for _, t in ipairs(TABS) do ?>
+<a href="<?lua echo(esc(tabUrl(t.Key))) ?>"<?lua if t == tab then echo(' class="on"') end ?>><?lua echo(esc(t.Label)) ?></a>
+<?lua end ?>
+</td>
+<td class="main">
+<?lua if tab.Key == "new" then ?>
+<h1>Game Templates</h1>
+<div class="subtabs"><span>Basic</span></div>
+<?lua for _, t in ipairs(TEMPLATES) do ?>
+<a class="tile" href="#" onclick="return newFromTemplate('<?lua echo(t.Key) ?>');"><img src="<?lua echo(t.Image) ?>" alt=""><span class="label"><?lua echo(esc(t.Label)) ?></span></a>
+<?lua end ?>
+<?lua elseif userId == nil then ?>
+<?lua ide.signin_form(tab.Key == "projects" and "Sign in to see your projects." or "Sign in to browse games.") ?>
+<?lua else ?>
+<h1><?lua echo(esc(tab.Label)) ?></h1>
+<?lua if #places == 0 then ?>
+<p class="empty"><?lua echo(tab.Key == "projects" and "You haven't made any places yet." or "No games yet.") ?></p>
+<?lua end ?>
+<?lua for _, p in ipairs(places) do ?>
+<a class="tile" href="#" onclick="return editPlace(<?lua echo(tostring(p.Id)) ?>);" title="<?lua echo(esc(p.Name)) ?>"><img src="/emu-thumbnail?assetId=<?lua echo(tostring(p.Id)) ?>&amp;type=GameThumbnail" alt="" onerror="this.onerror = null; this.src = '/emu-thumbnail?assetId=<?lua echo(tostring(p.Id)) ?>&amp;type=GameIcon';"><span class="label"><?lua echo(esc(p.Name)) ?></span></a>
+<?lua end ?>
+<?lua end ?>
+</td>
+</tr></table>
+</body>
+</html>

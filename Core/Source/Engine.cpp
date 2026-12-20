@@ -30,6 +30,7 @@
 #include <NoobWarrior/PeFile.h>
 #include <NoobWarrior/PluginManager.h>
 #include <NoobWarrior/Registry.h>
+#include <NoobWarrior/ScriptSigning.h>
 #include <NoobWarrior/Roblox/FileFormat/StudioServerPlace.h>
 #include <NoobWarrior/Roblox/FileFormat/StudioServerPlaceCache.h>
 #include <NoobWarrior/HttpServer/Emulator/ServerEmulator.h>
@@ -56,6 +57,7 @@
 #include <format>
 #include <fstream>
 #include <iterator>
+#include <mutex>
 #include <regex>
 #include <set>
 
@@ -105,6 +107,9 @@ const SupportedEngine NoobWarrior::kSupportedEngines[] = {
     { EngineSide::Client, "0.463.0.417004",  "version-5a54208fe8e24e87" },
     { EngineSide::Studio, "0.463.0.417004",  "version-ef266da340bc4058" },
     { EngineSide::Server, "0.463.0.417004",  "version-07b64feec0bd47c1" },
+    { EngineSide::Client, "0.271.1.97962",   "version-934c86ec4aa148f0" },
+    { EngineSide::Studio, "0.271.1.97962",   "version-506d9e2f695a4b05" },
+    { EngineSide::Server, "0.271.1.97962",   "version-fedf97ac79e4494f" },
 };
 const size_t NoobWarrior::kSupportedEngineCount = std::size(kSupportedEngines);
 
@@ -1468,6 +1473,8 @@ EngineLaunchResponse Core::LaunchProcessThroughInjector(EngineArchitecture arch,
     // requested version which PickBestMatch resolved to a different installed build.
     const std::string detectedVersion = Pe::ReadProductVersion(filePath);
     const int era = ParseEraVersion(detectedVersion.empty() ? params.Engine.Version : detectedVersion);
+    if (filePath.filename() == "RobloxPlayerBeta.exe" && GetServerEmulator() != nullptr)
+        GetServerEmulator()->SetCurrentLaunchEra(era);
 
     // 0.574+'s Player and Studio HTTP stacks explicitly open ssl/cacert.pem beside the executable.
     // Preserve the original bundle once, then install an idempotent merge in that existing location.
@@ -1478,9 +1485,9 @@ EngineLaunchResponse Core::LaunchProcessThroughInjector(EngineArchitecture arch,
     if (usesMergedEngineCa && !MergeEmulatorCertIntoEngineCaBundle(emuCert, filePath.parent_path()))
         return EngineLaunchResponse::Failed;
 
-    // Keep the established --play path for 0.574 and the legacy argument set for 0.463.
+    // Keep the established --play path for 0.574 and the legacy argument set for 0.463 and older.
     args.push_back("--scheme");
-    args.push_back(era == 463 ? "old" : "new");
+    args.push_back(era >= 0 && era <= 463 ? "old" : "new");
 
     if (params.Headless.value_or(false))
         args.push_back("--headless");
@@ -1500,14 +1507,26 @@ EngineLaunchResponse Core::LaunchProcessThroughInjector(EngineArchitecture arch,
             argsStr += " ";
         }
     }
+    // 2016-era engines check downloaded scripts against a key the hook swaps for this one.
+    const std::string scriptKey = era >= 0 && era < 463 ? ScriptSigning::PublicKeyBlob(GetUserDataDir() / NW_PATH_SSL) : std::string();
     Out("Inject", "Launching process \"{}\"", argsStr);
 #if defined(_WIN32)
     PROCESS_INFORMATION pi {};
     STARTUPINFOA si = {};
     si.cb = sizeof(si);
-    if (!CreateProcessA(nullptr, const_cast<char*>(argsStr.c_str()), nullptr, nullptr, FALSE, 0,
-                        nullptr, nullptr, &si, &pi)) {
-        DWORD err = GetLastError();
+    BOOL created = FALSE;
+    DWORD err = 0;
+    {
+        static std::mutex sLaunchEnvMutex;
+        std::lock_guard lock(sLaunchEnvMutex);
+        SetEnvironmentVariableA("NOOBHOOK_SCRIPT_KEY", scriptKey.empty() ? nullptr : scriptKey.c_str());
+        created = CreateProcessA(nullptr, const_cast<char*>(argsStr.c_str()), nullptr, nullptr, FALSE, 0,
+                                 nullptr, nullptr, &si, &pi);
+        if (!created)
+            err = GetLastError();
+        SetEnvironmentVariableA("NOOBHOOK_SCRIPT_KEY", nullptr);
+    }
+    if (!created) {
         Out("Inject", "Failed to create injector process: {} ({})", err, LastErrorStr(err));
         return EngineLaunchResponse::FailedToCreateProcess;
     }
@@ -1560,6 +1579,8 @@ EngineLaunchResponse Core::LaunchProcessThroughInjector(EngineArchitecture arch,
         env_strings.push_back(*ep);
     }
     env_strings.push_back(wineprefix_env);
+    if (!scriptKey.empty())
+        env_strings.push_back("NOOBHOOK_SCRIPT_KEY=" + scriptKey);
     if (useQtFreeType)
         env_strings.push_back("QT_QPA_PLATFORM=windows:fontengine=freetype");
     std::vector<char*> env_ptrs;

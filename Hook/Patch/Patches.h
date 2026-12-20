@@ -29,6 +29,7 @@
 namespace NoobHook::Patches {
 void RemoveTrustCheck();
 void RemoveSignatureCheck();
+void AllowLocalRccClients();
 void RemoveTLSVerification();
 void BypassPlaceIdVerification();
 void FixSettingsKeyMustBeDefined();

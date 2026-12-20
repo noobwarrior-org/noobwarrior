@@ -53,7 +53,16 @@ void EmuLogoutHandler::OnRequest(evhttp_request *req, void *userdata) {
     // delete it
     evhttp_add_header(evhttp_request_get_output_headers(req), "Set-Cookie",
                       ".ROBLOSECURITY=deleted; Path=/; Max-Age=0; HttpOnly; SameSite=Lax");
-    evhttp_add_header(evhttp_request_get_output_headers(req), "Location", "/");
+    std::string location = "/";
+    evkeyvalq query;
+    if (Handler::ParseQuery(evhttp_request_get_uri(req), &query) == 0) {
+        const char *returnUrl = evhttp_find_header(&query, "returnUrl");
+        const std::string_view url = returnUrl != nullptr ? returnUrl : "";
+        if (url.starts_with("/") && !url.starts_with("//") && url.find_first_of("\r\n\\") == std::string_view::npos)
+            location = url;
+        evhttp_clear_headers(&query);
+    }
+    evhttp_add_header(evhttp_request_get_output_headers(req), "Location", location.c_str());
     evbuffer *reply = evbuffer_new();
     evhttp_send_reply(req, 302, "Found", reply);
     evbuffer_free(reply);

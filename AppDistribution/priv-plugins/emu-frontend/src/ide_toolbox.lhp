@@ -1,0 +1,194 @@
+<?lua
+-- ////////////////////////////////////////////////////////////////////////////////
+-- noobWarrior
+-- Plugin: Server Emulator Frontend
+-- File: ide_toolbox.lhp
+-- Description: /IDE/ClientToolbox.aspx, the toolbox legacy Studio shows in its web view.
+--              Studio embeds IE, so this keeps to ES3 and plain CSS with the site's light colors.
+-- Started by: Hattozo
+-- Started on: 12/18/2026
+-- ////////////////////////////////////////////////////////////////////////////////
+include("ide_common.lhp")
+local esc, enc = ide.esc, ide.enc
+
+local CATEGORIES = {
+    { Key = "Animations",   Label = "Animations",    Types = { 24 } },
+    { Key = "Audios",       Label = "Audios",        Types = { 3 } },
+    { Key = "Decals",       Label = "Decals",        Types = { 13 } },
+    { Key = "Meshes",       Label = "Meshes",        Types = { 4, 40 } },
+    { Key = "Models",       Label = "Models",        Types = { 10 } },
+    { Key = "Plugins",      Label = "Plugins",       Types = { 38 } },
+    { Key = "MyAnimations", Label = "My Animations", Types = { 24 }, Mine = true },
+    { Key = "MyAudios",     Label = "My Audios",     Types = { 3 },  Mine = true },
+    { Key = "MyDecals",     Label = "My Decals",     Types = { 13 }, Mine = true },
+    { Key = "MyModels",     Label = "My Models",     Types = { 10 }, Mine = true },
+}
+local ALIASES = { freemodels = "Models", freedecals = "Decals", audio = "Audios", freeaudio = "Audios" }
+local SUGGESTIONS = { "NPC", "Vehicle", "Weapon", "Building", "Light" }
+local PER_PAGE = 40
+
+local wanted = tostring(_GET["category"] or ""):lower()
+wanted = (ALIASES[wanted] or wanted):lower()
+local cat
+for _, c in ipairs(CATEGORIES) do
+    if c.Key:lower() == wanted then cat = c end
+end
+cat = cat or CATEGORIES[5]
+
+local keyword = tostring(_GET["keyword"] or ""):gsub("^%s+", ""):gsub("%s+$", "")
+local rawPage = tonumber(_GET["pg"])
+if not rawPage or rawPage ~= rawPage or rawPage == math.huge or rawPage == -math.huge then
+    rawPage = 1
+end
+local page = math.min(500, math.max(1, math.floor(rawPage)))
+local userId = ide.viewerId
+local dbm = core.GetEmuDbManager()
+
+local placeholders = {}
+for i = 1, #cat.Types do placeholders[i] = "?" end
+local sql = "SELECT Id, Name, UserId, GroupId FROM Asset WHERE Type IN (" .. table.concat(placeholders, ",") .. ")"
+local args = {}
+for _, t in ipairs(cat.Types) do args[#args + 1] = t end
+if cat.Mine then
+    sql = sql .. " AND UserId = ?"
+    args[#args + 1] = userId or -1
+end
+if keyword ~= "" then
+    sql = sql .. " AND Name LIKE ?"
+    args[#args + 1] = "%" .. keyword .. "%"
+end
+sql = sql .. " ORDER BY Id DESC LIMIT ?;"
+args[#args + 1] = page * PER_PAGE + 1
+
+local merged, seen = {}, {}
+for _, db in ipairs(dbm and dbm:GetMountedDatabases() or {}) do
+    local ok, rows = pcall(db.QueryTyped, db, sql, table.unpack(args))
+    for _, r in ipairs((ok and type(rows) == "table") and rows or {}) do
+        local id = tonumber(r.Id)
+        if id and not seen[id] then
+            seen[id] = true
+            merged[#merged + 1] = r
+        end
+    end
+end
+table.sort(merged, function(a, b) return tonumber(a.Id) > tonumber(b.Id) end)
+
+local creatorNames = {}
+local function creatorName(r)
+    local gid, uid = tonumber(r.GroupId), tonumber(r.UserId)
+    if gid and gid <= 0 then gid = nil end
+    local key = gid and ("g" .. gid) or ("u" .. tostring(uid))
+    if creatorNames[key] == nil then
+        local name = gid and dbm:GetItemName(ItemType.Group, gid) or (uid and dbm:GetItemName(ItemType.User, uid))
+        creatorNames[key] = name or (gid and "Group" or "Player")
+    end
+    return creatorNames[key]
+end
+
+local items = {}
+local first = (page - 1) * PER_PAGE + 1
+for i = first, math.min(#merged, first + PER_PAGE - 1) do
+    local r = merged[i]
+    items[#items + 1] = { Id = tonumber(r.Id), Name = (r.Name and r.Name ~= "") and r.Name or tostring(r.Id), Creator = creatorName(r) }
+end
+local hasNext = #merged >= first + PER_PAGE
+
+local function pageUrl(pg, kw)
+    return string.format("/IDE/ClientToolbox.aspx?category=%s&keyword=%s&pg=%d", cat.Key, enc(kw or keyword), pg)
+end
+
+local host = ide.safeHost()
+
+header("Content-Type: text/html; charset=UTF-8")
+?><!DOCTYPE html>
+<html>
+<head>
+<meta http-equiv="X-UA-Compatible" content="IE=edge">
+<meta http-equiv="Content-Type" content="text/html; charset=UTF-8">
+<title>Toolbox</title>
+<style type="text/css">
+@font-face { font-family: "Source Sans Pro"; src: url("/fonts/SourceSansPro-Regular.ttf") format("truetype"); font-weight: normal; font-style: normal; }
+html, body { margin: 0; padding: 0; background: #ffffff; color: #000; }
+body { font: 14px "Source Sans Pro", Helvetica, Arial, sans-serif; }
+#ToolboxControls { padding: 8px 6px; background: #f3f3f3; border-bottom: 1px solid #dcdcdc; }
+#ToolboxControls table { width: 100%; border-collapse: collapse; }
+#ToolboxControls td { padding: 0; vertical-align: middle; }
+#ddlToolboxes { width: 116px; height: 26px; border: 1px solid #c4c4c4; background: #fff; font: inherit; }
+.search { position: relative; margin-left: 6px; height: 24px; border: 1px solid #c4c4c4; background: #fff; }
+.search input.text { width: 100%; height: 24px; margin: 0; padding: 0 28px 0 6px; border: 0; background: transparent; font: inherit; box-sizing: border-box; }
+.search button { position: absolute; top: 0; right: 0; width: 26px; height: 24px; margin: 0; padding: 0; border: 0; background: transparent; cursor: pointer; }
+.search svg { width: 15px; height: 15px; fill: #808080; }
+.suggest { padding: 8px 6px 4px; white-space: nowrap; overflow: hidden; }
+.suggest a, .suggest a:visited { margin-left: 4px; color: #000; }
+.suggest a:hover { color: rgb(50, 50, 50); }
+#ToolboxItems { padding: 4px 2px 8px 6px; }
+.ti { position: relative; display: inline-block; width: 80px; height: 130px; margin: 0 2px 4px 0; vertical-align: top; }
+.ti a.link { display: block; text-decoration: none; cursor: pointer; }
+.ti img { display: block; width: 75px; height: 75px; border: 1px solid transparent; }
+.ti a.link:hover img { border-color: #c4c4c4; background: #f3f3f3; }
+.ti .name { display: block; height: 2.5em; margin-top: 4px; overflow: hidden; color: #1955b9; line-height: 1.25em; word-wrap: break-word; }
+.ti .pop { display: none; position: absolute; top: 12px; left: 64px; z-index: 5; pointer-events: none; width: 150px; padding: 6px 8px; border: 1px solid #dcdcdc; background: #ffffff; box-shadow: 0 2px 6px rgba(0, 0, 0, 0.18); }
+.ti:hover .pop { display: block; }
+.ti .pop .pname { display: block; color: #000; word-wrap: break-word; }
+.ti .pop .pby { display: block; margin-top: 4px; color: #808080; font-size: 0.9em; }
+.empty { padding: 8px 0; color: rgb(50, 50, 50); }
+.pager { padding: 6px 0 10px; text-align: center; }
+.pager a, .pager a:visited { margin: 0 8px; color: #000; }
+<?lua echo(ide.SIGNIN_CSS) ?>
+</style>
+<script type="text/javascript">
+var assetBase = "http://<?lua echo(esc(host)) ?>/asset/?id=";
+function insertContent(id) {
+    try { window.external.Insert(assetBase + id); }
+    catch (e) { alert("Could not insert the requested item"); }
+    return false;
+}
+function dragRBX(id) {
+    try { window.external.StartDrag(assetBase + id); } catch (e) { }
+}
+function changeCategory(sel) {
+    window.location = "/IDE/ClientToolbox.aspx?category=" + sel.options[sel.selectedIndex].value
+        + "&keyword=" + encodeURIComponent(document.getElementById("tbSearch").value);
+}
+</script>
+</head>
+<body class="Page">
+<?lua if userId == nil then ide.signin_form("Sign in to use the toolbox.") else ?>
+<div id="ToolboxContainer">
+<form id="ToolboxControls" method="get" action="/IDE/ClientToolbox.aspx">
+<input type="hidden" name="category" value="<?lua echo(cat.Key) ?>">
+<table cellspacing="0" cellpadding="0"><tr>
+<td style="width: 116px;">
+<select id="ddlToolboxes" onchange="changeCategory(this);">
+<?lua for _, c in ipairs(CATEGORIES) do ?>
+<option value="<?lua echo(c.Key) ?>"<?lua if c == cat then echo(' selected="selected"') end ?>><?lua echo(esc(c.Label)) ?></option>
+<?lua end ?>
+</select>
+</td>
+<td>
+<div class="search">
+<input class="text" type="text" id="tbSearch" name="keyword" value="<?lua echo(esc(keyword)) ?>">
+<button type="submit" title="Search"><svg viewBox="0 0 16 16"><path d="M6.5 1a5.5 5.5 0 0 1 4.38 8.82l3.65 3.65-1.06 1.06-3.65-3.65A5.5 5.5 0 1 1 6.5 1zm0 1.5a4 4 0 1 0 0 8 4 4 0 0 0 0-8z"/></svg></button>
+</div>
+</td>
+</tr></table>
+</form>
+<div class="suggest">Try searching for:<?lua for _, s in ipairs(SUGGESTIONS) do ?> <a href="<?lua echo(esc(pageUrl(1, s))) ?>"><?lua echo(s) ?></a><?lua end ?></div>
+<div id="ToolboxItems">
+<?lua if #items == 0 then ?>
+<div class="empty"><?lua echo("No items found.") ?></div>
+<?lua end ?>
+<?lua for _, it in ipairs(items) do ?>
+<span class="ti" ondragstart="dragRBX(<?lua echo(tostring(it.Id)) ?>);"><a class="link" href="#" onclick="return insertContent(<?lua echo(tostring(it.Id)) ?>);"><img src="/emu-thumbnail?assetId=<?lua echo(tostring(it.Id)) ?>" alt=""><span class="name"><?lua echo(esc(it.Name)) ?></span></a><span class="pop"><span class="pname"><?lua echo(esc(it.Name)) ?></span><span class="pby">by <?lua echo(esc(it.Creator)) ?></span></span></span>
+<?lua end ?>
+</div>
+<?lua if page > 1 or hasNext then ?>
+<div class="pager">
+<?lua if page > 1 then ?><a href="<?lua echo(esc(pageUrl(page - 1))) ?>">&laquo; Previous</a><?lua end ?>
+<?lua if hasNext then ?><a href="<?lua echo(esc(pageUrl(page + 1))) ?>">Next &raquo;</a><?lua end ?>
+</div>
+<?lua end ?>
+</div>
+<?lua end ?>
+</body>
+</html>

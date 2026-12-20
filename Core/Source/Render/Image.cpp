@@ -153,10 +153,14 @@ Image DecodeKtx(const std::vector<unsigned char> &data) {
     const unsigned char *image = data.data() + imageAt;
 
     switch (internalFormat) {
-    case 0x83F0: return DecodeS3tc(image, imageSize, w, h, 1, false); // COMPRESSED_RGB_S3TC_DXT1
-    case 0x83F1: return DecodeS3tc(image, imageSize, w, h, 1, true);  // COMPRESSED_RGBA_S3TC_DXT1
-    case 0x83F2: return DecodeS3tc(image, imageSize, w, h, 3, false); // COMPRESSED_RGBA_S3TC_DXT3
-    case 0x83F3: return DecodeS3tc(image, imageSize, w, h, 5, false); // COMPRESSED_RGBA_S3TC_DXT5
+    case 0x83F0:
+    case 0x8C4C: return DecodeS3tc(image, imageSize, w, h, 1, false); // COMPRESSED_RGB/SRGB_S3TC_DXT1
+    case 0x83F1:
+    case 0x8C4D: return DecodeS3tc(image, imageSize, w, h, 1, true);  // COMPRESSED_RGBA/SRGB_ALPHA_S3TC_DXT1
+    case 0x83F2:
+    case 0x8C4E: return DecodeS3tc(image, imageSize, w, h, 3, false); // COMPRESSED_RGBA/SRGB_ALPHA_S3TC_DXT3
+    case 0x83F3:
+    case 0x8C4F: return DecodeS3tc(image, imageSize, w, h, 5, false); // COMPRESSED_RGBA/SRGB_ALPHA_S3TC_DXT5
     default: break;
     }
     // Uncompressed 8-bit RGB or RGBA; rows are padded to 4 bytes.

@@ -29,9 +29,11 @@
 namespace NoobWarrior::Roblox::DataTypes {
 struct ContentId {
     std::string Uri;
+    std::string XmlTag;
 
     ContentId() = default;
-    explicit ContentId(std::string uri) : Uri(std::move(uri)) {}
+    explicit ContentId(std::string uri, std::string xmlTag = {})
+        : Uri(std::move(uri)), XmlTag(std::move(xmlTag)) {}
 
     friend bool operator==(const ContentId &, const ContentId &) = default;
 };

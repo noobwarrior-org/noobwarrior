@@ -28,9 +28,12 @@
 #include <NoobWarrior/NoobWarrior.h>
 #include <NoobWarrior/Registry.h>
 #include <NoobWarrior/Log.h>
+#include <NoobWarrior/ScriptSigning.h>
 
 #include <nlohmann/json.hpp>
 
+#include <cstring>
+#include <format>
 #include <optional>
 
 using namespace NoobWarrior;
@@ -124,7 +127,13 @@ void JoinScriptJsonHandler::OnRequest(evhttp_request *req, void *userdata) {
     joinScript["RobloxLocale"] = "en_us";
     joinScript["GameLocale"] = "en_us#RobloxTranslateAbTest2";
     joinScript["SuperSafeChat"] = false;
-    joinScript["CharacterAppearance"] = "";
+    // A 2016 Player builds its character from this URL and is otherwise a grey dummy. Later Players
+    // already get their avatar from characterAppearanceId, so they keep the empty value.
+    const int launchEra = mEmu->GetCurrentLaunchEra();
+    const bool localPeer = strcmp(peer_address, "127.0.0.1") == 0 || strcmp(peer_address, "::1") == 0;
+    joinScript["CharacterAppearance"] = localPeer && launchEra >= 0 && launchEra < 463
+        ? std::format("http://www.roblox.com/Asset/CharacterFetch.ashx?userId={}&placeId={}", identId, placeId)
+        : std::string();
     joinScript["ClientTicket"] = clientTicket;
     joinScript["GameId"] = "29fd9df4-4c59-4d8c-8cee-8f187b09709b";
     joinScript["PlaceId"] = placeId;
@@ -151,9 +160,8 @@ void JoinScriptJsonHandler::OnRequest(evhttp_request *req, void *userdata) {
 
     evhttp_add_header(evhttp_request_get_output_headers(req), "Content-Type", "text/plain");
     evbuffer* reply = evbuffer_new();
-    // evbuffer_add_printf(reply, "%s", JSON);
-    std::string sig = "\r\n";
-    std::string body = sig + joinScript.dump();
+    // 2016 clients verify the signature; later ones, with the check patched out, ignore it.
+    std::string body = ScriptSigning::Sign(mEmu->GetCore()->GetUserDataDir() / NW_PATH_SSL, "\r\n" + joinScript.dump());
     evbuffer_add(reply, body.data(), body.size());
     evhttp_send_reply(req, 200, nullptr, reply);
     evbuffer_free(reply);

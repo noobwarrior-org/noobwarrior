@@ -21,9 +21,8 @@
 // File: IdeToolboxHandler.cpp
 // Started by: Hattozo
 // Started on: 6/6/2026
-// Description: Legacy Studio toolbox endpoints. /IDE/Toolbox/Items.aspx returns the old
-//              {"TotalResults":N,"Results":[...]} JSON; /IDE/ClientToolbox.aspx returns the old HTML
-//              toolbox web view. Both list assets straight out of the mounted databases.
+// Description: Legacy Studio toolbox endpoint. /IDE/Toolbox/Items.aspx returns the old
+//              {"TotalResults":N,"Results":[...]} JSON, listing assets straight out of the mounted databases.
 #include <NoobWarrior/HttpServer/Emulator/IdeToolboxHandler.h>
 #include <NoobWarrior/HttpServer/Emulator/ToolboxAssetCategory.h>
 #include <NoobWarrior/NoobWarrior.h>
@@ -73,39 +72,10 @@ static std::string UnixToDotNet(int64_t t) {
         tmv.tm_mon + 1, tmv.tm_mday, tmv.tm_year + 1900, hour12, tmv.tm_min, tmv.tm_sec, ampm);
 }
 
-static std::string HtmlEscape(const std::string& in) {
-    std::string out;
-    out.reserve(in.size());
-    for (char c : in) {
-        switch (c) {
-        case '&': out += "&amp;"; break;
-        case '<': out += "&lt;"; break;
-        case '>': out += "&gt;"; break;
-        case '"': out += "&quot;"; break;
-        case '\'': out += "&#39;"; break;
-        default: out += c; break;
-        }
-    }
-    return out;
-}
-
 IdeToolboxHandler::IdeToolboxHandler(EmuDbManager *dbm) : mEmuDbManager(dbm) {}
 
 void IdeToolboxHandler::OnRequest(evhttp_request *req, void *userdata) {
-    const char* uri = evhttp_request_get_uri(req);
-    std::string path = uri ? uri : "";
-    if (auto q = path.find('?'); q != std::string::npos)
-        path.resize(q);
-
-    // Lowercase the path so the /IDE vs /ide casing doesn't matter for dispatch.
-    std::string lower = path;
-    for (char &c : lower)
-        c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-
-    if (lower.find("clienttoolbox") != std::string::npos)
-        HandleClientToolboxHtml(req);
-    else
-        HandleItemsJson(req);
+    HandleItemsJson(req);
 }
 
 void IdeToolboxHandler::HandleItemsJson(evhttp_request *req) {
@@ -201,63 +171,6 @@ void IdeToolboxHandler::HandleItemsJson(evhttp_request *req) {
     evhttp_add_header(evhttp_request_get_output_headers(req), "Content-Type", "application/json");
     evbuffer* buf = evbuffer_new();
     evbuffer_add(buf, body.data(), body.size());
-    evhttp_send_reply(req, HTTP_OK, nullptr, buf);
-    evbuffer_free(buf);
-}
-
-void IdeToolboxHandler::HandleClientToolboxHtml(evhttp_request *req) {
-    const char* uri = evhttp_request_get_uri(req);
-    std::string category = GetQueryParam(uri, "category");
-    if (category.empty())
-        category = "FreeModels";
-
-    Roblox::AssetType type = ToolboxCategoryToAssetType(category);
-    std::string base = BaseUrl(req);
-    std::vector<int64_t> ids = mEmuDbManager->SearchAssetIds(type, "", 30, 0);
-
-    // The categories offered by the legacy toolbox dropdown that we can actually back with data.
-    static const std::pair<const char*, const char*> kCategories[] = {
-        {"FreeModels", "Free Models"},
-        {"FreeDecals", "Free Decals"},
-        {"Audio", "Audio"},
-    };
-
-    std::string options;
-    for (const auto& [value, label] : kCategories) {
-        options += std::format("<option value=\"{}\"{}>{}</option>",
-            value, category == value ? " selected=\"selected\"" : "", label);
-    }
-
-    std::string items;
-    for (int64_t id : ids) {
-        std::optional<EmuDb::AssetSummary> summary = mEmuDbManager->GetAssetSummary(id);
-        std::string name = HtmlEscape(summary.has_value() ? summary->Name : std::to_string(id));
-        std::string thumb = base + "/asset?id=" + std::to_string(id);
-        std::string insert = base + "/asset?id=" + std::to_string(id);
-        items += std::format(
-            "<span class=\"ToolboxItem\" ondragstart=\"dragRBX('{0}')\">"
-            "<a title=\"{1}\" href=\"javascript:insertContent('{0}')\" "
-            "style=\"display:inline-block;height:62px;width:60px;cursor:pointer;\">"
-            "<img src=\"{2}\" border=\"0\" alt=\"{1}\"></a></span>",
-            insert, name, thumb);
-    }
-
-    std::string html = std::format(
-        "<!DOCTYPE html>\n<html><head><meta http-equiv=\"Content-Type\" content=\"text/html; charset=UTF-8\">"
-        "<title>Toolbox</title>"
-        "<script type=\"text/javascript\">\n"
-        "function insertContent(id){{ try{{ window.external.Insert(id); }}catch(x){{ alert('Could not insert the requested item'); }} }}\n"
-        "function dragRBX(id){{ try{{ window.external.StartDrag(id); }}catch(x){{ }} }}\n"
-        "</script></head><body class=\"Page\">"
-        "<div id=\"ToolboxContainer\"><div id=\"ToolboxControls\"><div id=\"ToolboxSelector\">"
-        "<select id=\"ddlToolboxes\" onchange=\"window.location='/IDE/ClientToolbox.aspx?category='+this.value;\">{0}</select>"
-        "</div></div><div id=\"ToolboxItems\"><span id=\"dlToolboxItems\" style=\"display:inline-block;width:100%;\">{1}</span></div>"
-        "</div></body></html>",
-        options, items);
-
-    evhttp_add_header(evhttp_request_get_output_headers(req), "Content-Type", "text/html; charset=UTF-8");
-    evbuffer* buf = evbuffer_new();
-    evbuffer_add(buf, html.data(), html.size());
     evhttp_send_reply(req, HTTP_OK, nullptr, buf);
     evbuffer_free(buf);
 }

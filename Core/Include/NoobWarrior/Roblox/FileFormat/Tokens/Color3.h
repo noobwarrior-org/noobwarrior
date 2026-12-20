@@ -58,6 +58,9 @@ public:
             WriteChildFloat(node, "R", value->R);
             WriteChildFloat(node, "G", value->G);
             WriteChildFloat(node, "B", value->B);
+        } else if (property.CastValue<DataTypes::Color3uint8>() != nullptr) {
+            static const Color3uint8Token kColor3uint8;
+            kColor3uint8.WriteProperty(property, node);
         }
     }
 };

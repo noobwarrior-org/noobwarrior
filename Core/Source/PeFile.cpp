@@ -26,6 +26,7 @@
 #include <NoobWarrior/PeFile.h>
 
 #include <algorithm>
+#include <array>
 #include <cstdint>
 #include <chrono>
 #include <string_view>
@@ -288,6 +289,29 @@ static std::string NormalizeVersion(const std::string &raw) {
     return out;
 }
 
+static std::optional<std::array<uint64_t, 4>> SplitVersion(const std::string &version) {
+    std::array<uint64_t, 4> parts {};
+    size_t start = 0;
+    for (size_t i = 0; i < parts.size(); i++) {
+        const size_t end = i + 1 < parts.size() ? version.find('.', start) : version.size();
+        if (end == std::string::npos || end == start || end - start > 18) return std::nullopt;
+        for (size_t c = start; c < end; c++) {
+            if (version[c] < '0' || version[c] > '9') return std::nullopt;
+            parts[i] = parts[i] * 10 + static_cast<uint64_t>(version[c] - '0');
+        }
+        start = end + 1;
+    }
+    return parts;
+}
+
+// True when the product version is "a.b.c.0" and the file version is "a.b.c.N" with N > 0.
+static bool SameReleaseWithBuild(const std::string &product, const std::string &file) {
+    const auto p = SplitVersion(product);
+    const auto f = SplitVersion(file);
+    return p && f && (*p)[3] == 0 && (*f)[3] != 0
+        && (*p)[0] == (*f)[0] && (*p)[1] == (*f)[1] && (*p)[2] == (*f)[2];
+}
+
 // Digs "ProductVersion" out of any of the StringFileInfo translation tables.
 static std::string FindProductVersion(const std::vector<uint8_t> &blob) {
     VersionNode root {};
@@ -304,15 +328,20 @@ static std::string FindProductVersion(const std::vector<uint8_t> &blob) {
             if (!ReadVersionNode(blob, j, table) || table.End <= j) break;
             j = Align4(table.End);
 
+            std::string product, file;
             for (size_t k = table.ChildrenOffset; k < table.End; ) {
                 VersionNode entry {};
                 if (!ReadVersionNode(blob, k, entry) || entry.End <= k) break;
                 k = Align4(entry.End);
-                if (entry.Key == "ProductVersion") {
-                    std::string value = NormalizeVersion(ReadNodeTextValue(blob, entry));
-                    if (!value.empty()) return value;
-                }
+                if (entry.Key == "ProductVersion")
+                    product = NormalizeVersion(ReadNodeTextValue(blob, entry));
+                else if (entry.Key == "FileVersion")
+                    file = NormalizeVersion(ReadNodeTextValue(blob, entry));
             }
+            // 2016 builds stamp "0, 271, 1, 0" as the product version and keep the build number in FileVersion.
+            if (SameReleaseWithBuild(product, file))
+                return file;
+            if (!product.empty()) return product;
         }
     }
     return "";

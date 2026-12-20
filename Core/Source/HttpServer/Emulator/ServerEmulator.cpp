@@ -57,6 +57,8 @@
 #include <windows.h>
 #endif
 
+#include "FFlagJson/ClientAppSettings.json.inc.cpp"
+
 using namespace NoobWarrior;
 using json = nlohmann::json;
 
@@ -128,7 +130,7 @@ ServerEmulator::ServerEmulator(Core *core) : HttpServer(core, "ServerEmulator"),
     mClientSettingsHandler(this),
     mClientSettingsV2StudioHandler(this),
     mClientSettingsV2DesktopHandler(this),
-    mNegotiateHandler(),
+    mNegotiateHandler(this),
     mPlaceLauncherHandler(this),
     mJoinScriptJsonHandler(this),
     mGameJoinHandler(this),
@@ -145,6 +147,7 @@ ServerEmulator::ServerEmulator(Core *core) : HttpServer(core, "ServerEmulator"),
     mUserProfilesHandler(this),
     mPlaceDetailsHandler(mCore->GetEmuDbManager()),
     mPlaceUniverseHandler(this, mCore->GetEmuDbManager()),
+    mLegacyStudioHandler(this),
     mOpenCloudAssetHandler(this, mCore->GetEmuDbManager()),
     mMarketplaceProductInfoHandler(this, mCore->GetEmuDbManager()),
     mToolboxServiceHandler(this, mCore->GetEmuDbManager()),
@@ -176,6 +179,7 @@ ServerEmulator::ServerEmulator(Core *core) : HttpServer(core, "ServerEmulator"),
     mOAuthDiscoveryHandler(),
     mOAuthAuthorizeHandler(),
     mOAuthTokenHandler(this),
+    mClientAppSettingsHandler(ClientAppSettings_json),
     mOAuthUserInfoHandler(this),
     mStudioLoginHandler(this),
     mStudioOpenPlaceHandler(this),
@@ -233,6 +237,7 @@ void ServerEmulator::SetupHandlers() {
     SetRequestHandler("/v1/teleport/authorize", &mTeleportAuthorizeHandler);
 
     SetRequestHandler("/Asset", &mAssetHandler);
+    SetRequestHandler("/Asset/", &mAssetHandler);
     SetRequestHandler("/asset", &mAssetHandler);
     SetRequestHandler("/asset/", &mAssetHandler);
     SetRequestHandler("/v1/asset", &mAssetHandler);
@@ -254,6 +259,10 @@ void ServerEmulator::SetupHandlers() {
     SetRequestHandler("/asset-thumbnail/json", &mAssetThumbnailJsonHandler);
 
     SetRequestHandler("/v1/settings/application", &mClientSettingsHandler);
+    SetRequestHandler("/Setting/QuietGet/ClientAppSettings", &mClientAppSettingsHandler);
+    SetRequestHandler("/Setting/QuietGet/ClientAppSettings/", &mClientAppSettingsHandler);
+    SetRequestHandler("/setting/quietget/clientappsettings", &mClientAppSettingsHandler);
+    SetRequestHandler("/setting/quietget/clientappsettings/", &mClientAppSettingsHandler);
     SetRequestHandler("/v2/settings/application/PCDesktopClient", &mClientSettingsV2DesktopHandler);
     SetRequestHandler("/v2/settings/application/PCDesktopClient/bucket/:bucket", &mClientSettingsV2DesktopHandler);
     SetRequestHandler("/v2/settings-compressed/application/PCDesktopClient/:dictionary", &mClientSettingsV2DesktopHandler);
@@ -427,6 +436,29 @@ void ServerEmulator::SetupHandlers() {
     SetRequestHandler("/v1/games/multiget-playability-status", &mPlaceDetailsHandler);
     SetRequestHandler("/universes/v1/places/:placeId/universe", &mPlaceUniverseHandler);
     SetRequestHandler("/v1/places/:placeId/universe", &mPlaceUniverseHandler);
+    for (const char *path : { "/Asset/CharacterFetch.ashx", "/asset/characterfetch.ashx", "/Asset/CharacterFetch.ashx/" })
+        SetRequestHandler(path, &mLegacyStudioHandler, (void *)LegacyStudioHandler::Kind::CharacterFetch);
+    for (const char *path : { "/Asset/BodyColors.ashx", "/asset/bodycolors.ashx" })
+        SetRequestHandler(path, &mLegacyStudioHandler, (void *)LegacyStudioHandler::Kind::BodyColors);
+    SetRequestHandler("/universes/get-universe-containing-place", &mLegacyStudioHandler, (void *)LegacyStudioHandler::Kind::UniverseContainingPlace);
+    SetRequestHandler("/universes/get-info", &mLegacyStudioHandler, (void *)LegacyStudioHandler::Kind::UniverseInfo);
+    SetRequestHandler("/universes/:universeId/cloudeditenabled", &mLegacyStudioHandler, (void *)LegacyStudioHandler::Kind::CloudEditEnabled);
+    for (const char *path : { "/game/logout.aspx", "/Game/Logout.aspx" })
+        SetRequestHandler(path, &mLegacyStudioHandler, (void *)LegacyStudioHandler::Kind::Logout);
+    for (const char *path : { "/GetAllowedSecurityVersions", "/GetAllowedSecurityVersions/" })
+        SetRequestHandler(path, &mLegacyStudioHandler, (void *)LegacyStudioHandler::Kind::SecurityVersions);
+    for (const char *path : { "/GetAllowedSecurityKeys", "/GetAllowedSecurityKeys/" })
+        SetRequestHandler(path, &mLegacyStudioHandler, (void *)LegacyStudioHandler::Kind::SecurityKeys);
+    for (const char *path : { "/GetAllowedMD5Hashes", "/GetAllowedMD5Hashes/" })
+        SetRequestHandler(path, &mLegacyStudioHandler, (void *)LegacyStudioHandler::Kind::Md5Hashes);
+    for (const char *path : { "/game/validate-machine", "/Game/validate-machine" })
+        SetRequestHandler(path, &mLegacyStudioHandler, (void *)LegacyStudioHandler::Kind::ValidateMachine);
+    // A 2016 game server asks this for each joining player, with a doubled slash.
+    for (const char *path : { "/game/players/:userId", "/game/players/:userId/", "//game/players/:userId",
+                              "//game/players/:userId/" })
+        SetRequestHandler(path, &mAppStubHandler, (void *)R"({"ChatFilter":"blacklist","IsBanned":false})");
+    // Checked by a 2016 game server before it spawns a joining player.
+    SetRequestHandler("/universes/validate-place-join", &mAppStubHandler, (void *)"true");
     SetRequestHandler("/assets/user-auth/v1/assets/:assetId", &mOpenCloudAssetHandler);
     SetRequestHandler("/assets/v1/assets/:assetId", &mOpenCloudAssetHandler);
 
@@ -461,8 +493,6 @@ void ServerEmulator::SetupHandlers() {
     SetRequestHandler("/ide/toolbox/items.aspx", &mIdeToolboxHandler);
     SetRequestHandler("/IDE/Toolbox/Items", &mIdeToolboxHandler);
     SetRequestHandler("/ide/toolbox/items", &mIdeToolboxHandler);
-    SetRequestHandler("/IDE/ClientToolbox.aspx", &mIdeToolboxHandler);
-    SetRequestHandler("/ide/clienttoolbox.aspx", &mIdeToolboxHandler);
     
     SetRequestHandler("/v1/batch", &mThumbnailHandler);
     SetRequestHandler("/emu-thumbnail", &mThumbnailHandler);
@@ -748,6 +778,16 @@ void ServerEmulator::SetCurrentLaunchUser(const AuthUtil::SessionUser &user) {
 std::optional<AuthUtil::SessionUser> ServerEmulator::GetCurrentLaunchUser() const {
     std::lock_guard lock(mCurrentLaunchUserMutex);
     return mCurrentLaunchUser;
+}
+
+void ServerEmulator::SetCurrentLaunchEra(int era) {
+    std::lock_guard lock(mCurrentLaunchUserMutex);
+    mCurrentLaunchEra = era;
+}
+
+int ServerEmulator::GetCurrentLaunchEra() const {
+    std::lock_guard lock(mCurrentLaunchUserMutex);
+    return mCurrentLaunchEra;
 }
 
 std::optional<AuthUtil::SessionUser> ServerEmulator::ResolveJoiningUser(evhttp_request *req) {
