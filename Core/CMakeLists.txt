@@ -382,6 +382,7 @@ target_sources(NoobWarrior.Core PRIVATE
     Source/Shell/LineEditor.cpp
     Source/Shell/WebShell.cpp
     Source/Mcp/McpServer.cpp
+    Source/Mcp/McpCoreTools.cpp
     Source/Chat/ChatHub.cpp
     Source/FileSystem/FileBrowser.cpp
     Source/TaskScheduler.cpp

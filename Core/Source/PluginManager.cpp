@@ -27,6 +27,7 @@
 #include <NoobWarrior/EmuDb/EmuDbManager.h>
 #include <NoobWarrior/FileSystem/VirtualFileSystem.h>
 #include <NoobWarrior/Language.h>
+#include <NoobWarrior/Mcp/McpServer.h>
 #include <NoobWarrior/Paths.h>
 
 #include <iterator>
@@ -70,6 +71,8 @@ void PluginManager::Unmount(Plugin* plugin) {
         mMountedPlugins.erase(it);
         if (Language *language = mCore->GetLanguage())
             language->RemoveSource(plugin->GetIdentifier());
+        if (McpServer *mcp = mCore->GetMcpServer())
+            mcp->UnregisterByOwner(plugin);
         NOOBWARRIOR_FREE_PTR(plugin)
         mCore->Out("PluginManager", "Unmounted plugin \"{}\"", fileName);
     }

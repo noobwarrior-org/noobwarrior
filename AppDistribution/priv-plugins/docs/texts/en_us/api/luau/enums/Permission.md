@@ -31,3 +31,4 @@ return {
 | `NoobShell` | 13 | Run noobWarrior's own shell commands and scheduled tasks. Dangerous. |
 | `ScreenRecord` | 14 | Take screenshots of the desktop or a program. |
 | `AudioRecord` | 15 | Record audio from the desktop or a program. |
+| `Mcp` | 16 | Register and remove tools and resources on the noobWarrior MCP server. |

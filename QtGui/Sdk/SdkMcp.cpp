@@ -26,12 +26,17 @@
 #include "../Style/FluentIcon.h"
 #include "Application.h"
 #include "Sdk/Project/EmuDb/EmuDbProject.h"
+#include "Sdk/Project/Plugin/PluginProject.h"
+#include "Sdk/Studio/RobloxFilePreviewController.h"
 #include "Sdk/Studio/SourceEditorContainer.h"
 #include "Settings/SettingsDialog.h"
 
 #include <NoobWarrior/EmuDb/EmuDbManager.h>
+#include <NoobWarrior/FileSystem/VirtualFileSystem.h>
 #include <NoobWarrior/Mcp/McpServer.h>
 #include <NoobWarrior/NoobWarrior.h>
+#include <NoobWarrior/Roblox/FileFormat/DataTypes/DataTypes.h>
+#include <NoobWarrior/Roblox/FileFormat/RobloxFile.h>
 
 #include <QApplication>
 #include <QClipboard>
@@ -42,12 +47,16 @@
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QPlainTextEdit>
+#include <QPointer>
 #include <QPushButton>
 #include <QToolButton>
 #include <QVBoxLayout>
 
 #include <nlohmann/json.hpp>
 
+#include <algorithm>
+#include <cctype>
+#include <charconv>
 #include <fstream>
 #include <string>
 
@@ -64,7 +73,23 @@ constexpr const char *kSdkToolNames[] = {
     "sdk_undo",
     "sdk_redo",
     "sdk_query_sql",
-    "sdk_refresh"
+    "sdk_refresh",
+    "sdk_list_editors",
+    "sdk_read_editor",
+    "sdk_write_editor",
+    "sdk_plugin_list_files",
+    "sdk_plugin_read_file",
+    "sdk_plugin_write_file",
+    "sdk_preview_list",
+    "sdk_preview_open",
+    "sdk_preview_save",
+    "sdk_preview_close",
+    "sdk_preview_undo",
+    "sdk_preview_redo",
+    "sdk_preview_write_script",
+    "sdk_preview_set_property",
+    "sdk_preview_create_instance",
+    "sdk_preview_destroy_instance"
 };
 
 struct McpClientGuide {
@@ -186,6 +211,231 @@ Project *ResolveProject(const std::vector<Project*> &projects, Project *focused,
     }
     return nullptr;
 }
+
+std::string ToLowerStr(std::string s) {
+    std::transform(s.begin(), s.end(), s.begin(),
+                   [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    return s;
+}
+
+Roblox::Instance *ResolvePreviewPath(Roblox::RobloxFile *root, const std::string &path) {
+    if (root == nullptr)
+        return nullptr;
+    if (path.empty() || path == "/" || path == "DataModel")
+        return root;
+    Roblox::Instance *cur = root;
+    size_t pos = 0;
+    while (pos < path.size()) {
+        while (pos < path.size() && (path[pos] == '/' || path[pos] == '\\'))
+            ++pos;
+        if (pos >= path.size())
+            break;
+        size_t next = path.find_first_of("/\\", pos);
+        std::string segment = next == std::string::npos ? path.substr(pos) : path.substr(pos, next - pos);
+        pos = next == std::string::npos ? path.size() : next + 1;
+        if (segment == "DataModel" && cur == root)
+            continue;
+        std::string wantName = segment;
+        size_t wantIndex = 0;
+        if (size_t lb = segment.rfind('['); lb != std::string::npos && segment.back() == ']') {
+            size_t idx = 0;
+            std::string idxStr = segment.substr(lb + 1, segment.size() - lb - 2);
+            auto [ptr, ec] = std::from_chars(idxStr.data(), idxStr.data() + idxStr.size(), idx);
+            if (ec == std::errc() && ptr == idxStr.data() + idxStr.size()) {
+                wantName = segment.substr(0, lb);
+                wantIndex = idx;
+            }
+        }
+        Roblox::Instance *found = nullptr;
+        size_t seen = 0;
+        for (Roblox::Instance *child : cur->GetChildren()) {
+            const std::string childName = child->Name.empty() ? child->ClassName : child->Name;
+            if (childName == wantName || child->Name == wantName) {
+                if (seen == wantIndex) {
+                    found = child;
+                    break;
+                }
+                ++seen;
+            }
+        }
+        if (found == nullptr)
+            return nullptr;
+        cur = found;
+    }
+    return cur;
+}
+
+std::string PreviewInstancePath(Roblox::Instance *inst, Roblox::RobloxFile *root) {
+    if (inst == nullptr || inst == root)
+        return "";
+    std::vector<std::string> parts;
+    for (Roblox::Instance *cur = inst; cur != nullptr && cur != root; cur = cur->GetParent()) {
+        std::string seg = cur->Name.empty() ? cur->ClassName : cur->Name;
+        if (Roblox::Instance *parent = cur->GetParent()) {
+            int sameIdx = 0;
+            int totalSame = 0;
+            for (Roblox::Instance *sib : parent->GetChildren()) {
+                std::string sibName = sib->Name.empty() ? sib->ClassName : sib->Name;
+                if (sibName == seg) {
+                    if (sib == cur)
+                        sameIdx = totalSame;
+                    ++totalSame;
+                }
+            }
+            if (totalSame > 1)
+                seg += "[" + std::to_string(sameIdx) + "]";
+        }
+        parts.push_back(std::move(seg));
+    }
+    std::reverse(parts.begin(), parts.end());
+    std::string out;
+    for (size_t i = 0; i < parts.size(); ++i) {
+        if (i > 0)
+            out.push_back('/');
+        out += parts[i];
+    }
+    return out;
+}
+
+struct PreviewSubtreeSnapshot {
+    std::string ClassName;
+    std::string Name;
+    std::map<std::string, Roblox::Property> Properties;
+    std::vector<PreviewSubtreeSnapshot> Children;
+};
+
+PreviewSubtreeSnapshot CapturePreviewSubtree(Roblox::Instance *instance) {
+    PreviewSubtreeSnapshot snap;
+    snap.ClassName = instance->ClassName;
+    snap.Name = instance->Name;
+    for (const auto &[name, prop] : instance->GetProperties()) {
+        if (prop.CastValue<Roblox::Instance *>() != nullptr)
+            continue;
+        snap.Properties.emplace(name, prop);
+    }
+    for (Roblox::Instance *child : instance->GetChildren())
+        snap.Children.push_back(CapturePreviewSubtree(child));
+    return snap;
+}
+
+Roblox::Instance *RestorePreviewSubtree(Roblox::RobloxFile *file, const PreviewSubtreeSnapshot &snap,
+                                        Roblox::Instance *parent) {
+    Roblox::Instance *inst = file->CreateInstance(snap.ClassName, snap.Name, parent);
+    if (inst == nullptr)
+        return nullptr;
+    for (const auto &[name, prop] : snap.Properties) {
+        Roblox::Property copy = prop;
+        copy.File = nullptr;
+        copy.RawBuffer.clear();
+        inst->AddProperty(copy);
+    }
+    inst->SetName(snap.Name);
+    for (const PreviewSubtreeSnapshot &child : snap.Children)
+        RestorePreviewSubtree(file, child, inst);
+    return inst;
+}
+
+bool ApplyPreviewProperty(Roblox::Instance *inst, const std::string &propName,
+                          const json &val, const std::string &explicitType, std::string &error) {
+    namespace DT = Roblox::DataTypes;
+    using PT = Roblox::PropertyType;
+
+    if (propName == "Name") {
+        if (!val.is_string()) { error = "Property 'Name' requires a string value."; return false; }
+        inst->SetName(val.get<std::string>());
+        return true;
+    }
+
+    Roblox::Property *existing = inst->GetProperty(propName);
+    std::string typeStr = ToLowerStr(explicitType);
+    if (typeStr.empty() && existing != nullptr) {
+        switch (existing->Type) {
+        case PT::String: typeStr = "string"; break;
+        case PT::ProtectedString: typeStr = "protectedstring"; break;
+        case PT::Bool: typeStr = "bool"; break;
+        case PT::Int: typeStr = "int"; break;
+        case PT::Int64: typeStr = "int64"; break;
+        case PT::Enum: typeStr = "enum"; break;
+        case PT::Float: typeStr = "float"; break;
+        case PT::Double: typeStr = "double"; break;
+        case PT::Vector2: typeStr = "vector2"; break;
+        case PT::Vector3: typeStr = "vector3"; break;
+        case PT::Color3: typeStr = "color3"; break;
+        case PT::Color3uint8: typeStr = "color3uint8"; break;
+        case PT::BrickColor: typeStr = "brickcolor"; break;
+        case PT::Content: typeStr = "content"; break;
+        default: break;
+        }
+    }
+    if (typeStr.empty()) {
+        if (propName == "Source") typeStr = "protectedstring";
+        else if (val.is_boolean()) typeStr = "bool";
+        else if (val.is_number_integer()) typeStr = "int";
+        else if (val.is_number_float()) typeStr = "float";
+        else if (val.is_string()) typeStr = "string";
+        else { error = "Cannot infer property type; specify 'type'."; return false; }
+    }
+
+    if (typeStr == "string") {
+        if (!val.is_string()) { error = "Expected string value."; return false; }
+        inst->SetPropertyValue<std::string>(propName, PT::String, "string", val.get<std::string>());
+    } else if (typeStr == "protectedstring" || typeStr == "protected_string") {
+        if (!val.is_string()) { error = "Expected string value."; return false; }
+        if (existing != nullptr && existing->Type == PT::String)
+            inst->SetPropertyValue<std::string>(propName, PT::String, "string", val.get<std::string>());
+        else
+            inst->SetPropertyValue<DT::ProtectedString>(propName, PT::ProtectedString, "ProtectedString",
+                                                        DT::ProtectedString(val.get<std::string>()));
+    } else if (typeStr == "bool" || typeStr == "boolean") {
+        if (!val.is_boolean()) { error = "Expected boolean value."; return false; }
+        inst->SetPropertyValue<bool>(propName, PT::Bool, "bool", val.get<bool>());
+    } else if (typeStr == "int" || typeStr == "int32") {
+        if (!val.is_number_integer()) { error = "Expected integer value."; return false; }
+        inst->SetPropertyValue<int32_t>(propName, PT::Int, "int", static_cast<int32_t>(val.get<int64_t>()));
+    } else if (typeStr == "int64") {
+        if (!val.is_number_integer()) { error = "Expected integer value."; return false; }
+        inst->SetPropertyValue<int64_t>(propName, PT::Int64, "int64", val.get<int64_t>());
+    } else if (typeStr == "enum") {
+        if (!val.is_number_integer()) { error = "Expected integer enum value."; return false; }
+        inst->SetPropertyValue<uint32_t>(propName, PT::Enum, "token", static_cast<uint32_t>(val.get<int64_t>()));
+    } else if (typeStr == "float") {
+        if (!val.is_number()) { error = "Expected numeric value."; return false; }
+        inst->SetPropertyValue<float>(propName, PT::Float, "float", static_cast<float>(val.get<double>()));
+    } else if (typeStr == "double") {
+        if (!val.is_number()) { error = "Expected numeric value."; return false; }
+        inst->SetPropertyValue<double>(propName, PT::Double, "double", val.get<double>());
+    } else if (typeStr == "vector2") {
+        if (!val.is_object()) { error = "Expected {x, y} object for Vector2."; return false; }
+        inst->SetPropertyValue<DT::Vector2>(propName, PT::Vector2, "Vector2",
+                                            DT::Vector2(val.value("x", 0.0f), val.value("y", 0.0f)));
+    } else if (typeStr == "vector3") {
+        if (!val.is_object()) { error = "Expected {x, y, z} object for Vector3."; return false; }
+        inst->SetPropertyValue<DT::Vector3>(propName, PT::Vector3, "Vector3",
+                                            DT::Vector3(val.value("x", 0.0f), val.value("y", 0.0f), val.value("z", 0.0f)));
+    } else if (typeStr == "color3") {
+        if (!val.is_object()) { error = "Expected {r, g, b} object for Color3."; return false; }
+        inst->SetPropertyValue<DT::Color3>(propName, PT::Color3, "Color3",
+                                           DT::Color3(val.value("r", 0.0f), val.value("g", 0.0f), val.value("b", 0.0f)));
+    } else if (typeStr == "color3uint8") {
+        if (!val.is_object()) { error = "Expected {r, g, b} object for Color3uint8."; return false; }
+        inst->SetPropertyValue<DT::Color3uint8>(
+            propName, PT::Color3uint8, "Color3uint8",
+            DT::Color3uint8(static_cast<uint8_t>(std::clamp(val.value("r", 0), 0, 255)),
+                            static_cast<uint8_t>(std::clamp(val.value("g", 0), 0, 255)),
+                            static_cast<uint8_t>(std::clamp(val.value("b", 0), 0, 255))));
+    } else if (typeStr == "brickcolor") {
+        if (!val.is_number_integer()) { error = "Expected integer BrickColor number."; return false; }
+        inst->SetPropertyValue<DT::BrickColor>(propName, PT::BrickColor, "int",
+                                               DT::BrickColor(static_cast<int32_t>(val.get<int64_t>())));
+    } else if (typeStr == "content" || typeStr == "contentid") {
+        if (!val.is_string()) { error = "Expected URI string for Content."; return false; }
+        inst->SetPropertyValue<DT::Content>(propName, PT::Content, "Content", DT::Content(val.get<std::string>()));
+    } else {
+        error = "Unsupported property type: " + typeStr;
+        return false;
+    }
+    return true;
+}
 }
 
 bool Sdk::OpenProjectFromPath(const std::filesystem::path &path, OpenDbMode mode, std::string *errorOut) {
@@ -200,6 +450,25 @@ bool Sdk::OpenProjectFromPath(const std::filesystem::path &path, OpenDbMode mode
         return true;
     }
 
+    auto openPluginProject = [&]() -> bool {
+        auto *pluginProj = new PluginProject(path.string());
+        if (pluginProj->Fail()) {
+            std::string msg = pluginProj->GetFailMsg().toStdString();
+            NOOBWARRIOR_FREE_PTR(pluginProj)
+            return fail("Failed to open plugin project: " + msg);
+        }
+        if (!AddProject(pluginProj)) {
+            NOOBWARRIOR_FREE_PTR(pluginProj)
+            return fail("Failed to attach plugin project to SDK.");
+        }
+        return true;
+    };
+
+    std::error_code ec;
+    if (std::filesystem::is_directory(path, ec)) {
+        return openPluginProject();
+    }
+
     std::ifstream file(path, std::ios::binary);
     if (file.fail())
         return fail("Could not open file: " + path.string());
@@ -207,8 +476,14 @@ bool Sdk::OpenProjectFromPath(const std::filesystem::path &path, OpenDbMode mode
     file.read(header.data(), 6);
     file.close();
 
+    const std::string ext = ToLowerStr(path.extension().string());
+    if (ext == ".nwp" || ext == ".zip" ||
+        (header.size() >= 4 && header[0] == 'P' && header[1] == 'K' && header[2] == 0x03 && header[3] == 0x04)) {
+        return openPluginProject();
+    }
+
     if (header.compare("SQLite") != 0)
-        return fail("File is not a valid SQLite/.nwdb project.");
+        return fail("File is not a valid SQLite/.nwdb database or plugin project.");
 
     EmuDb *shared = nullptr;
     std::optional<EmuDbProject::Remount> remount;
@@ -271,15 +546,19 @@ void Sdk::RegisterMcpTools() {
         for (size_t i = 0; i < mProjects.size(); ++i) {
             Project *proj = mProjects[i];
             auto *dbProj = dynamic_cast<EmuDbProject *>(proj);
+            auto *pluginProj = dynamic_cast<PluginProject *>(proj);
             ChangeHistory *hist = proj->GetChangeHistory();
+            const auto editors = proj->GetTabWidget()->findChildren<SourceEditorContainer *>();
             list.push_back({
                 { "index", i },
+                { "type", dbProj != nullptr ? "emudb" : (pluginProj != nullptr ? "plugin" : "other") },
                 { "title", proj->GetTitle().toStdString() },
                 { "file_path", proj->GetFilePath().string() },
                 { "focused", proj == mFocusedProject },
                 { "dirty", proj->IsDirty() },
                 { "shared_live", dbProj != nullptr && dbProj->IsShared() },
                 { "backing_up", IsBackingUp(proj) },
+                { "open_editors", editors.size() },
                 { "can_undo", hist != nullptr && hist->CanUndo() },
                 { "can_redo", hist != nullptr && hist->CanRedo() }
             });
@@ -309,11 +588,11 @@ void Sdk::RegisterMcpTools() {
 
     mcp->RegisterTool({
         "sdk_open_project",
-        "Opens a .nwdb project in the noobWarrior SDK window without showing modal prompts.",
+        "Opens a .nwdb database or plugin project (directory, .zip, .nwp) in the noobWarrior SDK window without modal prompts.",
         {
             { "type", "object" },
             { "properties", {
-                { "path", { { "type", "string" }, { "description", "Path to the .nwdb database file." } } },
+                { "path", { { "type", "string" }, { "description", "Path to a .nwdb database file or plugin directory/archive." } } },
                 { "mode", {
                     { "type", "string" },
                     { "enum", json::array({ "auto", "live", "unmount" }) },
@@ -528,6 +807,792 @@ void Sdk::RegisterMcpTools() {
         [this](const json &) {
             Refresh();
             return McpToolResult::OkJson({ { "refreshed", true } });
+        }
+    });
+
+    auto resolveEditor = [](Project *proj, const json &args) -> SourceEditorContainer * {
+        if (proj == nullptr || proj->GetTabWidget() == nullptr)
+            return nullptr;
+        const QList<SourceEditorContainer *> editors = proj->GetTabWidget()->findChildren<SourceEditorContainer *>();
+        if (editors.isEmpty())
+            return nullptr;
+        if (!args.contains("editor") || args["editor"].is_null())
+            return editors.first();
+        const json &sel = args["editor"];
+        if (sel.is_number_integer()) {
+            int64_t idx = sel.get<int64_t>();
+            if (idx >= 0 && idx < editors.size())
+                return editors[static_cast<qsizetype>(idx)];
+            return nullptr;
+        }
+        if (!sel.is_string())
+            return nullptr;
+        const std::string want = sel.get<std::string>();
+        for (SourceEditorContainer *ed : editors) {
+            if (ed->GetBaseTitle().toStdString() == want)
+                return ed;
+        }
+        return nullptr;
+    };
+
+    mcp->RegisterTool({
+        "sdk_list_editors",
+        "Lists open script editor tabs in an open SDK project (defaults to focused project).",
+        {
+            { "type", "object" },
+            { "properties", {
+                { "project", { { "description", "Optional project index, title, or file path." } } }
+            } }
+        },
+        { .ReadOnlyHint = true, .IdempotentHint = true },
+        [this](const json &args) {
+            Project *proj = ResolveProject(mProjects, mFocusedProject, args);
+            if (proj == nullptr)
+                return McpToolResult::Error("Target SDK project not found.");
+            const QList<SourceEditorContainer *> editors = proj->GetTabWidget()->findChildren<SourceEditorContainer *>();
+            json out = json::array();
+            for (qsizetype i = 0; i < editors.size(); ++i) {
+                SourceEditorContainer *ed = editors[i];
+                const QString text = ed->Editor->toPlainText();
+                out.push_back({
+                    { "index", static_cast<int64_t>(i) },
+                    { "title", ed->GetBaseTitle().toStdString() },
+                    { "dirty", ed->IsDirty() },
+                    { "line_count", ed->Editor->blockCount() },
+                    { "char_count", static_cast<int64_t>(text.size()) }
+                });
+            }
+            return McpToolResult::OkJson({
+                { "project", proj->GetTitle().toStdString() },
+                { "editors", std::move(out) }
+            });
+        }
+    });
+
+    mcp->RegisterTool({
+        "sdk_read_editor",
+        "Reads the current source text from an open SDK script editor tab.",
+        {
+            { "type", "object" },
+            { "properties", {
+                { "project", { { "description", "Optional project index, title, or file path." } } },
+                { "editor", { { "description", "Editor index or title (defaults to first open editor)." } } }
+            } }
+        },
+        { .ReadOnlyHint = true, .IdempotentHint = true },
+        [this, resolveEditor](const json &args) {
+            Project *proj = ResolveProject(mProjects, mFocusedProject, args);
+            if (proj == nullptr)
+                return McpToolResult::Error("Target SDK project not found.");
+            SourceEditorContainer *ed = resolveEditor(proj, args);
+            if (ed == nullptr)
+                return McpToolResult::Error("Target script editor tab not found.");
+            return McpToolResult::OkJson({
+                { "project", proj->GetTitle().toStdString() },
+                { "title", ed->GetBaseTitle().toStdString() },
+                { "dirty", ed->IsDirty() },
+                { "source", ed->Editor->toPlainText().toStdString() }
+            });
+        }
+    });
+
+    mcp->RegisterTool({
+        "sdk_write_editor",
+        "Replaces the source text in an open SDK script editor tab and optionally applies it.",
+        {
+            { "type", "object" },
+            { "properties", {
+                { "project", { { "description", "Optional project index, title, or file path." } } },
+                { "editor", { { "description", "Editor index or title (defaults to first open editor)." } } },
+                { "source", { { "type", "string" }, { "description", "New source text." } } },
+                { "apply", { { "type", "boolean" }, { "default", false }, { "description", "If true, triggers Apply Changes immediately." } } }
+            } },
+            { "required", json::array({ "source" }) }
+        },
+        { .DestructiveHint = true },
+        [this, resolveEditor](const json &args) {
+            if (!args.contains("source") || !args["source"].is_string())
+                return McpToolResult::Error("Missing required string parameter 'source'.");
+            Project *proj = ResolveProject(mProjects, mFocusedProject, args);
+            if (proj == nullptr)
+                return McpToolResult::Error("Target SDK project not found.");
+            SourceEditorContainer *ed = resolveEditor(proj, args);
+            if (ed == nullptr)
+                return McpToolResult::Error("Target script editor tab not found.");
+
+            ed->Editor->setPlainText(QString::fromStdString(args["source"].get<std::string>()));
+            ed->Editor->document()->setModified(true);
+
+            bool applied = false;
+            if (args.value("apply", false)) {
+                if (!ed->OnApply)
+                    return McpToolResult::Error("Editor has no Apply callback attached.");
+                applied = ed->OnApply();
+                if (!applied)
+                    return McpToolResult::Error("Apply Changes failed on editor '" + ed->GetBaseTitle().toStdString() + "'.");
+            }
+            return McpToolResult::OkJson({
+                { "project", proj->GetTitle().toStdString() },
+                { "title", ed->GetBaseTitle().toStdString() },
+                { "dirty", ed->IsDirty() },
+                { "applied", applied }
+            });
+        }
+    });
+
+    auto normalizePluginPath = [](const std::string &raw, std::string &out) -> bool {
+        out = raw.empty() ? "/" : raw;
+        std::replace(out.begin(), out.end(), '\\', '/');
+        if (!out.starts_with('/'))
+            out.insert(out.begin(), '/');
+        return out.find("/../") == std::string::npos && !out.ends_with("/..");
+    };
+
+    mcp->RegisterTool({
+        "sdk_plugin_list_files",
+        "Lists files and folders inside an open SDK PluginProject directory.",
+        {
+            { "type", "object" },
+            { "properties", {
+                { "project", { { "description", "Optional project index, title, or file path." } } },
+                { "dir", { { "type", "string" }, { "default", "/" } } }
+            } }
+        },
+        { .ReadOnlyHint = true, .IdempotentHint = true },
+        [this, normalizePluginPath](const json &args) {
+            Project *proj = ResolveProject(mProjects, mFocusedProject, args);
+            auto *pluginProj = dynamic_cast<PluginProject *>(proj);
+            if (pluginProj == nullptr || pluginProj->GetVfs() == nullptr)
+                return McpToolResult::Error("Target SDK project is not an open PluginProject.");
+            std::string dir;
+            if (!normalizePluginPath(args.value("dir", "/"), dir))
+                return McpToolResult::Error("Invalid plugin directory path.");
+            json entries = json::array();
+            for (const FSEntryInfo &info : pluginProj->GetVfs()->GetEntriesInDirectory(dir)) {
+                if (info.Failed || !info.Exists)
+                    continue;
+                entries.push_back({
+                    { "name", info.Name },
+                    { "path", info.Path },
+                    { "type", info.Type == FSEntryInfo::Type::File ? "file" : "directory" },
+                    { "size", info.Size }
+                });
+            }
+            return McpToolResult::OkJson({
+                { "project", pluginProj->GetTitle().toStdString() },
+                { "dir", dir },
+                { "entries", std::move(entries) }
+            });
+        }
+    });
+
+    mcp->RegisterTool({
+        "sdk_plugin_read_file",
+        "Reads a text file from an open SDK PluginProject.",
+        {
+            { "type", "object" },
+            { "properties", {
+                { "project", { { "description", "Optional project index, title, or file path." } } },
+                { "path", { { "type", "string" } } }
+            } },
+            { "required", json::array({ "path" }) }
+        },
+        { .ReadOnlyHint = true, .IdempotentHint = true },
+        [this, normalizePluginPath](const json &args) {
+            if (!args.contains("path") || !args["path"].is_string())
+                return McpToolResult::Error("Missing required string parameter 'path'.");
+            Project *proj = ResolveProject(mProjects, mFocusedProject, args);
+            auto *pluginProj = dynamic_cast<PluginProject *>(proj);
+            if (pluginProj == nullptr || pluginProj->GetVfs() == nullptr)
+                return McpToolResult::Error("Target SDK project is not an open PluginProject.");
+            std::string path;
+            if (!normalizePluginPath(args["path"].get<std::string>(), path))
+                return McpToolResult::Error("Invalid plugin file path.");
+            VirtualFileSystem *vfs = pluginProj->GetVfs();
+            if (!vfs->EntryExists(path))
+                return McpToolResult::Error("File not found in PluginProject: " + path);
+            FSEntryInfo info = vfs->GetEntryFromPath(path);
+            if (info.Failed || info.Type != FSEntryInfo::Type::File)
+                return McpToolResult::Error("Path is not a file: " + path);
+            FSEntryHandle handle = vfs->OpenHandle(path);
+            if (handle == 0)
+                return McpToolResult::Error("Failed to open file: " + path);
+            std::vector<unsigned char> data;
+            if (info.Size > 0)
+                vfs->ReadHandleChunk(handle, &data, static_cast<unsigned int>(info.Size));
+            vfs->CloseHandle(handle);
+            return McpToolResult::OkJson({
+                { "project", pluginProj->GetTitle().toStdString() },
+                { "path", path },
+                { "size", data.size() },
+                { "content", std::string(data.begin(), data.end()) }
+            });
+        }
+    });
+
+    mcp->RegisterTool({
+        "sdk_plugin_write_file",
+        "Writes a text file inside an open writable SDK PluginProject.",
+        {
+            { "type", "object" },
+            { "properties", {
+                { "project", { { "description", "Optional project index, title, or file path." } } },
+                { "path", { { "type", "string" } } },
+                { "content", { { "type", "string" } } }
+            } },
+            { "required", json::array({ "path", "content" }) }
+        },
+        { .DestructiveHint = true },
+        [this, normalizePluginPath](const json &args) {
+            if (!args.contains("path") || !args["path"].is_string() ||
+                !args.contains("content") || !args["content"].is_string())
+                return McpToolResult::Error("Missing required string parameters 'path' and 'content'.");
+            Project *proj = ResolveProject(mProjects, mFocusedProject, args);
+            auto *pluginProj = dynamic_cast<PluginProject *>(proj);
+            if (pluginProj == nullptr || pluginProj->GetVfs() == nullptr)
+                return McpToolResult::Error("Target SDK project is not an open PluginProject.");
+            std::string path;
+            if (!normalizePluginPath(args["path"].get<std::string>(), path))
+                return McpToolResult::Error("Invalid plugin file path.");
+            const std::string content = args["content"].get<std::string>();
+            std::vector<unsigned char> bytes(content.begin(), content.end());
+            if (pluginProj->GetVfs()->WriteFile(path, bytes) != VirtualFileSystem::Response::Success)
+                return McpToolResult::Error("Failed to write file (PluginProject VFS may be read-only): " + path);
+            return McpToolResult::OkJson({
+                { "project", pluginProj->GetTitle().toStdString() },
+                { "path", path },
+                { "bytes", bytes.size() },
+                { "written", true }
+            });
+        }
+    });
+
+    // =========================================================================
+    // Docked Studio Preview tools (integrated with RobloxFilePreviewController + ChangeHistory)
+    // =========================================================================
+    auto buildPreviewsJson = [this]() {
+        json out = json::array();
+        if (mStudioPreview == nullptr)
+            return out;
+        const auto files = mStudioPreview->GetOpenFiles();
+        for (size_t i = 0; i < files.size(); ++i) {
+            const auto &f = files[i];
+            out.push_back({
+                { "index", i },
+                { "key", f.Key.toStdString() },
+                { "title", f.Title.toStdString() },
+                { "dirty", f.Dirty },
+                { "can_save", f.CanSave },
+                { "active", f.Active },
+                { "can_undo", f.History != nullptr && f.History->CanUndo() },
+                { "can_redo", f.History != nullptr && f.History->CanRedo() },
+                { "undo_name", f.History != nullptr ? f.History->GetUndoName().toStdString() : "" },
+                { "redo_name", f.History != nullptr ? f.History->GetRedoName().toStdString() : "" }
+            });
+        }
+        return out;
+    };
+
+    auto resolvePreviewFile = [this](const json &args) -> std::optional<RobloxFilePreviewController::PreviewFileInfo> {
+        if (mStudioPreview == nullptr)
+            return std::nullopt;
+        const auto files = mStudioPreview->GetOpenFiles();
+        if (files.empty())
+            return std::nullopt;
+        if (!args.contains("preview") || args["preview"].is_null()) {
+            for (const auto &f : files) {
+                if (f.Active)
+                    return f;
+            }
+            return files.front();
+        }
+        const json &sel = args["preview"];
+        if (sel.is_number_integer()) {
+            int64_t idx = sel.get<int64_t>();
+            if (idx >= 0 && static_cast<size_t>(idx) < files.size())
+                return files[static_cast<size_t>(idx)];
+            return std::nullopt;
+        }
+        if (!sel.is_string())
+            return std::nullopt;
+        const std::string want = sel.get<std::string>();
+        for (const auto &f : files) {
+            if (f.Key.toStdString() == want || f.Title.toStdString() == want)
+                return f;
+        }
+        return std::nullopt;
+    };
+
+    mcp->RegisterTool({
+        "sdk_preview_list",
+        "Lists Roblox place/model files currently open in the SDK Studio Explorer/Properties preview.",
+        { { "type", "object" }, { "properties", json::object() } },
+        { .ReadOnlyHint = true, .IdempotentHint = true },
+        [buildPreviewsJson](const json &) {
+            return McpToolResult::OkJson({ { "previews", buildPreviewsJson() } });
+        }
+    });
+
+    mcp->RegisterTool({
+        "sdk_preview_open",
+        "Opens a Roblox place/model (from an open SDK database project by asset_id, or from a local file_path) in the SDK Studio preview.",
+        {
+            { "type", "object" },
+            { "properties", {
+                { "asset_id", { { "type", "integer" }, { "description", "Asset ID in an open SDK EmuDbProject." } } },
+                { "project", { { "description", "Optional SDK project index, title, or path (defaults to focused project)." } } },
+                { "file_path", { { "type", "string" }, { "description", "Alternative to asset_id: local .rbxl/.rbxlx/.rbxm/.rbxmx path." } } }
+            } }
+        },
+        {},
+        [this, buildPreviewsJson](const json &args) {
+            if (mStudioPreview == nullptr)
+                return McpToolResult::Error("SDK Studio preview controller is unavailable.");
+            std::string err;
+            if (args.contains("file_path") && args["file_path"].is_string() && !args["file_path"].get<std::string>().empty()) {
+                if (!mStudioPreview->OpenLocalFileNoPrompt(std::filesystem::path(args["file_path"].get<std::string>()), &err))
+                    return McpToolResult::Error(err.empty() ? "Failed to open Roblox file preview." : err);
+                return McpToolResult::OkJson({ { "previews", buildPreviewsJson() } });
+            }
+            if (!args.contains("asset_id") || !args["asset_id"].is_number_integer())
+                return McpToolResult::Error("Specify either 'asset_id' or 'file_path'.");
+            Project *proj = ResolveProject(mProjects, mFocusedProject, args);
+            auto *dbProj = dynamic_cast<EmuDbProject *>(proj);
+            if (dbProj == nullptr || dbProj->GetDb() == nullptr)
+                return McpToolResult::Error("Target SDK project is not an open EmuDbProject.");
+            QPointer<Sdk> guard(this);
+            Project *chosen = dbProj;
+            auto dbGetter = [guard, chosen]() -> EmuDb * {
+                if (!guard || !guard->IsProjectOpen(chosen))
+                    return nullptr;
+                return static_cast<EmuDbProject *>(chosen)->GetDb();
+            };
+            if (!mStudioPreview->OpenDatabaseAssetNoPrompt(std::move(dbGetter), args["asset_id"].get<int64_t>(), &err))
+                return McpToolResult::Error(err.empty() ? "Failed to open database asset preview." : err);
+            return McpToolResult::OkJson({ { "previews", buildPreviewsJson() } });
+        }
+    });
+
+    mcp->RegisterTool({
+        "sdk_preview_save",
+        "Saves an open SDK Studio preview file back to its database asset or local file without modal prompts.",
+        {
+            { "type", "object" },
+            { "properties", {
+                { "preview", { { "description", "Optional preview index, key, or title (defaults to active preview)." } } }
+            } }
+        },
+        { .DestructiveHint = true },
+        [this, resolvePreviewFile](const json &args) {
+            auto info = resolvePreviewFile(args);
+            if (!info.has_value())
+                return McpToolResult::Error("Target SDK preview file not found.");
+            std::string err;
+            if (!mStudioPreview->SaveFileNoPrompt(info->File, &err))
+                return McpToolResult::Error(err.empty() ? "Failed to save preview file." : err);
+            return McpToolResult::OkJson({
+                { "saved", true },
+                { "title", info->Title.toStdString() },
+                { "key", info->Key.toStdString() }
+            });
+        }
+    });
+
+    mcp->RegisterTool({
+        "sdk_preview_close",
+        "Closes an open SDK Studio preview file (refuses if dirty unless discard_changes=true).",
+        {
+            { "type", "object" },
+            { "properties", {
+                { "preview", { { "description", "Optional preview index, key, or title (defaults to active preview)." } } },
+                { "discard_changes", { { "type", "boolean" }, { "default", false } } }
+            } }
+        },
+        { .DestructiveHint = true },
+        [this, resolvePreviewFile](const json &args) {
+            auto info = resolvePreviewFile(args);
+            if (!info.has_value())
+                return McpToolResult::Error("Target SDK preview file not found.");
+            std::string title = info->Title.toStdString();
+            std::string err;
+            if (!mStudioPreview->CloseFileNoPrompt(info->File, args.value("discard_changes", false), &err))
+                return McpToolResult::Error(err.empty() ? "Failed to close preview file." : err);
+            return McpToolResult::OkJson({ { "closed", true }, { "title", title } });
+        }
+    });
+
+    mcp->RegisterTool({
+        "sdk_preview_undo",
+        "Undoes the last ChangeHistory edit on an open SDK Studio preview file.",
+        {
+            { "type", "object" },
+            { "properties", {
+                { "preview", { { "description", "Optional preview index, key, or title (defaults to active preview)." } } }
+            } }
+        },
+        {},
+        [this, resolvePreviewFile](const json &args) {
+            auto info = resolvePreviewFile(args);
+            if (!info.has_value() || info->History == nullptr)
+                return McpToolResult::Error("Target SDK preview file not found.");
+            if (!info->History->CanUndo())
+                return McpToolResult::Error("Nothing to undo on preview '" + info->Title.toStdString() + "'.");
+            const bool ok = mStudioPreview->ApplyHistoryForFile(info->File, false);
+            UpdateUndoActions();
+            return McpToolResult::OkJson({
+                { "undone", ok },
+                { "title", info->Title.toStdString() },
+                { "can_undo", info->History->CanUndo() },
+                { "can_redo", info->History->CanRedo() }
+            });
+        }
+    });
+
+    mcp->RegisterTool({
+        "sdk_preview_redo",
+        "Redoes the last undone ChangeHistory edit on an open SDK Studio preview file.",
+        {
+            { "type", "object" },
+            { "properties", {
+                { "preview", { { "description", "Optional preview index, key, or title (defaults to active preview)." } } }
+            } }
+        },
+        {},
+        [this, resolvePreviewFile](const json &args) {
+            auto info = resolvePreviewFile(args);
+            if (!info.has_value() || info->History == nullptr)
+                return McpToolResult::Error("Target SDK preview file not found.");
+            if (!info->History->CanRedo())
+                return McpToolResult::Error("Nothing to redo on preview '" + info->Title.toStdString() + "'.");
+            const bool ok = mStudioPreview->ApplyHistoryForFile(info->File, true);
+            UpdateUndoActions();
+            return McpToolResult::OkJson({
+                { "redone", ok },
+                { "title", info->Title.toStdString() },
+                { "can_undo", info->History->CanUndo() },
+                { "can_redo", info->History->CanRedo() }
+            });
+        }
+    });
+
+    mcp->RegisterTool({
+        "sdk_preview_write_script",
+        "Updates a script's Source (and optionally Disabled) inside an open SDK Studio preview file and records a ChangeHistory undo entry.",
+        {
+            { "type", "object" },
+            { "properties", {
+                { "preview", { { "description", "Optional preview index, key, or title (defaults to active preview)." } } },
+                { "path", { { "type", "string" }, { "description", "Instance path to the script." } } },
+                { "source", { { "type", "string" } } },
+                { "disabled", { { "type", "boolean" } } }
+            } },
+            { "required", json::array({ "path", "source" }) }
+        },
+        { .DestructiveHint = true },
+        [this, resolvePreviewFile](const json &args) {
+            if (!args.contains("path") || !args["path"].is_string() ||
+                !args.contains("source") || !args["source"].is_string())
+                return McpToolResult::Error("Missing required string parameters 'path' and 'source'.");
+            auto info = resolvePreviewFile(args);
+            if (!info.has_value() || info->File == nullptr)
+                return McpToolResult::Error("Target SDK preview file not found.");
+
+            const std::string path = args["path"].get<std::string>();
+            Roblox::Instance *inst = ResolvePreviewPath(info->File, path);
+            if (inst == nullptr)
+                return McpToolResult::Error("Instance not found in preview at path: " + path);
+
+            std::optional<Roblox::Property> prevSource;
+            if (Roblox::Property *p = inst->GetProperty("Source"))
+                prevSource = *p;
+            std::optional<Roblox::Property> prevDisabled;
+            const bool hasDisabled = args.contains("disabled") && args["disabled"].is_boolean();
+            if (hasDisabled) {
+                if (Roblox::Property *p = inst->GetProperty("Disabled"))
+                    prevDisabled = *p;
+            }
+
+            std::string err;
+            if (!ApplyPreviewProperty(inst, "Source", args["source"], "protectedstring", err))
+                return McpToolResult::Error(err);
+            if (hasDisabled)
+                inst->SetPropertyValue<bool>("Disabled", Roblox::PropertyType::Bool, "bool", args["disabled"].get<bool>());
+
+            Roblox::Property newSource = *inst->GetProperty("Source");
+            std::optional<Roblox::Property> newDisabled;
+            if (hasDisabled)
+                newDisabled = *inst->GetProperty("Disabled");
+
+            if (info->History != nullptr) {
+                Roblox::RobloxFile *file = info->File;
+                std::string instPath = PreviewInstancePath(inst, file);
+                info->History->Record("Edit Script (MCP)",
+                    [file, instPath, prevSource, prevDisabled, hasDisabled]() -> bool {
+                        Roblox::Instance *cur = ResolvePreviewPath(file, instPath);
+                        if (cur == nullptr)
+                            return false;
+                        if (prevSource.has_value())
+                            cur->AddProperty(*prevSource);
+                        else
+                            cur->RemoveProperty("Source");
+                        if (hasDisabled) {
+                            if (prevDisabled.has_value())
+                                cur->AddProperty(*prevDisabled);
+                            else
+                                cur->RemoveProperty("Disabled");
+                        }
+                        return true;
+                    },
+                    [file, instPath, newSource, newDisabled, hasDisabled]() -> bool {
+                        Roblox::Instance *cur = ResolvePreviewPath(file, instPath);
+                        if (cur == nullptr)
+                            return false;
+                        cur->AddProperty(newSource);
+                        if (hasDisabled && newDisabled.has_value())
+                            cur->AddProperty(*newDisabled);
+                        return true;
+                    });
+            }
+
+            mStudioPreview->NotifyFileMutated(info->File, inst);
+            UpdateUndoActions();
+            return McpToolResult::OkJson({
+                { "updated", true },
+                { "title", info->Title.toStdString() },
+                { "path", PreviewInstancePath(inst, info->File) },
+                { "can_undo", info->History != nullptr && info->History->CanUndo() }
+            });
+        }
+    });
+
+    mcp->RegisterTool({
+        "sdk_preview_set_property",
+        "Sets a property on an instance inside an open SDK Studio preview file and records a ChangeHistory undo entry.",
+        {
+            { "type", "object" },
+            { "properties", {
+                { "preview", { { "description", "Optional preview index, key, or title (defaults to active preview)." } } },
+                { "path", { { "type", "string" } } },
+                { "property", { { "type", "string" } } },
+                { "value", { { "description", "New property value." } } },
+                { "type", { { "type", "string" }, { "default", "" } } }
+            } },
+            { "required", json::array({ "path", "property", "value" }) }
+        },
+        { .DestructiveHint = true },
+        [this, resolvePreviewFile](const json &args) {
+            if (!args.contains("path") || !args["path"].is_string() ||
+                !args.contains("property") || !args["property"].is_string() ||
+                !args.contains("value"))
+                return McpToolResult::Error("Missing required parameters 'path', 'property', or 'value'.");
+            auto info = resolvePreviewFile(args);
+            if (!info.has_value() || info->File == nullptr)
+                return McpToolResult::Error("Target SDK preview file not found.");
+
+            const std::string path = args["path"].get<std::string>();
+            Roblox::Instance *inst = ResolvePreviewPath(info->File, path);
+            if (inst == nullptr)
+                return McpToolResult::Error("Instance not found in preview at path: " + path);
+
+            const std::string propName = args["property"].get<std::string>();
+            const std::string prevName = inst->Name;
+            std::optional<Roblox::Property> prevProp;
+            if (Roblox::Property *p = inst->GetProperty(propName))
+                prevProp = *p;
+
+            std::string err;
+            if (!ApplyPreviewProperty(inst, propName, args["value"], args.value("type", ""), err))
+                return McpToolResult::Error(err);
+
+            const std::string newName = inst->Name;
+            std::optional<Roblox::Property> newProp;
+            if (Roblox::Property *p = inst->GetProperty(propName))
+                newProp = *p;
+
+            if (info->History != nullptr) {
+                Roblox::RobloxFile *file = info->File;
+                std::string oldPath = path;
+                std::string newPath = PreviewInstancePath(inst, file);
+                info->History->Record(QString("Set %1 (MCP)").arg(QString::fromStdString(propName)),
+                    [file, newPath, propName, prevName, prevProp]() -> bool {
+                        Roblox::Instance *cur = ResolvePreviewPath(file, newPath);
+                        if (cur == nullptr)
+                            return false;
+                        if (propName == "Name")
+                            cur->SetName(prevName);
+                        else if (prevProp.has_value())
+                            cur->AddProperty(*prevProp);
+                        else
+                            cur->RemoveProperty(propName);
+                        return true;
+                    },
+                    [file, oldPath, propName, newName, newProp]() -> bool {
+                        Roblox::Instance *cur = ResolvePreviewPath(file, oldPath);
+                        if (cur == nullptr)
+                            return false;
+                        if (propName == "Name")
+                            cur->SetName(newName);
+                        else if (newProp.has_value())
+                            cur->AddProperty(*newProp);
+                        return true;
+                    });
+            }
+
+            mStudioPreview->NotifyFileMutated(info->File, inst);
+            UpdateUndoActions();
+            return McpToolResult::OkJson({
+                { "updated", true },
+                { "title", info->Title.toStdString() },
+                { "path", PreviewInstancePath(inst, info->File) },
+                { "property", propName },
+                { "can_undo", info->History != nullptr && info->History->CanUndo() }
+            });
+        }
+    });
+
+    mcp->RegisterTool({
+        "sdk_preview_create_instance",
+        "Creates an instance inside an open SDK Studio preview file and records a ChangeHistory undo entry.",
+        {
+            { "type", "object" },
+            { "properties", {
+                { "preview", { { "description", "Optional preview index, key, or title (defaults to active preview)." } } },
+                { "parent_path", { { "type", "string" }, { "default", "" } } },
+                { "class_name", { { "type", "string" } } },
+                { "name", { { "type", "string" } } },
+                { "properties", { { "type", "object" } } }
+            } },
+            { "required", json::array({ "class_name", "name" }) }
+        },
+        { .DestructiveHint = true },
+        [this, resolvePreviewFile](const json &args) {
+            if (!args.contains("class_name") || !args["class_name"].is_string() ||
+                !args.contains("name") || !args["name"].is_string())
+                return McpToolResult::Error("Missing required string parameters 'class_name' and 'name'.");
+            auto info = resolvePreviewFile(args);
+            if (!info.has_value() || info->File == nullptr)
+                return McpToolResult::Error("Target SDK preview file not found.");
+
+            const std::string parentPath = args.value("parent_path", "");
+            Roblox::Instance *parent = ResolvePreviewPath(info->File, parentPath);
+            if (parent == nullptr)
+                return McpToolResult::Error("Parent instance not found in preview at path: " + parentPath);
+
+            Roblox::Instance *created = info->File->CreateInstance(
+                args["class_name"].get<std::string>(), args["name"].get<std::string>(), parent);
+            if (created == nullptr)
+                return McpToolResult::Error("Failed to create instance.");
+
+            if (args.contains("properties") && args["properties"].is_object()) {
+                std::string err;
+                for (const auto &[k, v] : args["properties"].items()) {
+                    if (!ApplyPreviewProperty(created, k, v, "", err)) {
+                        info->File->DestroySubtree(created);
+                        return McpToolResult::Error("Failed to set property '" + k + "': " + err);
+                    }
+                }
+            }
+
+            const std::string createdPath = PreviewInstancePath(created, info->File);
+            if (info->History != nullptr) {
+                Roblox::RobloxFile *file = info->File;
+                PreviewSubtreeSnapshot snap = CapturePreviewSubtree(created);
+                std::string pPath = PreviewInstancePath(parent, file);
+                RobloxFilePreviewController *preview = mStudioPreview;
+                info->History->Record(QString("Insert %1 (MCP)").arg(QString::fromStdString(snap.ClassName)),
+                    [file, createdPath, preview]() -> bool {
+                        Roblox::Instance *cur = ResolvePreviewPath(file, createdPath);
+                        if (cur == nullptr || cur == file)
+                            return false;
+                        preview->PrepareSubtreeRemoval(cur);
+                        file->DestroySubtree(cur);
+                        return true;
+                    },
+                    [file, pPath, snap]() -> bool {
+                        Roblox::Instance *p = ResolvePreviewPath(file, pPath);
+                        return p != nullptr && RestorePreviewSubtree(file, snap, p) != nullptr;
+                    });
+            }
+
+            mStudioPreview->NotifyFileMutated(info->File);
+            UpdateUndoActions();
+            return McpToolResult::OkJson({
+                { "created", true },
+                { "title", info->Title.toStdString() },
+                { "path", createdPath },
+                { "can_undo", info->History != nullptr && info->History->CanUndo() }
+            });
+        }
+    });
+
+    mcp->RegisterTool({
+        "sdk_preview_destroy_instance",
+        "Destroys an instance subtree inside an open SDK Studio preview file and records a ChangeHistory undo entry.",
+        {
+            { "type", "object" },
+            { "properties", {
+                { "preview", { { "description", "Optional preview index, key, or title (defaults to active preview)." } } },
+                { "path", { { "type", "string" } } }
+            } },
+            { "required", json::array({ "path" }) }
+        },
+        { .DestructiveHint = true },
+        [this, resolvePreviewFile](const json &args) {
+            if (!args.contains("path") || !args["path"].is_string())
+                return McpToolResult::Error("Missing required string parameter 'path'.");
+            auto info = resolvePreviewFile(args);
+            if (!info.has_value() || info->File == nullptr)
+                return McpToolResult::Error("Target SDK preview file not found.");
+
+            const std::string path = args["path"].get<std::string>();
+            Roblox::Instance *inst = ResolvePreviewPath(info->File, path);
+            if (inst == nullptr || inst == info->File)
+                return McpToolResult::Error("Instance not found or cannot destroy DataModel root.");
+
+            Roblox::Instance *parent = inst->GetParent();
+            const std::string parentPath = PreviewInstancePath(parent, info->File);
+            const std::string targetPath = PreviewInstancePath(inst, info->File);
+            size_t oldIndex = 0;
+            if (parent != nullptr) {
+                const std::vector<Roblox::Instance *> siblings = parent->GetChildren();
+                oldIndex = static_cast<size_t>(std::find(siblings.begin(), siblings.end(), inst) - siblings.begin());
+            }
+            PreviewSubtreeSnapshot snap = CapturePreviewSubtree(inst);
+            mStudioPreview->PrepareSubtreeRemoval(inst);
+            info->File->DestroySubtree(inst);
+
+            if (info->History != nullptr) {
+                Roblox::RobloxFile *file = info->File;
+                RobloxFilePreviewController *preview = mStudioPreview;
+                info->History->Record(QString("Delete %1 (MCP)").arg(QString::fromStdString(snap.Name)),
+                    [file, parentPath, snap, oldIndex]() -> bool {
+                        Roblox::Instance *p = ResolvePreviewPath(file, parentPath);
+                        if (p == nullptr)
+                            return false;
+                        Roblox::Instance *restored = RestorePreviewSubtree(file, snap, p);
+                        if (restored == nullptr)
+                            return false;
+                        MoveChildToIndex(p, restored, oldIndex);
+                        return true;
+                    },
+                    [file, targetPath, preview]() -> bool {
+                        Roblox::Instance *cur = ResolvePreviewPath(file, targetPath);
+                        if (cur == nullptr || cur == file)
+                            return false;
+                        preview->PrepareSubtreeRemoval(cur);
+                        file->DestroySubtree(cur);
+                        return true;
+                    });
+            }
+
+            mStudioPreview->NotifyFileMutated(info->File);
+            UpdateUndoActions();
+            return McpToolResult::OkJson({
+                { "destroyed", true },
+                { "title", info->Title.toStdString() },
+                { "path", targetPath },
+                { "can_undo", info->History != nullptr && info->History->CanUndo() }
+            });
         }
     });
 }

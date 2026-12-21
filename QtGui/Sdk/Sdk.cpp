@@ -269,7 +269,8 @@ bool Sdk::AddProject(Project* project) {
         repaint();
     });
 
-    AddRecentProject(project->GetFilePath());
+    if (dynamic_cast<EmuDbProject*>(project) != nullptr)
+        AddRecentProject(project->GetFilePath());
 
     mTabWidget->setCurrentIndex(mTabWidget->addTab(project->mTabWidget, project->GetTitle()));
     project->OnShown();

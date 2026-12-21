@@ -158,10 +158,11 @@ bool RobloxFilePreviewController::CanSaveAny() const {
                        [](const auto& entry) { return static_cast<bool>(entry->Save); });
 }
 
-bool RobloxFilePreviewController::LoadFile(const QString& key, const QString& title,
-                                           const std::vector<unsigned char>& data,
-                                           std::function<bool(const std::vector<unsigned char>&)> save,
-                                           AssetDataResolver resolver) {
+bool RobloxFilePreviewController::LoadFileNoPrompt(const QString& key, const QString& title,
+                                                   const std::vector<unsigned char>& data,
+                                                   std::function<bool(const std::vector<unsigned char>&)> save,
+                                                   AssetDataResolver resolver,
+                                                   std::string* errorOut) {
     if (!key.isEmpty()) {
         for (auto& entry : mFiles) {
             if (entry->Key == key) {
@@ -174,8 +175,8 @@ bool RobloxFilePreviewController::LoadFile(const QString& key, const QString& ti
 
     std::unique_ptr<Roblox::RobloxFile> file;
     if (Roblox::RobloxFile::Open(file, data) != Roblox::FileResponse::Success || file == nullptr) {
-        QMessageBox::warning(mExplorerDock, "Preview",
-            QString("\"%1\" could not be parsed as a Roblox place or model.").arg(title));
+        if (errorOut != nullptr)
+            *errorOut = "\"" + title.toStdString() + "\" could not be parsed as a Roblox place or model.";
         return false;
     }
 
@@ -195,6 +196,117 @@ bool RobloxFilePreviewController::LoadFile(const QString& key, const QString& ti
     EnsureVisible();
     emit FileStateChanged();
     return true;
+}
+
+bool RobloxFilePreviewController::LoadFile(const QString& key, const QString& title,
+                                           const std::vector<unsigned char>& data,
+                                           std::function<bool(const std::vector<unsigned char>&)> save,
+                                           AssetDataResolver resolver) {
+    std::string err;
+    if (!LoadFileNoPrompt(key, title, data, std::move(save), std::move(resolver), &err)) {
+        QMessageBox::warning(mExplorerDock, "Preview", QString::fromStdString(err));
+        return false;
+    }
+    return true;
+}
+
+bool RobloxFilePreviewController::OpenLocalFileNoPrompt(const std::filesystem::path& filePath,
+                                                        std::string* errorOut) {
+    const QString path = QString::fromStdString(filePath.string());
+    QFile in(path);
+    if (!in.open(QIODevice::ReadOnly)) {
+        if (errorOut != nullptr)
+            *errorOut = "Could not read \"" + filePath.string() + "\".";
+        return false;
+    }
+    const QByteArray raw = in.readAll();
+    std::vector<unsigned char> data(raw.begin(), raw.end());
+
+    auto save = [path](const std::vector<unsigned char>& bytes) -> bool {
+        QFile out(path);
+        if (!out.open(QIODevice::WriteOnly))
+            return false;
+        return out.write(reinterpret_cast<const char*>(bytes.data()),
+                         static_cast<qint64>(bytes.size())) == static_cast<qint64>(bytes.size());
+    };
+    auto resolver = [](int64_t assetId, std::vector<unsigned char>* out) -> bool {
+        EmuDbManager* manager = gApp->GetCore()->GetEmuDbManager();
+        for (EmuDb* db : manager->GetMountedDatabases())
+            if (db != nullptr &&
+                db->RetrieveDecodedAssetData(assetId, 0, out) == SqlDb::Response::Success &&
+                !out->empty())
+                return true;
+        return false;
+    };
+    return LoadFileNoPrompt("file:" + path, QFileInfo(path).fileName(), data,
+                            std::move(save), std::move(resolver), errorOut);
+}
+
+bool RobloxFilePreviewController::OpenDatabaseAssetNoPrompt(std::function<EmuDb*()> dbGetter,
+                                                            int64_t assetId,
+                                                            std::string* errorOut) {
+    if (!dbGetter) {
+        if (errorOut != nullptr)
+            *errorOut = "No database getter provided.";
+        return false;
+    }
+    EmuDb* db = dbGetter();
+    if (db == nullptr) {
+        if (errorOut != nullptr)
+            *errorOut = "Target database is not open.";
+        return false;
+    }
+
+    std::vector<unsigned char> data;
+    if (db->RetrieveDecodedAssetData(assetId, 0, &data) != SqlDb::Response::Success || data.empty()) {
+        if (errorOut != nullptr)
+            *errorOut = "Asset " + std::to_string(assetId) + " has no data to preview.";
+        return false;
+    }
+
+    QString name;
+    Statement stmt = db->PrepareStatement("SELECT Name FROM Asset WHERE Id = ?;");
+    stmt.Bind(1, assetId);
+    if (stmt.Step() == SQLITE_ROW)
+        name = QString::fromStdString(stmt.GetStringFromColumnIndex(0));
+    if (name.isEmpty())
+        name = QString::number(assetId);
+
+    auto save = [dbGetter, assetId](const std::vector<unsigned char>& bytes) -> bool {
+        EmuDb* liveDb = dbGetter();
+        if (liveDb == nullptr)
+            return false;
+        if (liveDb->AttachDataToAsset(assetId, 0, bytes) != SqlDb::Response::Success)
+            return false;
+        liveDb->MarkDirty();
+        return true;
+    };
+    auto resolver = [dbGetter](int64_t soundAssetId, std::vector<unsigned char>* out) -> bool {
+        EmuDb* liveDb = dbGetter();
+        return liveDb != nullptr &&
+               liveDb->RetrieveDecodedAssetData(soundAssetId, 0, out) == SqlDb::Response::Success &&
+               !out->empty();
+    };
+
+    const QString key = QString("db:%1:%2").arg(reinterpret_cast<quintptr>(db)).arg(assetId);
+    return LoadFileNoPrompt(key, name, data, std::move(save), std::move(resolver), errorOut);
+}
+
+std::vector<RobloxFilePreviewController::PreviewFileInfo> RobloxFilePreviewController::GetOpenFiles() const {
+    std::vector<PreviewFileInfo> out;
+    Roblox::RobloxFile* active = mExplorer != nullptr ? mExplorer->ActiveFile() : nullptr;
+    for (const auto& entry : mFiles) {
+        out.push_back({
+            entry->Key,
+            entry->Title,
+            entry->File.get(),
+            entry->History.get(),
+            entry->Dirty,
+            static_cast<bool>(entry->Save),
+            entry->File.get() == active
+        });
+    }
+    return out;
 }
 
 bool RobloxFilePreviewController::SaveEntry(Entry& entry) {
@@ -233,16 +345,95 @@ ChangeHistory* RobloxFilePreviewController::ActiveChangeHistory() {
     return entry != nullptr ? entry->History.get() : nullptr;
 }
 
-bool RobloxFilePreviewController::ApplyHistory(bool redo) {
-    Entry* entry = ActiveEntry();
+bool RobloxFilePreviewController::ApplyHistoryForFile(Roblox::RobloxFile* file, bool redo) {
+    Entry* entry = EntryFor(file);
     if (entry == nullptr || !entry->History)
         return false;
     const bool ok = redo ? entry->History->Redo() : entry->History->Undo();
-    Roblox::RobloxFile* file = entry->File.get();
     mExplorer->RefreshFileNode(file);
     mProperties->Refresh();
     SetDirty(file, !entry->History->IsAtSavedPoint());
     return ok;
+}
+
+bool RobloxFilePreviewController::ApplyHistory(bool redo) {
+    Entry* entry = ActiveEntry();
+    return entry != nullptr && ApplyHistoryForFile(entry->File.get(), redo);
+}
+
+void RobloxFilePreviewController::NotifyFileMutated(Roblox::RobloxFile* file, Roblox::Instance* editedInstance) {
+    Entry* entry = EntryFor(file);
+    if (entry == nullptr)
+        return;
+    if (editedInstance != nullptr)
+        mExplorer->RefreshInstanceLabel(editedInstance);
+    else
+        mExplorer->RefreshFileNode(file);
+    mProperties->Refresh();
+    SetDirty(file, entry->History ? !entry->History->IsAtSavedPoint() : true);
+}
+
+void RobloxFilePreviewController::PrepareSubtreeRemoval(Roblox::Instance* subtreeRoot) {
+    if (subtreeRoot == nullptr)
+        return;
+    mExplorer->CloseSourceEditorsUnder(subtreeRoot);
+    mProperties->SetInstances({});
+    mPropertiesDock->setWindowTitle(PropertiesCaptionFor({}));
+}
+
+bool RobloxFilePreviewController::SaveFileNoPrompt(Roblox::RobloxFile* file, std::string* errorOut) {
+    Entry* entry = EntryFor(file);
+    if (entry == nullptr) {
+        if (errorOut != nullptr)
+            *errorOut = "Preview file is not open.";
+        return false;
+    }
+    if (!entry->Save) {
+        if (errorOut != nullptr)
+            *errorOut = "\"" + entry->Title.toStdString() + "\" has no save destination.";
+        return false;
+    }
+    std::vector<unsigned char> bytes;
+    if (entry->File->Save(bytes) != Roblox::FileResponse::Success) {
+        if (errorOut != nullptr)
+            *errorOut = "Could not serialize \"" + entry->Title.toStdString() + "\": " + entry->File->GetLastError();
+        return false;
+    }
+    if (!entry->Save(bytes)) {
+        if (errorOut != nullptr)
+            *errorOut = "Failed to save \"" + entry->Title.toStdString() + "\".";
+        return false;
+    }
+    entry->History->MarkSaved();
+    SetDirty(entry->File.get(), false);
+    return true;
+}
+
+bool RobloxFilePreviewController::CloseFileNoPrompt(Roblox::RobloxFile* file, bool discardChanges,
+                                                    std::string* errorOut) {
+    Entry* entry = EntryFor(file);
+    if (entry == nullptr) {
+        if (errorOut != nullptr)
+            *errorOut = "Preview file is not open.";
+        return false;
+    }
+    if (!discardChanges) {
+        if (mExplorer->HasUnappliedSourceEditsUnder(file)) {
+            if (errorOut != nullptr)
+                *errorOut = "Preview file has script editors with unapplied changes. Apply them first or pass discard_changes=true.";
+            return false;
+        }
+        if (entry->Dirty) {
+            if (errorOut != nullptr)
+                *errorOut = "Preview file has unsaved changes. Save first or pass discard_changes=true.";
+            return false;
+        }
+    }
+    mExplorer->CloseSourceEditorsUnder(file);
+    mExplorer->RemoveFile(file);
+    std::erase_if(mFiles, [file](const auto& e) { return e->File.get() == file; });
+    emit FileStateChanged();
+    return true;
 }
 
 bool RobloxFilePreviewController::ConfirmCloseEntry(Entry& entry) {

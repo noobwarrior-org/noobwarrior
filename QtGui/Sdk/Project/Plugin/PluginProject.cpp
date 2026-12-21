@@ -29,18 +29,21 @@
 using namespace NoobWarrior;
 
 PluginProject::PluginProject(const std::string& path) {
+    if (!path.empty() && path != ":memory:")
+        mFilePath = std::filesystem::path(path);
     VirtualFileSystem::Response res = VirtualFileSystem::New(&mVfs, path);
     if (res != VirtualFileSystem::Response::Success) {
-        // idk do something
+        mVfs = nullptr;
     }
 }
 
 PluginProject::~PluginProject() {
-    VirtualFileSystem::Free(mVfs);
+    if (mVfs != nullptr)
+        VirtualFileSystem::Free(mVfs);
 }
 
 bool PluginProject::Fail() {
-    return mVfs->Fail();
+    return mVfs == nullptr || mVfs->Fail();
 }
 
 QString PluginProject::GetFailMsg() {
@@ -56,6 +59,13 @@ QString PluginProject::GetSaveFailMsg() {
 }
 
 QString PluginProject::GetTitle() {
+    if (!mFilePath.empty()) {
+        std::string name = mFilePath.filename().string();
+        if (name.empty())
+            name = mFilePath.parent_path().filename().string();
+        if (!name.empty())
+            return QString::fromStdString(name);
+    }
     return "Plugin";
 }
 
@@ -68,7 +78,7 @@ bool PluginProject::IsDirty() {
 }
 
 std::filesystem::path PluginProject::GetFilePath() {
-    return {};
+    return mFilePath;
 }
 
 bool PluginProject::Save() {

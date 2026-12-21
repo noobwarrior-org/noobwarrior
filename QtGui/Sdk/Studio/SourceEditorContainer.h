@@ -39,6 +39,7 @@ public:
     bool IsDirty() const;
     void ForceClose();
     void SetBaseTitle(const QString& title);
+    QString GetBaseTitle() const { return mBaseTitle; }
 
     CodeEditorWidget* Editor;
     QPushButton* ApplyButton;

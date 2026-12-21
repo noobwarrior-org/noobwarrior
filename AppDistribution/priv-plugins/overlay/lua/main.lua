@@ -251,3 +251,236 @@ emu:AddHandler("/emu/v1/overlay/prefs", function(req)
 
     send_json(req, 200, read_prefs())
 end)
+
+-- =============================================================================
+-- Live in-game MCP bridge (Studio & headless servers running NoobWarriorOverlay)
+-- =============================================================================
+local live_mcp_servers = {}
+local pending_mcp_replies = {}
+local next_mcp_job_id = 1
+local LIVE_SERVER_TTL = 15
+local PENDING_JOB_TTL = 15
+
+local function sweep_live_mcp(now)
+    for sid, entry in pairs(live_mcp_servers) do
+        if (now - entry.last_seen) > LIVE_SERVER_TTL then
+            for _, job in ipairs(entry.jobs) do
+                local pending = pending_mcp_replies[job.Id]
+                if pending then
+                    pending_mcp_replies[job.Id] = nil
+                    pcall(pending.reply, {
+                        IsError = true,
+                        Text = "Game server '" .. sid .. "' stopped polling before running the job.",
+                    })
+                end
+            end
+            live_mcp_servers[sid] = nil
+        end
+    end
+    for jid, pending in pairs(pending_mcp_replies) do
+        if (now - pending.created_at) > PENDING_JOB_TTL then
+            pending_mcp_replies[jid] = nil
+            pcall(pending.reply, {
+                IsError = true,
+                Text = "Timed out waiting for game server '" .. tostring(pending.server_id) .. "' to respond.",
+            })
+        end
+    end
+end
+
+local function fail_all_pending_mcp(reason)
+    for jid, pending in pairs(pending_mcp_replies) do
+        pending_mcp_replies[jid] = nil
+        pcall(pending.reply, { IsError = true, Text = reason })
+    end
+    live_mcp_servers = {}
+end
+
+emu.PreStop:Connect(function()
+    fail_all_pending_mcp("Server emulator stopped while waiting for the game server.")
+end)
+
+local function pick_live_server(args)
+    local now = os.time()
+    sweep_live_mcp(now)
+    if type(args.server_id) == "string" and #args.server_id > 0 then
+        return live_mcp_servers[args.server_id]
+    end
+    local want_place = type(args.place_id) == "number" and math.floor(args.place_id) or nil
+    local best = nil
+    for _, entry in pairs(live_mcp_servers) do
+        if want_place == nil or entry.place_id == want_place then
+            if best == nil or entry.last_seen > best.last_seen then
+                best = entry
+            end
+        end
+    end
+    return best
+end
+
+local function dispatch_live_job(action, args, reply)
+    local srv = pick_live_server(args)
+    if not srv then
+        reply({
+            IsError = true,
+            Text = "No live Roblox game server is currently connected to the overlay MCP bridge.",
+        })
+        return
+    end
+    local job_id = "mcp-" .. tostring(next_mcp_job_id)
+    next_mcp_job_id = next_mcp_job_id + 1
+    pending_mcp_replies[job_id] = {
+        reply = reply,
+        server_id = srv.server_id,
+        created_at = os.time(),
+    }
+    table.insert(srv.jobs, {
+        Id = job_id,
+        Action = action,
+        Args = args,
+    })
+end
+
+emu:AddHandler("/emu/v1/overlay/mcp/poll", function(req)
+    if not require_loopback(req) then return end
+    if req.Method ~= "POST" then
+        req:SendError(405, "Method Not Allowed")
+        return
+    end
+    local body = parse_json_body(req)
+    if not body or type(body.ServerId) ~= "string" or #body.ServerId == 0 then
+        req:SendError(400, "Missing ServerId")
+        return
+    end
+
+    local now = os.time()
+    sweep_live_mcp(now)
+
+    local sid = body.ServerId
+    local entry = live_mcp_servers[sid]
+    if not entry then
+        entry = { server_id = sid, jobs = {} }
+        live_mcp_servers[sid] = entry
+    end
+    entry.place_id = tonumber(body.PlaceId) or 0
+    entry.job_id = tostring(body.JobId or "")
+    entry.players = type(body.Players) == "table" and body.Players or {}
+    entry.last_seen = now
+
+    local jobs = entry.jobs
+    entry.jobs = {}
+    send_json(req, 200, { Jobs = jobs })
+end)
+
+emu:AddHandler("/emu/v1/overlay/mcp/result", function(req)
+    if not require_loopback(req) then return end
+    if req.Method ~= "POST" then
+        req:SendError(405, "Method Not Allowed")
+        return
+    end
+    local body = parse_json_body(req)
+    if not body or type(body.Id) ~= "string" then
+        req:SendError(400, "Missing Id")
+        return
+    end
+
+    local pending = pending_mcp_replies[body.Id]
+    if pending then
+        pending_mcp_replies[body.Id] = nil
+        if body.Ok == false then
+            pending.reply({
+                IsError = true,
+                Text = tostring(body.Error or "Game server job failed."),
+            })
+        else
+            pending.reply({
+                IsError = false,
+                Text = json.stringify(body.Data or {}),
+                StructuredContent = body.Data or {},
+            })
+        end
+    end
+    send_json(req, 200, { Ok = true })
+end)
+
+if mcp ~= nil then
+    mcp.RegisterTool({
+        Name = "game_list_live_servers",
+        Description = "Lists running Roblox game servers currently connected to the live overlay MCP bridge.",
+        InputSchema = { type = "object", properties = {} },
+        Annotations = { ReadOnlyHint = true, IdempotentHint = true },
+        Handler = function()
+            sweep_live_mcp(os.time())
+            local list = {}
+            for _, entry in pairs(live_mcp_servers) do
+                table.insert(list, {
+                    server_id = entry.server_id,
+                    place_id = entry.place_id,
+                    job_id = entry.job_id,
+                    players = entry.players,
+                    last_seen = entry.last_seen,
+                })
+            end
+            return { servers = list }
+        end,
+    })
+
+    mcp.RegisterTool({
+        Name = "game_eval_luau",
+        Description = "Evaluates a Luau snippet inside a running Roblox game server via the live overlay bridge.",
+        InputSchema = {
+            type = "object",
+            properties = {
+                code = { type = "string", description = "Luau source code to execute on the game server." },
+                server_id = { type = "string", description = "Optional server_id from game_list_live_servers." },
+                place_id = { type = "integer", description = "Optional place_id filter when multiple servers are running." },
+            },
+            required = { "code" },
+        },
+        Annotations = { DestructiveHint = true },
+        Async = true,
+        Handler = function(args, reply)
+            if type(args.code) ~= "string" or #args.code == 0 then
+                reply({ IsError = true, Text = "Missing required string parameter 'code'." })
+                return
+            end
+            dispatch_live_job("eval", args, reply)
+        end,
+    })
+
+    mcp.RegisterTool({
+        Name = "game_get_players",
+        Description = "Returns live player info (positions, health, team, user IDs) from a running Roblox game server.",
+        InputSchema = {
+            type = "object",
+            properties = {
+                server_id = { type = "string", description = "Optional server_id from game_list_live_servers." },
+                place_id = { type = "integer", description = "Optional place_id filter." },
+            },
+        },
+        Annotations = { ReadOnlyHint = true, IdempotentHint = true },
+        Async = true,
+        Handler = function(args, reply)
+            dispatch_live_job("players", args, reply)
+        end,
+    })
+
+    mcp.RegisterTool({
+        Name = "game_inspect_instance",
+        Description = "Inspects a live Instance and its children inside a running Roblox game server's DataModel.",
+        InputSchema = {
+            type = "object",
+            properties = {
+                path = { type = "string", description = "Instance path like 'Workspace' or 'Workspace/Baseplate' (empty = DataModel)." },
+                max_depth = { type = "integer", default = 2, description = "Traversal depth (0-6)." },
+                server_id = { type = "string", description = "Optional server_id from game_list_live_servers." },
+                place_id = { type = "integer", description = "Optional place_id filter." },
+            },
+        },
+        Annotations = { ReadOnlyHint = true, IdempotentHint = true },
+        Async = true,
+        Handler = function(args, reply)
+            dispatch_live_job("inspect", args, reply)
+        end,
+    })
+end

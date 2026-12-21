@@ -29,8 +29,10 @@
 #include <QDockWidget>
 #include <QMainWindow>
 
+#include <filesystem>
 #include <functional>
 #include <memory>
+#include <string>
 #include <vector>
 
 #include "ExplorerWidget.h"
@@ -49,11 +51,29 @@ bool IsPreviewableAssetType(Roblox::AssetType type);
 class RobloxFilePreviewController : public QObject {
     Q_OBJECT
 public:
+    struct PreviewFileInfo {
+        QString Key;
+        QString Title;
+        Roblox::RobloxFile* File { nullptr };
+        ChangeHistory* History { nullptr };
+        bool Dirty { false };
+        bool CanSave { false };
+        bool Active { false };
+    };
+
     explicit RobloxFilePreviewController(QMainWindow* host);
 
     bool LoadFile(const QString& key, const QString& title, const std::vector<unsigned char>& data,
                   std::function<bool(const std::vector<unsigned char>&)> save,
                   AssetDataResolver resolver);
+    bool LoadFileNoPrompt(const QString& key, const QString& title, const std::vector<unsigned char>& data,
+                          std::function<bool(const std::vector<unsigned char>&)> save,
+                          AssetDataResolver resolver, std::string* errorOut = nullptr);
+    bool OpenLocalFileNoPrompt(const std::filesystem::path& path, std::string* errorOut = nullptr);
+    bool OpenDatabaseAssetNoPrompt(std::function<EmuDb*()> dbGetter, int64_t assetId,
+                                   std::string* errorOut = nullptr);
+
+    std::vector<PreviewFileInfo> GetOpenFiles() const;
 
     bool HasFiles() const { return !mFiles.empty(); }
     bool CanSaveAny() const;
@@ -63,6 +83,8 @@ public:
 
     bool SaveFile(Roblox::RobloxFile* file);
     bool CloseFile(Roblox::RobloxFile* file);
+    bool SaveFileNoPrompt(Roblox::RobloxFile* file, std::string* errorOut = nullptr);
+    bool CloseFileNoPrompt(Roblox::RobloxFile* file, bool discardChanges, std::string* errorOut = nullptr);
 
     void OpenFromDatabasePrompt();
     void OpenFromFilePrompt();
@@ -77,6 +99,9 @@ public:
     bool HasFocus() const;
     ChangeHistory* ActiveChangeHistory();
     bool ApplyHistory(bool redo);
+    bool ApplyHistoryForFile(Roblox::RobloxFile* file, bool redo);
+    void NotifyFileMutated(Roblox::RobloxFile* file, Roblox::Instance* editedInstance = nullptr);
+    void PrepareSubtreeRemoval(Roblox::Instance* subtreeRoot);
 signals:
     void FileStateChanged(); // load/close/save/dirty, hosts refresh menu enablement
 private:

@@ -46,9 +46,12 @@ public:
 
     bool Save() override;
 
+    VirtualFileSystem* GetVfs() const { return mVfs; }
+
     void OnShown() override;
     void OnHidden() override;
 protected:
-    VirtualFileSystem* mVfs;
+    std::filesystem::path mFilePath;
+    VirtualFileSystem* mVfs { nullptr };
 };
 }

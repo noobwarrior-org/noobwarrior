@@ -45,7 +45,7 @@ TEST(PluginPermission, NamesRoundTrip) {
         EXPECT_EQ(PermissionFromName(info.Name), info.Value);
         EXPECT_EQ(GetPermissionInfo(info.Value).Name, info.Name);
     }
-    EXPECT_EQ(static_cast<size_t>(Permission::AudioRecord) + 1, kPermissions.size());
+    EXPECT_EQ(static_cast<size_t>(Permission::Mcp) + 1, kPermissions.size());
     EXPECT_FALSE(PermissionFromName("database").has_value());
 }
 

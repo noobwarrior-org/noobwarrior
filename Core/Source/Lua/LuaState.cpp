@@ -55,6 +55,9 @@
 #include <NoobWarrior/Console/Command/FuncCommand.h>
 #include <NoobWarrior/ScreenRecord.h>
 #include <NoobWarrior/SystemStatus.h>
+#include <NoobWarrior/Mcp/McpServer.h>
+
+#include "../algorithm/base64.h"
 
 #include <lua.h>
 #include <luacode.h>
@@ -78,6 +81,7 @@
 #include <stdexcept>
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <condition_variable>
 #include <fstream>
 #include <iterator>
@@ -379,7 +383,8 @@ int LuaState::Open() {
         "OsShell", Permission::OsShell,
         "NoobShell", Permission::NoobShell,
         "ScreenRecord", Permission::ScreenRecord,
-        "AudioRecord", Permission::AudioRecord
+        "AudioRecord", Permission::AudioRecord,
+        "Mcp", Permission::Mcp
     );
 
     auto scriptType = new_usertype<LuaScript>("Script", sol::no_constructor);
@@ -2536,15 +2541,354 @@ int LuaState::Open() {
     set("url", urlLib);
 
     sol::table osTbl = (*this)["os"];
-    osTbl.set_function("Screenshot", [](sol::table opts) {
-        auto filePath = opts.get_or<std::string>("FilePath", "");
-        
-        if (filePath.empty()) {
+    osTbl.set_function("Screenshot", [](sol::this_state state, sol::optional<sol::table> opts) -> sol::object {
+        std::string filePath;
+        if (opts)
+            filePath = opts->get_or<std::string>("FilePath", "");
+        std::optional<Screenshot> shot = CaptureScreen({ .Destintation = filePath });
+        if (!shot.has_value() || shot->Pixels.empty())
+            return sol::lua_nil;
 
+        static constexpr unsigned char kPngSig[8] = { 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A };
+        if (shot->Pixels.size() >= sizeof(kPngSig) &&
+            std::memcmp(shot->Pixels.data(), kPngSig, sizeof(kPngSig)) == 0) {
+            return sol::make_object(state, std::string(shot->Pixels.begin(), shot->Pixels.end()));
         }
-        CaptureScreen({ .Destintation = filePath });
-        return sol::lua_nil;
+
+        if (shot->Width == 0 || shot->Height == 0 ||
+            shot->Pixels.size() < shot->Width * shot->Height * 4) {
+            return sol::lua_nil;
+        }
+        Render::Image img;
+        img.Width = static_cast<int>(shot->Width);
+        img.Height = static_cast<int>(shot->Height);
+        img.Pixels.assign(shot->Pixels.begin(), shot->Pixels.begin() + static_cast<std::ptrdiff_t>(shot->Width * shot->Height * 4));
+        std::vector<unsigned char> png = img.EncodePng();
+        if (png.empty())
+            return sol::lua_nil;
+        return sol::make_object(state, std::string(png.begin(), png.end()));
     });
+
+    // Model Context Protocol (MCP) server extensibility for plugins.
+    {
+        using json = nlohmann::json;
+
+        struct TimeLimitGuard {
+            LuaState *State;
+            TimeLimitGuard(LuaState *s, std::chrono::milliseconds limit) : State(s) { State->SetTimeLimit(limit); }
+            ~TimeLimitGuard() { State->ClearTimeLimit(); }
+        };
+
+        auto jsonToLua = std::make_shared<std::function<sol::object(lua_State *, const json &)>>();
+        *jsonToLua = [jsonToLua](lua_State *L, const json &j) -> sol::object {
+            sol::state_view lua(L);
+            if (j.is_null())
+                return sol::lua_nil;
+            if (j.is_boolean())
+                return sol::make_object(L, j.get<bool>());
+            if (j.is_number_integer())
+                return sol::make_object(L, static_cast<double>(j.get<int64_t>()));
+            if (j.is_number_unsigned())
+                return sol::make_object(L, static_cast<double>(j.get<uint64_t>()));
+            if (j.is_number_float())
+                return sol::make_object(L, j.get<double>());
+            if (j.is_string())
+                return sol::make_object(L, j.get<std::string>());
+            if (j.is_array()) {
+                sol::table tbl = lua.create_table();
+                int idx = 1;
+                for (const json &elem : j)
+                    tbl[idx++] = (*jsonToLua)(L, elem);
+                return tbl;
+            }
+            if (j.is_object()) {
+                sol::table tbl = lua.create_table();
+                for (const auto &[k, v] : j.items())
+                    tbl[k] = (*jsonToLua)(L, v);
+                return tbl;
+            }
+            return sol::lua_nil;
+        };
+
+        auto luaToJson = std::make_shared<std::function<json(const sol::object &, int)>>();
+        *luaToJson = [luaToJson](const sol::object &obj, int depth) -> json {
+            if (depth > 32)
+                return nullptr;
+            switch (obj.get_type()) {
+            case sol::type::lua_nil:
+            case sol::type::none:
+                return nullptr;
+            case sol::type::boolean:
+                return obj.as<bool>();
+            case sol::type::number: {
+                double d = obj.as<double>();
+                double whole = 0.0;
+                if (std::modf(d, &whole) == 0.0 && std::abs(d) < 9007199254740992.0)
+                    return static_cast<int64_t>(d);
+                return d;
+            }
+            case sol::type::string:
+                return obj.as<std::string>();
+            case sol::type::table: {
+                sol::table tbl = obj.as<sol::table>();
+                size_t count = 0;
+                size_t maxIntKey = 0;
+                bool allContiguousArray = true;
+                tbl.for_each([&](const sol::object &k, const sol::object &) {
+                    ++count;
+                    if (k.get_type() == sol::type::number) {
+                        double d = k.as<double>();
+                        double whole = 0.0;
+                        if (std::modf(d, &whole) == 0.0 && d >= 1.0 && d <= 1e9) {
+                            maxIntKey = std::max<size_t>(maxIntKey, static_cast<size_t>(d));
+                            return;
+                        }
+                    }
+                    allContiguousArray = false;
+                });
+                if (count > 0 && allContiguousArray && maxIntKey == count) {
+                    json arr = json::array();
+                    for (size_t i = 1; i <= count; ++i)
+                        arr.push_back((*luaToJson)(tbl[i], depth + 1));
+                    return arr;
+                }
+                json out = json::object();
+                tbl.for_each([&](const sol::object &k, const sol::object &v) {
+                    std::string key;
+                    if (k.get_type() == sol::type::string)
+                        key = k.as<std::string>();
+                    else if (k.get_type() == sol::type::number)
+                        key = std::to_string(k.as<int64_t>());
+                    else
+                        return;
+                    out[std::move(key)] = (*luaToJson)(v, depth + 1);
+                });
+                return out;
+            }
+            default:
+                return nullptr;
+            }
+        };
+
+        auto parseImageEntry = [](const sol::table &imgTbl) -> std::optional<McpImageContent> {
+            std::string mime = imgTbl.get_or<std::string>("MimeType", "image/png");
+            if (sol::optional<std::string> raw = imgTbl["DataBytes"]; raw.has_value()) {
+                std::string b64 = raw->empty()
+                                      ? std::string()
+                                      : base64_encode(reinterpret_cast<const unsigned char *>(raw->data()),
+                                                      static_cast<unsigned int>(raw->size()));
+                return McpImageContent { std::move(b64), std::move(mime) };
+            }
+            if (sol::optional<std::string> data = imgTbl["Data"]; data.has_value())
+                return McpImageContent { std::move(*data), std::move(mime) };
+            return std::nullopt;
+        };
+
+        auto luaObjToToolResult = [luaToJson, parseImageEntry](const sol::object &ret) -> McpToolResult {
+            if (ret.get_type() == sol::type::lua_nil || ret.get_type() == sol::type::none)
+                return McpToolResult::Ok("OK");
+            if (ret.get_type() == sol::type::string)
+                return McpToolResult::Ok(ret.as<std::string>());
+            if (ret.get_type() == sol::type::table) {
+                sol::table tbl = ret.as<sol::table>();
+                const bool isStructuredResult =
+                    tbl["Text"].valid() || tbl["IsError"].valid() || tbl["StructuredContent"].valid() ||
+                    tbl["Images"].valid() || tbl["Image"].valid();
+                if (isStructuredResult) {
+                    McpToolResult out {};
+                    out.IsError = tbl.get_or("IsError", false);
+                    out.Text = tbl.get_or<std::string>("Text", "");
+                    if (sol::object sc = tbl["StructuredContent"]; sc.valid() && sc.get_type() != sol::type::lua_nil)
+                        out.StructuredContent = (*luaToJson)(sc, 0);
+                    if (sol::optional<sol::table> singleImg = tbl["Image"]; singleImg.has_value()) {
+                        if (auto img = parseImageEntry(*singleImg); img.has_value())
+                            out.Images.push_back(std::move(*img));
+                    }
+                    if (sol::optional<sol::table> imgs = tbl["Images"]; imgs.has_value()) {
+                        for (size_t i = 1; i <= imgs->size(); ++i) {
+                            sol::object item = (*imgs)[i];
+                            if (item.get_type() == sol::type::table) {
+                                if (auto img = parseImageEntry(item.as<sol::table>()); img.has_value())
+                                    out.Images.push_back(std::move(*img));
+                            }
+                        }
+                    }
+                    if (out.Text.empty() && out.Images.empty() && out.StructuredContent.has_value())
+                        out.Text = out.StructuredContent->dump(2);
+                    return out;
+                }
+                return McpToolResult::OkJson((*luaToJson)(ret, 0));
+            }
+            return McpToolResult::OkJson((*luaToJson)(ret, 0));
+        };
+
+        sol::table mcpLib = create_table();
+        mcpLib.set_function("IsRunning", [this]() -> bool {
+            McpServer *mcp = mCore->GetMcpServer();
+            return mcp != nullptr && mcp->IsRunning();
+        });
+        mcpLib.set_function("GetToolCount", [this]() -> size_t {
+            McpServer *mcp = mCore->GetMcpServer();
+            return mcp != nullptr ? mcp->GetToolCount() : 0;
+        });
+        mcpLib.set_function("GetResourceCount", [this]() -> size_t {
+            McpServer *mcp = mCore->GetMcpServer();
+            return mcp != nullptr ? mcp->GetResourceCount() : 0;
+        });
+        mcpLib.set_function("HasTool", [this](const std::string &name) -> bool {
+            McpServer *mcp = mCore->GetMcpServer();
+            return mcp != nullptr && mcp->HasTool(name);
+        });
+        mcpLib.set_function("HasResource", [this](const std::string &uri) -> bool {
+            McpServer *mcp = mCore->GetMcpServer();
+            return mcp != nullptr && mcp->HasResource(uri);
+        });
+        mcpLib.set_function("RegisterTool", [this, jsonToLua, luaToJson, luaObjToToolResult](sol::this_state state, sol::table def) {
+            McpServer *mcp = mCore->GetMcpServer();
+            if (mcp == nullptr)
+                luaL_error(state, "mcp.RegisterTool: MCP server is not initialized");
+
+            std::string name = def.get_or<std::string>("Name", "");
+            if (name.empty())
+                luaL_error(state, "mcp.RegisterTool: 'Name' must be a non-empty string");
+
+            sol::object handlerObj = def["Handler"];
+            if (handlerObj.get_type() != sol::type::function)
+                luaL_error(state, "mcp.RegisterTool: 'Handler' must be a function");
+
+            const EnvOwner caller = GetEnvOwner(CallingLuaEnv(state));
+            const void *owner = caller.Owner;
+            const bool canOverwriteAny = caller.Host || (caller.Owner != nullptr && caller.Owner->IsPrivileged());
+            if (mcp->HasTool(name) && !canOverwriteAny && mcp->GetToolOwner(name) != owner)
+                luaL_error(state, "mcp.RegisterTool: cannot overwrite MCP tool '%s' owned by another component", name.c_str());
+
+            McpToolDef toolDef;
+            toolDef.Name = name;
+            toolDef.Description = def.get_or<std::string>("Description", "");
+            toolDef.Owner = owner;
+
+            if (sol::object schemaObj = def["InputSchema"]; schemaObj.valid() && schemaObj.get_type() == sol::type::table) {
+                json schema = (*luaToJson)(schemaObj, 0);
+                if (schema.is_object())
+                    toolDef.InputSchema = std::move(schema);
+            }
+            if (!toolDef.InputSchema.is_object())
+                toolDef.InputSchema = json { { "type", "object" }, { "properties", json::object() } };
+
+            if (sol::optional<sol::table> ann = def["Annotations"]; ann.has_value()) {
+                toolDef.Annotations.ReadOnlyHint = ann->get_or("ReadOnlyHint", false);
+                toolDef.Annotations.DestructiveHint = ann->get_or("DestructiveHint", false);
+                toolDef.Annotations.IdempotentHint = ann->get_or("IdempotentHint", false);
+                toolDef.Annotations.OpenWorldHint = ann->get_or("OpenWorldHint", false);
+            }
+
+            auto fn = std::make_shared<sol::protected_function>(handlerObj.as<sol::protected_function>());
+            const bool isAsync = def.get_or("Async", false);
+            if (isAsync) {
+                toolDef.AsyncHandler = [this, fn, jsonToLua, luaObjToToolResult](const json &args, McpToolReplyFn reply) {
+                    auto replyPtr = std::make_shared<McpToolReplyFn>(std::move(reply));
+                    sol::state_view lua(lua_state());
+                    sol::object luaArgs = (*jsonToLua)(lua_state(), args);
+                    sol::object replyFn = sol::make_object(lua_state(),
+                        [replyPtr, luaObjToToolResult](sol::object resultObj) {
+                            (*replyPtr)(luaObjToToolResult(resultObj));
+                        });
+                    TimeLimitGuard guard(this, std::chrono::seconds(10));
+                    sol::protected_function_result r = (*fn)(luaArgs, replyFn);
+                    if (!r.valid()) {
+                        sol::error err = r;
+                        (*replyPtr)(McpToolResult::Error(err.what()));
+                    }
+                };
+            } else {
+                toolDef.Handler = [this, fn, jsonToLua, luaObjToToolResult](const json &args) -> McpToolResult {
+                    sol::object luaArgs = (*jsonToLua)(lua_state(), args);
+                    TimeLimitGuard guard(this, std::chrono::seconds(10));
+                    sol::protected_function_result r = (*fn)(luaArgs);
+                    if (!r.valid()) {
+                        sol::error err = r;
+                        return McpToolResult::Error(err.what());
+                    }
+                    if (r.return_count() == 0)
+                        return McpToolResult::Ok("OK");
+                    return luaObjToToolResult(r.get<sol::object>(0));
+                };
+            }
+
+            mcp->RegisterTool(std::move(toolDef));
+        });
+        mcpLib.set_function("UnregisterTool", [this](sol::this_state state, const std::string &name) -> bool {
+            McpServer *mcp = mCore->GetMcpServer();
+            if (mcp == nullptr || !mcp->HasTool(name))
+                return false;
+            const EnvOwner caller = GetEnvOwner(CallingLuaEnv(state));
+            const bool canRemoveAny = caller.Host || (caller.Owner != nullptr && caller.Owner->IsPrivileged());
+            if (!canRemoveAny && mcp->GetToolOwner(name) != caller.Owner)
+                luaL_error(state, "mcp.UnregisterTool: cannot unregister MCP tool '%s' owned by another component", name.c_str());
+            mcp->UnregisterTool(name);
+            return true;
+        });
+        mcpLib.set_function("RegisterResource", [this](sol::this_state state, sol::table def) {
+            McpServer *mcp = mCore->GetMcpServer();
+            if (mcp == nullptr)
+                luaL_error(state, "mcp.RegisterResource: MCP server is not initialized");
+
+            std::string uri = def.get_or<std::string>("Uri", "");
+            if (uri.empty())
+                luaL_error(state, "mcp.RegisterResource: 'Uri' must be a non-empty string");
+
+            sol::object handlerObj = def["Handler"];
+            if (handlerObj.get_type() != sol::type::function)
+                luaL_error(state, "mcp.RegisterResource: 'Handler' must be a function");
+
+            const EnvOwner caller = GetEnvOwner(CallingLuaEnv(state));
+            const void *owner = caller.Owner;
+            const bool canOverwriteAny = caller.Host || (caller.Owner != nullptr && caller.Owner->IsPrivileged());
+            if (mcp->HasResource(uri) && !canOverwriteAny && mcp->GetResourceOwner(uri) != owner)
+                luaL_error(state, "mcp.RegisterResource: cannot overwrite MCP resource '%s' owned by another component", uri.c_str());
+
+            auto fn = std::make_shared<sol::protected_function>(handlerObj.as<sol::protected_function>());
+            McpResourceDef resDef;
+            resDef.Uri = uri;
+            resDef.Name = def.get_or<std::string>("Name", uri);
+            resDef.Description = def.get_or<std::string>("Description", "");
+            resDef.MimeType = def.get_or<std::string>("MimeType", "application/json");
+            resDef.Owner = owner;
+            resDef.Handler = [this, fn]() -> std::optional<std::string> {
+                TimeLimitGuard guard(this, std::chrono::seconds(10));
+                sol::protected_function_result r = (*fn)();
+                if (!r.valid()) {
+                    sol::error err = r;
+                    throw std::runtime_error(err.what());
+                }
+                if (r.return_count() == 0)
+                    return std::nullopt;
+                sol::object v = r.get<sol::object>(0);
+                if (v.get_type() == sol::type::lua_nil || v.get_type() == sol::type::none)
+                    return std::nullopt;
+                if (v.get_type() == sol::type::string)
+                    return v.as<std::string>();
+                sol::protected_function stringify = (*this)["json"]["stringify"];
+                auto enc = stringify(v);
+                if (enc.valid() && enc.get_type() == sol::type::string)
+                    return enc.get<std::string>();
+                return std::nullopt;
+            };
+            mcp->RegisterResource(std::move(resDef));
+        });
+        mcpLib.set_function("UnregisterResource", [this](sol::this_state state, const std::string &uri) -> bool {
+            McpServer *mcp = mCore->GetMcpServer();
+            if (mcp == nullptr || !mcp->HasResource(uri))
+                return false;
+            const EnvOwner caller = GetEnvOwner(CallingLuaEnv(state));
+            const bool canRemoveAny = caller.Host || (caller.Owner != nullptr && caller.Owner->IsPrivileged());
+            if (!canRemoveAny && mcp->GetResourceOwner(uri) != caller.Owner)
+                luaL_error(state, "mcp.UnregisterResource: cannot unregister MCP resource '%s' owned by another component", uri.c_str());
+            mcp->UnregisterResource(uri);
+            return true;
+        });
+        set("mcp", mcpLib);
+    }
 
     set("loadstring", [this](sol::this_state state, const std::string &src, sol::optional<std::string> chunkName) -> std::tuple<sol::object, sol::object> {
         sol::load_result res = load(src, chunkName.value_or("=loadstring"), sol::load_mode::text);
@@ -2618,6 +2962,10 @@ int LuaState::Open() {
         { "core", "DeleteTask", Permission::NoobShell },
         { "core", "RunTask", Permission::NoobShell },
         { "os", "Screenshot", Permission::ScreenRecord },
+        { "mcp", "RegisterTool", Permission::Mcp },
+        { "mcp", "UnregisterTool", Permission::Mcp },
+        { "mcp", "RegisterResource", Permission::Mcp },
+        { "mcp", "UnregisterResource", Permission::Mcp },
     };
     for (const GatedApi &gated : kGatedApis) {
         sol::object tbl = (*this)[gated.Table];
@@ -2902,7 +3250,7 @@ void LuaState::SealPluginGlobals() {
 
     static constexpr const char *kLibraries[] {
         "string", "table", "math", "os", "coroutine", "utf8", "bit32", "buffer", "debug", "vector",
-        "core", "reg", "url", "hash", "crypto", "lhp", "lang", "render", "json", "serpent",
+        "core", "reg", "url", "hash", "crypto", "lhp", "lang", "render", "mcp", "json", "serpent",
     };
     for (const char *name : kLibraries) {
         sol::object lib = globals()[name];

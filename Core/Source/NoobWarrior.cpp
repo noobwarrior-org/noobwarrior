@@ -205,11 +205,12 @@ Core::Core(Init init) :
     if (mInit.AutocreateCert)
         AutocreateCert();
 
-    // Before the plugins run, so their autorun scripts can already send email.
+    // Before the plugins run, so their autorun scripts can already send email, render, or register MCP tools.
     mEmailSender = new EmailSender(this);
     // Likewise for rendering, and before any database writes a plugin makes, which can queue
     // automatic thumbnails.
     mRenderService = new Render::RenderService(this);
+    mMcpServer = new McpServer(this);
 
     if (mInit.LoadPlugins)
         GetPluginManager()->ExecutePlugins();
@@ -219,7 +220,6 @@ Core::Core(Init init) :
         StartServerEmulator();
 
     mWebShell = new WebShell(this);
-    mMcpServer = new McpServer(this);
     if (mInit.AutoStartServerEmulator && GetRegistry() != nullptr &&
         GetRegistry()->GetKeyValue<bool>("mcp.enabled").value_or(false)) {
         mMcpServer->SetToken(GetRegistry()->GetKeyValue<std::string>("mcp.token").value_or(""));

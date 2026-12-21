@@ -2829,6 +2829,394 @@ TEST(McpServer, HttpTransportAndBearerAuth) {
     mcp.Stop();
 }
 
+TEST(McpServer, ExtendedCoreToolsAndImageResults) {
+    ASSERT_NE(sCore, nullptr);
+    McpServer *mcp = sCore->GetMcpServer();
+    ASSERT_NE(mcp, nullptr);
+
+    auto callTool = [&](const std::string &name, const nlohmann::json &args = nlohmann::json::object()) {
+        auto resp = mcp->HandleJsonRpc({
+            { "jsonrpc", "2.0" },
+            { "id", 100 },
+            { "method", "tools/call" },
+            { "params", { { "name", name }, { "arguments", args } } }
+        });
+        EXPECT_TRUE(resp.has_value());
+        return resp.value_or(nlohmann::json::object());
+    };
+
+    // Verify new core tools are registered
+    for (const char *toolName : {
+             "asset_search", "asset_get", "asset_list_versions",
+             "roblox_get_tree", "roblox_get_instance", "roblox_read_script",
+             "roblox_write_script", "roblox_set_property", "roblox_create_instance",
+             "roblox_destroy_instance", "engine_list", "engine_launch", "engine_stop",
+             "game_servers_list", "render_asset", "render_place", "render_avatar",
+             "logs_list", "logs_tail", "registry_list", "registry_set",
+             "plugin_list", "plugin_set_enabled" }) {
+        EXPECT_TRUE(mcp->HasTool(toolName)) << "Missing MCP tool: " << toolName;
+    }
+
+    // Secret registry key blocked on registry_get, protected key blocked on registry_set
+    auto secretResp = callTool("registry_get", { { "key", "mcp.token" } });
+    EXPECT_TRUE(secretResp["result"]["isError"].get<bool>());
+
+    auto protectedSetResp = callTool("registry_set", { { "key", "mcp.port" }, { "value", 12345 }, { "save", false } });
+    EXPECT_TRUE(protectedSetResp["result"]["isError"].get<bool>());
+
+    // Non-protected registry_set + registry_get + registry_list
+    auto setResp = callTool("registry_set", { { "key", "mcp_unit_test.flag" }, { "value", "ok" }, { "save", false } });
+    EXPECT_FALSE(setResp["result"]["isError"].get<bool>());
+    auto getResp = callTool("registry_get", { { "key", "mcp_unit_test.flag" } });
+    EXPECT_FALSE(getResp["result"]["isError"].get<bool>());
+    EXPECT_EQ(getResp["result"]["structuredContent"]["value"], "ok");
+
+    auto listRegResp = callTool("registry_list", { { "prefix", "mcp." } });
+    EXPECT_FALSE(listRegResp["result"]["isError"].get<bool>());
+    bool foundRedactedToken = false;
+    for (const auto &entry : listRegResp["result"]["structuredContent"]["keys"]) {
+        if (entry["key"] == "mcp.token") {
+            EXPECT_EQ(entry["value"], "<redacted>");
+            foundRedactedToken = true;
+        }
+    }
+    EXPECT_TRUE(foundRedactedToken);
+
+    // engine_list, game_servers_list, plugin_list, logs_list, logs_tail
+    EXPECT_FALSE(callTool("engine_list")["result"]["isError"].get<bool>());
+    EXPECT_FALSE(callTool("game_servers_list")["result"]["isError"].get<bool>());
+    EXPECT_FALSE(callTool("plugin_list")["result"]["isError"].get<bool>());
+    EXPECT_FALSE(callTool("logs_list")["result"]["isError"].get<bool>());
+    EXPECT_FALSE(callTool("logs_tail", { { "bytes", 256 } })["result"]["isError"].get<bool>());
+
+    // RobloxFile CRUD round-trip on a temporary XML place file
+    const std::filesystem::path tmpPlace = std::filesystem::temp_directory_path() / "nw_mcp_test_place.rbxlx";
+    {
+        std::ofstream f(tmpPlace);
+        f << R"(<roblox version="4"><Item class="Workspace"><Properties><string name="Name">Workspace</string></Properties></Item><Item class="ServerScriptService"><Properties><string name="Name">ServerScriptService</string></Properties></Item></roblox>)";
+    }
+
+    auto treeResp = callTool("roblox_get_tree", { { "file_path", tmpPlace.string() } });
+    ASSERT_FALSE(treeResp["result"]["isError"].get<bool>());
+    EXPECT_EQ(treeResp["result"]["structuredContent"]["tree"]["child_count"], 2);
+
+    auto createResp = callTool("roblox_create_instance", {
+        { "file_path", tmpPlace.string() },
+        { "parent_path", "ServerScriptService" },
+        { "class_name", "Script" },
+        { "name", "HelloScript" },
+        { "properties", { { "Source", "print('hello from mcp')" } } }
+    });
+    ASSERT_FALSE(createResp["result"]["isError"].get<bool>()) << createResp.dump();
+    EXPECT_EQ(createResp["result"]["structuredContent"]["path"], "ServerScriptService/HelloScript");
+
+    auto readScriptResp = callTool("roblox_read_script", {
+        { "file_path", tmpPlace.string() },
+        { "path", "ServerScriptService/HelloScript" }
+    });
+    ASSERT_FALSE(readScriptResp["result"]["isError"].get<bool>());
+    EXPECT_EQ(readScriptResp["result"]["structuredContent"]["source"], "print('hello from mcp')");
+
+    auto writeScriptResp = callTool("roblox_write_script", {
+        { "file_path", tmpPlace.string() },
+        { "path", "ServerScriptService/HelloScript" },
+        { "source", "print('updated')" },
+        { "disabled", true }
+    });
+    ASSERT_FALSE(writeScriptResp["result"]["isError"].get<bool>());
+
+    auto readScriptResp2 = callTool("roblox_read_script", {
+        { "file_path", tmpPlace.string() },
+        { "path", "ServerScriptService/HelloScript" }
+    });
+    ASSERT_FALSE(readScriptResp2["result"]["isError"].get<bool>());
+    EXPECT_EQ(readScriptResp2["result"]["structuredContent"]["source"], "print('updated')");
+    EXPECT_TRUE(readScriptResp2["result"]["structuredContent"]["disabled"].get<bool>());
+
+    auto setPropResp = callTool("roblox_set_property", {
+        { "file_path", tmpPlace.string() },
+        { "path", "ServerScriptService/HelloScript" },
+        { "property", "Name" },
+        { "value", "RenamedScript" }
+    });
+    ASSERT_FALSE(setPropResp["result"]["isError"].get<bool>());
+
+    auto instResp = callTool("roblox_get_instance", {
+        { "file_path", tmpPlace.string() },
+        { "path", "ServerScriptService/RenamedScript" }
+    });
+    ASSERT_FALSE(instResp["result"]["isError"].get<bool>());
+    EXPECT_EQ(instResp["result"]["structuredContent"]["name"], "RenamedScript");
+
+    auto destroyResp = callTool("roblox_destroy_instance", {
+        { "file_path", tmpPlace.string() },
+        { "path", "ServerScriptService/RenamedScript" }
+    });
+    ASSERT_FALSE(destroyResp["result"]["isError"].get<bool>());
+
+    auto missingResp = callTool("roblox_get_instance", {
+        { "file_path", tmpPlace.string() },
+        { "path", "ServerScriptService/RenamedScript" }
+    });
+    EXPECT_TRUE(missingResp["result"]["isError"].get<bool>());
+
+    std::error_code ec;
+    std::filesystem::remove(tmpPlace, ec);
+
+    // Image content blocks & Owner/UnregisterByOwner
+    int ownerTag = 42;
+    mcp->RegisterTool({
+        "test_img",
+        "Returns fake PNG bytes",
+        { { "type", "object" }, { "properties", nlohmann::json::object() } },
+        { .ReadOnlyHint = true },
+        [](const nlohmann::json &) {
+            return McpToolResult::OkImageBytes({ 0x89, 0x50, 0x4E, 0x47 }, "image/png", "rendered");
+        },
+        {},
+        &ownerTag
+    });
+    auto imgResp = callTool("test_img");
+    ASSERT_FALSE(imgResp["result"]["isError"].get<bool>());
+    ASSERT_EQ(imgResp["result"]["content"].size(), 2u);
+    EXPECT_EQ(imgResp["result"]["content"][0]["type"], "text");
+    EXPECT_EQ(imgResp["result"]["content"][1]["type"], "image");
+    EXPECT_EQ(imgResp["result"]["content"][1]["mimeType"], "image/png");
+    EXPECT_EQ(imgResp["result"]["content"][1]["data"], "iVBORw==");
+    EXPECT_EQ(mcp->UnregisterByOwner(&ownerTag), 1u);
+    EXPECT_FALSE(mcp->HasTool("test_img"));
+}
+
+TEST(McpServer, LuauGlobalPermissionsAndLifecycle) {
+    ASSERT_NE(sCore, nullptr);
+    McpServer *mcp = sCore->GetMcpServer();
+    PluginManager *pm = sCore->GetPluginManager();
+    ASSERT_NE(mcp, nullptr);
+    ASSERT_NE(pm, nullptr);
+
+    const std::filesystem::path baseDir = std::filesystem::temp_directory_path() / "nw_mcp_luau_plugin_test";
+    std::error_code ec;
+    std::filesystem::remove_all(baseDir, ec);
+    std::filesystem::create_directories(baseDir / "allowed" / "lua", ec);
+    std::filesystem::create_directories(baseDir / "denied" / "lua", ec);
+
+    // 1. Plugin WITHOUT Permission::Mcp should be refused when calling mcp.RegisterTool
+    {
+        std::ofstream m(baseDir / "denied" / "manifest.luau");
+        m << R"(return {
+            identifier = "mcp-denied@test.local",
+            title = "MCP Denied",
+            autorun = { "lua/main.luau" },
+            permissions = {}
+        })";
+        std::ofstream s(baseDir / "denied" / "lua" / "main.luau");
+        s << R"(
+            local ok, err = pcall(function()
+                mcp.RegisterTool({
+                    Name = "denied_tool",
+                    Description = "Should fail",
+                    Handler = function() return "nope" end
+                })
+            end)
+            _G.__mcp_denied_ok = ok
+        )";
+    }
+
+    // 2. Plugin WITH Permission::Mcp registers sync tool, image tool, async tool, and resource,
+    //    and tries (and fails) to overwrite Core's server_status tool.
+    {
+        std::ofstream m(baseDir / "allowed" / "manifest.luau");
+        m << R"(return {
+            identifier = "mcp-allowed@test.local",
+            title = "MCP Allowed",
+            autorun = { "lua/main.luau" },
+            permissions = { "Mcp" }
+        })";
+        std::ofstream s(baseDir / "allowed" / "lua" / "main.luau");
+        s << R"(
+            mcp.RegisterTool({
+                Name = "luau_add",
+                Description = "Adds two numbers in Luau",
+                InputSchema = {
+                    type = "object",
+                    properties = {
+                        a = { type = "number" },
+                        b = { type = "number" }
+                    },
+                    required = { "a", "b" }
+                },
+                Annotations = { ReadOnlyHint = true },
+                Handler = function(args)
+                    return { sum = (args.a or 0) + (args.b or 0) }
+                end
+            })
+
+            mcp.RegisterTool({
+                Name = "luau_img",
+                Description = "Returns an image from Luau",
+                Handler = function()
+                    return {
+                        Text = "luau-png",
+                        Image = { DataBytes = "\137PNG", MimeType = "image/png" }
+                    }
+                end
+            })
+
+            mcp.RegisterTool({
+                Name = "luau_async",
+                Description = "Async Luau tool",
+                Async = true,
+                Handler = function(args, reply)
+                    reply("async:" .. tostring(args.val or ""))
+                end
+            })
+
+            mcp.RegisterResource({
+                Uri = "nw://plugin/luau_state",
+                Name = "Luau State",
+                Description = "Test resource",
+                Handler = function()
+                    return { ok = true, from = "luau" }
+                end
+            })
+
+            local overwriteOk = pcall(function()
+                mcp.RegisterTool({
+                    Name = "server_status",
+                    Description = "Hijack attempt",
+                    Handler = function() return "hijacked" end
+                })
+            end)
+            _G.__mcp_overwrite_ok = overwriteOk
+
+            local unregOk = pcall(function()
+                mcp.UnregisterTool("server_status")
+            end)
+            _G.__mcp_unreg_core_ok = unregOk
+        )";
+    }
+
+    // Mount denied plugin (no permissions accepted)
+    ASSERT_EQ(pm->Mount(baseDir / "denied"), Plugin::Response::Success);
+    Plugin *deniedPlugin = pm->GetPluginFromIdentifier("mcp-denied@test.local");
+    ASSERT_NE(deniedPlugin, nullptr);
+    sCore->GetLuaState()->SealPluginGlobals();
+    deniedPlugin->Execute();
+    EXPECT_FALSE((*sCore->GetLuaState())["__mcp_denied_ok"].get<bool>());
+    EXPECT_FALSE(mcp->HasTool("denied_tool"));
+    pm->Unmount(deniedPlugin);
+
+    // Mount allowed plugin and grant Permission::Mcp
+    ASSERT_EQ(pm->Mount(baseDir / "allowed"), Plugin::Response::Success);
+    Plugin *allowedPlugin = pm->GetPluginFromIdentifier("mcp-allowed@test.local");
+    ASSERT_NE(allowedPlugin, nullptr);
+    allowedPlugin->SetAcceptedPermissions({ Permission::Mcp });
+    allowedPlugin->Execute();
+
+    EXPECT_FALSE((*sCore->GetLuaState())["__mcp_overwrite_ok"].get<bool>());
+    EXPECT_FALSE((*sCore->GetLuaState())["__mcp_unreg_core_ok"].get<bool>());
+    EXPECT_TRUE(mcp->HasTool("server_status"));
+    EXPECT_TRUE(mcp->HasTool("luau_add"));
+    EXPECT_TRUE(mcp->HasTool("luau_img"));
+    EXPECT_TRUE(mcp->HasTool("luau_async"));
+    EXPECT_TRUE(mcp->HasResource("nw://plugin/luau_state"));
+
+    // Call sync Luau tool
+    auto addResp = mcp->HandleJsonRpc({
+        { "jsonrpc", "2.0" },
+        { "id", 201 },
+        { "method", "tools/call" },
+        { "params", { { "name", "luau_add" }, { "arguments", { { "a", 19 }, { "b", 23 } } } } }
+    });
+    ASSERT_TRUE(addResp.has_value());
+    EXPECT_FALSE((*addResp)["result"]["isError"].get<bool>());
+    EXPECT_EQ((*addResp)["result"]["structuredContent"]["sum"], 42);
+
+    // Call image Luau tool
+    auto imgResp = mcp->HandleJsonRpc({
+        { "jsonrpc", "2.0" },
+        { "id", 202 },
+        { "method", "tools/call" },
+        { "params", { { "name", "luau_img" }, { "arguments", nlohmann::json::object() } } }
+    });
+    ASSERT_TRUE(imgResp.has_value());
+    ASSERT_EQ((*imgResp)["result"]["content"].size(), 2u);
+    EXPECT_EQ((*imgResp)["result"]["content"][1]["type"], "image");
+    EXPECT_EQ((*imgResp)["result"]["content"][1]["data"], "iVBORw==");
+
+    // Call async Luau tool via HandleJsonRpcAsync
+    std::optional<nlohmann::json> asyncResp;
+    int asyncStatus = 0;
+    mcp->HandleJsonRpcAsync({
+        { "jsonrpc", "2.0" },
+        { "id", 203 },
+        { "method", "tools/call" },
+        { "params", { { "name", "luau_async" }, { "arguments", { { "val", "ping" } } } } }
+    }, [&](std::optional<nlohmann::json> r, int st) {
+        asyncResp = std::move(r);
+        asyncStatus = st;
+    });
+    ASSERT_TRUE(asyncResp.has_value());
+    EXPECT_EQ(asyncStatus, 200);
+    EXPECT_EQ((*asyncResp)["result"]["content"][0]["text"], "async:ping");
+
+    // Read Luau resource
+    auto resResp = mcp->HandleJsonRpc({
+        { "jsonrpc", "2.0" },
+        { "id", 204 },
+        { "method", "resources/read" },
+        { "params", { { "uri", "nw://plugin/luau_state" } } }
+    });
+    ASSERT_TRUE(resResp.has_value());
+    auto resJson = nlohmann::json::parse((*resResp)["result"]["contents"][0]["text"].get<std::string>());
+    EXPECT_EQ(resJson["from"], "luau");
+
+    // Unmounting the plugin must automatically remove all tools and resources it owned
+    pm->Unmount(allowedPlugin);
+    EXPECT_FALSE(mcp->HasTool("luau_add"));
+    EXPECT_FALSE(mcp->HasTool("luau_img"));
+    EXPECT_FALSE(mcp->HasTool("luau_async"));
+    EXPECT_FALSE(mcp->HasResource("nw://plugin/luau_state"));
+    EXPECT_TRUE(mcp->HasTool("server_status"));
+
+    // Verify overlay plugin's live in-game MCP bridge compiles and registers its tools cleanly
+    const std::filesystem::path overlayDir = std::filesystem::current_path() / "AppDistribution" / "priv-plugins" / "overlay";
+    if (std::filesystem::is_directory(overlayDir)) {
+        ASSERT_EQ(pm->Mount(overlayDir), Plugin::Response::Success);
+        Plugin *overlayPlugin = pm->GetPluginFromIdentifier("overlay@noobwarrior.org");
+        ASSERT_NE(overlayPlugin, nullptr);
+        overlayPlugin->SetAcceptedPermissions({
+            Permission::Registry, Permission::Accounts, Permission::NoobShell, Permission::NetServer, Permission::Mcp
+        });
+        overlayPlugin->Execute();
+        EXPECT_TRUE(mcp->HasTool("game_list_live_servers"));
+        EXPECT_TRUE(mcp->HasTool("game_eval_luau"));
+        EXPECT_TRUE(mcp->HasTool("game_get_players"));
+        EXPECT_TRUE(mcp->HasTool("game_inspect_instance"));
+
+        auto listResp = mcp->HandleJsonRpc({
+            { "jsonrpc", "2.0" },
+            { "id", 205 },
+            { "method", "tools/call" },
+            { "params", { { "name", "game_list_live_servers" }, { "arguments", nlohmann::json::object() } } }
+        });
+        ASSERT_TRUE(listResp.has_value());
+        EXPECT_FALSE((*listResp)["result"]["isError"].get<bool>());
+
+        // Verify Initialize.server.luau compiles cleanly under Luau
+        std::vector<unsigned char> initSrc;
+        ASSERT_TRUE(overlayPlugin->ReadFile("/datamodel/ServerScriptService/NoobWarriorOverlay/Initialize.server.luau", &initSrc));
+        sol::load_result compiled = sCore->GetLuaState()->load(std::string(initSrc.begin(), initSrc.end()), "=Initialize.server.luau");
+        EXPECT_TRUE(compiled.valid());
+
+        pm->Unmount(overlayPlugin);
+        EXPECT_FALSE(mcp->HasTool("game_list_live_servers"));
+        EXPECT_FALSE(mcp->HasTool("game_eval_luau"));
+    }
+
+    std::filesystem::remove_all(baseDir, ec);
+}
+
 int main(int argc, char** argv) {
     #if defined(_WIN32)
         _putenv("GTEST_COLOR=yes");

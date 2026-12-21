@@ -48,7 +48,8 @@ enum class Permission {
     // where a bot can play games and take screenshots as they play, that's why I added this
     // That makes it sound even worse, actually
     ScreenRecord, // Can take screenshots of the user's desktop or a specific program. May add recording later.
-    AudioRecord // Can record audio of the user's desktop or a specific program.
+    AudioRecord, // Can record audio of the user's desktop or a specific program.
+    Mcp // Can register and remove tools and resources on the MCP server.
 };
 
 struct PermissionInfo {
@@ -57,7 +58,7 @@ struct PermissionInfo {
     bool Dangerous; // amounts to full control of the app or the user's PC
 };
 
-inline constexpr std::array<PermissionInfo, 16> kPermissions {{
+inline constexpr std::array<PermissionInfo, 17> kPermissions {{
     { Permission::AccessAllPluginDataUrl, "AccessAllPluginDataUrl", false },
     { Permission::AccessAllPluginUrl, "AccessAllPluginUrl", false },
     { Permission::AccessLocalFile, "AccessLocalFile", true },
@@ -74,6 +75,7 @@ inline constexpr std::array<PermissionInfo, 16> kPermissions {{
     { Permission::NoobShell, "NoobShell", true },
     { Permission::ScreenRecord, "ScreenRecord", false },
     { Permission::AudioRecord, "AudioRecord", false },
+    { Permission::Mcp, "Mcp", false },
 }};
 
 inline const PermissionInfo &GetPermissionInfo(Permission perm) {

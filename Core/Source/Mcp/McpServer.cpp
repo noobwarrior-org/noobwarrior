@@ -26,14 +26,19 @@
 #include <NoobWarrior/Console/ShellSession.h>
 #include <NoobWarrior/EmuDb/EmuDbManager.h>
 #include <NoobWarrior/HttpServer/Emulator/AuthUtil.h>
+#include <NoobWarrior/Lua/LuaState.h>
 #include <NoobWarrior/NoobWarrior.h>
 #include <NoobWarrior/PluginManager.h>
 #include <NoobWarrior/Registry.h>
 #include <NoobWarrior/SqlDb/SqlDb.h>
 
+#include "../algorithm/base64.h"
+
 #include <event2/buffer.h>
 #include <event2/http.h>
 #include <event2/keyvalq_struct.h>
+
+#include <thread>
 
 #if defined(_WIN32)
 #include <winsock2.h>
@@ -282,6 +287,30 @@ json BuildPluginsJson(Core *core) {
     return list;
 }
 
+json BuildToolCallPayload(const McpToolResult &res) {
+    json content = json::array();
+    if (!res.Text.empty() || res.Images.empty()) {
+        content.push_back({
+            { "type", "text" },
+            { "text", res.Text }
+        });
+    }
+    for (const McpImageContent &img : res.Images) {
+        content.push_back({
+            { "type", "image" },
+            { "data", img.Data },
+            { "mimeType", img.MimeType.empty() ? "image/png" : img.MimeType }
+        });
+    }
+    json payload = {
+        { "content", std::move(content) },
+        { "isError", res.IsError }
+    };
+    if (res.StructuredContent.has_value())
+        payload["structuredContent"] = *res.StructuredContent;
+    return payload;
+}
+
 std::string FailReasonText(SqlDb::FailReason reason) {
     switch (reason) {
     case SqlDb::FailReason::None: return "none";
@@ -294,12 +323,24 @@ std::string FailReasonText(SqlDb::FailReason reason) {
 }
 }
 
-McpServer::McpServer(Core *core) : mCore(core) {
+McpToolResult McpToolResult::OkImageBytes(const std::vector<unsigned char> &bytes, std::string mimeType,
+                                          std::string text, std::optional<nlohmann::json> structured) {
+    std::string b64 = bytes.empty()
+                          ? std::string()
+                          : base64_encode(bytes.data(), static_cast<unsigned int>(bytes.size()));
+    return OkImage(std::move(b64), std::move(mimeType), std::move(text), std::move(structured));
+}
+
+McpServer::McpServer(Core *core) : mCore(core), mAlive(std::make_shared<std::atomic<bool>>(true)) {
     RegisterCoreToolsAndResources();
 }
 
 McpServer::~McpServer() {
+    if (mAlive)
+        mAlive->store(false, std::memory_order_release);
     Stop();
+    mTools.clear();
+    mResources.clear();
     mShellSession.reset();
 }
 
@@ -355,6 +396,12 @@ void McpServer::Stop() {
     if (!mRunning)
         return;
     mRunning = false;
+    for (const auto &pending : mPendingHttpRequests) {
+        if (pending->Connection != nullptr)
+            evhttp_connection_set_closecb(pending->Connection, nullptr, nullptr);
+        pending->ClientConnected = false;
+    }
+    mPendingHttpRequests.clear();
     mCore->Out("McpServer", "Stopping HTTP MCP server...");
     if (mServer != nullptr) {
         evhttp_free(mServer);
@@ -364,7 +411,7 @@ void McpServer::Stop() {
 }
 
 void McpServer::RegisterTool(McpToolDef tool) {
-    if (tool.Name.empty() || !tool.Handler)
+    if (tool.Name.empty() || (!tool.Handler && !tool.AsyncHandler))
         return;
     std::string name = tool.Name;
     mTools[std::move(name)] = std::move(tool);
@@ -376,6 +423,11 @@ void McpServer::UnregisterTool(const std::string &name) {
 
 bool McpServer::HasTool(const std::string &name) const {
     return mTools.contains(name);
+}
+
+const void *McpServer::GetToolOwner(const std::string &name) const {
+    auto it = mTools.find(name);
+    return it != mTools.end() ? it->second.Owner : nullptr;
 }
 
 void McpServer::RegisterResource(McpResourceDef resource) {
@@ -391,6 +443,34 @@ void McpServer::UnregisterResource(const std::string &uri) {
 
 bool McpServer::HasResource(const std::string &uri) const {
     return mResources.contains(uri);
+}
+
+const void *McpServer::GetResourceOwner(const std::string &uri) const {
+    auto it = mResources.find(uri);
+    return it != mResources.end() ? it->second.Owner : nullptr;
+}
+
+size_t McpServer::UnregisterByOwner(const void *owner) {
+    if (owner == nullptr)
+        return 0;
+    size_t removed = 0;
+    for (auto it = mTools.begin(); it != mTools.end();) {
+        if (it->second.Owner == owner) {
+            it = mTools.erase(it);
+            ++removed;
+        } else {
+            ++it;
+        }
+    }
+    for (auto it = mResources.begin(); it != mResources.end();) {
+        if (it->second.Owner == owner) {
+            it = mResources.erase(it);
+            ++removed;
+        } else {
+            ++it;
+        }
+    }
+    return removed;
 }
 
 bool McpServer::IsAllowedOrigin(std::string_view origin) {
@@ -654,24 +734,38 @@ std::optional<json> McpServer::HandleJsonRpc(const json &message, int *outHttpSt
                               : json::object();
 
         McpToolResult res;
-        try {
-            res = it->second.Handler(args);
-        } catch (const std::exception &e) {
-            res = McpToolResult::Error(std::string("Tool threw exception: ") + e.what());
+        if (it->second.AsyncHandler) {
+            struct SyncReplyState {
+                bool Closed { false };
+                std::optional<McpToolResult> Result;
+            };
+            auto state = std::make_shared<SyncReplyState>();
+            const McpAsyncToolHandler asyncHandler = it->second.AsyncHandler;
+            try {
+                asyncHandler(args, [state](McpToolResult r) {
+                    if (state->Closed || state->Result.has_value())
+                        return;
+                    state->Result = std::move(r);
+                });
+            } catch (const std::exception &e) {
+                if (!state->Result.has_value())
+                    state->Result = McpToolResult::Error(std::string("Tool threw exception: ") + e.what());
+            }
+            state->Closed = true;
+            if (state->Result.has_value())
+                res = std::move(*state->Result);
+            else
+                res = McpToolResult::Error("Async tool '" + toolName + "' did not complete synchronously; use HTTP transport or HandleJsonRpcAsync.");
+        } else {
+            const auto handler = it->second.Handler;
+            try {
+                res = handler(args);
+            } catch (const std::exception &e) {
+                res = McpToolResult::Error(std::string("Tool threw exception: ") + e.what());
+            }
         }
 
-        json payload = {
-            { "content", json::array({
-                {
-                    { "type", "text" },
-                    { "text", res.Text }
-                }
-            }) },
-            { "isError", res.IsError }
-        };
-        if (res.StructuredContent.has_value())
-            payload["structuredContent"] = *res.StructuredContent;
-        return MakeRpcResult(id, std::move(payload));
+        return MakeRpcResult(id, BuildToolCallPayload(res));
     }
 
     if (method == "resources/list") {
@@ -697,8 +791,10 @@ std::optional<json> McpServer::HandleJsonRpc(const json &message, int *outHttpSt
             return MakeRpcError(id, -32002, "Resource not found: " + uri);
 
         std::optional<std::string> content;
+        const auto resourceHandler = it->second.Handler;
+        const std::string mimeType = it->second.MimeType;
         try {
-            content = it->second.Handler();
+            content = resourceHandler();
         } catch (const std::exception &e) {
             return MakeRpcError(id, -32603, std::string("Resource handler failed: ") + e.what());
         }
@@ -709,7 +805,7 @@ std::optional<json> McpServer::HandleJsonRpc(const json &message, int *outHttpSt
             { "contents", json::array({
                 {
                     { "uri", uri },
-                    { "mimeType", it->second.MimeType },
+                    { "mimeType", mimeType },
                     { "text", *content }
                 }
             }) }
@@ -717,6 +813,75 @@ std::optional<json> McpServer::HandleJsonRpc(const json &message, int *outHttpSt
     }
 
     return MakeRpcError(id, -32601, "Method not found: " + method);
+}
+
+void McpServer::HandleJsonRpcAsync(const json &message,
+                                   std::function<void(std::optional<json>, int)> done) {
+    if (!done)
+        return;
+
+    if (message.is_object() &&
+        message.contains("id") && !message["id"].is_null() &&
+        message.contains("method") && message["method"].is_string() &&
+        message["method"].get<std::string>() == "tools/call") {
+        const json id = message["id"];
+        const json params = message.contains("params") && message["params"].is_object()
+                                ? message["params"]
+                                : json::object();
+
+        // Check _meta protocol version before dispatching to an async handler.
+        bool versionOk = true;
+        if (params.contains("_meta") && params["_meta"].is_object() &&
+            params["_meta"].contains("io.modelcontextprotocol/protocolVersion")) {
+            const json &verVal = params["_meta"]["io.modelcontextprotocol/protocolVersion"];
+            if (!verVal.is_string() || verVal.get<std::string>() != kProtocolVersion)
+                versionOk = false;
+        }
+
+        if (versionOk && params.contains("name") && params["name"].is_string()) {
+            const std::string toolName = params["name"].get<std::string>();
+            auto it = mTools.find(toolName);
+            if (it != mTools.end() && it->second.AsyncHandler) {
+                const json args = params.contains("arguments") && params["arguments"].is_object()
+                                      ? params["arguments"]
+                                      : json::object();
+                auto replied = std::make_shared<std::atomic<bool>>(false);
+                auto donePtr = std::make_shared<std::function<void(std::optional<json>, int)>>(std::move(done));
+                auto alive = mAlive;
+                const std::thread::id callerThread = std::this_thread::get_id();
+                Core *core = mCore;
+
+                McpToolReplyFn reply = [replied, donePtr, alive, callerThread, core, id](McpToolResult res) {
+                    if (replied->exchange(true))
+                        return;
+                    if (alive && !alive->load(std::memory_order_acquire))
+                        return;
+                    json rpcResp = MakeRpcResult(id, BuildToolCallPayload(res));
+                    if (std::this_thread::get_id() == callerThread || core == nullptr) {
+                        (*donePtr)(std::move(rpcResp), 200);
+                    } else {
+                        core->RunOnEventLoop([alive, donePtr, rpcResp = std::move(rpcResp)]() mutable {
+                            if (alive && !alive->load(std::memory_order_acquire))
+                                return;
+                            (*donePtr)(std::move(rpcResp), 200);
+                        });
+                    }
+                };
+
+                const McpAsyncToolHandler asyncHandler = it->second.AsyncHandler;
+                try {
+                    asyncHandler(args, reply);
+                } catch (const std::exception &e) {
+                    reply(McpToolResult::Error(std::string("Tool threw exception: ") + e.what()));
+                }
+                return;
+            }
+        }
+    }
+
+    int statusCode = 200;
+    std::optional<json> resp = HandleJsonRpc(message, &statusCode);
+    done(std::move(resp), statusCode);
 }
 
 bool McpServer::CheckAuth(evhttp_request *req) const {
@@ -740,6 +905,30 @@ bool McpServer::CheckAuth(evhttp_request *req) const {
 
 void McpServer::OnHttpRequest(evhttp_request *req, void *arg) {
     static_cast<McpServer *>(arg)->HandleHttpRequest(req);
+}
+
+void McpServer::OnHttpClientDisconnect(evhttp_connection *, void *arg) {
+    auto *pending = static_cast<PendingHttpRequest *>(arg);
+    pending->ClientConnected = false;
+    pending->Connection = nullptr;
+}
+
+void McpServer::FinishPendingHttpRequest(const std::shared_ptr<PendingHttpRequest> &pending,
+                                         const std::optional<json> &resp, int statusCode) {
+    mPendingHttpRequests.erase(pending);
+    if (pending->Replied)
+        return;
+    pending->Replied = true;
+    if (!mRunning || !pending->ClientConnected || pending->Request == nullptr)
+        return;
+    if (pending->Connection != nullptr)
+        evhttp_connection_set_closecb(pending->Connection, nullptr, nullptr);
+    if (!resp.has_value()) {
+        SendTextResponse(pending->Request, 202, "Accepted", nullptr, "", pending->Origin);
+        return;
+    }
+    SendTextResponse(pending->Request, statusCode, HttpReason(statusCode), "application/json",
+                     resp->dump(-1, ' ', false, json::error_handler_t::replace), pending->Origin);
 }
 
 void McpServer::HandleHttpRequest(evhttp_request *req) {
@@ -871,13 +1060,17 @@ void McpServer::HandleHttpRequest(evhttp_request *req) {
         }
     }
 
-    int statusCode = 200;
-    auto resp = HandleJsonRpc(parsed, &statusCode);
-    if (!resp.has_value()) {
-        SendTextResponse(req, 202, "Accepted", nullptr, "", origin);
-        return;
-    }
-    SendTextResponse(req, statusCode, HttpReason(statusCode), "application/json", resp->dump(), origin);
+    auto pending = std::make_shared<PendingHttpRequest>();
+    pending->Request = req;
+    pending->Connection = evhttp_request_get_connection(req);
+    pending->Origin = std::string(origin);
+    if (pending->Connection != nullptr)
+        evhttp_connection_set_closecb(pending->Connection, &McpServer::OnHttpClientDisconnect, pending.get());
+    mPendingHttpRequests.insert(pending);
+
+    HandleJsonRpcAsync(parsed, [this, pending](std::optional<json> resp, int statusCode) {
+        FinishPendingHttpRequest(pending, resp, statusCode);
+    });
 }
 
 void McpServer::RegisterCoreToolsAndResources() {
@@ -1091,6 +1284,8 @@ void McpServer::RegisterCoreToolsAndResources() {
             if (reg == nullptr)
                 return McpToolResult::Error("Registry is not initialized.");
             const std::string key = args["key"].get<std::string>();
+            if (LuaState::IsSecretRegistryKey(key))
+                return McpToolResult::Error("Refusing to read secret registry key: " + key);
             json value = nullptr;
             if (auto b = reg->GetKeyValue<bool>(key); b.has_value()) {
                 value = *b;
@@ -1131,8 +1326,11 @@ void McpServer::RegisterCoreToolsAndResources() {
                     { "ok", ok },
                     { "output", clean },
                     { "in_mode", session->InMode() }
-                }
+                },
+                {}
             };
         }
     });
+
+    RegisterExtendedCoreTools();
 }
