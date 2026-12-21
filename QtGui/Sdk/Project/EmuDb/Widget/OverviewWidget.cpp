@@ -625,7 +625,7 @@ void OverviewWidget::RefreshStatistics() {
         mMountToggleButton->setEnabled(false);
         mMountToggleButton->setToolTip("Save this database to disk before mounting it.");
     } else if (mounted == nullptr) {
-        mMountLabel->setText("Not mounted — games in this database won't appear in Host Server until mounted.");
+        mMountLabel->setText("Not mounted - games in this database won't appear in Host Server until mounted.");
         mMountToggleButton->setText("Mount in Emulator");
         mMountToggleButton->setEnabled(true);
         mMountToggleButton->setToolTip("Mount this database so the emulator and Host Server can load its games.");

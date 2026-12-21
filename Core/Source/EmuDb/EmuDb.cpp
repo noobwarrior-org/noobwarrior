@@ -483,6 +483,12 @@ SqlDb::Response EmuDb::SaveAs(const std::string &path) {
 	sqlite3 *newDb;
 	sqlite3_backup *backup;
 
+	std::error_code ec;
+	if (std::filesystem::equivalent(GetFilePath(), path, ec))
+		return SqlDb::Response::Failed;
+	if (sqlite3_txn_state(mDb, "main") == SQLITE_TXN_WRITE)
+		return SqlDb::Response::Busy;
+
 	FILE *file = fopen(path.c_str(), "w");
 	if (file == nullptr)
 		return SqlDb::Response::CantOpen;

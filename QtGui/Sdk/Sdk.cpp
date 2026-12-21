@@ -26,9 +26,14 @@
 #include "NoobWarrior/SqlDb/SqlDb.h"
 #include "Sdk/Project/EmuDb/EmuDbProject.h"
 #include "Sdk/Project/EmuDb/Widget/OverviewWidget.h"
+#include "Sdk/Project/Plugin/PluginProject.h"
+#include "Sdk/Project/Plugin/Widget/PluginOutlinerWidget.h"
+#include "Sdk/Project/Plugin/Widget/PluginOverviewWidget.h"
 #include "Sdk/GameCreator.h"
 #include "Sdk/PublishWorkshopDialog.h"
 #include "ServerHost/HostServerDialog.h"
+#include <NoobWarrior/FileSystem/ArchiveDbFileSystem.h>
+#include <NoobWarrior/Paths.h>
 #include "Sdk/Item/Browser/ItemBrowserWidget.h"
 #include "Sdk/Item/ItemDialog.h"
 #include "Sdk/Backup/BackupDialog.h"
@@ -308,11 +313,16 @@ bool Sdk::AddProject(Project* project) {
         repaint();
     });
 
-    if (dynamic_cast<EmuDbProject*>(project) != nullptr)
+    if ((dynamic_cast<EmuDbProject*>(project) != nullptr || dynamic_cast<PluginProject*>(project) != nullptr)
+        && !project->GetFilePath().empty())
         AddRecentProject(project->GetFilePath());
 
-    mTabWidget->setCurrentIndex(mTabWidget->addTab(project->mTabWidget, project->GetTitle()));
+    mTabWidget->setCurrentIndex(mTabWidget->addTab(project->mTabWidget, project->GetIcon(), project->GetTitle()));
     project->OnShown();
+    if (dynamic_cast<PluginProject*>(project) != nullptr && mPluginOutliner != nullptr) {
+        mPluginOutliner->setVisible(true);
+        mPluginOutliner->raise();
+    }
     Refresh();
     return true;
 }
@@ -323,13 +333,43 @@ bool Sdk::AddProjectFromPath(const std::filesystem::path &path) {
         return true;
     }
 
+    // Plugin folder (directory containing manifest.luau or manifest.lua)
+    std::error_code dirEc;
+    if (std::filesystem::is_directory(path, dirEc)) {
+        if (std::filesystem::exists(path / "manifest.luau", dirEc) ||
+            std::filesystem::exists(path / "manifest.lua", dirEc)) {
+            auto *project = new PluginProject(path.string());
+            if (!AddProject(project)) {
+                NOOBWARRIOR_FREE_PTR(project)
+                return false;
+            }
+            return true;
+        }
+        QMessageBox::critical(this, "Cannot Open Project",
+            "The selected folder does not contain a manifest.luau or manifest.lua file.", QMessageBox::Ok);
+        return false;
+    }
+
     std::ifstream file(path, std::ios::binary);
     if (file.fail())
         return false;
     std::string header(6, '\0');
     file.read(header.data(), 6);
     file.close();
+
+    // Check if this is a SQLite ArchiveDbFileSystem plugin (.nwp / .sqlar) before treating it as an EmuDb (.nwdb).
     if (header.compare("SQLite") == 0) {
+        std::string ext = path.extension().string();
+        std::transform(ext.begin(), ext.end(), ext.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+        if (ext == ".nwp" || ext == ".sqlar" || ArchiveDbFileSystem::IsArchiveDbFile(path)) {
+            auto *project = new PluginProject(path.string());
+            if (!AddProject(project)) {
+                NOOBWARRIOR_FREE_PTR(project)
+                return false;
+            }
+            return true;
+        }
+
         EmuDb *shared = nullptr;
         std::optional<EmuDbProject::Remount> remount;
         EmuDbManager *manager = gApp->GetCore()->GetEmuDbManager();
@@ -390,6 +430,20 @@ bool Sdk::AddProjectFromPath(const std::filesystem::path &path) {
         }
         return true;
     }
+
+    // Zip plugin archive (.zip containing manifest.luau / manifest.lua)
+    if (header.size() >= 2 && header[0] == 'P' && header[1] == 'K') {
+        auto *project = new PluginProject(path.string());
+        if (!project->Fail() && (project->GetVfs()->EntryExists("/manifest.luau") || project->GetVfs()->EntryExists("/manifest.lua"))) {
+            if (!AddProject(project)) {
+                NOOBWARRIOR_FREE_PTR(project)
+                return false;
+            }
+            return true;
+        }
+        NOOBWARRIOR_FREE_PTR(project)
+    }
+
     QMessageBox::critical(this, "Cannot Open Project", "The file could not be read as a valid project.", QMessageBox::Ok);
     return false;
 }
@@ -504,7 +558,10 @@ bool Sdk::SaveProject(Project* project) {
     bool success = project->Save();
     if (!success) {
         QString msg = project->GetSaveFailMsg();
-        QMessageBox::critical(this, "Failed To Save Database", QString("The database could not be saved to disk. %1").arg(msg));
+        const QString title = dynamic_cast<PluginProject*>(project) != nullptr
+            ? "Failed To Save Plugin"
+            : "Failed To Save Database";
+        QMessageBox::critical(this, title, QString("The project could not be saved to disk. %1").arg(msg));
         return false;
     }
 
@@ -635,16 +692,21 @@ void Sdk::Refresh(bool refreshOverviewStats) {
     }
 
     auto *dbProj = dynamic_cast<EmuDbProject*>(mFocusedProject);
-    if (dbProj != nullptr) {
-        DisableRequiredProjectButtons(false);
-        if (refreshOverviewStats) {
-            if (OverviewWidget *overview = dbProj->GetOverviewWidget())
-                overview->RefreshAll();
-        }
-    } else DisableRequiredProjectButtons(true);
+    auto *pluginProj = dynamic_cast<PluginProject*>(mFocusedProject);
+    UpdateProjectActionStates(mFocusedProject != nullptr, dbProj != nullptr);
+    if (dbProj != nullptr && refreshOverviewStats) {
+        if (OverviewWidget *overview = dbProj->GetOverviewWidget())
+            overview->RefreshAll();
+    }
 
     if (mItemBrowser != nullptr)
         mItemBrowser->Refresh();
+
+    if (mPluginOutliner != nullptr) {
+        mPluginOutliner->Refresh();
+        if (pluginProj != nullptr && mPluginOutliner->isVisible())
+            mPluginOutliner->raise();
+    }
 
     if (mFileManager != nullptr)
         mFileManager->Reload();
@@ -654,6 +716,14 @@ void Sdk::Refresh(bool refreshOverviewStats) {
 
 ItemBrowserWidget *Sdk::GetItemBrowser() {
     return mItemBrowser;
+}
+
+PluginOutlinerWidget *Sdk::GetPluginOutliner() {
+    return mPluginOutliner;
+}
+
+RobloxFilePreviewController *Sdk::GetStudioPreview() {
+    return mStudioPreview;
 }
 
 NotificationManager *Sdk::GetNotifications() {
@@ -773,19 +843,20 @@ void Sdk::AddRecentProject(const std::filesystem::path &path) {
 
 void Sdk::InitMenus() {
     mNewProjectAction = new QAction(FluentIcon("document_add"), "New Project");
-    mOpenProjectAction = new QAction(FluentIcon("folder_open"), "Open Project");
+    mOpenProjectAction = new QAction(FluentIcon("folder_open"), "Open Project...");
+    mOpenPluginFolderAction = new QAction(FluentIcon("puzzle_piece"), "Open Plugin Folder...");
 
     mSaveProjectAction = new QAction(FluentIcon("save"), "Save Project");
-    mSaveProjectAction->setObjectName("RequireProjectButton");
+    mSaveProjectAction->setObjectName("RequireAnyProjectButton");
 
     mSaveAsProjectAction = new QAction(FluentIcon("save_edit"), "Save Project As...");
-    mSaveAsProjectAction->setObjectName("RequireProjectButton");
+    mSaveAsProjectAction->setObjectName("RequireAnyProjectButton");
 
     mBackupAction = new QAction(FluentIcon("cloud_arrow_down"), "Backup from Roblox");
     mBackupAction->setObjectName("RequireProjectButton");
 
     mCloseProjectAction = new QAction(FluentIcon("document_dismiss"), "Close Current Project");
-    mCloseProjectAction->setObjectName("RequireProjectButton");
+    mCloseProjectAction->setObjectName("RequireAnyProjectButton");
 
     mPublishAction = new QAction(FluentIcon("cloud_arrow_up"), "Publish to Workshop...");
     mPublishAction->setObjectName("RequireProjectButton");
@@ -803,13 +874,14 @@ void Sdk::InitMenus() {
     mCloseProjectAction->setShortcut(QKeySequence("Ctrl+W"));
     mSaveProjectAction->setShortcut(QKeySequence("Ctrl+S"));
 
-    mCloseProjectAction->setObjectName("RequireProjectButton");
-    mSaveProjectAction->setObjectName("RequireProjectButton");
-    mSaveAsProjectAction->setObjectName("RequireProjectButton");
+    mCloseProjectAction->setObjectName("RequireAnyProjectButton");
+    mSaveProjectAction->setObjectName("RequireAnyProjectButton");
+    mSaveAsProjectAction->setObjectName("RequireAnyProjectButton");
 
     mFileMenu = menuBar()->addMenu(tr("&File"));
         mFileMenu->addAction(mNewProjectAction);
         mFileMenu->addAction(mOpenProjectAction);
+        mFileMenu->addAction(mOpenPluginFolderAction);
     mFileMenu->addSeparator();
         mFileMenu->addAction(mSaveProjectAction);
         mFileMenu->addAction(mSaveAsProjectAction);
@@ -843,6 +915,7 @@ void Sdk::InitMenus() {
     mEditMenu->addAction(mRedoAction);
 
     mItemBrowserViewAction = new QAction(FluentIcon("grid"), "Content Browser");
+    mPluginOutlinerViewAction = new QAction(FluentIcon("puzzle_piece"), "Plugin Outliner");
     mFileManagerViewAction = new QAction(FluentIcon("folder"), "File Manager");
     mPreviewDockViewAction = new QAction(FluentIcon("text_bullet_list_tree"), "Explorer && Properties");
     mOutputViewAction = new QAction(FluentIcon("document_text"), "Output");
@@ -850,6 +923,7 @@ void Sdk::InitMenus() {
 
     mViewMenu = menuBar()->addMenu(tr("&View"));
     mViewMenu->addAction(mItemBrowserViewAction);
+    mViewMenu->addAction(mPluginOutlinerViewAction);
     mViewMenu->addAction(mFileManagerViewAction);
     mViewMenu->addAction(mOutputViewAction);
     mViewMenu->addAction(mShellViewAction);
@@ -899,11 +973,20 @@ void Sdk::InitMenus() {
     connect(mOpenProjectAction, &QAction::triggered, [&]() {
         QString filePath = QFileDialog::getOpenFileName(
             this,
-            "Open Database",
+            "Open Project",
             QString::fromStdString((gApp->GetCore()->GetUserDataDir() / "databases").string()),
-            "noobWarrior Database (*.nwdb)"
+            "noobWarrior Projects (*.nwdb *.nwp *.sqlar);;Databases (*.nwdb);;Plugin Archives (*.nwp *.sqlar);;All Files (*.*)"
         );
         if (!filePath.isEmpty()) AddProjectFromPath(std::filesystem::path(filePath.toStdString()));
+    });
+
+    connect(mOpenPluginFolderAction, &QAction::triggered, [this]() {
+        QString dir = QFileDialog::getExistingDirectory(
+            this,
+            "Open Plugin Folder",
+            QString::fromStdString((gApp->GetCore()->GetUserDataDir() / NW_PATH_PLUGINS).string())
+        );
+        if (!dir.isEmpty()) AddProjectFromPath(std::filesystem::path(dir.toStdString()));
     });
 
     connect(mCloseProjectAction, &QAction::triggered, [&]() {
@@ -916,6 +999,43 @@ void Sdk::InitMenus() {
     connect(mSaveProjectAction, &QAction::triggered, [&]() {
         SaveFocusedProject();
         repaint(); // trigger a repaint, because we update the window title there.
+    });
+
+    connect(mSaveAsProjectAction, &QAction::triggered, [this]() {
+        if (auto *pluginProj = dynamic_cast<PluginProject*>(mFocusedProject)) {
+            QString dest = QFileDialog::getSaveFileName(this, "Save Plugin As",
+                QString::fromStdString((gApp->GetCore()->GetUserDataDir() / NW_PATH_PLUGINS).string()),
+                "noobWarrior Plugin Archive (*.nwp *.sqlar)");
+            if (dest.isEmpty())
+                return;
+            if (!dest.endsWith(".nwp", Qt::CaseInsensitive) && !dest.endsWith(".sqlar", Qt::CaseInsensitive))
+                dest += ".nwp";
+            if (!pluginProj->SaveAs(std::filesystem::path(dest.toStdString())))
+                QMessageBox::critical(this, "Failed To Save Plugin", pluginProj->GetSaveFailMsg());
+        } else if (auto *dbProj = dynamic_cast<EmuDbProject*>(mFocusedProject)) {
+            QString dest = QFileDialog::getSaveFileName(this, "Save Database As",
+                QString::fromStdString((gApp->GetCore()->GetUserDataDir() / "databases").string()),
+                "noobWarrior Database (*.nwdb)");
+            if (dest.isEmpty())
+                return;
+            if (!dest.endsWith(".nwdb", Qt::CaseInsensitive))
+                dest += ".nwdb";
+            const std::filesystem::path destPath(dest.toStdString());
+            if (GetProjectFromPath(destPath) != nullptr ||
+                gApp->GetCore()->GetEmuDbManager()->GetDbFromFilePath(destPath) != nullptr) {
+                QMessageBox::warning(this, "Save Database As", "That file is in use. Choose a different file.");
+                return;
+            }
+            if (dbProj->IsDirty()) {
+                if (QMessageBox::question(this, "Save Database As",
+                        QString("\"%1\" has unsaved changes. Save them before making a copy?").arg(dbProj->GetTitle()),
+                        QMessageBox::Save | QMessageBox::Cancel, QMessageBox::Save) != QMessageBox::Save
+                        || !SaveProject(dbProj))
+                    return;
+            }
+            if (dbProj->GetDb()->SaveAs(dest.toStdString()) != SqlDb::Response::Success)
+                QMessageBox::critical(this, "Failed To Save Database", "Could not save a copy of this database.");
+        }
     });
 
     connect(mPublishAction, &QAction::triggered, [this]() {
@@ -1027,6 +1147,7 @@ void Sdk::InitWidgets() {
 
     mViewToolBar = new QToolBar("View", this);
     mViewToolBar->addAction(mItemBrowserViewAction);
+    mViewToolBar->addAction(mPluginOutlinerViewAction);
     mViewToolBar->addAction(mFileManagerViewAction);
     mViewToolBar->addAction(mPreviewDockViewAction);
     mViewToolBar->addAction(mOutputViewAction);
@@ -1069,16 +1190,68 @@ void Sdk::InitWidgets() {
         mInsertToolBar->addAction(itemTypeInsertAction);
     }
 
+    mPluginToolBar = new QToolBar("Plugin", this);
+    mPluginNewScriptAction = new QAction(FluentIcon("play"), "New Autorun Script...", this);
+    mPluginNewScriptAction->setToolTip("Create a new Luau autorun script and register it in manifest.luau.");
+    connect(mPluginNewScriptAction, &QAction::triggered, this, [this]() {
+        if (auto *pluginProj = dynamic_cast<PluginProject*>(mFocusedProject);
+            pluginProj != nullptr && pluginProj->GetOverviewWidget() != nullptr) {
+            pluginProj->GetOverviewWidget()->PromptAddAutorunScript();
+        }
+    });
+
+    mPluginAddDataModelAction = new QAction(FluentIcon("cube_multiple"), "Add DataModel...", this);
+    mPluginAddDataModelAction->setToolTip("Add a DataModel folder and register it in manifest.luau.");
+    connect(mPluginAddDataModelAction, &QAction::triggered, this, [this]() {
+        if (auto *pluginProj = dynamic_cast<PluginProject*>(mFocusedProject);
+            pluginProj != nullptr && pluginProj->GetOverviewWidget() != nullptr) {
+            pluginProj->GetOverviewWidget()->PromptAddDataModel();
+        }
+    });
+
+    mPluginReloadAction = new QAction(FluentIcon("arrow_clockwise"), "Save && Reload Plugin", this);
+    mPluginReloadAction->setShortcut(QKeySequence(Qt::Key_F5));
+    mPluginReloadAction->setToolTip("Save pending changes and reload this plugin in the emulator (F5).");
+    connect(mPluginReloadAction, &QAction::triggered, this, [this]() {
+        if (auto *pluginProj = dynamic_cast<PluginProject*>(mFocusedProject);
+            pluginProj != nullptr && pluginProj->GetOverviewWidget() != nullptr) {
+            pluginProj->GetOverviewWidget()->ReloadInEmulator();
+        }
+    });
+
+    mPluginExportAction = new QAction(FluentIcon("save_edit"), "Export as .nwp...", this);
+    mPluginExportAction->setToolTip("Export this plugin as a compressed .nwp archive.");
+    connect(mPluginExportAction, &QAction::triggered, this, [this]() {
+        if (auto *pluginProj = dynamic_cast<PluginProject*>(mFocusedProject);
+            pluginProj != nullptr && pluginProj->GetOverviewWidget() != nullptr) {
+            pluginProj->GetOverviewWidget()->ExportAsArchive();
+        }
+    });
+
+    mPluginToolBar->addAction(mPluginNewScriptAction);
+    mPluginToolBar->addAction(mPluginAddDataModelAction);
+    mPluginToolBar->addSeparator();
+    mPluginToolBar->addAction(mPluginReloadAction);
+    mPluginToolBar->addAction(mPluginExportAction);
+
     DisableRequiredProjectButtons(true);
 
     addToolBar(Qt::ToolBarArea::TopToolBarArea, mStandardToolBar);
     // addToolBarBreak();
     addToolBar(Qt::ToolBarArea::TopToolBarArea, mViewToolBar);
     addToolBar(Qt::ToolBarArea::TopToolBarArea, mInsertToolBar);
+    addToolBar(Qt::ToolBarArea::TopToolBarArea, mPluginToolBar);
+    mPluginToolBar->setVisible(false);
 
     mItemBrowser = new ItemBrowserWidget(this);
     mItemBrowser->setAllowedAreas(Qt::AllDockWidgetAreas);
     addDockWidget(Qt::LeftDockWidgetArea, mItemBrowser);
+
+    mPluginOutliner = new PluginOutlinerWidget(this);
+    mPluginOutliner->setAllowedAreas(Qt::AllDockWidgetAreas);
+    addDockWidget(Qt::LeftDockWidgetArea, mPluginOutliner);
+    tabifyDockWidget(mItemBrowser, mPluginOutliner);
+    mItemBrowser->raise();
 
     mFileManager = new FileManagerWidget(this);
     mFileManager->setAllowedAreas(Qt::AllDockWidgetAreas);
@@ -1116,6 +1289,13 @@ void Sdk::InitWidgets() {
         mItemBrowser->setVisible(show);
         if (show) mItemBrowser->raise();
     });
+    connect(mPluginOutlinerViewAction, &QAction::triggered, this, [this]() {
+        if (mPluginOutliner == nullptr)
+            return;
+        bool show = !mPluginOutliner->isVisible() || mPluginOutliner->visibleRegion().isEmpty();
+        mPluginOutliner->setVisible(show);
+        if (show) mPluginOutliner->raise();
+    });
     connect(mFileManagerViewAction, &QAction::triggered, this, [this]() {
         bool show = !mFileManager->isVisible();
         mFileManager->setVisible(show);
@@ -1146,14 +1326,38 @@ void Sdk::InitWidgets() {
 }
 
 void Sdk::DisableRequiredProjectButtons(bool val) {
-    for (auto button : findChildren<QAction*>("RequireProjectButton"))
-        button->setDisabled(val); // Disable all buttons that require a database since one isn't loaded right now
+    UpdateProjectActionStates(!val, !val);
+}
 
+void Sdk::UpdateProjectActionStates(bool hasAnyProject, bool hasDbProject) {
+    for (auto button : findChildren<QAction*>("RequireProjectButton"))
+        button->setEnabled(hasDbProject);
     for (auto button : menuBar()->findChildren<QAction*>("RequireProjectButton"))
-        button->setDisabled(val); // Disable all buttons that require a database since one isn't loaded right now
+        button->setEnabled(hasDbProject);
+
+    for (auto button : findChildren<QAction*>("RequireAnyProjectButton"))
+        button->setEnabled(hasAnyProject);
+    for (auto button : menuBar()->findChildren<QAction*>("RequireAnyProjectButton"))
+        button->setEnabled(hasAnyProject);
 
     for (auto button : mFileMenu->actions()) {
-        if (button->objectName().contains("RequireProjectButton"))
-            button->setDisabled(val); // Disable all buttons that require a database since one isn't loaded right now
+        if (button->objectName() == "RequireProjectButton")
+            button->setEnabled(hasDbProject);
+        else if (button->objectName() == "RequireAnyProjectButton")
+            button->setEnabled(hasAnyProject);
+    }
+
+    auto *pluginProj = dynamic_cast<PluginProject*>(mFocusedProject);
+    const bool hasPluginProject = pluginProj != nullptr;
+    if (mInsertToolBar != nullptr)
+        mInsertToolBar->setVisible(!hasPluginProject);
+    if (mPluginToolBar != nullptr) {
+        mPluginToolBar->setVisible(hasPluginProject);
+        const bool writable = hasPluginProject && pluginProj->IsWritable();
+        const bool hasPath = hasPluginProject && !pluginProj->GetFilePath().empty();
+        if (mPluginNewScriptAction != nullptr) mPluginNewScriptAction->setEnabled(writable);
+        if (mPluginAddDataModelAction != nullptr) mPluginAddDataModelAction->setEnabled(writable);
+        if (mPluginReloadAction != nullptr) mPluginReloadAction->setEnabled(hasPluginProject && hasPath);
+        if (mPluginExportAction != nullptr) mPluginExportAction->setEnabled(hasPluginProject);
     }
 }

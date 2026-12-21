@@ -28,6 +28,7 @@
 #include <filesystem>
 #include <string>
 #include <memory>
+#include <optional>
 #include <unordered_map>
 
 namespace NoobWarrior {
@@ -53,9 +54,12 @@ public:
 
     Response WriteFile(const std::string &path, const std::vector<unsigned char> &data) override;
     Response CreateDirectories(const std::string &path) override;
+    Response RenameEntry(const std::string &oldPath, const std::string &newPath) override;
+    bool IsWritable() const override { return mFailCode == 0; }
 protected:
     std::filesystem::path ConstructRealPath(std::string submittedPath);
     std::string GetRelativePath(const std::filesystem::path &fullPath) const;
+    std::optional<std::filesystem::path> ResolveEntryInsideRoot(const std::string &submittedPath) const;
     std::filesystem::path mRoot;
     std::unordered_map<int, std::shared_ptr<std::fstream>> mHandles;
 };

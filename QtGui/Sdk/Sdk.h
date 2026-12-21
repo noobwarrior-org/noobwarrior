@@ -45,6 +45,7 @@ namespace NoobWarrior {
 class EmuDbProject;
 class ItemBrowserWidget;
 class OutputDockWidget;
+class PluginOutlinerWidget;
 class ShellDockWidget;
 class RobloxFilePreviewController;
 class Sdk : public QMainWindow {
@@ -87,6 +88,8 @@ public:
     bool FocusProject(Project* project);
 
     ItemBrowserWidget *GetItemBrowser();
+    PluginOutlinerWidget *GetPluginOutliner();
+    RobloxFilePreviewController *GetStudioPreview();
     NotificationManager *GetNotifications();
 
     QAction* GetNewProjectAction();
@@ -106,6 +109,7 @@ protected:
     void dropEvent(QDropEvent *event) override;
 
     void DisableRequiredProjectButtons(bool val);
+    void UpdateProjectActionStates(bool hasAnyProject, bool hasDbProject);
 private:
     void InitMenus();
     void InitWidgets();
@@ -130,6 +134,7 @@ private:
 
     QAction* mNewProjectAction;
     QAction* mOpenProjectAction;
+    QAction* mOpenPluginFolderAction { nullptr };
     
     QAction* mSaveProjectAction;
     QAction* mSaveAsProjectAction;
@@ -145,6 +150,7 @@ private:
     QAction* mRedoAction;
 
     QAction* mItemBrowserViewAction;
+    QAction* mPluginOutlinerViewAction { nullptr };
     QAction* mFileManagerViewAction;
     QAction* mPreviewDockViewAction;
     QAction* mOutputViewAction { nullptr };
@@ -162,10 +168,16 @@ private:
     QAction* mAboutButton;
     QAction* mInsertGameAction { nullptr };
 
+    QAction* mPluginNewScriptAction { nullptr };
+    QAction* mPluginAddDataModelAction { nullptr };
+    QAction* mPluginReloadAction { nullptr };
+    QAction* mPluginExportAction { nullptr };
+
     //////////////////// Tool Bars ////////////////////
     QToolBar *mStandardToolBar;
     QToolBar *mViewToolBar;
     QToolBar *mInsertToolBar;
+    QToolBar *mPluginToolBar { nullptr };
 
     //////////////////// Tabs ////////////////////
     QTabWidget *mTabWidget;
@@ -174,6 +186,7 @@ private:
 
     //////////////////// Dockable Widgets ////////////////////
     ItemBrowserWidget *mItemBrowser;
+    PluginOutlinerWidget *mPluginOutliner { nullptr };
     FileManagerWidget *mFileManager;
     OutputDockWidget *mOutputDock { nullptr };
     ShellDockWidget *mShellDock { nullptr };

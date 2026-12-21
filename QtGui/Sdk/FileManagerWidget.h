@@ -57,6 +57,7 @@ class QPoint;
 
 namespace NoobWarrior {
 class EmuDb;
+class PluginProject;
 
 class FileManagerWidget : public QDockWidget {
     Q_OBJECT
@@ -84,10 +85,12 @@ private:
     void FitDetailsColumns();
 
     EmuDb* GetDatabase();
+    PluginProject* GetPluginProject();
     EmuDbFileSystem* EnsureFileSystem();
 
     void NavigateTo(const QString &path, bool pushHistory = true);
     void Populate();
+    void PopulatePlugin(PluginProject *plugin);
     void GoBack();
     void GoForward();
     void GoUp();
@@ -96,12 +99,22 @@ private:
     void SetViewMode(ViewMode mode);
 
     std::vector<int64_t> SelectedNodeIds();
+    std::vector<QString> SelectedPluginPaths();
     std::optional<int64_t> CurrentDirId();
     QString ChildPath(const QString &name) const;
 
     void ActivateNode(int64_t id);
+    void ActivatePluginPath(const QString &vfsPath);
 
     void ShowContextMenu(const QPoint &globalPos, bool onItem);
+    void ShowPluginContextMenu(PluginProject *plugin, const QPoint &globalPos, bool onItem);
+    void DoPluginNewFolder(PluginProject *plugin);
+    void DoPluginNewFile(PluginProject *plugin);
+    void DoPluginImportFiles(PluginProject *plugin);
+    void DoPluginRename(PluginProject *plugin, const QString &vfsPath);
+    void DoPluginDelete(PluginProject *plugin, const std::vector<QString> &paths);
+    void DoPluginDownload(PluginProject *plugin, const std::vector<QString> &paths);
+    void DoPluginProperties(PluginProject *plugin, const QString &vfsPath);
     void DoNewFolder();
     void DoNewDocument();
     void DoNewShortcut();
@@ -120,6 +133,7 @@ private:
 
     std::unique_ptr<EmuDbFileSystem> mFs;
     EmuDb* mFsDb { nullptr };
+    PluginProject* mPluginProj { nullptr };
     QString mCurrentPath { "/" };
     QStringList mBackStack;
     QStringList mForwardStack;

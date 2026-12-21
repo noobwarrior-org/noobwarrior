@@ -65,7 +65,7 @@ EmuDbNewGameIntroPage::EmuDbNewGameIntroPage(QWidget *parent) : TemplatePage(par
 
     auto *placeRow = new QHBoxLayout();
     mPlaceFileEdit = new QLineEdit(this);
-    mPlaceFileEdit->setPlaceholderText("Path to a .rbxl or .rbxlx file (optional — can be added later)");
+    mPlaceFileEdit->setPlaceholderText("Path to a .rbxl or .rbxlx file (optional - can be added later)");
     mPlaceFileEdit->setClearButtonEnabled(true);
     auto *placeBrowse = new QPushButton("Browse...", this);
     placeRow->addWidget(mPlaceFileEdit, 1);

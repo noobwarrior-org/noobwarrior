@@ -52,8 +52,7 @@ void ProjectWizard::InitWidgets(const QString &initialPlaceFile) {
     intro->AddTemplate(PageId::EmuDbEmptyIntro, new EmuDbEmptyIntroPage);
     intro->AddTemplate(PageId::EmuDbNewGameIntro, newGamePage);
     intro->AddTemplate(PageId::EmuDbRobloxBackupIntro, new EmuDbRobloxBackupIntroPage);
-    // intro->AddTemplate(PageId::PluginEmptyIntro, new PluginEmptyIntroPage);
-    intro->AddTemplate(PageId::PluginEmptyIntro, new WipPage);
+    intro->AddTemplate(PageId::PluginEmptyIntro, new PluginEmptyIntroPage);
 
     if (!initialPlaceFile.isEmpty()) {
         newGamePage->SetInitialPlaceFile(initialPlaceFile);

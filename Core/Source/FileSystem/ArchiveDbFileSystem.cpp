@@ -37,7 +37,9 @@
 
 using namespace NoobWarrior;
 
-ArchiveDbFileSystem::ArchiveDbFileSystem(const std::string& path, SqlDb::OpenMode openMode) {
+ArchiveDbFileSystem::ArchiveDbFileSystem(const std::string& path, SqlDb::OpenMode openMode, bool autocommit)
+    : mAutoCommit(autocommit)
+{
     mDb = std::make_shared<SqlDb>(path, "ArchiveDbFileSystem", openMode);
     if (mDb->Fail()) {
         Out("ArchiveDbFileSystem", "Failed to open archive database \"{}\"", path);
@@ -64,10 +66,92 @@ ArchiveDbFileSystem::ArchiveDbFileSystem(const std::string& path, SqlDb::OpenMod
         ");")) {
         Out("ArchiveDbFileSystem", "Failed to create sqlar table in \"{}\": {}", path, mDb->GetLastErrorMsg());
         mFailCode = 1;
+        return;
+    }
+
+    if (!mAutoCommit) {
+        if (!mDb->ExecStatement("BEGIN TRANSACTION;")) {
+            Out("ArchiveDbFileSystem", "Failed to start transaction in \"{}\": {}", path, mDb->GetLastErrorMsg());
+            mFailCode = 1;
+        }
     }
 }
 
 ArchiveDbFileSystem::~ArchiveDbFileSystem() {}
+
+bool ArchiveDbFileSystem::IsArchiveDbFile(const std::filesystem::path &path) {
+    std::error_code ec;
+    if (!std::filesystem::is_regular_file(path, ec))
+        return false;
+    SqlDb probe(path.string(), "ArchiveDbProbe", SqlDb::OpenMode::ReadOnly);
+    if (probe.Fail())
+        return false;
+    Statement stmt = probe.PrepareStatement("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'sqlar';");
+    return !stmt.Fail() && stmt.Step() == SQLITE_ROW;
+}
+
+SqlDb::Response ArchiveDbFileSystem::WriteChangesToDisk() {
+    if (Fail() || mDb == nullptr || mDb->IsReadOnly())
+        return SqlDb::Response::Failed;
+    if (mAutoCommit) {
+        mDirty = false;
+        return SqlDb::Response::DidNothing;
+    }
+    if (!mDirty)
+        return SqlDb::Response::DidNothing;
+
+    if (!mDb->ExecStatement("COMMIT;")) {
+        Out("ArchiveDbFileSystem", "Failed to commit changes: {}", mDb->GetLastErrorMsg());
+        return SqlDb::Response::Failed;
+    }
+    if (!mDb->ExecStatement("BEGIN TRANSACTION;")) {
+        Out("ArchiveDbFileSystem", "Failed to restart transaction after commit: {}", mDb->GetLastErrorMsg());
+        return SqlDb::Response::Failed;
+    }
+    mDirty = false;
+    return SqlDb::Response::Success;
+}
+
+SqlDb::Response ArchiveDbFileSystem::SaveAs(const std::filesystem::path &destPath) {
+    if (Fail() || mDb == nullptr)
+        return SqlDb::Response::Failed;
+    std::error_code ec;
+    if (std::filesystem::equivalent(mDb->GetFilePath(), destPath, ec))
+        return SqlDb::Response::Failed;
+
+    sqlite3 *destDb = nullptr;
+    if (sqlite3_open(destPath.string().c_str(), &destDb) != SQLITE_OK) {
+        if (destDb != nullptr)
+            sqlite3_close(destDb);
+        return SqlDb::Response::Failed;
+    }
+
+    bool ok = sqlite3_exec(destDb,
+        "BEGIN IMMEDIATE; "
+        "CREATE TABLE IF NOT EXISTS sqlar(name TEXT PRIMARY KEY, mode INT, mtime INT, sz INT, data BLOB); "
+        "DELETE FROM sqlar;", nullptr, nullptr, nullptr) == SQLITE_OK;
+
+    sqlite3_stmt *select = nullptr;
+    sqlite3_stmt *insert = nullptr;
+    ok = ok && sqlite3_prepare_v2(mDb->Get(), "SELECT name, mode, mtime, sz, data FROM sqlar;", -1, &select, nullptr) == SQLITE_OK;
+    ok = ok && sqlite3_prepare_v2(destDb, "INSERT INTO sqlar (name, mode, mtime, sz, data) VALUES (?, ?, ?, ?, ?);", -1, &insert, nullptr) == SQLITE_OK;
+    if (ok) {
+        int step;
+        while ((step = sqlite3_step(select)) == SQLITE_ROW) {
+            for (int column = 0; column < 5 && ok; column++)
+                ok = sqlite3_bind_value(insert, column + 1, sqlite3_column_value(select, column)) == SQLITE_OK;
+            ok = ok && sqlite3_step(insert) == SQLITE_DONE && sqlite3_reset(insert) == SQLITE_OK;
+            if (!ok)
+                break;
+        }
+        ok = ok && step == SQLITE_DONE;
+    }
+    sqlite3_finalize(select);
+    sqlite3_finalize(insert);
+    ok = ok && sqlite3_exec(destDb, "COMMIT;", nullptr, nullptr, nullptr) == SQLITE_OK;
+    sqlite3_close(destDb);
+    return ok ? SqlDb::Response::Success : SqlDb::Response::Failed;
+}
 
 std::unique_ptr<VirtualFileSystem> ArchiveDbFileSystem::MakeUnique() const {
     return std::make_unique<ArchiveDbFileSystem>(*this);
@@ -407,7 +491,11 @@ VirtualFileSystem::Response ArchiveDbFileSystem::DeleteEntry(const std::string &
 
     if (stmt.Step() != SQLITE_DONE)
         return Response::Failed;
-    return sqlite3_changes(mDb->Get()) > 0 ? Response::Success : Response::NotFound;
+    if (sqlite3_changes(mDb->Get()) > 0) {
+        mDirty = true;
+        return Response::Success;
+    }
+    return Response::NotFound;
 }
 
 VirtualFileSystem::Response ArchiveDbFileSystem::WriteFile(const std::string &path, const std::vector<unsigned char> &data) {
@@ -447,7 +535,10 @@ VirtualFileSystem::Response ArchiveDbFileSystem::WriteFile(const std::string &pa
     stmt.Bind(3, static_cast<int64_t>(data.size()));
     stmt.Bind(4, stored);
 
-    return stmt.Step() == SQLITE_DONE ? Response::Success : Response::Failed;
+    if (stmt.Step() != SQLITE_DONE)
+        return Response::Failed;
+    mDirty = true;
+    return Response::Success;
 }
 
 VirtualFileSystem::Response ArchiveDbFileSystem::CreateDirectories(const std::string &path) {
@@ -478,6 +569,7 @@ VirtualFileSystem::Response ArchiveDbFileSystem::CreateDirectories(const std::st
             stmt.Bind(2, kDefaultDirectoryMode);
             if (stmt.Step() != SQLITE_DONE)
                 return Response::Failed;
+            mDirty = true;
         }
 
         if (slash == std::string::npos)
@@ -485,4 +577,76 @@ VirtualFileSystem::Response ArchiveDbFileSystem::CreateDirectories(const std::st
         pos = slash + 1;
     }
     return Response::Success;
+}
+
+VirtualFileSystem::Response ArchiveDbFileSystem::RenameEntry(const std::string &oldPath, const std::string &newPath) {
+    if (Fail())
+        return Response::FileSystemFailed;
+    if (mDb->IsReadOnly())
+        return Response::Failed;
+
+    std::string oldName = NormalizePath(oldPath);
+    std::string newName = NormalizePath(newPath);
+    if (oldName.empty() || newName.empty() || oldName == newName)
+        return Response::Failed;
+
+    // Prevent moving a directory into itself.
+    if (newName.size() > oldName.size() && newName.starts_with(oldName + "/"))
+        return Response::Failed;
+
+    if (!EntryExists(oldName))
+        return Response::NotFound;
+    if (EntryExists(newName))
+        return Response::Failed;
+
+    size_t slash = newName.find_last_of('/');
+    if (slash != std::string::npos) {
+        Response dirRes = CreateDirectories(newName.substr(0, slash));
+        if (dirRes != Response::Success)
+            return dirRes;
+    }
+
+    if (!mDb->ExecStatement("SAVEPOINT rename_entry;"))
+        return Response::Failed;
+
+    // Rename exact row if it exists.
+    Statement exactStmt = mDb->PrepareStatement("UPDATE sqlar SET name = ?1, mtime = unixepoch() WHERE name = ?2;");
+    if (exactStmt.Fail()) {
+        mDb->ExecStatement("ROLLBACK TO SAVEPOINT rename_entry; RELEASE SAVEPOINT rename_entry;");
+        return Response::Failed;
+    }
+    exactStmt.Bind(1, newName);
+    exactStmt.Bind(2, oldName);
+    if (exactStmt.Step() != SQLITE_DONE) {
+        mDb->ExecStatement("ROLLBACK TO SAVEPOINT rename_entry; RELEASE SAVEPOINT rename_entry;");
+        return Response::Failed;
+    }
+
+    // Rename all descendant rows under oldName/.
+    const std::string oldPrefix = oldName + "/";
+    const std::string newPrefix = newName + "/";
+    Statement childStmt = mDb->PrepareStatement(
+        "UPDATE sqlar SET name = ?1 || substr(name, length(?2) + 1) WHERE substr(name, 1, length(?2)) = ?2;");
+    if (childStmt.Fail()) {
+        mDb->ExecStatement("ROLLBACK TO SAVEPOINT rename_entry; RELEASE SAVEPOINT rename_entry;");
+        return Response::Failed;
+    }
+    childStmt.Bind(1, newPrefix);
+    childStmt.Bind(2, oldPrefix);
+    if (childStmt.Step() != SQLITE_DONE) {
+        mDb->ExecStatement("ROLLBACK TO SAVEPOINT rename_entry; RELEASE SAVEPOINT rename_entry;");
+        return Response::Failed;
+    }
+
+    if (!mDb->ExecStatement("RELEASE SAVEPOINT rename_entry;"))
+        return Response::Failed;
+
+    mDirty = true;
+    return Response::Success;
+}
+
+int64_t ArchiveDbFileSystem::GetEntryMTime(const std::string &path) {
+    if (std::optional<Row> row = GetRow(NormalizePath(path)))
+        return row->MTime;
+    return 0;
 }

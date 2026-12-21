@@ -21,16 +21,31 @@
 // File: PluginProject.h
 // Started by: Hattozo
 // Started on: 2/2/2026
-// Description:
+// Description: SDK project representing a noobWarrior plugin (.nwp/.sqlar archive, folder, or zip).
 #pragma once
 #include "../Project.h"
+#include "PluginManifest.h"
 #include <NoobWarrior/FileSystem/ArchiveDbFileSystem.h>
+#include <NoobWarrior/FileSystem/VirtualFileSystem.h>
+
+#include <QMap>
+#include <QPointer>
+#include <QString>
+#include <QStringList>
+
+#include <filesystem>
+#include <memory>
+#include <optional>
 #include <string>
+#include <vector>
 
 namespace NoobWarrior {
+class PluginOverviewWidget;
+class SourceEditorContainer;
+
 class PluginProject : public Project {
 public:
-    PluginProject(const std::string &path = ":memory:");
+    PluginProject(const std::string &path = ":memory:", bool createNewArchive = false);
     ~PluginProject();
 
     bool Fail() override;
@@ -45,13 +60,65 @@ public:
     std::filesystem::path GetFilePath() override;
 
     bool Save() override;
+    bool SaveAs(const std::filesystem::path &destPath);
+    void OnHistoryApplied() override;
 
     VirtualFileSystem* GetVfs() const { return mVfs; }
+    ArchiveDbFileSystem* GetArchiveFs() const { return mArchiveFs; }
+    bool IsArchiveBacked() const { return mArchiveFs != nullptr; }
+    bool IsDirectoryBacked() const;
+    bool IsWritable() const { return mVfs != nullptr && mVfs->IsWritable(); }
+
+    PluginOverviewWidget* GetOverviewWidget() const { return mOverviewWidget; }
+    Sdk* GetSdk() const { return mSdk; }
+
+    // Opens a file from the plugin's VFS into a tab (code editor, image preview, or Roblox Explorer).
+    void OpenFile(const std::string &vfsPath);
+    // Reloads any open editor tab for `vfsPath` from the VFS (e.g. after Overview edits manifest.luau or Undo).
+    void ReloadOpenFile(const std::string &vfsPath);
+    void NotifyEntryRenamed(const std::string &oldPath, const std::string &newPath);
+    void NotifyEntryDeleted(const std::string &path);
+
+    // Flushes all modified open text editor tabs into mVfs (without committing the .nwp transaction).
+    bool FlushOpenEditors();
+
+    // Returns the normalized VFS path ("/foo/bar.luau") of the currently active file tab, or empty if on Overview.
+    QString GetActiveFilePath() const;
+
+    // Writes a new PluginManifest to manifest.luau (or manifest.lua) with undo recording and UI sync.
+    bool WriteManifest(const PluginManifest &manifest, const QString &undoLabel = "Edit Manifest");
+
+    std::optional<PluginManifest> LoadManifestForEdit();
+
+    bool WriteFileRecorded(const std::string &path, const std::vector<unsigned char> &data, const QString &undoLabel);
+    bool CreateDirectoriesRecorded(const std::string &path, const QString &undoLabel);
+    bool DeleteFileRecorded(const std::string &path, const QString &undoLabel);
+    bool RenameEntryRecorded(const std::string &oldPath, const std::string &newPath, const QString &undoLabel);
+    void ImportLocalFiles(const QStringList &files, const std::string &targetDir, QWidget *dialogParent);
+
+    // Refreshes the Overview widget and tells the SDK to refresh the Outliner and title bar.
+    void NotifyStructureChanged();
 
     void OnShown() override;
     void OnHidden() override;
 protected:
+    static std::string NormalizeVfsPath(const std::string &path);
+    bool WriteArchiveCopy(const std::filesystem::path &destPath);
+
+    bool OpenTextTab(const std::string &normPath);
+    bool OpenImageTab(const std::string &normPath);
+    bool OpenRobloxFile(const std::string &normPath);
+    void SetEditorContents(SourceEditorContainer *container, const std::vector<unsigned char> &data);
+    bool SaveModel(const std::string &path, const std::vector<unsigned char> &bytes);
+
     std::filesystem::path mFilePath;
     VirtualFileSystem* mVfs { nullptr };
+    ArchiveDbFileSystem* mArchiveFs { nullptr };
+    PluginOverviewWidget* mOverviewWidget { nullptr };
+
+    QMap<QString, QPointer<QWidget>> mOpenTabs;
+    std::vector<std::weak_ptr<std::string>> mOpenModelPaths;
+    QString mFailMsg;
+    QString mSaveFailMsg;
 };
 }

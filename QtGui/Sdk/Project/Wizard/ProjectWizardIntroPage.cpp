@@ -23,13 +23,14 @@
 // Started on: 2/2/2026
 // Description:
 #include "ProjectWizardIntroPage.h"
+#include "Style/FluentIcon.h"
 
 using namespace NoobWarrior;
 
 ProjectWizardIntroPage::ProjectWizardIntroPage(QWidget *parent) : QWizardPage(parent) {
     setTitle("Select Project Template");
     setSubTitle("What type of project would you like to create?");
-    setPixmap(QWizard::WizardPixmap::LogoPixmap, QPixmap(":/images/paper_64x64.png"));
+    setPixmap(QWizard::WizardPixmap::LogoPixmap, FluentIcon("document_text").pixmap(64, 64));
 
     mListWidget = new QListWidget();
     mListWidget->setViewMode(QListWidget::IconMode);

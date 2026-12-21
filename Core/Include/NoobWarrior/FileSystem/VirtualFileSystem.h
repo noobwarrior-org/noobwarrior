@@ -133,6 +133,14 @@ public:
     virtual Response CreateDirectories(const std::string &path) {
         return Response::Failed;
     }
+
+    virtual Response RenameEntry(const std::string &oldPath, const std::string &newPath) {
+        return Response::Failed;
+    }
+
+    virtual bool IsWritable() const {
+        return false;
+    }
 protected:
     int mFailCode { 0 };
 };

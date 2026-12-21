@@ -29,12 +29,16 @@
 #include "../Style/FluentIcon.h"
 #include "Sdk.h"
 #include "Sdk/Project/EmuDb/EmuDbProject.h"
+#include "Sdk/Project/Plugin/PluginManifest.h"
+#include "Sdk/Project/Plugin/PluginProject.h"
 #include "Sdk/Item/ItemDialog.h"
 #include "Sdk/Item/ItemOpenSaveDialog.h"
 #include "Sdk/CodeEditorWidget.h"
 
 #include <NoobWarrior/EmuDb/EmuDb.h>
 #include <NoobWarrior/EmuDb/ItemType.h>
+#include <NoobWarrior/FileSystem/ArchiveDbFileSystem.h>
+#include <NoobWarrior/FileSystem/StdFileSystem.h>
 
 #include <QVBoxLayout>
 #include <QHBoxLayout>
@@ -62,9 +66,10 @@
 
 using namespace NoobWarrior;
 
-// Roles used to stash the FsNode id / type on view items.
+// Roles used to stash the FsNode id / type (or Plugin VFS path) on view items.
 static constexpr int kIdRole = Qt::UserRole + 1;
 static constexpr int kTypeRole = Qt::UserRole + 2;
+static constexpr int kVfsPathRole = Qt::UserRole + 3;
 // On the Date Modified (col 2) and Size (col 4) columns we also stash the raw underlying value in
 // Qt::UserRole so the tree can sort them numerically instead of by their formatted text.
 static constexpr int kSortRole = Qt::UserRole;
@@ -264,7 +269,7 @@ void FileManagerWidget::InitWidgets() {
     ListView->setMovement(QListView::Static);
     ListView->setUniformItemSizes(true);
 
-    PlaceholderLabel = new QLabel("Open a database project to use the file manager.", ViewStack);
+    PlaceholderLabel = new QLabel("Open a database or plugin project to use the file manager.", ViewStack);
     PlaceholderLabel->setAlignment(Qt::AlignCenter);
     PlaceholderLabel->setWordWrap(true);
 
@@ -274,10 +279,20 @@ void FileManagerWidget::InitWidgets() {
     MainLayout->addWidget(ViewStack, 1);
 
     connect(DetailsView, &QTreeWidget::itemDoubleClicked, this, [this](QTreeWidgetItem *item, int) {
-        if (item) ActivateNode(item->data(0, kIdRole).toLongLong());
+        if (!item) return;
+        if (GetPluginProject() != nullptr) {
+            ActivatePluginPath(item->data(0, kVfsPathRole).toString());
+        } else {
+            ActivateNode(item->data(0, kIdRole).toLongLong());
+        }
     });
     connect(ListView, &QListWidget::itemDoubleClicked, this, [this](QListWidgetItem *item) {
-        if (item) ActivateNode(item->data(kIdRole).toLongLong());
+        if (!item) return;
+        if (GetPluginProject() != nullptr) {
+            ActivatePluginPath(item->data(kVfsPathRole).toString());
+        } else {
+            ActivateNode(item->data(kIdRole).toLongLong());
+        }
     });
 
     connect(DetailsView, &QWidget::customContextMenuRequested, this, [this](const QPoint &pos) {
@@ -300,12 +315,22 @@ EmuDb* FileManagerWidget::GetDatabase() {
     return dbProj != nullptr ? dbProj->GetDb() : nullptr;
 }
 
+PluginProject* FileManagerWidget::GetPluginProject() {
+    auto sdk = dynamic_cast<Sdk*>(parent());
+    if (sdk == nullptr)
+        return nullptr;
+    auto pluginProj = dynamic_cast<PluginProject*>(sdk->GetFocusedProject());
+    return (pluginProj != nullptr && !pluginProj->Fail()) ? pluginProj : nullptr;
+}
+
 EmuDbFileSystem* FileManagerWidget::EnsureFileSystem() {
     EmuDb* db = GetDatabase();
-    if (db != mFsDb) {
+    PluginProject* plugin = GetPluginProject();
+    if (db != mFsDb || plugin != mPluginProj) {
         mFs.reset(db != nullptr ? new EmuDbFileSystem(db) : nullptr);
         mFsDb = db;
-        // The focused database changed: drop back to its root and forget history.
+        mPluginProj = plugin;
+        // The focused project changed: drop back to its root and forget history.
         mCurrentPath = "/";
         mBackStack.clear();
         mForwardStack.clear();
@@ -330,9 +355,17 @@ QString FileManagerWidget::ChildPath(const QString &name) const {
 
 void FileManagerWidget::NavigateTo(const QString &path, bool pushHistory) {
     EmuDbFileSystem* fs = EnsureFileSystem();
+    PluginProject* plugin = GetPluginProject();
     QString norm = QString::fromStdString(EmuDbFileSystem::NormalizePath(path.toStdString()));
 
-    if (fs != nullptr) {
+    if (plugin != nullptr) {
+        FSEntryInfo entry = plugin->GetVfs()->GetEntryFromPath(norm.toStdString());
+        if (!entry.Exists || entry.Type != FSEntryInfo::Type::Directory) {
+            QMessageBox::warning(this, "Cannot Open Path", QString("\"%1\" is not a folder in this plugin.").arg(norm));
+            AddressBar->setText(mCurrentPath);
+            return;
+        }
+    } else if (fs != nullptr) {
         std::optional<EmuDbFileSystem::Node> node = fs->GetNodeByPath(norm.toStdString());
         if (!node || node->Type != EmuDbFileSystem::NodeType::Directory) {
             QMessageBox::warning(this, "Cannot Open Path", QString("\"%1\" is not a folder in this database.").arg(norm));
@@ -380,7 +413,13 @@ void FileManagerWidget::UpdateNavButtons() {
 
 void FileManagerWidget::Populate() {
     EmuDbFileSystem* fs = EnsureFileSystem();
+    PluginProject* plugin = GetPluginProject();
     AddressBar->setText(mCurrentPath);
+
+    if (plugin != nullptr) {
+        PopulatePlugin(plugin);
+        return;
+    }
 
     if (fs == nullptr) {
         DetailsView->clear();
@@ -613,6 +652,10 @@ void FileManagerWidget::ActivateNode(int64_t id) {
 
 void FileManagerWidget::ShowContextMenu(const QPoint &globalPos, bool onItem) {
     EmuDbFileSystem* fs = EnsureFileSystem();
+    if (PluginProject* plugin = GetPluginProject()) {
+        ShowPluginContextMenu(plugin, globalPos, onItem);
+        return;
+    }
     if (fs == nullptr)
         return;
 
@@ -1099,4 +1142,408 @@ void FileManagerWidget::DoDownload(const std::vector<int64_t> &ids) {
         return;
     for (int64_t id : ids)
         ExportNodeToDisk(id, destDir);
+}
+
+namespace {
+QString PluginEntryTypeText(const FSEntryInfo &entry) {
+    if (entry.Type == FSEntryInfo::Type::Directory)
+        return "File folder";
+    const QString name = QString::fromStdString(entry.Name);
+    if (name.endsWith(".luau", Qt::CaseInsensitive) || name.endsWith(".lua", Qt::CaseInsensitive))
+        return "Luau script";
+    if (name.endsWith(".nwdb", Qt::CaseInsensitive))
+        return "Database";
+    if (name.endsWith(".rbxm", Qt::CaseInsensitive) || name.endsWith(".rbxmx", Qt::CaseInsensitive))
+        return "Roblox model";
+    if (name.endsWith(".rbxl", Qt::CaseInsensitive) || name.endsWith(".rbxlx", Qt::CaseInsensitive))
+        return "Roblox place";
+    if (name.endsWith(".png", Qt::CaseInsensitive) || name.endsWith(".jpg", Qt::CaseInsensitive) ||
+        name.endsWith(".jpeg", Qt::CaseInsensitive) || name.endsWith(".gif", Qt::CaseInsensitive) ||
+        name.endsWith(".bmp", Qt::CaseInsensitive) || name.endsWith(".webp", Qt::CaseInsensitive) ||
+        name.endsWith(".svg", Qt::CaseInsensitive))
+        return "Image";
+    return "File";
+}
+
+QIcon PluginEntryIcon(const FSEntryInfo &entry) {
+    if (entry.Type == FSEntryInfo::Type::Directory)
+        return FluentIcon("folder");
+    const QString name = QString::fromStdString(entry.Name);
+    if (name.compare("manifest.luau", Qt::CaseInsensitive) == 0 || name.compare("manifest.lua", Qt::CaseInsensitive) == 0)
+        return FluentIcon("settings");
+    if (name.endsWith(".luau", Qt::CaseInsensitive) || name.endsWith(".lua", Qt::CaseInsensitive))
+        return FluentIcon("document_text");
+    if (name.endsWith(".nwdb", Qt::CaseInsensitive))
+        return FluentIcon("database");
+    if (name.endsWith(".rbxm", Qt::CaseInsensitive) || name.endsWith(".rbxmx", Qt::CaseInsensitive) ||
+        name.endsWith(".rbxl", Qt::CaseInsensitive) || name.endsWith(".rbxlx", Qt::CaseInsensitive))
+        return FluentIcon("cube");
+    if (name.endsWith(".png", Qt::CaseInsensitive) || name.endsWith(".jpg", Qt::CaseInsensitive) ||
+        name.endsWith(".jpeg", Qt::CaseInsensitive) || name.endsWith(".gif", Qt::CaseInsensitive) ||
+        name.endsWith(".bmp", Qt::CaseInsensitive) || name.endsWith(".webp", Qt::CaseInsensitive) ||
+        name.endsWith(".svg", Qt::CaseInsensitive))
+        return FluentIcon("eye");
+    return FluentIcon("document");
+}
+
+struct PluginSubtreeSnap {
+    std::string Path;
+    bool IsDir { false };
+    std::vector<unsigned char> Data;
+    std::vector<PluginSubtreeSnap> Children;
+};
+
+PluginSubtreeSnap CapturePluginSubtree(VirtualFileSystem *vfs, const std::string &path) {
+    PluginSubtreeSnap snap;
+    snap.Path = path;
+    FSEntryInfo info = vfs->GetEntryFromPath(path);
+    snap.IsDir = info.Type == FSEntryInfo::Type::Directory;
+    if (snap.IsDir) {
+        for (const FSEntryInfo &child : vfs->GetEntriesInDirectory(path)) {
+            if (child.Exists)
+                snap.Children.push_back(CapturePluginSubtree(vfs, child.Path));
+        }
+    } else {
+        PluginManifest::ReadVfsFile(vfs, path, &snap.Data);
+    }
+    return snap;
+}
+
+bool RestorePluginSubtree(VirtualFileSystem *vfs, const PluginSubtreeSnap &snap) {
+    if (snap.IsDir) {
+        if (vfs->CreateDirectories(snap.Path) != VirtualFileSystem::Response::Success)
+            return false;
+        for (const PluginSubtreeSnap &c : snap.Children) {
+            if (!RestorePluginSubtree(vfs, c))
+                return false;
+        }
+        return true;
+    }
+    return vfs->WriteFile(snap.Path, snap.Data) == VirtualFileSystem::Response::Success;
+}
+}
+
+void FileManagerWidget::PopulatePlugin(PluginProject *plugin) {
+    VirtualFileSystem *vfs = plugin->GetVfs();
+    ArchiveDbFileSystem *archive = plugin->GetArchiveFs();
+
+    if (mCurrentPath != "/") {
+        FSEntryInfo here = vfs->GetEntryFromPath(mCurrentPath.toStdString());
+        if (!here.Exists || here.Type != FSEntryInfo::Type::Directory) {
+            mCurrentPath = "/";
+            AddressBar->setText(mCurrentPath);
+        }
+    }
+
+    DetailsView->setSortingEnabled(false);
+    DetailsView->clear();
+    ListView->clear();
+
+    const QString filter = mSearchFilter.trimmed();
+    QLocale locale;
+    for (const FSEntryInfo &entry : vfs->GetEntriesInDirectory(mCurrentPath.toStdString())) {
+        if (!entry.Exists)
+            continue;
+        const QString name = QString::fromStdString(entry.Name);
+        if (!filter.isEmpty() && !name.contains(filter, Qt::CaseInsensitive))
+            continue;
+
+        const QString vfsPath = QString::fromStdString(entry.Path);
+        const QString typeText = PluginEntryTypeText(entry);
+        const int64_t mtime = archive != nullptr ? archive->GetEntryMTime(entry.Path) : 0;
+        const QString dateText = mtime > 0
+            ? QDateTime::fromSecsSinceEpoch(mtime).toString("yyyy-MM-dd hh:mm")
+            : QString();
+        const QString sizeText = entry.Type == FSEntryInfo::Type::File
+            ? locale.formattedDataSize(static_cast<qint64>(entry.Size))
+            : QString();
+        const QIcon icon = PluginEntryIcon(entry);
+
+        auto *treeItem = new FmTreeItem(DetailsView);
+        treeItem->setText(0, name);
+        treeItem->setIcon(1, icon);
+        treeItem->setText(1, name);
+        treeItem->setText(2, dateText);
+        treeItem->setData(2, kSortRole, static_cast<qlonglong>(mtime));
+        treeItem->setText(3, typeText);
+        treeItem->setText(4, sizeText);
+        treeItem->setTextAlignment(4, Qt::AlignRight | Qt::AlignVCenter);
+        treeItem->setData(4, kSortRole, static_cast<qulonglong>(entry.Size));
+        treeItem->setData(0, kVfsPathRole, vfsPath);
+
+        auto *listItem = new QListWidgetItem(icon, name, ListView);
+        listItem->setData(kVfsPathRole, vfsPath);
+    }
+
+    DetailsView->setSortingEnabled(true);
+    UpdateNavButtons();
+    if (ViewStack->currentWidget() == PlaceholderLabel)
+        SetViewMode(mViewMode);
+}
+
+std::vector<QString> FileManagerWidget::SelectedPluginPaths() {
+    std::vector<QString> paths;
+    if (ViewStack->currentWidget() == DetailsView) {
+        for (QTreeWidgetItem *item : DetailsView->selectedItems())
+            paths.push_back(item->data(0, kVfsPathRole).toString());
+    } else {
+        for (QListWidgetItem *item : ListView->selectedItems())
+            paths.push_back(item->data(kVfsPathRole).toString());
+    }
+    return paths;
+}
+
+void FileManagerWidget::ActivatePluginPath(const QString &vfsPath) {
+    PluginProject *plugin = GetPluginProject();
+    if (plugin == nullptr || vfsPath.isEmpty())
+        return;
+
+    FSEntryInfo info = plugin->GetVfs()->GetEntryFromPath(vfsPath.toStdString());
+    if (!info.Exists)
+        return;
+    if (info.Type == FSEntryInfo::Type::Directory) {
+        NavigateTo(vfsPath);
+    } else {
+        plugin->OpenFile(vfsPath.toStdString());
+    }
+}
+
+void FileManagerWidget::ShowPluginContextMenu(PluginProject *plugin, const QPoint &globalPos, bool onItem) {
+    const std::vector<QString> selected = SelectedPluginPaths();
+    const bool writable = plugin->IsWritable();
+    QMenu menu(this);
+
+    if (onItem && !selected.empty()) {
+        const bool single = selected.size() == 1;
+        QAction *openAct = menu.addAction("Open");
+        openAct->setEnabled(single);
+        connect(openAct, &QAction::triggered, this, [this, p = selected.front()]() { ActivatePluginPath(p); });
+
+        QAction *downloadAct = menu.addAction(FluentIcon("arrow_download"), "Download...");
+        connect(downloadAct, &QAction::triggered, this, [this, plugin, selected]() { DoPluginDownload(plugin, selected); });
+
+        if (writable) {
+            menu.addSeparator();
+            QAction *renameAct = menu.addAction(FluentIcon("rename"), "Rename");
+            renameAct->setEnabled(single);
+            connect(renameAct, &QAction::triggered, this, [this, plugin, p = selected.front()]() { DoPluginRename(plugin, p); });
+
+            QAction *delAct = menu.addAction(FluentIcon("delete"), "Delete");
+            connect(delAct, &QAction::triggered, this, [this, plugin, selected]() { DoPluginDelete(plugin, selected); });
+        }
+
+        menu.addSeparator();
+        QAction *propsAct = menu.addAction("Properties");
+        propsAct->setEnabled(single);
+        connect(propsAct, &QAction::triggered, this, [this, plugin, p = selected.front()]() { DoPluginProperties(plugin, p); });
+    } else {
+        if (writable) {
+            QMenu *newMenu = menu.addMenu("New");
+            QAction *newFolder = newMenu->addAction(FluentIcon("folder_add"), "New Folder");
+            connect(newFolder, &QAction::triggered, this, [this, plugin]() { DoPluginNewFolder(plugin); });
+            QAction *newFile = newMenu->addAction(FluentIcon("document_add"), "New File");
+            connect(newFile, &QAction::triggered, this, [this, plugin]() { DoPluginNewFile(plugin); });
+
+            QAction *impAct = menu.addAction(FluentIcon("arrow_import"), "Import File(s)...");
+            connect(impAct, &QAction::triggered, this, [this, plugin]() { DoPluginImportFiles(plugin); });
+            menu.addSeparator();
+        }
+
+        QMenu *viewMenu = menu.addMenu("View");
+        auto addViewMode = [this, viewMenu](const QString &label, ViewMode mode) {
+            QAction *act = viewMenu->addAction(label);
+            act->setCheckable(true);
+            act->setChecked(mViewMode == mode);
+            connect(act, &QAction::triggered, this, [this, mode]() { SetViewMode(mode); });
+        };
+        addViewMode("Details", ViewMode::Details);
+        addViewMode("List", ViewMode::List);
+        addViewMode("Columns", ViewMode::Columns);
+        addViewMode("Icons", ViewMode::Icons);
+
+        QMenu *sortMenu = menu.addMenu("Sort by");
+        auto addSort = [this, sortMenu](const QString &label, int column) {
+            QAction *act = sortMenu->addAction(label);
+            connect(act, &QAction::triggered, this, [this, column]() {
+                DetailsView->sortByColumn(column, Qt::AscendingOrder);
+            });
+        };
+        addSort("Name", 1);
+        addSort("Date Modified", 2);
+        addSort("Type", 3);
+        addSort("Size", 4);
+
+        menu.addSeparator();
+        QAction *refreshAct = menu.addAction(FluentIcon("arrow_clockwise"), "Refresh");
+        connect(refreshAct, &QAction::triggered, this, [this]() { Populate(); });
+    }
+
+    menu.exec(globalPos);
+}
+
+void FileManagerWidget::DoPluginNewFolder(PluginProject *plugin) {
+    bool ok = false;
+    QString name = QInputDialog::getText(this, "New Folder", "Folder name:", QLineEdit::Normal, "NewFolder", &ok);
+    if (!ok || name.trimmed().isEmpty())
+        return;
+
+    const std::string destPath = ChildPath(name.trimmed()).toStdString();
+    VirtualFileSystem *vfs = plugin->GetVfs();
+    if (vfs->EntryExists(destPath)) {
+        QMessageBox::warning(this, "New Folder", "An entry with that name already exists.");
+        return;
+    }
+    if (vfs->CreateDirectories(destPath) != VirtualFileSystem::Response::Success) {
+        QMessageBox::warning(this, "New Folder", "Could not create the folder.");
+        return;
+    }
+    plugin->GetChangeHistory()->Record("New Folder",
+        [vfs, destPath]() { return vfs->DeleteEntry(destPath) == VirtualFileSystem::Response::Success; },
+        [vfs, destPath]() { return vfs->CreateDirectories(destPath) == VirtualFileSystem::Response::Success; });
+    plugin->NotifyStructureChanged();
+}
+
+void FileManagerWidget::DoPluginNewFile(PluginProject *plugin) {
+    bool ok = false;
+    QString name = QInputDialog::getText(this, "New File", "File name:", QLineEdit::Normal, "script.luau", &ok);
+    if (!ok || name.trimmed().isEmpty())
+        return;
+
+    const std::string destPath = ChildPath(name.trimmed()).toStdString();
+    VirtualFileSystem *vfs = plugin->GetVfs();
+    if (vfs->EntryExists(destPath)) {
+        QMessageBox::warning(this, "New File", "An entry with that name already exists.");
+        return;
+    }
+    if (vfs->WriteFile(destPath, {}) != VirtualFileSystem::Response::Success) {
+        QMessageBox::warning(this, "New File", "Could not create the file.");
+        return;
+    }
+    plugin->GetChangeHistory()->Record("New File",
+        [vfs, destPath]() { return vfs->DeleteEntry(destPath) == VirtualFileSystem::Response::Success; },
+        [vfs, destPath]() { return vfs->WriteFile(destPath, {}) == VirtualFileSystem::Response::Success; });
+    plugin->NotifyStructureChanged();
+    plugin->OpenFile(destPath);
+}
+
+void FileManagerWidget::DoPluginImportFiles(PluginProject *plugin) {
+    QStringList files = QFileDialog::getOpenFileNames(this, "Import File(s)", QString(), "All Files (*.*)");
+    if (files.isEmpty())
+        return;
+
+    plugin->ImportLocalFiles(files, mCurrentPath.toStdString(), this);
+}
+
+void FileManagerWidget::DoPluginRename(PluginProject *plugin, const QString &vfsPath) {
+    const std::string oldPath = vfsPath.toStdString();
+    const QString oldName = QFileInfo(vfsPath).fileName();
+    bool ok = false;
+    QString newName = QInputDialog::getText(this, "Rename", "New name:", QLineEdit::Normal, oldName, &ok);
+    if (!ok || newName.trimmed().isEmpty() || newName.trimmed() == oldName)
+        return;
+
+    const std::string newPath = ChildPath(newName.trimmed()).toStdString();
+    if (!plugin->RenameEntryRecorded(oldPath, newPath, "Rename File")) {
+        QMessageBox::warning(this, "Rename", "Could not rename (an entry with that name may already exist).");
+        return;
+    }
+    plugin->NotifyStructureChanged();
+}
+
+void FileManagerWidget::DoPluginDelete(PluginProject *plugin, const std::vector<QString> &paths) {
+    if (paths.empty())
+        return;
+    QString prompt = paths.size() == 1
+        ? QString("Delete \"%1\"?").arg(QFileInfo(paths.front()).fileName())
+        : QString("Delete these %1 items?").arg(paths.size());
+    if (QMessageBox::question(this, "Delete", prompt + "\nFolders are deleted with all of their contents.",
+                              QMessageBox::Yes | QMessageBox::No, QMessageBox::No) != QMessageBox::Yes)
+        return;
+
+    VirtualFileSystem *vfs = plugin->GetVfs();
+    ChangeHistory::ScopedRecording rec(plugin->GetChangeHistory(),
+        paths.size() == 1 ? QString("Delete File") : QString("Delete %1 Files").arg(paths.size()));
+    for (const QString &p : paths) {
+        const std::string stdPath = p.toStdString();
+        PluginSubtreeSnap snap = CapturePluginSubtree(vfs, stdPath);
+        if (vfs->DeleteEntry(stdPath) == VirtualFileSystem::Response::Success) {
+            plugin->NotifyEntryDeleted(stdPath);
+            rec.AddAction(
+                [vfs, snap]() { return RestorePluginSubtree(vfs, snap); },
+                [vfs, stdPath]() { return vfs->DeleteEntry(stdPath) == VirtualFileSystem::Response::Success; });
+        }
+    }
+    rec.Commit();
+    plugin->NotifyStructureChanged();
+}
+
+void FileManagerWidget::DoPluginDownload(PluginProject *plugin, const std::vector<QString> &paths) {
+    if (paths.empty())
+        return;
+    VirtualFileSystem *vfs = plugin->GetVfs();
+    if (paths.size() == 1) {
+        FSEntryInfo info = vfs->GetEntryFromPath(paths.front().toStdString());
+        if (info.Exists && info.Type == FSEntryInfo::Type::File) {
+            QString dest = QFileDialog::getSaveFileName(this, "Download File", QString::fromStdString(info.Name));
+            if (dest.isEmpty())
+                return;
+            std::vector<unsigned char> data;
+            if (PluginManifest::ReadVfsFile(vfs, info.Path, &data)) {
+                std::ofstream out(dest.toStdString(), std::ios::binary | std::ios::trunc);
+                if (!data.empty())
+                    out.write(reinterpret_cast<const char*>(data.data()), static_cast<std::streamsize>(data.size()));
+            }
+            return;
+        }
+    }
+
+    QString destDir = QFileDialog::getExistingDirectory(this, "Download To Folder");
+    if (destDir.isEmpty())
+        return;
+    for (const QString &p : paths) {
+        FSEntryInfo info = vfs->GetEntryFromPath(p.toStdString());
+        if (!info.Exists)
+            continue;
+        std::filesystem::path target = std::filesystem::path(destDir.toStdString()) / info.Name;
+        if (info.Type == FSEntryInfo::Type::Directory) {
+            std::error_code ec;
+            std::filesystem::create_directories(target, ec);
+            StdFileSystem dstFs(target);
+            PluginManifest::CopyVfsTree(vfs, &dstFs, info.Path);
+        } else {
+            std::vector<unsigned char> data;
+            if (PluginManifest::ReadVfsFile(vfs, info.Path, &data)) {
+                std::ofstream out(target, std::ios::binary | std::ios::trunc);
+                if (!data.empty())
+                    out.write(reinterpret_cast<const char*>(data.data()), static_cast<std::streamsize>(data.size()));
+            }
+        }
+    }
+}
+
+void FileManagerWidget::DoPluginProperties(PluginProject *plugin, const QString &vfsPath) {
+    VirtualFileSystem *vfs = plugin->GetVfs();
+    FSEntryInfo info = vfs->GetEntryFromPath(vfsPath.toStdString());
+    if (!info.Exists)
+        return;
+
+    QLocale locale;
+    QString details;
+    details += QString("Name:\t%1\n").arg(QString::fromStdString(info.Name));
+    details += QString("Type:\t%1\n").arg(PluginEntryTypeText(info));
+    details += QString("Path:\t%1\n").arg(QString::fromStdString(info.Path));
+    if (info.Type == FSEntryInfo::Type::File)
+        details += QString("Size:\t%1 (%2 bytes)\n").arg(locale.formattedDataSize(static_cast<qint64>(info.Size))).arg(info.Size);
+    if (ArchiveDbFileSystem *archive = plugin->GetArchiveFs()) {
+        int64_t mtime = archive->GetEntryMTime(info.Path);
+        if (mtime > 0)
+            details += QString("Modified:\t%1\n").arg(QDateTime::fromSecsSinceEpoch(mtime).toString("yyyy-MM-dd hh:mm:ss"));
+    }
+
+    QMessageBox box(this);
+    box.setWindowTitle(QString("%1 Properties").arg(QString::fromStdString(info.Name)));
+    box.setIcon(QMessageBox::NoIcon);
+    box.setIconPixmap(PluginEntryIcon(info).pixmap(32, 32));
+    box.setText(details);
+    box.exec();
 }

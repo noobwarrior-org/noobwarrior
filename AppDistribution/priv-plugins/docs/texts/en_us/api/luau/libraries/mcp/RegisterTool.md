@@ -17,8 +17,8 @@ Adds a tool to noobWarrior's MCP server, or replaces one you already registered 
 # Returning a result
 For a normal (synchronous) tool, `Handler(args)` receives the parsed JSON arguments as a Luau table and can return:
 
-* A string — sent back as a single text block.
-* A plain table — serialized as JSON and sent as both text and `structuredContent`.
+* A string - sent back as a single text block.
+* A plain table - serialized as JSON and sent as both text and `structuredContent`.
 * A result table carrying any of `Text`, `IsError`, `StructuredContent`, `Image`, or `Images`.
 
 An image entry is `{ DataBytes = rawBytes, MimeType = "image/png" }` (noobWarrior base64-encodes it for you) or `{ Data = base64String, MimeType = "image/png" }`.

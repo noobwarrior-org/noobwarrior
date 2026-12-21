@@ -43,12 +43,24 @@ public:
     static constexpr int kModeTypeMask = 0170000;
     static constexpr int kModeDirectory = 040000;
 
-    ArchiveDbFileSystem(const std::string& path = ":memory:", SqlDb::OpenMode openMode = SqlDb::OpenMode::ReadWrite);
+    ArchiveDbFileSystem(const std::string& path = ":memory:",
+                        SqlDb::OpenMode openMode = SqlDb::OpenMode::ReadWrite,
+                        bool autocommit = true);
     ~ArchiveDbFileSystem() override;
+
+    static bool IsArchiveDbFile(const std::filesystem::path &path);
 
     std::unique_ptr<VirtualFileSystem> MakeUnique() const override;
 
     SqlDb* GetDatabase() const { return mDb.get(); }
+    bool IsWritable() const override { return mFailCode == 0 && mDb != nullptr && !mDb->IsReadOnly(); }
+    bool IsAutoCommit() const { return mAutoCommit; }
+    bool IsDirty() const { return mDirty; }
+    void MarkDirty() { mDirty = true; }
+    void UnmarkDirty() { mDirty = false; }
+
+    SqlDb::Response WriteChangesToDisk();
+    SqlDb::Response SaveAs(const std::filesystem::path &destPath);
 
     void SetCompressionLevel(int level) { mCompressionLevel = level; }
     int GetCompressionLevel() const { return mCompressionLevel; }
@@ -67,8 +79,10 @@ public:
 
     Response WriteFile(const std::string &path, const std::vector<unsigned char> &data) override;
     Response CreateDirectories(const std::string &path) override;
+    Response RenameEntry(const std::string &oldPath, const std::string &newPath) override;
 
     Response ReadFile(const std::string &path, std::vector<unsigned char> *out);
+    int64_t GetEntryMTime(const std::string &path);
 
     static std::string NormalizePath(const std::string &path);
 
@@ -89,6 +103,8 @@ protected:
 
     std::shared_ptr<SqlDb> mDb;
     int mCompressionLevel { 3 };
+    bool mAutoCommit { true };
+    bool mDirty { false };
 
     struct OpenFile {
         std::vector<unsigned char> Data;

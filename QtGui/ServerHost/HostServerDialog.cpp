@@ -338,7 +338,7 @@ void HostServerDialog::RefreshSelectedPlaceCard(QTreeWidgetItem *current) {
     if (issue == UniverseTreeWidget::Issue::NoStartPlace) {
         if (placeId != 0) {
             mPlaceInfoCardWidget->Refresh(db, placeId,
-                "No Start Place is set for this universe. Using its only place — set a Start Place in the SDK to clear this notice.");
+                "No Start Place is set for this universe. Using its only place - set a Start Place in the SDK to clear this notice.");
         } else {
             mPlaceInfoCardWidget->ShowNotice(
                 "No Start Place set",

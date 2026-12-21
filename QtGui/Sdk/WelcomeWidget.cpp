@@ -30,6 +30,8 @@
 #include "../Application.h"
 
 #include <NoobWarrior/NoobWarrior.h>
+#include <NoobWarrior/Paths.h>
+#include <NoobWarrior/PluginManager.h>
 
 #include <QApplication>
 #include <QDesktopServices>
@@ -40,6 +42,7 @@
 #include <QMessageBox>
 #include <QPalette>
 #include <QShowEvent>
+#include <QTabWidget>
 #include <QToolButton>
 #include <QUrl>
 
@@ -202,14 +205,23 @@ void WelcomeWidget::InitDatabasesSection() {
     mDatabasesLayout->setContentsMargins(0, 0, 0, 0);
     mDatabasesLayout->setSpacing(4);
 
-    mDatabasesLabel = new QLabel("Installed Databases", mDatabasesFrame);
+    mDatabasesLabel = new QLabel("Installed Content", mDatabasesFrame);
     mDatabasesLabel->setFont(SectionFont());
     mDatabasesLayout->addWidget(mDatabasesLabel);
 
-    mDatabasesList = new EmuDbListWidget(EmuDbListWidget::Mode::ShowEntriesInDir, mDatabasesFrame);
+    auto *tabs = new QTabWidget(mDatabasesFrame);
+    mDatabasesLayout->addWidget(tabs, 1);
+
+    // ---- Databases tab ----
+    auto *dbTab = new QWidget(tabs);
+    auto *dbTabLayout = new QVBoxLayout(dbTab);
+    dbTabLayout->setContentsMargins(6, 6, 6, 6);
+    dbTabLayout->setSpacing(4);
+
+    mDatabasesList = new EmuDbListWidget(EmuDbListWidget::Mode::ShowEntriesInDir, dbTab);
     mDatabasesList->setSelectionMode(QAbstractItemView::SingleSelection);
     mDatabasesList->setAcceptDrops(true);
-    mDatabasesLayout->addWidget(mDatabasesList, 1);
+    dbTabLayout->addWidget(mDatabasesList, 1);
 
     connect(mDatabasesList, &QListWidget::itemActivated, this, [this](QListWidgetItem* item) {
         if (item != nullptr)
@@ -221,7 +233,7 @@ void WelcomeWidget::InitDatabasesSection() {
             OpenPath(path, false);
     });
 
-    auto* bottomFrame = new QFrame(mDatabasesFrame);
+    auto* bottomFrame = new QFrame(dbTab);
     auto* bottomLayout = new QHBoxLayout(bottomFrame);
     bottomLayout->setContentsMargins(0, 0, 0, 0);
 
@@ -237,8 +249,48 @@ void WelcomeWidget::InitDatabasesSection() {
         QDesktopServices::openUrl(QUrl::fromLocalFile(QString::fromStdString(dbDir.string())));
     });
     bottomLayout->addWidget(mOpenFolderButton, 0);
+    dbTabLayout->addWidget(bottomFrame);
 
-    mDatabasesLayout->addWidget(bottomFrame);
+    tabs->addTab(dbTab, FluentIcon("database"), "Databases");
+
+    // ---- Plugins tab ----
+    auto *pluginTab = new QWidget(tabs);
+    auto *pluginTabLayout = new QVBoxLayout(pluginTab);
+    pluginTabLayout->setContentsMargins(6, 6, 6, 6);
+    pluginTabLayout->setSpacing(4);
+
+    mPluginsList = new QListWidget(pluginTab);
+    mPluginsList->setIconSize(QSize(24, 24));
+    mPluginsList->setSelectionMode(QAbstractItemView::SingleSelection);
+    mPluginsList->setStyleSheet("QListWidget::item { padding: 3px 3px 3px 6px; }");
+    pluginTabLayout->addWidget(mPluginsList, 1);
+
+    connect(mPluginsList, &QListWidget::itemActivated, this, [this](QListWidgetItem *item) {
+        if (item != nullptr)
+            OpenPath(item->data(RecentPathRole).toString(), false);
+    });
+
+    auto *pluginBottom = new QFrame(pluginTab);
+    auto *pluginBottomLayout = new QHBoxLayout(pluginBottom);
+    pluginBottomLayout->setContentsMargins(0, 0, 0, 0);
+
+    mPluginsHint = new QLabel(pluginBottom);
+    mPluginsHint->setForegroundRole(QPalette::PlaceholderText);
+    mPluginsHint->setWordWrap(true);
+    pluginBottomLayout->addWidget(mPluginsHint, 1);
+
+    mOpenPluginsFolderButton = new QPushButton(FluentIcon("folder_open"),
+                                               "Open Plugins Folder", pluginBottom);
+    connect(mOpenPluginsFolderButton, &QPushButton::clicked, this, []() {
+        std::filesystem::path pluginDir = gApp->GetCore()->GetUserDataDir() / NW_PATH_PLUGINS;
+        std::error_code ec;
+        std::filesystem::create_directories(pluginDir, ec);
+        QDesktopServices::openUrl(QUrl::fromLocalFile(QString::fromStdString(pluginDir.string())));
+    });
+    pluginBottomLayout->addWidget(mOpenPluginsFolderButton, 0);
+    pluginTabLayout->addWidget(pluginBottom);
+
+    tabs->addTab(pluginTab, FluentIcon("puzzle_piece"), "Plugins");
 }
 
 void WelcomeWidget::showEvent(QShowEvent *event) {
@@ -248,6 +300,7 @@ void WelcomeWidget::showEvent(QShowEvent *event) {
 
 void WelcomeWidget::Refresh() {
     RefreshRecent();
+    RefreshPlugins();
 
     if (mDatabasesList != nullptr) {
         mDatabasesList->Refresh();
@@ -257,6 +310,37 @@ void WelcomeWidget::Refresh() {
                 ? "Double-click a database to open it, or drop a .rbxl file onto this window to package a game."
                 : "No databases installed yet. Create one with New Project, or drop a .rbxl / .nwdb file here.");
         }
+    }
+}
+
+void WelcomeWidget::RefreshPlugins() {
+    if (mPluginsList == nullptr)
+        return;
+
+    mPluginsList->clear();
+    std::vector<Plugin::Properties> plugins = gApp->GetCore()->GetPluginManager()->GetPluginProperties();
+    for (const Plugin::Properties &prop : plugins) {
+        QIcon icon;
+        if (!prop.IconData.empty()) {
+            QImage img;
+            if (img.loadFromData(prop.IconData.data(), static_cast<int>(prop.IconData.size())))
+                icon = QIcon(QPixmap::fromImage(img).scaled(24, 24, Qt::KeepAspectRatio, Qt::SmoothTransformation));
+        }
+        if (icon.isNull())
+            icon = FluentIcon("puzzle_piece");
+
+        QString label = prop.Title.empty()
+            ? QString::fromStdString(prop.FileName)
+            : QString("%1 (%2)").arg(QString::fromStdString(prop.Title), QString::fromStdString(prop.FileName));
+        auto *item = new QListWidgetItem(icon, label, mPluginsList);
+        item->setData(RecentPathRole, QString::fromStdString(prop.FilePath.string()));
+        item->setToolTip(QString::fromStdString(prop.FilePath.string()));
+    }
+
+    if (mPluginsHint != nullptr) {
+        mPluginsHint->setText(mPluginsList->count() > 0
+            ? "Double-click a plugin (.nwp or folder) to open it in the SDK."
+            : "No user plugins installed yet. Create one with New Project -> Empty Plugin.");
     }
 }
 
@@ -276,11 +360,20 @@ void WelcomeWidget::RefreshRecent() {
         QFileInfo info(path);
         std::filesystem::path fsPath(path.toStdString());
         
-        bool exists = info.exists() && info.isFile();
+        bool exists = info.exists();
+        const bool isPlugin = info.isDir() || path.endsWith(".nwp", Qt::CaseInsensitive) || path.endsWith(".sqlar", Qt::CaseInsensitive);
 
-        QString title = exists ? QString::fromStdString(EmuDb::ProbeTitle(fsPath)) : QString();
-        QIcon icon = exists ? EmuDbListWidget::IconFromData(EmuDb::ProbeIcon(fsPath))
-                            : FluentIcon("database_warning");
+        QString title;
+        QIcon icon;
+        if (!exists) {
+            icon = FluentIcon("database_warning");
+        } else if (isPlugin) {
+            icon = FluentIcon("puzzle_piece");
+            title = info.fileName();
+        } else {
+            title = QString::fromStdString(EmuDb::ProbeTitle(fsPath));
+            icon = EmuDbListWidget::IconFromData(EmuDb::ProbeIcon(fsPath));
+        }
         
         auto* item = new QListWidgetItem(icon, info.fileName(), mRecentList);
         item->setData(RecentPathRole, path);
@@ -302,7 +395,7 @@ void WelcomeWidget::OpenPath(const QString &path, bool isRecentEntry) {
         return;
 
     QFileInfo info(path);
-    if (!info.exists() || !info.isFile()) {
+    if (!info.exists()) {
         if (!isRecentEntry) {
             QMessageBox::warning(this, "Cannot Open Project",
                 QString("\"%1\" could not be found.").arg(path));

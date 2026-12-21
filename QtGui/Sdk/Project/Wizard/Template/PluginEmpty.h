@@ -21,15 +21,19 @@
 // File: PluginEmpty.h
 // Started by: Hattozo
 // Started on: 2/2/2026
-// Description:
+// Description: Wizard page for creating a new plugin (.nwp ArchiveDbFileSystem or unpacked folder).
 #pragma once
 #include "TemplatePage.h"
 
-#include <QWizardPage>
-#include <QVBoxLayout>
+#include <QCheckBox>
+#include <QComboBox>
 #include <QFormLayout>
-#include <QLineEdit>
+#include <QFrame>
 #include <QLabel>
+#include <QLineEdit>
+#include <QPlainTextEdit>
+#include <QPushButton>
+#include <QVBoxLayout>
 
 namespace NoobWarrior {
 class PluginEmptyIntroPage : public TemplatePage {
@@ -45,17 +49,27 @@ public:
     QString GetDescription() override;
     QIcon GetIcon() override;
 private:
-    QVBoxLayout* mMainLayout;
-    QFormLayout* mFormLayout;
-    
-    QLineEdit* mPathEdit;
+    void UpdatePathFromTitle();
 
-    QFrame* mIconFrame;
-    QVBoxLayout* mIconFrameLayout;
-    QLabel* mIcon;
-    QPushButton* mChangeIconButton;
+    QVBoxLayout *mMainLayout { nullptr };
+    QFormLayout *mFormLayout { nullptr };
 
-    QLineEdit* mIdentifierEdit;
-    QLineEdit* mTitleEdit;
+    QLineEdit *mTitleEdit { nullptr };
+    QLineEdit *mIdentifierEdit { nullptr };
+    QComboBox *mFormatCombo { nullptr };
+    QLineEdit *mPathEdit { nullptr };
+    QPlainTextEdit *mDescriptionEdit { nullptr };
+    QLineEdit *mAuthorEdit { nullptr };
+
+    QFrame *mIconFrame { nullptr };
+    QVBoxLayout *mIconFrameLayout { nullptr };
+    QLabel *mIcon { nullptr };
+    QPushButton *mChangeIconButton { nullptr };
+
+    QCheckBox *mIncludeAutorunCheck { nullptr };
+    QCheckBox *mIncludeDataModelCheck { nullptr };
+
+    bool mIdentifierEditedManually { false };
+    bool mPathEditedManually { false };
 };
 }

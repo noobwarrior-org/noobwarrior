@@ -29,6 +29,8 @@
 #include <zip.h>
 #include <zipint.h>
 
+#include <map>
+
 using namespace NoobWarrior;
 
 ZipFileSystem::ZipFileSystem(const std::filesystem::path &zipPath) : mArchive(nullptr) {
@@ -65,6 +67,13 @@ static std::string NormalizeZipPath(const std::string &path) {
     return normalized;
 }
 
+static std::string DirectoryPrefix(const std::string &path) {
+    std::string prefix = NormalizeZipPath(path);
+    while (prefix.ends_with('/'))
+        prefix.pop_back();
+    return prefix.empty() ? prefix : prefix + "/";
+}
+
 zip_int64_t ZipFileSystem::LocateEntry(const std::string &path) {
     if (mArchive == nullptr)
         return -1;
@@ -87,23 +96,32 @@ zip_int64_t ZipFileSystem::LocateEntry(const std::string &path) {
 FSEntryInfo ZipFileSystem::GetEntryFromPath(const std::string &path) {
     FSEntryInfo entry {};
     entry.Owner = this;
-    int statErr;
-    zip_stat_t stat;
-    zip_int64_t index = LocateEntry(path);
-    if (index < 0) {
-        entry.Exists = false;
-        goto finish;
-    }
-    statErr = zip_stat_index(mArchive, index, 0, &stat);
-    if (statErr == -1)
-        goto finish;
-    entry.Exists = true;
-    entry.Type = std::string(stat.name).ends_with('/') ? FSEntryInfo::Type::Directory : FSEntryInfo::Type::File;
-    entry.Size = stat.size;
-    entry.Name = stat.name;
     entry.Path = path;
     entry.RealPath = path;
-finish:
+    if (Fail() || mArchive == nullptr)
+        return entry;
+
+    const std::string prefix = DirectoryPrefix(path);
+    const std::string name = prefix.substr(0, prefix.empty() ? 0 : prefix.size() - 1);
+    entry.Name = name.substr(name.find_last_of('/') + 1);
+
+    zip_stat_t stat;
+    const zip_int64_t index = name.empty() ? -1 : LocateEntry(name);
+    if (index >= 0 && zip_stat_index(mArchive, index, 0, &stat) == 0) {
+        entry.Exists = true;
+        entry.Type = FSEntryInfo::Type::File;
+        entry.Size = stat.size;
+        return entry;
+    }
+
+    bool isDirectory = prefix.empty();
+    const zip_int64_t count = zip_get_num_entries(mArchive, 0);
+    for (zip_int64_t i = 0; i < count && !isDirectory; i++) {
+        const char *rawName = zip_get_name(mArchive, i, 0);
+        isDirectory = rawName != nullptr && NormalizeZipPath(rawName).starts_with(prefix);
+    }
+    entry.Exists = isDirectory;
+    entry.Type = isDirectory ? FSEntryInfo::Type::Directory : FSEntryInfo::Type::File;
     return entry;
 }
 
@@ -113,20 +131,46 @@ std::vector<FSEntryInfo> ZipFileSystem::GetEntriesInDirectory(const std::string 
         return {};
     }
 
-    const std::string zip_path = NormalizeZipPath(path);
-
-    std::vector<FSEntryInfo> entries;
-    zip_int64_t entries_num = zip_get_num_entries(mArchive, 0);
-    for (int i = 0; i < entries_num; i++) {
+    const std::string prefix = DirectoryPrefix(path);
+    std::map<std::string, FSEntryInfo> children;
+    const zip_int64_t count = zip_get_num_entries(mArchive, 0);
+    for (zip_int64_t i = 0; i < count; i++) {
         const char *rawName = zip_get_name(mArchive, i, 0);
         if (rawName == nullptr)
             continue;
-        std::string entryPath = NormalizeZipPath(rawName);
-        if (entryPath.starts_with(zip_path)) {
-            FSEntryInfo entryInfo = GetEntryFromPath(entryPath);
-            entries.push_back(entryInfo);
+        const std::string entryPath = NormalizeZipPath(rawName);
+        if (!entryPath.starts_with(prefix))
+            continue;
+
+        const std::string remainder = entryPath.substr(prefix.size());
+        const std::size_t slash = remainder.find('/');
+        const std::string name = remainder.substr(0, slash);
+        if (name.empty() || name == "." || name == "..")
+            continue;
+
+        FSEntryInfo entry {};
+        entry.Owner = this;
+        entry.Exists = true;
+        entry.Name = name;
+        entry.Path = "/" + prefix + name;
+        entry.RealPath = entry.Path;
+        if (slash != std::string::npos) {
+            entry.Type = FSEntryInfo::Type::Directory;
+            children.insert_or_assign(name, std::move(entry));
+            continue;
         }
+        zip_stat_t stat;
+        if (zip_stat_index(mArchive, i, 0, &stat) != 0)
+            continue;
+        entry.Type = FSEntryInfo::Type::File;
+        entry.Size = stat.size;
+        children.try_emplace(name, std::move(entry));
     }
+
+    std::vector<FSEntryInfo> entries;
+    entries.reserve(children.size());
+    for (auto &[name, entry] : children)
+        entries.push_back(std::move(entry));
     return entries;
 }
 
@@ -247,7 +291,7 @@ bool ZipFileSystem::ReadHandleLine(FSEntryHandle handle, std::string *buf) {
 }
 
 bool ZipFileSystem::EntryExists(const std::string &path) {
-    return LocateEntry(path) >= 0;
+    return GetEntryFromPath(path).Exists;
 }
 
 VirtualFileSystem::Response ZipFileSystem::DeleteEntry(const std::string &path) {

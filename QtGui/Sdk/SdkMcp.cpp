@@ -477,7 +477,8 @@ bool Sdk::OpenProjectFromPath(const std::filesystem::path &path, OpenDbMode mode
     file.close();
 
     const std::string ext = ToLowerStr(path.extension().string());
-    if (ext == ".nwp" || ext == ".zip" ||
+    if (ext == ".nwp" || ext == ".sqlar" || ext == ".zip" ||
+        (header.compare("SQLite") == 0 && ArchiveDbFileSystem::IsArchiveDbFile(path)) ||
         (header.size() >= 4 && header[0] == 'P' && header[1] == 'K' && header[2] == 0x03 && header[3] == 0x04)) {
         return openPluginProject();
     }
@@ -588,7 +589,7 @@ void Sdk::RegisterMcpTools() {
 
     mcp->RegisterTool({
         "sdk_open_project",
-        "Opens a .nwdb database or plugin project (directory, .zip, .nwp) in the noobWarrior SDK window without modal prompts.",
+        "Opens a .nwdb database or plugin project (directory, .zip, .nwp, .sqlar) in the noobWarrior SDK window without modal prompts.",
         {
             { "type", "object" },
             { "properties", {

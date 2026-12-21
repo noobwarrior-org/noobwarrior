@@ -53,6 +53,18 @@ std::filesystem::path StdFileSystem::ConstructRealPath(std::string submittedPath
     return mRoot / submittedPath;
 }
 
+std::optional<std::filesystem::path> StdFileSystem::ResolveEntryInsideRoot(const std::string &submittedPath) const {
+    std::size_t start = submittedPath.find_first_not_of("/\\");
+    if (start == std::string::npos)
+        return std::nullopt;
+    std::filesystem::path relative = std::filesystem::path(submittedPath.substr(start)).lexically_normal();
+    if (!relative.has_filename())
+        relative = relative.parent_path();
+    if (relative.empty() || relative == "." || relative.is_absolute() || relative.has_root_name() || *relative.begin() == "..")
+        return std::nullopt;
+    return mRoot / relative;
+}
+
 std::string StdFileSystem::GetRelativePath(const std::filesystem::path &fullPath) const {
     std::string fullPathStr = fullPath.generic_string();
     std::string rootPath = mRoot.generic_string();
@@ -190,8 +202,12 @@ bool StdFileSystem::EntryExists(const std::string &path) {
 VirtualFileSystem::Response StdFileSystem::DeleteEntry(const std::string &path) {
     if (Fail())
         return Response::FileSystemFailed;
-    std::filesystem::path real_path = ConstructRealPath(path);
-    return std::filesystem::remove(real_path) ? Response::Success : Response::Failed;
+    std::optional<std::filesystem::path> real_path = ResolveEntryInsideRoot(path);
+    if (!real_path)
+        return Response::Failed;
+    std::error_code ec;
+    std::uintmax_t removed = std::filesystem::remove_all(*real_path, ec);
+    return (!ec && removed > 0) ? Response::Success : Response::Failed;
 }
 
 VirtualFileSystem::Response StdFileSystem::WriteFile(const std::string &path, const std::vector<unsigned char> &data) {
@@ -224,5 +240,25 @@ VirtualFileSystem::Response StdFileSystem::CreateDirectories(const std::string &
     std::filesystem::path real_path = ConstructRealPath(path);
     std::error_code ec;
     std::filesystem::create_directories(real_path, ec);
+    return ec ? Response::Failed : Response::Success;
+}
+
+VirtualFileSystem::Response StdFileSystem::RenameEntry(const std::string &oldPath, const std::string &newPath) {
+    if (Fail())
+        return Response::FileSystemFailed;
+    std::optional<std::filesystem::path> oldEntry = ResolveEntryInsideRoot(oldPath);
+    std::optional<std::filesystem::path> newEntry = ResolveEntryInsideRoot(newPath);
+    if (!oldEntry || !newEntry || *oldEntry == *newEntry)
+        return Response::Failed;
+    const std::filesystem::path &oldReal = *oldEntry;
+    const std::filesystem::path &newReal = *newEntry;
+    std::error_code ec;
+    if (!std::filesystem::exists(oldReal, ec))
+        return Response::NotFound;
+    if (std::filesystem::exists(newReal, ec) && !std::filesystem::equivalent(oldReal, newReal, ec))
+        return Response::Failed;
+    if (newReal.has_parent_path())
+        std::filesystem::create_directories(newReal.parent_path(), ec);
+    std::filesystem::rename(oldReal, newReal, ec);
     return ec ? Response::Failed : Response::Success;
 }

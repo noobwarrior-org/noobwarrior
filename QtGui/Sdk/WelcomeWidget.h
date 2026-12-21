@@ -49,6 +49,7 @@ private:
     void InitRecentSection();
     void InitDatabasesSection();
     void RefreshRecent();
+    void RefreshPlugins();
     void OpenPath(const QString &path, bool isRecentEntry);
     void OnRecentContextMenu(const QPoint &pos);
     void RemoveRecentEntry(const QString &path);
@@ -74,5 +75,9 @@ private:
     EmuDbListWidget* mDatabasesList;
     QLabel* mDatabasesHint;
     QPushButton* mOpenFolderButton;
+
+    QListWidget* mPluginsList { nullptr };
+    QLabel* mPluginsHint { nullptr };
+    QPushButton* mOpenPluginsFolderButton { nullptr };
 };
 }
