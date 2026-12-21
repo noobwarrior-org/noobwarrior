@@ -43,19 +43,25 @@
 #include <QCheckBox>
 #include <QComboBox>
 
+#include <filesystem>
+#include <optional>
+
 namespace NoobWarrior {
 class HostServerDialog : public QDialog {
     Q_OBJECT
 public:
     HostServerDialog(QWidget* parent = nullptr);
+    void SelectDatabaseAndPlace(const std::filesystem::path &dbPath, std::optional<int64_t> placeId = std::nullopt);
 private:
     void InitWidgets();
+    void RefreshSelectedPlaceCard(QTreeWidgetItem *current);
     QVBoxLayout* mLayout;
     QHBoxLayout* mMainLayout;
 
-    EmuDbListWidget* mDbListWidget;
-    UniverseTreeWidget* mUniverseTreeWidget;
-    PlaceInfoCardWidget* mPlaceInfoCardWidget;
+    EmuDbListWidget* mDbListWidget { nullptr };
+    QPushButton* mManageDatabasesButton { nullptr };
+    UniverseTreeWidget* mUniverseTreeWidget { nullptr };
+    PlaceInfoCardWidget* mPlaceInfoCardWidget { nullptr };
 
     QFrame* mServerSettingsFrame;
     QVBoxLayout* mServerSettingsLayout;

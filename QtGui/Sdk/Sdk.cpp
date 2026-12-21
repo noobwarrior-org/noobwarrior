@@ -25,7 +25,10 @@
 #include "Sdk.h"
 #include "NoobWarrior/SqlDb/SqlDb.h"
 #include "Sdk/Project/EmuDb/EmuDbProject.h"
+#include "Sdk/Project/EmuDb/Widget/OverviewWidget.h"
+#include "Sdk/GameCreator.h"
 #include "Sdk/PublishWorkshopDialog.h"
+#include "ServerHost/HostServerDialog.h"
 #include "Sdk/Item/Browser/ItemBrowserWidget.h"
 #include "Sdk/Item/ItemDialog.h"
 #include "Sdk/Backup/BackupDialog.h"
@@ -52,6 +55,7 @@
 #include <QVBoxLayout>
 #include <QTabWidget>
 #include <QFileDialog>
+#include <QFileInfo>
 #include <QMessageBox>
 
 #include <optional>
@@ -237,8 +241,43 @@ void Sdk::dragMoveEvent(QDragMoveEvent *event) {
 void Sdk::dropEvent(QDropEvent *event) {
     QMainWindow::dropEvent(event);
     if (event->mimeData()->hasUrls()) {
-        for (const QUrl &url : event->mimeData()->urls())
-            AddProjectFromPath(std::filesystem::path(url.toLocalFile().toStdString()));
+        for (const QUrl &url : event->mimeData()->urls()) {
+            const QString localPath = url.toLocalFile();
+            if (localPath.isEmpty())
+                continue;
+
+            if (localPath.endsWith(".rbxl", Qt::CaseInsensitive) || localPath.endsWith(".rbxlx", Qt::CaseInsensitive)) {
+                auto *dbProj = dynamic_cast<EmuDbProject*>(mFocusedProject);
+                if (dbProj != nullptr) {
+                    QMessageBox box(QMessageBox::Question, "Import Place File",
+                        QString("How would you like to import \"%1\" into \"%2\"?")
+                            .arg(QFileInfo(localPath).fileName(), dbProj->GetTitle()),
+                        QMessageBox::NoButton, this);
+                    QPushButton *gameBtn = box.addButton("New Game (Universe + Place)", QMessageBox::AcceptRole);
+                    QPushButton *placeBtn = box.addButton("Standalone Place Asset", QMessageBox::ActionRole);
+                    box.addButton(QMessageBox::Cancel);
+                    box.setDefaultButton(gameBtn);
+                    box.exec();
+
+                    if (box.clickedButton() == gameBtn) {
+                        AddGameDialog dialog(dbProj->GetDb(), this, localPath, this);
+                        if (dialog.exec() == QDialog::Accepted)
+                            Refresh(true);
+                    } else if (box.clickedButton() == placeBtn) {
+                        ItemDialog dialog(dbProj->GetDb(), ItemType::Asset, std::nullopt, this);
+                        dialog.AddInitialDataFile(localPath);
+                        if (dialog.exec() == QDialog::Accepted)
+                            Refresh(true);
+                    }
+                } else {
+                    ProjectWizard wizard(this, localPath);
+                    wizard.exec();
+                }
+                continue;
+            }
+
+            AddProjectFromPath(std::filesystem::path(localPath.toStdString()));
+        }
         event->acceptProposedAction();
     } else {
         event->ignore();
@@ -401,6 +440,7 @@ bool Sdk::RemoveProject(Project* project) {
             delete task;
 
     mProjects.erase(it);
+    mMountPromptedProjects.erase(project);
 
     project->OnHidden();
     int index = mTabWidget->indexOf(project->mTabWidget);
@@ -467,7 +507,100 @@ bool Sdk::SaveProject(Project* project) {
         QMessageBox::critical(this, "Failed To Save Database", QString("The database could not be saved to disk. %1").arg(msg));
         return false;
     }
+
+    if (auto *dbProj = dynamic_cast<EmuDbProject*>(project);
+        dbProj != nullptr && !dbProj->GetFilePath().empty() && mMountPromptedProjects.find(project) == mMountPromptedProjects.end()) {
+        EmuDbManager *manager = gApp->GetCore()->GetEmuDbManager();
+        if (manager->GetDbFromFilePath(dbProj->GetFilePath()) == nullptr &&
+            dbProj->GetDb()->CountItems(ItemType::Universe) > 0) {
+            mMountPromptedProjects.insert(project);
+            mNotifications->Notify(
+                "Database Saved",
+                QString("\"%1\" is not mounted in the emulator yet. Mount it to play or host its games.").arg(dbProj->GetTitle()),
+                {
+                    {
+                        "Mount in Emulator",
+                        [this, dbProj]() {
+                            if (IsProjectOpen(dbProj))
+                                MountProjectInEmulator(dbProj);
+                        }
+                    }
+                }
+            );
+        }
+    }
     return success;
+}
+
+bool Sdk::MountProjectInEmulator(EmuDbProject *project) {
+    if (project == nullptr || project->GetDb() == nullptr)
+        return false;
+
+    if (project->GetDb()->IsMemory() || project->GetFilePath().empty()) {
+        QMessageBox::information(this, "Save First", "Save this database to disk before mounting it in the emulator.");
+        return false;
+    }
+
+    if (project->IsDirty()) {
+        if (!SaveProject(project))
+            return false;
+    }
+
+    EmuDbManager *manager = gApp->GetCore()->GetEmuDbManager();
+    if (manager->GetDbFromFilePath(project->GetFilePath()) != nullptr) {
+        if (OverviewWidget *overview = project->GetOverviewWidget())
+            overview->RefreshAll();
+        return true;
+    }
+
+    const unsigned int priority = static_cast<unsigned int>(manager->GetMountedDatabases().size());
+    SqlDb::FailReason fail = manager->Mount(project->GetFilePath(), priority);
+    if (fail != SqlDb::FailReason::None) {
+        QMessageBox::warning(this, "Mount Failed",
+            QString("Could not mount \"%1\" in the emulator.").arg(project->GetTitle()));
+        return false;
+    }
+    manager->SaveMountsToRegistry();
+    mMountPromptedProjects.insert(project);
+
+    if (OverviewWidget *overview = project->GetOverviewWidget())
+        overview->RefreshAll();
+
+    mNotifications->Notify("Database Mounted",
+        QString("\"%1\" is now mounted in the emulator and ready to host.").arg(project->GetTitle()));
+    return true;
+}
+
+void Sdk::OpenHostServerForDb(EmuDbProject *project, std::optional<int64_t> placeId) {
+    if (project == nullptr || project->GetDb() == nullptr)
+        return;
+
+    if (project->GetDb()->IsMemory() || project->GetFilePath().empty()) {
+        QMessageBox::information(this, "Save First", "Save this database to disk before hosting a server from it.");
+        return;
+    }
+
+    if (project->IsDirty()) {
+        QMessageBox::StandardButton res = QMessageBox::question(
+            this, "Save Before Hosting",
+            QString("\"%1\" has unsaved changes. Save them before hosting?").arg(project->GetTitle()),
+            QMessageBox::Save | QMessageBox::Cancel, QMessageBox::Save);
+        if (res != QMessageBox::Save || !SaveProject(project))
+            return;
+    }
+
+    EmuDbManager *manager = gApp->GetCore()->GetEmuDbManager();
+    if (manager->GetDbFromFilePath(project->GetFilePath()) == nullptr) {
+        if (!MountProjectInEmulator(project))
+            return;
+    }
+
+    auto *dialog = new HostServerDialog(nullptr);
+    dialog->setAttribute(Qt::WA_DeleteOnClose);
+    dialog->SelectDatabaseAndPlace(project->GetFilePath(), placeId);
+    dialog->show();
+    dialog->raise();
+    dialog->activateWindow();
 }
 
 bool Sdk::TryToRemoveFocusedProject() {
@@ -492,7 +625,7 @@ ChangeHistory* Sdk::FindChangeHistoryForDb(EmuDb* db) {
     return nullptr;
 }
 
-void Sdk::Refresh() {
+void Sdk::Refresh(bool refreshOverviewStats) {
     if (mTabWidget != nullptr) {
         QWidget* widget = mTabWidget->widget(mTabWidget->currentIndex());
         QVariant qvariant = widget->property("Project");
@@ -504,6 +637,10 @@ void Sdk::Refresh() {
     auto *dbProj = dynamic_cast<EmuDbProject*>(mFocusedProject);
     if (dbProj != nullptr) {
         DisableRequiredProjectButtons(false);
+        if (refreshOverviewStats) {
+            if (OverviewWidget *overview = dbProj->GetOverviewWidget())
+                overview->RefreshAll();
+        }
     } else DisableRequiredProjectButtons(true);
 
     if (mItemBrowser != nullptr)
@@ -896,6 +1033,26 @@ void Sdk::InitWidgets() {
     mViewToolBar->addAction(mShellViewAction);
 
     mInsertToolBar = new QToolBar("Insert", this);
+
+    mInsertGameAction = new QAction(FluentIcon("games"), "Game (Universe + Place)...", mInsertMenu);
+    mInsertGameAction->setToolTip("Create a playable Universe and Start Place together from a .rbxl file.");
+    mInsertGameAction->setObjectName("RequireProjectButton");
+    connect(mInsertGameAction, &QAction::triggered, [this]() {
+        auto *dbProj = dynamic_cast<EmuDbProject*>(mFocusedProject);
+        if (dbProj != nullptr) {
+            AddGameDialog dialog(dbProj->GetDb(), this, QString(), this);
+            if (dialog.exec() == QDialog::Accepted) {
+                Refresh(true);
+            }
+        } else {
+            QMessageBox::critical(this, "Cannot Add Game", "The current project is not a valid database.", QMessageBox::Ok);
+        }
+    });
+    mInsertMenu->addAction(mInsertGameAction);
+    mInsertMenu->addSeparator();
+    mInsertToolBar->addAction(mInsertGameAction);
+    mInsertToolBar->addSeparator();
+
     for (int i = 0; i < ItemTypeCount; i++) {
         ItemType itemType = static_cast<ItemType>(i);
         QString itemTypeName = QString::fromStdString(GetTableNameFromItemType(itemType));

@@ -24,6 +24,7 @@
 // Description:
 #include "ProjectWizard.h"
 #include "Sdk/Project/Wizard/ProjectWizardIntroPage.h"
+#include "Sdk/Project/Wizard/Template/EmuDbNewGame.h"
 #include "Sdk/Project/Wizard/Template/EmuDbEmpty.h"
 #include "Sdk/Project/Wizard/Template/EmuDbRobloxBackup.h"
 #include "Sdk/Project/Wizard/Template/PluginEmpty.h"
@@ -37,19 +38,27 @@
 
 using namespace NoobWarrior;
 
-ProjectWizard::ProjectWizard(QWidget *parent) : QWizard(parent) {
+ProjectWizard::ProjectWizard(QWidget *parent, const QString &initialPlaceFile) : QWizard(parent) {
     setWindowTitle("New Project");
     setWizardStyle(QWizard::ClassicStyle);
-    InitWidgets();
+    InitWidgets(initialPlaceFile);
 }
 
-void ProjectWizard::InitWidgets() {
+void ProjectWizard::InitWidgets(const QString &initialPlaceFile) {
     auto *intro = new ProjectWizardIntroPage();
     SetPage(PageId::Intro, intro);
+
+    auto *newGamePage = new EmuDbNewGameIntroPage();
     intro->AddTemplate(PageId::EmuDbEmptyIntro, new EmuDbEmptyIntroPage);
+    intro->AddTemplate(PageId::EmuDbNewGameIntro, newGamePage);
     intro->AddTemplate(PageId::EmuDbRobloxBackupIntro, new EmuDbRobloxBackupIntroPage);
     // intro->AddTemplate(PageId::PluginEmptyIntro, new PluginEmptyIntroPage);
     intro->AddTemplate(PageId::PluginEmptyIntro, new WipPage);
+
+    if (!initialPlaceFile.isEmpty()) {
+        newGamePage->SetInitialPlaceFile(initialPlaceFile);
+        setStartId(static_cast<int>(PageId::EmuDbNewGameIntro));
+    }
 }
 
 void ProjectWizard::SetPage(ProjectWizard::PageId id, QWizardPage* page) {

@@ -135,6 +135,33 @@ ItemListWidget::ItemListWidget(QWidget *parent, EmuDb* db) : QListWidget(parent)
                         item->GetId());
                 });
             }
+            if (previewType == Roblox::AssetType::Place) {
+                QAction* hostAction = menu->addAction(FluentIcon("play"), "Host Server...");
+                connect(hostAction, &QAction::triggered, [this, item]() {
+                    auto* sdk = qobject_cast<Sdk*>(window());
+                    auto* project = sdk != nullptr
+                        ? dynamic_cast<EmuDbProject*>(sdk->GetFocusedProject()) : nullptr;
+                    if (project == nullptr || project->GetDb() != mLastOptions.Database)
+                        return;
+                    sdk->OpenHostServerForDb(project, item->GetId());
+                });
+            }
+        } else if (item && item->GetType() == ItemType::Universe) {
+            QAction* hostAction = menu->addAction(FluentIcon("play"), "Host Server...");
+            connect(hostAction, &QAction::triggered, [this, item]() {
+                auto* sdk = qobject_cast<Sdk*>(window());
+                auto* project = sdk != nullptr
+                    ? dynamic_cast<EmuDbProject*>(sdk->GetFocusedProject()) : nullptr;
+                if (project == nullptr || project->GetDb() != mLastOptions.Database)
+                    return;
+                std::optional<int64_t> startPlace = project->GetDb()->GetStartPlaceIdForUniverse(item->GetId());
+                if (!startPlace.has_value()) {
+                    auto places = project->GetDb()->ListUniversePlaceIds(item->GetId());
+                    if (!places.empty())
+                        startPlace = places.front();
+                }
+                sdk->OpenHostServerForDb(project, startPlace);
+            });
         }
 
         menu->addSeparator();

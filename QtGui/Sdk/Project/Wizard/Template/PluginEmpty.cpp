@@ -26,6 +26,7 @@
 #include "../ProjectWizard.h"
 #include "Application.h"
 #include "Sdk/Project/Plugin/PluginProject.h"
+#include "Style/FluentIcon.h"
 
 #include <QMessageBox>
 #include <QFileDialog>
@@ -156,5 +157,6 @@ QString PluginEmptyIntroPage::GetDescription() {
 }
 
 QIcon PluginEmptyIntroPage::GetIcon() {
-    return QIcon(":/images/plugin_96x96.png");
+    // return QIcon(":/images/plugin_96x96.png");
+    return FluentIcon("puzzle_piece");
 }

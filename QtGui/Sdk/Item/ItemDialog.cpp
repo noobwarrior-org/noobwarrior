@@ -27,6 +27,7 @@
 #include "ItemOpenSaveDialog.h"
 #include "NoobWarrior/EmuDb/ItemType.h"
 #include "Sdk/CreatorInfoWidget.h"
+#include "Sdk/GameCreator.h"
 
 #include <QPainter>
 #include <QPainterPath>
@@ -68,8 +69,47 @@ ItemDialog::ItemDialog(EmuDb* db, ItemType type, std::optional<int64_t> id, QWid
 {
     setWindowTitle("Item Editor");
     RegenWidgets();
+}
 
-    assert(dynamic_cast<Sdk*>(parent) != nullptr && "ItemDialog must be parented to Sdk");
+Sdk* ItemDialog::FindSdk() {
+    for (QWidget *cur = this; cur != nullptr; cur = cur->parentWidget()) {
+        if (auto *sdk = dynamic_cast<Sdk*>(cur))
+            return sdk;
+    }
+    return nullptr;
+}
+
+void ItemDialog::SetInitialAssetType(Roblox::AssetType type) {
+    if (mType != ItemType::Asset || mAsset_AssetCategoryInput == nullptr || mAsset_AssetTypeInput == nullptr)
+        return;
+
+    const int categoryIdx = MapAssetTypeToCategory(type) == AssetCategory::AvatarItem ? 1 : 0;
+    if (mAsset_AssetCategoryInput->currentIndex() != categoryIdx)
+        mAsset_AssetCategoryInput->setCurrentIndex(categoryIdx);
+
+    int index = mAsset_AssetTypeInput->findData(QVariant::fromValue(type));
+    if (index != -1)
+        mAsset_AssetTypeInput->setCurrentIndex(index);
+}
+
+void ItemDialog::AddInitialDataFile(const QString &filePath) {
+    if (mType != ItemType::Asset || filePath.isEmpty())
+        return;
+    Asset_AddDataFile(filePath);
+}
+
+void ItemDialog::SetSuppressUniverseLink(bool suppress) {
+    mSuppressUniverseLink = suppress;
+    if (mAsset_Place_UniverseCombo != nullptr) {
+        if (suppress) {
+            int noneIdx = mAsset_Place_UniverseCombo->findData(QVariant::fromValue<qlonglong>(0));
+            if (noneIdx != -1)
+                mAsset_Place_UniverseCombo->setCurrentIndex(noneIdx);
+            mAsset_Place_UniverseCombo->setEnabled(false);
+        } else {
+            mAsset_Place_UniverseCombo->setEnabled(true);
+        }
+    }
 }
 
 void ItemDialog::RegenWidgets() {
@@ -206,13 +246,9 @@ void ItemDialog::RegenWidgets() {
             mScrollArea->verticalScrollBar()->setValue(mSectionHeaders[index]->y());
     });
 
-    std::random_device rd;
-    std::mt19937 gen(rd());
-    std::uniform_int_distribution<> distrib(0, 2147483647);
-
     AddSectionHeader("General");
 
-    mIdInput = new QLineEdit(QString::number(distrib(gen)));
+    mIdInput = new QLineEdit(QString::number(GameBuilder::GenerateUniqueItemId(db, mType)));
     mIdInput->setValidator(new QRegularExpressionValidator(QRegularExpression("[0-9]*"), mIdInput));
     mContentLayout->addRow("Id", mIdInput);
 
@@ -241,6 +277,7 @@ void ItemDialog::RegenWidgets() {
         }
     }
 
+    mAsset_CreatedUniverseId = std::nullopt;
     switch (mType) {
     default:
         QMessageBox::warning(
@@ -356,6 +393,7 @@ void ItemDialog::OnSave() {
         }
     }
 
+    mAsset_CreatedUniverseId = std::nullopt;
     switch (mType) {
     default:
         QMessageBox::warning(
@@ -397,39 +435,44 @@ void ItemDialog::OnSave() {
     }
     
     db->MarkDirty();
+    mSavedId = newId;
 
-    ChangeHistory *history = nullptr;
-    for (QWidget *cur = this; cur != nullptr; cur = cur->parentWidget()) {
-        if (auto *sdk = dynamic_cast<Sdk*>(cur)) {
-            history = sdk->FindChangeHistoryForDb(db);
-            break;
-        }
-    }
+    Sdk* sdk = FindSdk();
+    ChangeHistory *history = sdk != nullptr ? sdk->FindChangeHistoryForDb(db) : nullptr;
     if (history != nullptr) {
         EmuDb::ItemSnapshot afterSnap;
         if (db->ExportItem(mType, newId, &afterSnap) == SqlDb::Response::Success) {
             const ItemType itemType = mType;
+            const std::optional<int64_t> createdUniverseId = mAsset_CreatedUniverseId;
+            EmuDb::ItemSnapshot createdUniverseSnap;
+            const bool hasCreatedUniverseSnap = createdUniverseId.has_value()
+                && db->ExportItem(ItemType::Universe, *createdUniverseId, &createdUniverseSnap) == SqlDb::Response::Success;
+
             history->Record(mId.has_value() ? "Edit Item" : "Insert Item",
-                [db, itemType, hasBeforeSnap, beforeSnap, idChanged, newId]() {
+                [db, itemType, hasBeforeSnap, beforeSnap, idChanged, newId, createdUniverseId, hasCreatedUniverseSnap]() {
+                    if (hasCreatedUniverseSnap && createdUniverseId.has_value())
+                        db->DeleteItem(ItemType::Universe, *createdUniverseId);
                     if (!hasBeforeSnap)
                         return db->DeleteItem(itemType, newId) == SqlDb::Response::Success;
                     if (idChanged)
                         db->DeleteItem(itemType, newId);
                     return db->ImportItem(beforeSnap, true) == SqlDb::Response::Success;
                 },
-                [db, itemType, idChanged, oldId, afterSnap]() {
+                [db, itemType, idChanged, oldId, afterSnap, hasCreatedUniverseSnap, createdUniverseSnap]() {
                     if (idChanged)
                         db->DeleteItem(itemType, oldId);
-                    return db->ImportItem(afterSnap, true) == SqlDb::Response::Success;
+                    bool ok = db->ImportItem(afterSnap, true) == SqlDb::Response::Success;
+                    if (ok && hasCreatedUniverseSnap)
+                        ok = db->ImportItem(createdUniverseSnap, true) == SqlDb::Response::Success;
+                    return ok;
                 });
         }
     }
 
-    close();
+    accept();
 
-    Sdk* sdk = dynamic_cast<Sdk*>(this->parent());
     if (sdk != nullptr) {
-        sdk->Refresh();
+        sdk->Refresh(true);
     }
 }
 

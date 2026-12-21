@@ -24,6 +24,8 @@
 // Description: Dialog that allows for starting a game server
 #include "HostServerDialog.h"
 #include "../Application.h"
+#include "../Dialog/DatabaseDialog.h"
+#include "../Style/FluentIcon.h"
 #include "../OnlineWindow/MasterHttp.h"
 #include "../OnlineWindow/MasterLoginDialog.h"
 #include "../OnlineWindow/MasterServerStore.h"
@@ -37,6 +39,7 @@
 #include <QLabel>
 #include <QMessageBox>
 #include <qsizepolicy.h>
+#include <system_error>
 
 using namespace NoobWarrior;
 
@@ -54,14 +57,33 @@ void HostServerDialog::InitWidgets() {
     mLayout = new QVBoxLayout();
 
     mDbListWidget = new EmuDbListWidget(EmuDbListWidget::Mode::ShowMounted);
+    mManageDatabasesButton = new QPushButton(FluentIcon("database"), "Manage Databases...");
+    mManageDatabasesButton->setToolTip("Mount or unmount databases so their games appear here.");
+    connect(mManageDatabasesButton, &QPushButton::clicked, this, [this]() {
+        DatabaseDialog dialog(this);
+        dialog.exec();
+        mDbListWidget->Refresh();
+        if (mDbListWidget->count() > 0 && mDbListWidget->currentRow() < 0)
+            mDbListWidget->setCurrentRow(0);
+        mUniverseTreeWidget->Populate(mDbListWidget->GetSelectedDatabase());
+        RefreshSelectedPlaceCard(mUniverseTreeWidget->currentItem());
+    });
+
+    auto *dbColumn = new QVBoxLayout();
+    dbColumn->setContentsMargins(0, 0, 0, 0);
+    dbColumn->addWidget(mDbListWidget, 1);
+    dbColumn->addWidget(mManageDatabasesButton);
+
     mUniverseTreeWidget = new UniverseTreeWidget(this);
 
-    mMainLayout->addWidget(mDbListWidget);
+    mMainLayout->addLayout(dbColumn);
     mMainLayout->addWidget(mUniverseTreeWidget);
 
     connect(mDbListWidget, &QListWidget::currentItemChanged, [this](QListWidgetItem *current, QListWidgetItem *previous) {
         EmuDb* db = mDbListWidget->GetSelectedDatabase();
         mUniverseTreeWidget->Populate(db);
+        if (mPlaceInfoCardWidget != nullptr)
+            RefreshSelectedPlaceCard(mUniverseTreeWidget->currentItem());
     });
     mDbListWidget->setSelectionMode(QAbstractItemView::SingleSelection);
     mDbListWidget->setCurrentRow(0);
@@ -69,12 +91,7 @@ void HostServerDialog::InitWidgets() {
     mPlaceInfoCardWidget = new PlaceInfoCardWidget();
 
     connect(mUniverseTreeWidget, &QTreeWidget::currentItemChanged, [this](QTreeWidgetItem *current, QTreeWidgetItem *previous) {
-        if (!current) {
-            mPlaceInfoCardWidget->Refresh(nullptr, 0);
-            return;
-        }
-        EmuDb* db = mDbListWidget->GetSelectedDatabase();
-        mPlaceInfoCardWidget->Refresh(db, current->data(0, Qt::UserRole).toLongLong());
+        RefreshSelectedPlaceCard(current);
     });
 
     mServerSettingsFrame = new QFrame();
@@ -194,7 +211,15 @@ void HostServerDialog::InitWidgets() {
         if (db == nullptr)
             return;
 
-        std::optional<int64_t> universeId = db->GetUniverseIdForPlace(current->data(0, Qt::UserRole).toLongLong());
+        std::optional<int64_t> universeId;
+        int64_t rawUniverseId = current->data(0, UniverseTreeWidget::UniverseIdRole).toLongLong();
+        if (rawUniverseId != 0)
+            universeId = rawUniverseId;
+        else {
+            int64_t placeId = current->data(0, UniverseTreeWidget::PlaceIdRole).toLongLong();
+            if (placeId != 0)
+                universeId = db->GetUniverseIdForPlace(placeId);
+        }
         if (!universeId)
             return;
 
@@ -239,16 +264,19 @@ void HostServerDialog::InitWidgets() {
             return;
         }
 
-        QTreeWidgetItem* item = items.at(0);
-
-        int flagThatTellsUsIfSomethingWentWrong = item->data(0, Qt::UserRole + 1).toInt();
-        if (flagThatTellsUsIfSomethingWentWrong != 0) {
-            QMessageBox::critical(this, "Error", flagThatTellsUsIfSomethingWentWrong == 1 ? "This universe has no places!" : "This universe does not have a set start place!");
+        const auto issue = mUniverseTreeWidget->GetSelectedIssue();
+        if (issue == UniverseTreeWidget::Issue::NoPlaces) {
+            QMessageBox::critical(this, "Error", "This universe has no places! Add a Place asset to it in the SDK first.");
             return;
         }
 
         if (!placeId.has_value()) {
-            QMessageBox::critical(this, "Error", "No selected place id!");
+            if (issue == UniverseTreeWidget::Issue::NoStartPlace) {
+                QMessageBox::critical(this, "Error",
+                    "This universe has multiple places and no Start Place set. Expand it to select a place directly, or set a Start Place in the SDK.");
+            } else {
+                QMessageBox::critical(this, "Error", "No selected place id!");
+            }
             return;
         }
 
@@ -283,6 +311,70 @@ void HostServerDialog::InitWidgets() {
     connect(mCloseButton, &QPushButton::clicked, [this]() {
         close();
     });
+}
+
+void HostServerDialog::RefreshSelectedPlaceCard(QTreeWidgetItem *current) {
+    if (!current) {
+        mPlaceInfoCardWidget->Refresh(nullptr, 0);
+        return;
+    }
+
+    EmuDb* db = mDbListWidget->GetSelectedDatabase();
+    if (db == nullptr) {
+        mPlaceInfoCardWidget->Refresh(nullptr, 0);
+        return;
+    }
+
+    const auto issue = static_cast<UniverseTreeWidget::Issue>(current->data(0, UniverseTreeWidget::IssueRole).toInt());
+    const int64_t placeId = current->data(0, UniverseTreeWidget::PlaceIdRole).toLongLong();
+
+    if (issue == UniverseTreeWidget::Issue::NoPlaces) {
+        mPlaceInfoCardWidget->ShowNotice(
+            "No places in this universe",
+            "This universe does not contain any places yet. Open this database in the SDK to add a Place asset to it.");
+        return;
+    }
+
+    if (issue == UniverseTreeWidget::Issue::NoStartPlace) {
+        if (placeId != 0) {
+            mPlaceInfoCardWidget->Refresh(db, placeId,
+                "No Start Place is set for this universe. Using its only place — set a Start Place in the SDK to clear this notice.");
+        } else {
+            mPlaceInfoCardWidget->ShowNotice(
+                "No Start Place set",
+                "This universe has multiple places, but none is marked as the Start Place. Expand it in the list on the left to pick a place directly, or set a Start Place in the SDK.");
+        }
+        return;
+    }
+
+    mPlaceInfoCardWidget->Refresh(db, placeId);
+}
+
+void HostServerDialog::SelectDatabaseAndPlace(const std::filesystem::path &dbPath, std::optional<int64_t> placeId) {
+    if (!dbPath.empty()) {
+        mDbListWidget->Refresh();
+        for (int i = 0; i < mDbListWidget->count(); i++) {
+            QListWidgetItem *item = mDbListWidget->item(i);
+            EmuDb *db = reinterpret_cast<EmuDb*>(item->data(Qt::UserRole).value<quintptr>());
+            if (db == nullptr)
+                continue;
+            std::error_code ec;
+            bool match = std::filesystem::equivalent(db->GetFilePath(), dbPath, ec);
+            if (ec)
+                match = db->GetFilePath() == dbPath;
+            if (match) {
+                mDbListWidget->setCurrentRow(i);
+                break;
+            }
+        }
+    }
+
+    if (placeId.has_value()) {
+        mUniverseTreeWidget->SelectPlace(*placeId);
+    } else if (mUniverseTreeWidget->topLevelItemCount() > 0) {
+        mUniverseTreeWidget->setCurrentItem(mUniverseTreeWidget->topLevelItem(0));
+    }
+    RefreshSelectedPlaceCard(mUniverseTreeWidget->currentItem());
 }
 
 void HostServerDialog::RefreshMasterHostingState() {

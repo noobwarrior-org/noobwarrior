@@ -71,6 +71,9 @@ private:
     void CheckIntegrity();
     void CollectOrphanedBlobs();
     void OpenSqlConsole();
+    void ToggleMountInEmulator();
+    void OpenAddGameDialog();
+    void HostFromDatabase();
     
     bool ConfirmCommitBefore(const QString &actionDescription);
 
@@ -91,6 +94,8 @@ private:
     //////////////////// Contents ////////////////////
     std::array<QToolButton*, ItemTypeCount> mCountButtons {};
     QLabel *mUniverseLabel = nullptr;
+    QPushButton *mAddGameButton = nullptr;
+    QPushButton *mHostServerButton = nullptr;
 
     //////////////////// Storage ////////////////////
     QLabel *mTotalSizeLabel = nullptr;
@@ -105,6 +110,7 @@ private:
     QLabel *mSchemaLabel = nullptr;
     QLabel *mAccessLabel = nullptr;
     QLabel *mMountLabel = nullptr;
+    QPushButton *mMountToggleButton = nullptr;
 
     // Whether RefreshStatistics() has run at least once. Keeps the expensive half off the path
     // that fires every time the user switches back to this tab.

@@ -57,6 +57,7 @@ set(SOURCES
     Sdk/FileManagerWidget.cpp
     Sdk/ThumbnailPreviewWidget.cpp
     Sdk/ExecuteSqlDialog.cpp
+    Sdk/GameCreator.cpp
     Sdk/PublishWorkshopDialog.cpp
     Sdk/ScrubDatabaseDialog.cpp
     Sdk/CreatorInfoWidget.cpp
@@ -95,6 +96,7 @@ set(SOURCES
     Sdk/Project/Wizard/ProjectWizard.cpp
     Sdk/Project/Wizard/ProjectWizardIntroPage.cpp
     Sdk/Project/Wizard/Template/TemplatePage.cpp
+    Sdk/Project/Wizard/Template/EmuDbNewGame.cpp
     Sdk/Project/Wizard/Template/EmuDbEmpty.cpp
     Sdk/Project/Wizard/Template/EmuDbRobloxBackup.cpp
     Sdk/Studio/ExplorerWidget.cpp

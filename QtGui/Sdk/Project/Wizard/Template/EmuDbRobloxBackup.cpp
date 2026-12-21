@@ -28,6 +28,7 @@
 #include "Sdk/Project/EmuDb/EmuDbProject.h"
 #include "Sdk/Backup/BackupTask.h"
 #include "Application.h"
+#include "Style/FluentIcon.h"
 
 #include <NoobWarrior/NoobWarrior.h>
 #include <NoobWarrior/Backup.h>
@@ -229,5 +230,6 @@ QString EmuDbRobloxBackupIntroPage::GetDescription() {
 }
 
 QIcon EmuDbRobloxBackupIntroPage::GetIcon() {
-    return QIcon(":/images/db_backupgame_96x96.png");
+    // return QIcon(":/images/db_backupgame_96x96.png");
+    return FluentIcon("cloud_arrow_down");
 }

@@ -25,11 +25,16 @@
 #include "ItemDialog.h"
 #include "../../Style/FluentIcon.h"
 #include "ItemOpenSaveDialog.h"
+#include "Sdk/GameCreator.h"
 
 #include <NoobWarrior/Roblox/Api/User.h>
 #include <NoobWarrior/Roblox/Api/Universe.h>
 
+#include <QFileDialog>
+#include <QFileInfo>
+#include <QHBoxLayout>
 #include <QRegularExpressionValidator>
+#include <QSignalBlocker>
 #include <QTableWidget>
 #include <QHeaderView>
 #include <QMenu>
@@ -67,7 +72,7 @@ void ItemDialog::Universe_AddFields() {
     std::optional<int64_t> startPlaceId = std::nullopt;
     int64_t userId = 0;
     int64_t groupId = 0;
-    bool active = false;
+    bool active = !mId.has_value();
     int64_t visits = 0;
     if (mId.has_value()) {
         Statement stmt = GetDatabase()->PrepareStatement("SELECT StartPlaceId, UserId, GroupId, Active, Visits FROM Universe WHERE Id = ?");
@@ -89,6 +94,8 @@ void ItemDialog::Universe_AddFields() {
     }
 
     mUniverse_StartPlaceId = startPlaceId;
+    mUniverse_UserId = userId;
+    mUniverse_GroupId = groupId;
 
     mContentLayout->addRow(MakeEngineGroup("Universe"));
 
@@ -281,34 +288,52 @@ void ItemDialog::Universe_AddFields() {
 
     AddSectionHeader("Places");
 
+    mUniverse_StartPlaceCombo = new QComboBox();
+    mUniverse_StartPlaceCombo->setToolTip("The place players join first when starting this universe. Automatically set when you add the first place.");
+    connect(mUniverse_StartPlaceCombo, &QComboBox::currentIndexChanged, [this](int index) {
+        if (index < 0)
+            return;
+        QVariant data = mUniverse_StartPlaceCombo->itemData(index);
+        if (data.isValid() && data.toLongLong() != 0)
+            Universe_SetStartPlace(data.toLongLong());
+        else
+            Universe_SetStartPlace(std::nullopt);
+    });
+    mContentLayout->addRow("Start Place", mUniverse_StartPlaceCombo);
+
     mUniverse_PlaceFrame = new QFrame();
     auto *placeFrameLayout = new QVBoxLayout(mUniverse_PlaceFrame);
 
     mUniverse_PlaceList = new ItemListWidget(nullptr, GetDatabase());
     mUniverse_PlaceList->setUniformItemSizes(false); // So "(Start Place)" text can show without being truncated
+    mUniverse_PlaceList->SetOnDoubleClick([this](ItemWidget* item) {
+        if (item == nullptr)
+            return;
+        ItemDialog dialog(GetDatabase(), ItemType::Asset, item->GetId(), this);
+        if (dialog.exec() == QDialog::Accepted) {
+            item->Reload();
+            Universe_SyncStartPlaceUi();
+        }
+    });
     mUniverse_PlaceList->SetOnContextMenuShown([this](QMenu* menu, ItemWidget* item) {
+        QAction* configureAction = menu->addAction(FluentIcon("settings"), "Configure Place...");
         QAction* startPlaceAction = menu->addAction(QIcon(":/images/spawn_16x16.png"), "Set as Start Place");
         QAction* removeAction = menu->addAction(FluentIcon("dismiss"), "Remove From List");
 
-        connect(startPlaceAction, &QAction::triggered, [this, item]() {
-            for (int i = 0; i < mUniverse_PlaceList->count(); i++) {
-                QListWidgetItem* other = mUniverse_PlaceList->item(i);
-                QString text = other->text();
-                if (text.endsWith("\n(Start Place)")) {
-                    other->setText(text.chopped(QString("\n(Start Place)").length()));
-                }
+        connect(configureAction, &QAction::triggered, [this, item]() {
+            ItemDialog dialog(GetDatabase(), ItemType::Asset, item->GetId(), this);
+            if (dialog.exec() == QDialog::Accepted) {
+                item->Reload();
+                Universe_SyncStartPlaceUi();
             }
+        });
 
-            item->setText(item->text() + "\n(Start Place)");
-            mUniverse_StartPlaceId = item->GetId();
+        connect(startPlaceAction, &QAction::triggered, [this, item]() {
+            Universe_SetStartPlace(item->GetId());
         });
 
         connect(removeAction, &QAction::triggered, [this, item]() {
-            int64_t placeId = item->GetId();
-            mUniverse_PlaceList->Remove(item->GetType(), placeId);
-            mUniverse_PendingDeletePlaces.push_back(placeId);
-            // Also remove from pending adds if it was just added this session
-            mUniverse_PendingPlaces.removeAll(placeId);
+            Universe_RemovePlaceFromList(item->GetId());
         });
     });
 
@@ -321,32 +346,105 @@ void ItemDialog::Universe_AddFields() {
             if (!mUniverse_PlaceList->Add(ItemType::Asset, placeId)) {
                 QMessageBox::critical(this, "Error", "Failed to load place into list!");
             }
-            if (placeId == startPlaceId) {
-                // Get the widget just added and append the label
-                ItemWidget* w = mUniverse_PlaceList->GetItemWidget(ItemType::Asset, placeId);
-                if (w) w->setText(w->text() + "\n(Start Place)");
-            }
         }
     }
 
-    mUniverse_AddPlaceButton = new QPushButton("Add Place");
+    auto *placeActionsRow1 = new QHBoxLayout();
+    mUniverse_ImportPlaceButton = new QPushButton(FluentIcon("arrow_import"), "Import .rbxl...");
+    mUniverse_ImportPlaceButton->setToolTip("Import a .rbxl / .rbxlx file as a new Place asset and add it to this universe.");
+    mUniverse_NewPlaceButton = new QPushButton(FluentIcon("cube_add"), "New Place...");
+    mUniverse_NewPlaceButton->setToolTip("Create a new Place asset in this database and add it to this universe.");
+    mUniverse_AddPlaceButton = new QPushButton(FluentIcon("folder_open"), "Add Existing...");
+    mUniverse_AddPlaceButton->setToolTip("Link an existing Place asset from this database.");
+    placeActionsRow1->addWidget(mUniverse_ImportPlaceButton);
+    placeActionsRow1->addWidget(mUniverse_NewPlaceButton);
+    placeActionsRow1->addWidget(mUniverse_AddPlaceButton);
+
+    auto *placeActionsRow2 = new QHBoxLayout();
+    mUniverse_SetStartPlaceButton = new QPushButton(QIcon(":/images/spawn_16x16.png"), "Set as Start Place");
+    mUniverse_RemovePlaceButton = new QPushButton(FluentIcon("dismiss"), "Remove");
+    placeActionsRow2->addWidget(mUniverse_SetStartPlaceButton);
+    placeActionsRow2->addWidget(mUniverse_RemovePlaceButton);
+    placeActionsRow2->addStretch();
+
     placeFrameLayout->addWidget(mUniverse_PlaceList);
-    placeFrameLayout->addWidget(mUniverse_AddPlaceButton);
+    placeFrameLayout->addLayout(placeActionsRow1);
+    placeFrameLayout->addLayout(placeActionsRow2);
+
+    connect(mUniverse_PlaceList, &QListWidget::itemSelectionChanged, [this]() {
+        const bool hasSelection = !mUniverse_PlaceList->selectedItems().isEmpty();
+        mUniverse_SetStartPlaceButton->setEnabled(hasSelection);
+        mUniverse_RemovePlaceButton->setEnabled(hasSelection);
+    });
+
+    connect(mUniverse_ImportPlaceButton, &QPushButton::clicked, [this]() {
+        QString filePath = QFileDialog::getOpenFileName(
+            this,
+            "Import Place File",
+            QString(),
+            "Roblox Places (*.rbxl *.rbxlx);;All Files (*.*)"
+        );
+        if (filePath.isEmpty())
+            return;
+
+        QString placeName = QFileInfo(filePath).completeBaseName();
+        if (placeName.isEmpty())
+            placeName = mNameInput->text().trimmed();
+        if (placeName.isEmpty())
+            placeName = "Place";
+
+        PlaceCreateSpec spec;
+        spec.Name = placeName;
+        spec.RbxlFilePath = filePath;
+        spec.AutoRenderThumbnail = true;
+
+        std::string err;
+        std::optional<int64_t> createdId = GameBuilder::CreatePlaceAsset(GetDatabase(), spec, &err);
+        if (!createdId.has_value()) {
+            QMessageBox::critical(this, "Import Failed",
+                QString("Could not import place file.\n%1").arg(QString::fromStdString(err)));
+            return;
+        }
+
+        if (mNameInput->text().trimmed().isEmpty())
+            mNameInput->setText(placeName);
+
+        Universe_AddPlaceToList(*createdId);
+    });
+
+    connect(mUniverse_NewPlaceButton, &QPushButton::clicked, [this]() {
+        ItemDialog dialog(GetDatabase(), ItemType::Asset, std::nullopt, this);
+        dialog.SetInitialAssetType(Roblox::AssetType::Place);
+        dialog.SetSuppressUniverseLink(true);
+        if (dialog.exec() == QDialog::Accepted && dialog.GetSavedId().has_value()) {
+            Universe_AddPlaceToList(*dialog.GetSavedId());
+        }
+    });
 
     connect(mUniverse_AddPlaceButton, &QPushButton::clicked, [this]() {
         std::optional<int64_t> id = ItemOpenSaveDialog::GetOpenId(this, GetDatabase(), ItemType::Asset, Roblox::AssetType::Place, true);
         if (id.has_value()) {
             if (mUniverse_PlaceList->IsItemInList(ItemType::Asset, id.value())) {
-                QMessageBox::critical(this, "Place Already Exists", "You already added this place to the list.");
+                QMessageBox::information(this, "Place Already Exists", "You already added this place to the list.");
                 return;
             }
-            if (!mUniverse_PlaceList->Add(ItemType::Asset, id.value())) {
-                QMessageBox::critical(this, "Error", "Failed to add place");
-                return;
-            }
-            mUniverse_PendingPlaces.push_back(id.value());
+            Universe_AddPlaceToList(id.value());
         }
     });
+
+    connect(mUniverse_SetStartPlaceButton, &QPushButton::clicked, [this]() {
+        auto *item = dynamic_cast<ItemWidget*>(mUniverse_PlaceList->currentItem());
+        if (item != nullptr)
+            Universe_SetStartPlace(item->GetId());
+    });
+
+    connect(mUniverse_RemovePlaceButton, &QPushButton::clicked, [this]() {
+        auto *item = dynamic_cast<ItemWidget*>(mUniverse_PlaceList->currentItem());
+        if (item != nullptr)
+            Universe_RemovePlaceFromList(item->GetId());
+    });
+
+    Universe_SyncStartPlaceUi();
 
     placeFrameLayout->setContentsMargins(0, 0, 0, 0);
     mContentLayout->addRow(mUniverse_PlaceFrame);
@@ -359,6 +457,95 @@ void ItemDialog::Universe_AddFields() {
     }
     mContentLayout->addRow("Creator Type", mUniverse_CreatorTypeInput);
     */
+}
+
+void ItemDialog::Universe_SetStartPlace(std::optional<int64_t> placeId) {
+    mUniverse_StartPlaceId = placeId;
+    Universe_SyncStartPlaceUi();
+}
+
+void ItemDialog::Universe_AddPlaceToList(int64_t placeId) {
+    if (mUniverse_PlaceList->IsItemInList(ItemType::Asset, placeId))
+        return;
+    if (!mUniverse_PlaceList->Add(ItemType::Asset, placeId)) {
+        QMessageBox::critical(this, "Error", "Failed to add place");
+        return;
+    }
+    mUniverse_PendingDeletePlaces.removeAll(placeId);
+    if (!mUniverse_PendingPlaces.contains(placeId))
+        mUniverse_PendingPlaces.push_back(placeId);
+
+    // Automatically set the first place added as Start Place when none is set yet.
+    if (!mUniverse_StartPlaceId.has_value())
+        mUniverse_StartPlaceId = placeId;
+
+    Universe_SyncStartPlaceUi();
+}
+
+void ItemDialog::Universe_RemovePlaceFromList(int64_t placeId) {
+    mUniverse_PlaceList->Remove(ItemType::Asset, placeId);
+    if (!mUniverse_PendingDeletePlaces.contains(placeId))
+        mUniverse_PendingDeletePlaces.push_back(placeId);
+    mUniverse_PendingPlaces.removeAll(placeId);
+
+    // Keep StartPlaceId valid when the current Start Place is removed.
+    if (mUniverse_StartPlaceId.has_value() && *mUniverse_StartPlaceId == placeId) {
+        std::optional<int64_t> replacement;
+        if (mUniverse_PlaceList->count() > 0) {
+            if (auto *first = dynamic_cast<ItemWidget*>(mUniverse_PlaceList->item(0)))
+                replacement = first->GetId();
+        }
+        mUniverse_StartPlaceId = replacement;
+    }
+
+    Universe_SyncStartPlaceUi();
+}
+
+void ItemDialog::Universe_SyncStartPlaceUi() {
+    if (mUniverse_PlaceList == nullptr || mUniverse_StartPlaceCombo == nullptr)
+        return;
+
+    const QString suffix = "\n(Start Place)";
+    for (int i = 0; i < mUniverse_PlaceList->count(); i++) {
+        auto *w = dynamic_cast<ItemWidget*>(mUniverse_PlaceList->item(i));
+        if (w == nullptr)
+            continue;
+        QString text = w->text();
+        if (text.endsWith(suffix))
+            text.chop(suffix.length());
+        if (mUniverse_StartPlaceId.has_value() && w->GetId() == *mUniverse_StartPlaceId)
+            text += suffix;
+        w->setText(text);
+    }
+
+    QSignalBlocker blocker(mUniverse_StartPlaceCombo);
+    mUniverse_StartPlaceCombo->clear();
+    if (mUniverse_PlaceList->count() == 0) {
+        mUniverse_StartPlaceCombo->addItem("None (add a place below)", QVariant::fromValue<qlonglong>(0));
+        mUniverse_StartPlaceCombo->setEnabled(false);
+    } else {
+        mUniverse_StartPlaceCombo->setEnabled(true);
+        mUniverse_StartPlaceCombo->addItem("None", QVariant::fromValue<qlonglong>(0));
+        int selectedIdx = 0;
+        for (int i = 0; i < mUniverse_PlaceList->count(); i++) {
+            auto *w = dynamic_cast<ItemWidget*>(mUniverse_PlaceList->item(i));
+            if (w == nullptr)
+                continue;
+            const int64_t placeId = w->GetId();
+            std::string name = GetDatabase()->GetItemName(ItemType::Asset, placeId).value_or("Untitled Place");
+            QString label = QString("%1 (%2)").arg(QString::fromStdString(name)).arg(placeId);
+            mUniverse_StartPlaceCombo->addItem(label, QVariant::fromValue<qlonglong>(placeId));
+            if (mUniverse_StartPlaceId.has_value() && placeId == *mUniverse_StartPlaceId)
+                selectedIdx = mUniverse_StartPlaceCombo->count() - 1;
+        }
+        mUniverse_StartPlaceCombo->setCurrentIndex(selectedIdx);
+    }
+
+    const bool hasSelection = !mUniverse_PlaceList->selectedItems().isEmpty();
+    if (mUniverse_SetStartPlaceButton != nullptr)
+        mUniverse_SetStartPlaceButton->setEnabled(hasSelection);
+    if (mUniverse_RemovePlaceButton != nullptr)
+        mUniverse_RemovePlaceButton->setEnabled(hasSelection);
 }
 
 void ItemDialog::Universe_AddSocialLinkRow(int linkType, const QString &title, const QString &url) {
@@ -409,9 +596,14 @@ bool ItemDialog::Universe_OnSave() {
 
     int64_t id = mIdInput->text().toLongLong();
     std::string name = mNameInput->text().toStdString();
+    // If the universe has places but no Start Place was chosen, default to the first place so the game is immediately playable.
+    if (!mUniverse_StartPlaceId.has_value() && mUniverse_PlaceList != nullptr && mUniverse_PlaceList->count() > 0) {
+        if (auto *first = dynamic_cast<ItemWidget*>(mUniverse_PlaceList->item(0)))
+            mUniverse_StartPlaceId = first->GetId();
+    }
     std::optional<int64_t> startPlaceId = mUniverse_StartPlaceId;
-    int64_t userId = 0;
-    int64_t groupId = 0;
+    int64_t userId = mUniverse_UserId;
+    int64_t groupId = mUniverse_GroupId;
     bool active = mUniverse_ActiveInput->isChecked();
     int64_t visits = mUniverse_VisitsInput->text().toLongLong();
 

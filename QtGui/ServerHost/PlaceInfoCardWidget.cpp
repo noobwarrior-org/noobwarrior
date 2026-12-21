@@ -34,15 +34,19 @@ PlaceInfoCardWidget::PlaceInfoCardWidget(QWidget *parent) : QFrame(parent) {
     InitWidgets();
 }
 
-void PlaceInfoCardWidget::Refresh(EmuDb* db, int64_t id) {
+void PlaceInfoCardWidget::Refresh(EmuDb* db, int64_t id, const QString &warningBanner) {
     mNoPlaceLabel->setVisible(db == nullptr);
     mNoPlaceDescriptionLabel->setVisible(db == nullptr);
 
     mTitleLabel->setVisible(db != nullptr);
     mCreatorLabel->setVisible(db != nullptr);
     mDescriptionLabel->setVisible(db != nullptr);
+    mWarningLabel->setVisible(db != nullptr && !warningBanner.isEmpty());
+    mWarningLabel->setText(warningBanner);
 
     if (db == nullptr) {
+        mNoPlaceLabel->setText("No place selected");
+        mNoPlaceDescriptionLabel->setText("Select a place that you want to host by clicking on one of the places located within the sidebar beside me. Its information will show up here.");
         SetCarouselVisible(false);
         return;
     }
@@ -50,9 +54,10 @@ void PlaceInfoCardWidget::Refresh(EmuDb* db, int64_t id) {
     Statement placeInfoStmt = db->PrepareStatement("SELECT Name, Description, UserId, GroupId FROM Asset WHERE Id = ?;");
     placeInfoStmt.Bind(1, id);
     if (placeInfoStmt.Step() != SQLITE_ROW) {
-        mTitleLabel->setText("No place found");
-        mDescriptionLabel->setText("This universe does not contain a place.");
-        mCreatorLabel->setText("By No One!");
+        mWarningLabel->setVisible(false);
+        mCreatorLabel->setVisible(false);
+        mTitleLabel->setText("Place not found");
+        mDescriptionLabel->setText("The referenced place asset does not exist in this database.");
         SetCarouselVisible(false);
         return;
     }
@@ -76,6 +81,20 @@ void PlaceInfoCardWidget::Refresh(EmuDb* db, int64_t id) {
     LoadCarousel(db, id);
 
     // Scrolled back to the top for the newly selected place.
+    mScrollArea->verticalScrollBar()->setValue(0);
+}
+
+void PlaceInfoCardWidget::ShowNotice(const QString &title, const QString &description) {
+    SetCarouselVisible(false);
+    mWarningLabel->setVisible(false);
+    mTitleLabel->setVisible(false);
+    mCreatorLabel->setVisible(false);
+    mDescriptionLabel->setVisible(false);
+
+    mNoPlaceLabel->setText(title);
+    mNoPlaceDescriptionLabel->setText(description);
+    mNoPlaceLabel->setVisible(true);
+    mNoPlaceDescriptionLabel->setVisible(true);
     mScrollArea->verticalScrollBar()->setValue(0);
 }
 
@@ -220,6 +239,11 @@ void PlaceInfoCardWidget::InitWidgets() {
     mNoPlaceDescriptionLabel = new QLabel("Select a place that you want to host by clicking on one of the places located within the sidebar beside me. Its information will show up here.");
     mNoPlaceDescriptionLabel->setWordWrap(true);
 
+    mWarningLabel = new QLabel();
+    mWarningLabel->setWordWrap(true);
+    mWarningLabel->setStyleSheet("QLabel { color: #f5b942; background-color: rgba(245, 185, 66, 28); border: 1px solid rgba(245, 185, 66, 90); border-radius: 4px; padding: 6px 8px; }");
+    mWarningLabel->setVisible(false);
+
     // --- thumbnail carousel ---
     mThumbnailLabel = new QLabel();
     mThumbnailLabel->setAlignment(Qt::AlignCenter);
@@ -279,6 +303,7 @@ void PlaceInfoCardWidget::InitWidgets() {
 
     mLayout->addWidget(mNoPlaceLabel);
     mLayout->addWidget(mNoPlaceDescriptionLabel);
+    mLayout->addWidget(mWarningLabel);
 
     mLayout->addWidget(mThumbnailLabel);
     mLayout->addLayout(mCarouselNavLayout);

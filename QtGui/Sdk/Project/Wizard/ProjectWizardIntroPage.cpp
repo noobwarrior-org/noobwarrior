@@ -40,9 +40,15 @@ ProjectWizardIntroPage::ProjectWizardIntroPage(QWidget *parent) : QWizardPage(pa
     description->setPlainText("No template selected");
 
     connect(mListWidget, &QListWidget::currentItemChanged, [description, this](QListWidgetItem *current, QListWidgetItem *previous) {
-        // ye ik this sucks dont judge me it works for now
-        description->setPlainText(current->data(Qt::ItemDataRole::UserRole).toString());
-        completeChanged();
+        if (current != nullptr)
+            description->setPlainText(current->data(Qt::ItemDataRole::UserRole).toString());
+        else
+            description->setPlainText("No template selected");
+        emit completeChanged();
+    });
+    connect(mListWidget, &QListWidget::itemDoubleClicked, [this](QListWidgetItem *item) {
+        if (item != nullptr && wizard() != nullptr)
+            wizard()->next();
     });
 
     auto *layout = new QVBoxLayout();
@@ -56,6 +62,8 @@ void ProjectWizardIntroPage::AddTemplate(ProjectWizard::PageId id, TemplatePage*
     dbItem->setData(Qt::ItemDataRole::UserRole, page->GetDescription());
     dbItem->setData(Qt::ItemDataRole::UserRole + 1, static_cast<int>(id));
     dynamic_cast<ProjectWizard*>(wizard())->SetPage(id, page);
+    if (mListWidget->count() == 1)
+        mListWidget->setCurrentRow(0);
 }
 
 int ProjectWizardIntroPage::nextId() const {

@@ -27,6 +27,7 @@
 #include "Sdk/Sdk.h"
 #include "Sdk/Project/EmuDb/EmuDbProject.h"
 #include "Application.h"
+#include "Style/FluentIcon.h"
 
 #include <NoobWarrior/Log.h>
 #include <filesystem>
@@ -178,9 +179,9 @@ QString EmuDbEmptyIntroPage::GetName() {
 }
 
 QString EmuDbEmptyIntroPage::GetDescription() {
-    return "A database stores Roblox items like games and models. It is intended to be either used for retrieving Roblox assets from a server emulator for gameplay consumption, or to serve as an archive for game preservation.\n\nIf you're trying to create a game or model, pick this option.";
+    return "Creates a blank database for storing Roblox assets, models, users, or archival collections.\n\nIf you just want to turn a .rbxl file into a playable game, pick \"New Game\" instead.";
 }
 
 QIcon EmuDbEmptyIntroPage::GetIcon() {
-    return QIcon(":/images/db_96x96.png");
+    return FluentIcon("database");
 }

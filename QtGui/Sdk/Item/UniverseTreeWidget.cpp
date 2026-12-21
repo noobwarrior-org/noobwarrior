@@ -23,6 +23,7 @@
 // Started on: 5/6/2026
 // Description:
 #include "UniverseTreeWidget.h"
+#include <algorithm>
 #include <qnamespace.h>
 
 using namespace NoobWarrior;
@@ -47,9 +48,9 @@ void UniverseTreeWidget::Populate(EmuDb* db) {
     Statement universePlacesStmt = db->PrepareStatement("SELECT Id, StartPlaceId, Name FROM Universe;");
     while (universePlacesStmt.Step() == SQLITE_ROW) {
         int64_t id = universePlacesStmt.GetInt64FromColumnIndex(0);
-        int64_t startPlaceId = universePlacesStmt.GetInt64FromColumnIndex(1);
+        bool hasStartPlaceColumn = !universePlacesStmt.IsColumnIndexNull(1);
+        int64_t startPlaceId = hasStartPlaceColumn ? universePlacesStmt.GetInt64FromColumnIndex(1) : 0;
         QString name = QString::fromStdString(universePlacesStmt.GetStringFromColumnIndex(2));
-        bool universeHasPlace = false;
 
         std::vector<unsigned char> iconData = db->RetrieveImageData(ItemType::Universe, id);
         QPixmap pixmap;
@@ -57,19 +58,34 @@ void UniverseTreeWidget::Populate(EmuDb* db) {
         QIcon icon = pixmap;
 
         auto *universeItem = new QTreeWidgetItem(this);
-        universeItem->setData(0, Qt::UserRole, QVariant::fromValue<int64_t>(startPlaceId));
-        universeItem->setData(0, Qt::UserRole + 1, 0); // a flag that tells us if there is something unusual about this universe
+        universeItem->setData(0, PlaceIdRole, QVariant::fromValue<int64_t>(startPlaceId));
+        universeItem->setData(0, IssueRole, static_cast<int>(Issue::None));
+        universeItem->setData(0, UniverseIdRole, QVariant::fromValue<int64_t>(id));
         universeItem->setText(0, name);
         universeItem->setIcon(0, icon);
 
+        std::vector<int64_t> placeIds;
         Statement getPlaceIdStmt = db->PrepareStatement("SELECT PlaceId FROM UniversePlace WHERE Id = ?;");
         getPlaceIdStmt.Bind(1, id);
         while (getPlaceIdStmt.Step() == SQLITE_ROW) {
-            universeHasPlace = true;
-            int64_t placeId = getPlaceIdStmt.GetInt64FromColumnIndex(0);
+            placeIds.push_back(getPlaceIdStmt.GetInt64FromColumnIndex(0));
+        }
 
+        // If StartPlaceId is set and valid but wasn't listed in UniversePlace, still include it so the tree matches runtime behavior.
+        if (hasStartPlaceColumn && startPlaceId != 0 &&
+            std::find(placeIds.begin(), placeIds.end(), startPlaceId) == placeIds.end() &&
+            db->DoesItemExist(ItemType::Asset, startPlaceId)) {
+            placeIds.insert(placeIds.begin(), startPlaceId);
+        }
+
+        bool startPlaceValid = hasStartPlaceColumn && startPlaceId != 0 && db->DoesItemExist(ItemType::Asset, startPlaceId);
+
+        for (int64_t placeId : placeIds) {
             auto *placeItem = new QTreeWidgetItem();
-            placeItem->setData(0, Qt::UserRole, QVariant::fromValue<int64_t>(placeId));
+            placeItem->setData(0, PlaceIdRole, QVariant::fromValue<int64_t>(placeId));
+            placeItem->setData(0, IssueRole, static_cast<int>(Issue::None));
+            placeItem->setData(0, UniverseIdRole, QVariant::fromValue<int64_t>(id));
+            placeItem->setData(0, PlaceCountRole, 1);
             universeItem->addChild(placeItem);
 
             Statement getPlaceNameStmt = db->PrepareStatement("SELECT Name FROM Asset WHERE Id = ?;");
@@ -77,34 +93,100 @@ void UniverseTreeWidget::Populate(EmuDb* db) {
             int res = getPlaceNameStmt.Step();
 
             if (res == SQLITE_ROW) {
-                std::vector<unsigned char> iconData = db->RetrieveImageData(ItemType::Asset, placeId);
-                QPixmap pixmap;
-                pixmap.loadFromData(iconData.data(), static_cast<uint>(iconData.size()));
-                QIcon icon = pixmap;
+                std::vector<unsigned char> placeIconData = db->RetrieveImageData(ItemType::Asset, placeId);
+                QPixmap placePixmap;
+                placePixmap.loadFromData(placeIconData.data(), static_cast<uint>(placeIconData.size()));
+                QIcon placeIcon = placePixmap;
 
                 QString placeName = QString::fromStdString(getPlaceNameStmt.GetStringFromColumnIndex(0));
+                if (startPlaceValid && placeId == startPlaceId) {
+                    QFont bold = placeItem->font(0);
+                    bold.setBold(true);
+                    placeItem->setFont(0, bold);
+                    placeItem->setToolTip(0, "Start Place");
+                }
                 placeItem->setText(0, placeName);
-                placeItem->setIcon(0, icon);
+                placeItem->setIcon(0, placeIcon);
             } else {
                 placeItem->setText(0, "Missing Place");
             }
         }
 
-        if (!universeHasPlace) { // if this universe doesn't have any places at all
-            universeItem->setData(0, Qt::UserRole + 1, 1);
-        } else if (universePlacesStmt.IsColumnIndexNull(1)) { // if this universe doesn't have a start place
-            universeItem->setData(0, Qt::UserRole + 1, 2);
+        const int placeCount = static_cast<int>(placeIds.size());
+        universeItem->setData(0, PlaceCountRole, placeCount);
+
+        if (placeCount == 0) {
+            universeItem->setData(0, PlaceIdRole, QVariant::fromValue<int64_t>(0));
+            universeItem->setData(0, IssueRole, static_cast<int>(Issue::NoPlaces));
+            universeItem->setToolTip(0, "This universe does not contain any places.");
+        } else if (!startPlaceValid) {
+            universeItem->setData(0, IssueRole, static_cast<int>(Issue::NoStartPlace));
+            if (placeCount == 1) {
+                // Fall back to the single place so the user isn't blocked or shown a false "No place found" card.
+                universeItem->setData(0, PlaceIdRole, QVariant::fromValue<int64_t>(placeIds[0]));
+                universeItem->setToolTip(0, "No Start Place is set; using the universe's only place.");
+            } else {
+                universeItem->setData(0, PlaceIdRole, QVariant::fromValue<int64_t>(0));
+                universeItem->setToolTip(0, "This universe has multiple places, but no Start Place is set.");
+            }
         }
     }
 }
 
 std::optional<int64_t> UniverseTreeWidget::GetSelectedPlaceId() {
     QList<QTreeWidgetItem*> items = selectedItems();
-    if (items.size() <= 0) {
+    if (items.isEmpty())
         return std::nullopt;
-    }
 
     QTreeWidgetItem* item = items.at(0);
-    int64_t placeId = item->data(0, Qt::UserRole).toLongLong();
+    int64_t placeId = item->data(0, PlaceIdRole).toLongLong();
+    if (placeId == 0)
+        return std::nullopt;
     return placeId;
+}
+
+std::optional<int64_t> UniverseTreeWidget::GetSelectedUniverseId() {
+    QList<QTreeWidgetItem*> items = selectedItems();
+    if (items.isEmpty())
+        return std::nullopt;
+
+    int64_t universeId = items.at(0)->data(0, UniverseIdRole).toLongLong();
+    if (universeId == 0)
+        return std::nullopt;
+    return universeId;
+}
+
+UniverseTreeWidget::Issue UniverseTreeWidget::GetSelectedIssue() {
+    QList<QTreeWidgetItem*> items = selectedItems();
+    if (items.isEmpty())
+        return Issue::None;
+    return static_cast<Issue>(items.at(0)->data(0, IssueRole).toInt());
+}
+
+int UniverseTreeWidget::GetSelectedPlaceCount() {
+    QList<QTreeWidgetItem*> items = selectedItems();
+    if (items.isEmpty())
+        return 0;
+    return items.at(0)->data(0, PlaceCountRole).toInt();
+}
+
+bool UniverseTreeWidget::SelectPlace(int64_t placeId) {
+    for (int i = 0; i < topLevelItemCount(); i++) {
+        QTreeWidgetItem* universeItem = topLevelItem(i);
+        if (universeItem->data(0, PlaceIdRole).toLongLong() == placeId) {
+            setCurrentItem(universeItem);
+            scrollToItem(universeItem);
+            return true;
+        }
+        for (int j = 0; j < universeItem->childCount(); j++) {
+            QTreeWidgetItem* child = universeItem->child(j);
+            if (child->data(0, PlaceIdRole).toLongLong() == placeId) {
+                universeItem->setExpanded(true);
+                setCurrentItem(child);
+                scrollToItem(child);
+                return true;
+            }
+        }
+    }
+    return false;
 }

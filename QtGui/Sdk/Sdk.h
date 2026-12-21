@@ -38,7 +38,11 @@
 #include <QStatusBar>
 #include <QScrollArea>
 
+#include <optional>
+#include <set>
+
 namespace NoobWarrior {
+class EmuDbProject;
 class ItemBrowserWidget;
 class OutputDockWidget;
 class ShellDockWidget;
@@ -65,13 +69,16 @@ public:
     bool SaveProject(Project* project);
     bool IsProjectOpen(Project* project);
 
+    bool MountProjectInEmulator(EmuDbProject* project);
+    void OpenHostServerForDb(EmuDbProject* project, std::optional<int64_t> placeId = std::nullopt);
+
     bool TryToRemoveFocusedProject();
     bool SaveFocusedProject();
 
     /**
      * @brief Refreshes all widgets that may have dirty data in them
      */
-    void Refresh();
+    void Refresh(bool refreshOverviewStats = false);
 
     Project* GetFocusedProject();
     Project* GetProjectFromPath(const std::filesystem::path &path);
@@ -153,6 +160,7 @@ private:
 
     QAction* mAboutQtButton;
     QAction* mAboutButton;
+    QAction* mInsertGameAction { nullptr };
 
     //////////////////// Tool Bars ////////////////////
     QToolBar *mStandardToolBar;
@@ -174,6 +182,7 @@ private:
     QToolButton *mMcpStatusButton { nullptr };
 
     std::vector<Project*> mProjects;
+    std::set<Project*> mMountPromptedProjects;
     Project* mFocusedProject;
 
     //////////////////// Notifications ////////////////////

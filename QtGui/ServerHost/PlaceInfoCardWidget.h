@@ -44,7 +44,8 @@ class PlaceInfoCardWidget : public QFrame {
     Q_OBJECT
 public:
     PlaceInfoCardWidget(QWidget *parent = nullptr);
-    void Refresh(EmuDb* db, int64_t id);
+    void Refresh(EmuDb* db, int64_t id, const QString &warningBanner = QString());
+    void ShowNotice(const QString &title, const QString &description);
 protected:
     void InitWidgets();
 private:
@@ -65,6 +66,7 @@ private:
 
     QLabel* mNoPlaceLabel;
     QLabel* mNoPlaceDescriptionLabel;
+    QLabel* mWarningLabel;
 
     QLabel* mThumbnailLabel;
     QGraphicsOpacityEffect* mThumbnailOpacity;

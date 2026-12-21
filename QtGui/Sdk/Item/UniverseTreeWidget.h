@@ -25,13 +25,31 @@
 #pragma once
 #include <NoobWarrior/EmuDb/EmuDb.h>
 #include <QTreeWidget>
+#include <optional>
 
 namespace NoobWarrior {
 class UniverseTreeWidget : public QTreeWidget {
     Q_OBJECT
 public:
+    enum Role {
+        PlaceIdRole = Qt::UserRole,
+        IssueRole = Qt::UserRole + 1,
+        UniverseIdRole = Qt::UserRole + 2,
+        PlaceCountRole = Qt::UserRole + 3
+    };
+
+    enum class Issue {
+        None = 0,
+        NoPlaces = 1,
+        NoStartPlace = 2
+    };
+
     UniverseTreeWidget(QWidget *parent = nullptr);
     void Populate(EmuDb* db);
     std::optional<int64_t> GetSelectedPlaceId();
+    std::optional<int64_t> GetSelectedUniverseId();
+    Issue GetSelectedIssue();
+    int GetSelectedPlaceCount();
+    bool SelectPlace(int64_t placeId);
 };
 }

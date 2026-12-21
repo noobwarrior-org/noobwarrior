@@ -254,8 +254,8 @@ void WelcomeWidget::Refresh() {
 
         if (mDatabasesHint != nullptr) {
             mDatabasesHint->setText(mDatabasesList->count() > 0
-                ? "Double-click a database to open it."
-                : "No databases installed yet. Create one with New Project, or drop a .nwdb file here.");
+                ? "Double-click a database to open it, or drop a .rbxl file onto this window to package a game."
+                : "No databases installed yet. Create one with New Project, or drop a .rbxl / .nwdb file here.");
         }
     }
 }

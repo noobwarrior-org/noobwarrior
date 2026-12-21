@@ -26,7 +26,9 @@
 #include "../../../../Style/FluentIcon.h"
 
 #include "Sdk/ExecuteSqlDialog.h"
+#include "Sdk/GameCreator.h"
 #include "Sdk/Sdk.h"
+#include "Sdk/Project/EmuDb/EmuDbProject.h"
 #include "Sdk/Item/Browser/ItemBrowserWidget.h"
 #include "Application.h"
 
@@ -237,6 +239,19 @@ void OverviewWidget::InitContentsBox() {
     mUniverseLabel->setForegroundRole(QPalette::PlaceholderText);
     boxLayout->addWidget(mUniverseLabel);
 
+    auto *quickActions = new QHBoxLayout();
+    mAddGameButton = new QPushButton(FluentIcon("games"), "Add Game...", contentsBox);
+    mAddGameButton->setToolTip("Create a Universe and Start Place together from a .rbxl file.");
+    connect(mAddGameButton, &QPushButton::clicked, this, &OverviewWidget::OpenAddGameDialog);
+    quickActions->addWidget(mAddGameButton);
+
+    mHostServerButton = new QPushButton(FluentIcon("play"), "Host Server...", contentsBox);
+    mHostServerButton->setToolTip("Save, mount this database if needed, and open the Host Server dialog.");
+    connect(mHostServerButton, &QPushButton::clicked, this, &OverviewWidget::HostFromDatabase);
+    quickActions->addWidget(mHostServerButton);
+    quickActions->addStretch();
+    boxLayout->addLayout(quickActions);
+
     boxLayout->addStretch();
     ContentLayout->addWidget(contentsBox, 0, 1);
 }
@@ -324,12 +339,18 @@ void OverviewWidget::InitHealthBox() {
     auto *form = new QFormLayout();
     mSchemaLabel = new QLabel(healthBox);
     mAccessLabel = new QLabel(healthBox);
+    auto *mountRow = new QHBoxLayout();
+    mountRow->setContentsMargins(0, 0, 0, 0);
     mMountLabel = new QLabel(healthBox);
     mMountLabel->setWordWrap(true);
+    mMountToggleButton = new QPushButton("Mount in Emulator", healthBox);
+    connect(mMountToggleButton, &QPushButton::clicked, this, &OverviewWidget::ToggleMountInEmulator);
+    mountRow->addWidget(mMountLabel, 1);
+    mountRow->addWidget(mMountToggleButton);
 
     form->addRow("Schema", mSchemaLabel);
     form->addRow("Access", mAccessLabel);
-    form->addRow("Emulator", mMountLabel);
+    form->addRow("Emulator", mountRow);
     boxLayout->addLayout(form);
 
     auto *buttonLayout = new QHBoxLayout();
@@ -544,7 +565,7 @@ void OverviewWidget::RefreshStatistics() {
         universes.push_back(id);
 
     if (universes.empty()) {
-        mUniverseLabel->clear();
+        mUniverseLabel->setText("No games in this database yet. Click \"Add Game...\" to import a .rbxl file.");
     } else {
         QStringList described;
         int64_t placeTotal = 0;
@@ -560,6 +581,8 @@ void OverviewWidget::RefreshStatistics() {
         mUniverseLabel->setText(QString("%1 · %2 place%3")
             .arg(text).arg(placeTotal).arg(placeTotal == 1 ? "" : "s"));
     }
+    if (mHostServerButton != nullptr)
+        mHostServerButton->setEnabled(!universes.empty());
 
     ////////// Storage //////////
     EmuDb::StorageStats stats = mDatabase->GetStorageStats();
@@ -596,11 +619,39 @@ void OverviewWidget::RefreshStatistics() {
     EmuDb *mounted = mDatabase->IsMemory()
         ? nullptr
         : manager->GetDbFromFilePath(mDatabase->GetFilePath());
-    if (mounted == nullptr) {
-        mMountLabel->setText("Not mounted");
+    if (mDatabase->IsMemory()) {
+        mMountLabel->setText("Not saved yet");
+        mMountToggleButton->setText("Mount in Emulator");
+        mMountToggleButton->setEnabled(false);
+        mMountToggleButton->setToolTip("Save this database to disk before mounting it.");
+    } else if (mounted == nullptr) {
+        mMountLabel->setText("Not mounted — games in this database won't appear in Host Server until mounted.");
+        mMountToggleButton->setText("Mount in Emulator");
+        mMountToggleButton->setEnabled(true);
+        mMountToggleButton->setToolTip("Mount this database so the emulator and Host Server can load its games.");
     } else {
-        mMountLabel->setText("Mounted - the emulator has this file open too, so saving may fail "
-                             "while it is running.");
+        const bool isLive = mounted == mDatabase;
+        const bool isMaster = mounted == manager->GetMasterDatabase();
+        const bool locked = manager->IsLocked(mounted);
+        const bool held = manager->IsHeld(mounted);
+        if (isLive) {
+            mMountLabel->setText("Mounted (editing live)");
+        } else {
+            mMountLabel->setText("Mounted in emulator");
+        }
+        mMountToggleButton->setText("Unmount");
+        const bool canUnmount = !isMaster && !locked && !held;
+        mMountToggleButton->setEnabled(canUnmount);
+        if (!canUnmount) {
+            if (isMaster)
+                mMountToggleButton->setToolTip("The master database cannot be unmounted.");
+            else if (locked)
+                mMountToggleButton->setToolTip("A plugin requires this database, so it cannot be unmounted.");
+            else
+                mMountToggleButton->setToolTip("Close live editing before unmounting this database.");
+        } else {
+            mMountToggleButton->setToolTip("Unmount this database from the emulator.");
+        }
     }
 
     QApplication::restoreOverrideCursor();
@@ -728,4 +779,63 @@ void OverviewWidget::OpenSqlConsole() {
     dialog.exec();
     // Whatever was run may have changed the counts, the sizes, or the metadata.
     RefreshAll();
+}
+
+void OverviewWidget::ToggleMountInEmulator() {
+    if (mDatabase == nullptr || mDatabase->IsMemory())
+        return;
+
+    auto *sdk = qobject_cast<Sdk*>(window());
+    EmuDbManager *manager = gApp->GetCore()->GetEmuDbManager();
+    EmuDb *mounted = manager->GetDbFromFilePath(mDatabase->GetFilePath());
+
+    if (mounted != nullptr) {
+        if (mounted == manager->GetMasterDatabase() || manager->IsLocked(mounted) || manager->IsHeld(mounted))
+            return;
+        if (manager->Unmount(mounted)) {
+            delete mounted;
+            manager->SaveMountsToRegistry();
+        } else {
+            QMessageBox::warning(this, "Unmount Failed", "Could not unmount this database from the emulator.");
+        }
+        RefreshStatistics();
+        return;
+    }
+
+    auto *dbProj = sdk != nullptr ? dynamic_cast<EmuDbProject*>(sdk->GetFocusedProject()) : nullptr;
+    if (dbProj != nullptr && dbProj->GetDb() == mDatabase && sdk != nullptr) {
+        sdk->MountProjectInEmulator(dbProj);
+    } else {
+        if (mDatabase->IsDirty() && mDatabase->WriteChangesToDisk() != SqlDb::Response::Success) {
+            QMessageBox::critical(this, "Save Failed", "Could not save changes before mounting.");
+            return;
+        }
+        unsigned int priority = static_cast<unsigned int>(manager->GetMountedDatabases().size());
+        if (manager->Mount(mDatabase->GetFilePath(), priority) != SqlDb::FailReason::None) {
+            QMessageBox::warning(this, "Mount Failed", "Could not mount this database in the emulator.");
+            return;
+        }
+        manager->SaveMountsToRegistry();
+    }
+    RefreshStatistics();
+}
+
+void OverviewWidget::OpenAddGameDialog() {
+    auto *sdk = qobject_cast<Sdk*>(window());
+    AddGameDialog dialog(mDatabase, sdk, QString(), this);
+    if (dialog.exec() == QDialog::Accepted) {
+        RefreshAll();
+        if (sdk != nullptr)
+            sdk->Refresh();
+    }
+}
+
+void OverviewWidget::HostFromDatabase() {
+    auto *sdk = qobject_cast<Sdk*>(window());
+    if (sdk == nullptr)
+        return;
+    auto *dbProj = dynamic_cast<EmuDbProject*>(sdk->GetFocusedProject());
+    if (dbProj == nullptr || dbProj->GetDb() != mDatabase)
+        return;
+    sdk->OpenHostServerForDb(dbProj);
 }

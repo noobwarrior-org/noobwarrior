@@ -23,6 +23,7 @@
 // Started on: 8/28/2026
 // Description:
 #include "WipPage.h"
+#include "Style/FluentIcon.h"
 
 using namespace NoobWarrior;
 
@@ -43,7 +44,7 @@ QString WipPage::GetDescription() {
 }
 
 QIcon WipPage::GetIcon() {
-    return QIcon(":/images/plugin_96x96.png");
+    return FluentIcon("puzzle_piece");
 }
 
 WipPage::WipPage(QWidget* parent) : TemplatePage(parent) {

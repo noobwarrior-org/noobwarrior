@@ -26,6 +26,7 @@
 #include <QWizard>
 #include <QWizardPage>
 #include <QListWidget>
+#include <QString>
 
 namespace NoobWarrior {
 class ProjectWizard : public QWizard {
@@ -34,14 +35,15 @@ public:
     enum class PageId {
         None,
         Intro,
+        EmuDbNewGameIntro,
         EmuDbEmptyIntro,
         EmuDbRobloxBackupIntro,
         PluginEmptyIntro
     };
 
-    ProjectWizard(QWidget *parent = nullptr);
+    ProjectWizard(QWidget *parent = nullptr, const QString &initialPlaceFile = QString());
     void SetPage(ProjectWizard::PageId id, QWizardPage* page);
 private:
-    void InitWidgets();
+    void InitWidgets(const QString &initialPlaceFile);
 };
 }

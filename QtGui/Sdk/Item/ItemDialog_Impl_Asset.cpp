@@ -27,19 +27,25 @@
 #include "ItemOpenSaveDialog.h"
 #include "AssetDataFileType.h"
 #include "Sdk/CreatorInfoWidget.h"
+#include "Sdk/GameCreator.h"
 #include "Sdk/ModelViewerWidget.h"
 #include <NoobWarrior/EmuDb/Item/Asset.h>
 #include <NoobWarrior/Roblox/Api/Asset.h>
 #include <NoobWarrior/Roblox/Api/Gear.h>
+#include <NoobWarrior/Roblox/Api/Universe.h>
 
 #include <QApplication>
 #include <QDialog>
+#include <QFileInfo>
 #include <QHBoxLayout>
 #include <QMenu>
 #include <QRegularExpressionValidator>
 #include <QUrl>
 #include <QAudio>
 #include <QDir>
+
+#include <algorithm>
+#include <cctype>
 
 using namespace NoobWarrior;
 
@@ -59,9 +65,10 @@ static QString SanitizeFileName(const QString &name) {
 void ItemDialog::Asset_AddFields() {
     AddOwnedItemFields();
     Asset_AddFields_AssetType();
+    Asset_AddFields_Data();
     Asset_AddFields_MediaPreview();
 
-    bool isPublic = false;
+    bool isPublic = !mId.has_value();
     int64_t minMembership = 0;
     int64_t contentRating = 0;
     if (mId.has_value()) {
@@ -175,7 +182,9 @@ void ItemDialog::Asset_AddFields() {
     mAsset_RemainingInput = new QLineEdit(QString::number(remaining));
     mAsset_RemainingInput->setValidator(new QRegularExpressionValidator(QRegularExpression("[0-9]*"), mAsset_RemainingInput));
     mContentLayout->addRow("Remaining", mAsset_RemainingInput);
+}
 
+void ItemDialog::Asset_AddFields_Data() {
     AddSectionHeader("Data");
 
     auto *dataFrame = new QFrame();
@@ -325,45 +334,20 @@ void ItemDialog::Asset_AddFields() {
     }
 
     auto *dataButton = new QPushButton("Add Data");
-
     connect(dataButton, &QPushButton::clicked, [this]() {
         QString filePath = QFileDialog::getOpenFileName(this, "Add Data", QString(), "Anything (*.*)");
-        if (!filePath.isEmpty()) {
-            mAsset_DataPendingFiles.push_back(filePath); // Push onto a list of pending files so that we can add them to the database when the user clicks Save.
-            // Let the preview pick up this newly-added file the next time a media type is shown.
-            mAsset_MediaPreviewLoaded = false;
-
-            // Placeholder row to visualize what it will look like to the user before clicking Save.
-            // The label is filled in by the renumber pass below.
-            auto *versionItem = new QStandardItem();
-            versionItem->setData(true, Qt::UserRole); // true = pending-add
-            versionItem->setData(filePath, Qt::UserRole + 1); // also include file path lol
-            QList<QStandardItem*> row;
-            row
-                << new QStandardItem("")
-                << versionItem
-                << new QStandardItem("N/A")
-                << new QStandardItem("N/A");
-            mAsset_DataModel->appendRow(row);
-            Asset_RenumberPendingDataRows();
-
-            // Auto set the Asset Type field to the appropriate type according to the file type
-            const std::filesystem::path &stdPath = filePath.toStdString();
-            Roblox::AssetType type = Asset_GetAssetTypeFromFileType(stdPath);
-            if (type != Roblox::AssetType::None) {
-                int index = mAsset_AssetTypeInput->findData(QVariant::fromValue(type));
-                if (index != -1)
-                    mAsset_AssetTypeInput->setCurrentIndex(index);
-
-                if (type == Roblox::AssetType::Image) {
-                    QMessageBox::question(this, "Question", "Would you like to create a decal?");
-                }
-            }
-        }
+        if (!filePath.isEmpty())
+            Asset_AddDataFile(filePath);
     });
 
     dataLayout->addWidget(mAsset_DataView);
     dataLayout->addWidget(dataButton);
+
+    mAsset_AutoRenderThumbnailCheck = new QCheckBox("Render thumbnail automatically on save");
+    mAsset_AutoRenderThumbnailCheck->setToolTip(
+        "Automatically renders a 3D thumbnail (and wide place thumbnail) if no custom image or thumbnail is set.");
+    mAsset_AutoRenderThumbnailCheck->setChecked(!mId.has_value() || !GetDatabase()->HasThumbnail(mId.value()));
+    dataLayout->addWidget(mAsset_AutoRenderThumbnailCheck);
 
     // A saved asset can be looked at in 3D and given a rendered thumbnail.
     if (mId.has_value()) {
@@ -401,6 +385,48 @@ void ItemDialog::Asset_AddFields() {
     dataLayout->setContentsMargins(0, 0, 0, 0);
 
     mContentLayout->addRow(dataFrame);
+}
+
+void ItemDialog::Asset_AddDataFile(const QString &filePath) {
+    if (filePath.isEmpty())
+        return;
+
+    mAsset_DataPendingFiles.push_back(filePath); // Push onto a list of pending files so that we can add them to the database when the user clicks Save.
+    // Let the preview pick up this newly-added file the next time a media type is shown.
+    mAsset_MediaPreviewLoaded = false;
+
+    // Placeholder row to visualize what it will look like to the user before clicking Save.
+    // The label is filled in by the renumber pass below.
+    auto *versionItem = new QStandardItem();
+    versionItem->setData(true, Qt::UserRole); // true = pending-add
+    versionItem->setData(filePath, Qt::UserRole + 1); // also include file path
+    QList<QStandardItem*> row;
+    row
+        << new QStandardItem("")
+        << versionItem
+        << new QStandardItem("N/A")
+        << new QStandardItem("N/A");
+    mAsset_DataModel->appendRow(row);
+    Asset_RenumberPendingDataRows();
+
+    // Auto-fill the Name from the file stem when creating a new asset and Name is blank.
+    if (mNameInput->text().trimmed().isEmpty()) {
+        QString stem = QFileInfo(filePath).completeBaseName();
+        if (!stem.isEmpty())
+            mNameInput->setText(stem);
+    }
+
+    // Auto set the Asset Type field to the appropriate type according to the file type.
+    const std::filesystem::path stdPath(filePath.toStdString());
+    Roblox::AssetType type = Asset_GetAssetTypeFromFileType(stdPath);
+    if (type != Roblox::AssetType::None) {
+        const int categoryIdx = MapAssetTypeToCategory(type) == AssetCategory::AvatarItem ? 1 : 0;
+        if (mAsset_AssetCategoryInput->currentIndex() != categoryIdx)
+            mAsset_AssetCategoryInput->setCurrentIndex(categoryIdx);
+        int index = mAsset_AssetTypeInput->findData(QVariant::fromValue(type));
+        if (index != -1)
+            mAsset_AssetTypeInput->setCurrentIndex(index);
+    }
 }
 
 void ItemDialog::Asset_AddFields_AssetType() {
@@ -552,7 +578,7 @@ void ItemDialog::Asset_AddFields_Place() {
     mContentLayout->addRow("Thumbnails", mAsset_Place_ThumbnailFrame);
 
     // ---- Place settings (AssetPlaceAttributes + AssetPlaceGearType) ----
-    int64_t maxPlayers = 0;
+    int64_t maxPlayers = mId.has_value() ? 0 : 16;
     bool allowDirectAccess = false;
     int gearGenrePermission = static_cast<int>(Roblox::GearGenreSetting::AllGenres);
     if (mId.has_value()) {
@@ -575,6 +601,28 @@ void ItemDialog::Asset_AddFields_Place() {
 
     mAsset_Place_AttributesGroup = new QGroupBox("Place Settings");
     auto *attrForm = new QFormLayout(mAsset_Place_AttributesGroup);
+
+    mAsset_Place_UniverseCombo = nullptr;
+    if (!mId.has_value()) {
+        mAsset_Place_UniverseCombo = new QComboBox();
+        mAsset_Place_UniverseCombo->setToolTip(
+            "Games in noobWarrior are launched through a Universe. Choose an existing Universe or create one automatically with this Place as its Start Place.");
+        mAsset_Place_UniverseCombo->addItem("Create new Universe with this name", QVariant::fromValue<qlonglong>(-1));
+        mAsset_Place_UniverseCombo->addItem("None (standalone Place)", QVariant::fromValue<qlonglong>(0));
+
+        Statement univStmt = GetDatabase()->PrepareStatement("SELECT Id, Name FROM Universe ORDER BY Created DESC;");
+        while (univStmt.Step() == SQLITE_ROW) {
+            int64_t uId = univStmt.GetInt64FromColumnIndex(0);
+            QString uName = QString::fromStdString(univStmt.GetStringFromColumnIndex(1));
+            mAsset_Place_UniverseCombo->addItem(QString("Add to: %1 (%2)").arg(uName).arg(uId), QVariant::fromValue<qlonglong>(uId));
+        }
+
+        if (mSuppressUniverseLink) {
+            mAsset_Place_UniverseCombo->setCurrentIndex(1);
+            mAsset_Place_UniverseCombo->setEnabled(false);
+        }
+        attrForm->addRow("Universe", mAsset_Place_UniverseCombo);
+    }
 
     mAsset_Place_MaxPlayersInput = new QLineEdit(QString::number(maxPlayers));
     mAsset_Place_MaxPlayersInput->setValidator(new QRegularExpressionValidator(QRegularExpression("[0-9]*"), mAsset_Place_MaxPlayersInput));
@@ -665,6 +713,14 @@ void ItemDialog::Asset_SetVisibilityOfAssetTypeWidgets(Roblox::AssetType type) {
     mContentLayout->setRowVisible(mAsset_Place_AttributesGroup, type == Roblox::AssetType::Place);
     if (mEngineGroup != nullptr)
         mContentLayout->setRowVisible(mEngineGroup, type == Roblox::AssetType::Place);
+
+    if (mAsset_AutoRenderThumbnailCheck != nullptr) {
+        bool renderable = type == Roblox::AssetType::Place
+            || type == Roblox::AssetType::Model
+            || type == Roblox::AssetType::Mesh
+            || type == Roblox::AssetType::MeshPart;
+        mAsset_AutoRenderThumbnailCheck->setVisible(renderable);
+    }
 
     // The media preview frame may not exist yet (this runs once during the asset-type setup, before
     // Asset_AddFields_MediaPreview builds it); guard accordingly.
@@ -802,13 +858,48 @@ void ItemDialog::Asset_LoadMediaPreview() {
 }
 
 Roblox::AssetType ItemDialog::Asset_GetAssetTypeFromFileType(const std::filesystem::path &path) {
-    Roblox::AssetType type = Roblox::AssetType::None;
-    std::ifstream ifs(path);
+    std::string ext = path.extension().string();
+    std::transform(ext.begin(), ext.end(), ext.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+
+    if (ext == ".rbxl" || ext == ".rbxlx")
+        return Roblox::AssetType::Place;
+    if (ext == ".rbxm" || ext == ".rbxmx")
+        return Roblox::AssetType::Model;
+    if (ext == ".mesh")
+        return Roblox::AssetType::Mesh;
+    if (ext == ".lua" || ext == ".luau")
+        return Roblox::AssetType::Lua;
+    if (ext == ".png" || ext == ".jpg" || ext == ".jpeg" || ext == ".bmp" || ext == ".gif" ||
+        ext == ".webp" || ext == ".tga" || ext == ".dds" || ext == ".ktx")
+        return Roblox::AssetType::Image;
+    if (ext == ".ogg" || ext == ".mp3" || ext == ".wav" || ext == ".flac")
+        return Roblox::AssetType::Audio;
+    if (ext == ".mp4" || ext == ".webm" || ext == ".mov")
+        return Roblox::AssetType::Video;
+
+    std::ifstream ifs(path, std::ios::binary);
     if (ifs.fail())
-        return type;
-    std::vector<char> buf(256);
-    ifs.read(buf.data(), 256);
-    return type;
+        return Roblox::AssetType::None;
+    std::vector<unsigned char> buf(64);
+    ifs.read(reinterpret_cast<char*>(buf.data()), static_cast<std::streamsize>(buf.size()));
+    buf.resize(static_cast<size_t>(ifs.gcount()));
+    if (buf.empty())
+        return Roblox::AssetType::None;
+
+    QString detected = DetectAssetExtension(buf);
+    if (detected == "rbxm" || detected == "rbxmx")
+        return Roblox::AssetType::Model;
+    if (detected == "mesh")
+        return Roblox::AssetType::Mesh;
+    if (detected == "png" || detected == "jpg" || detected == "gif" || detected == "bmp" ||
+        detected == "webp" || detected == "dds" || detected == "ktx")
+        return Roblox::AssetType::Image;
+    if (detected == "ogg" || detected == "mp3" || detected == "wav" || detected == "flac")
+        return Roblox::AssetType::Audio;
+    if (detected == "mp4" || detected == "webm")
+        return Roblox::AssetType::Video;
+
+    return Roblox::AssetType::None;
 }
 
 static constexpr const char* sTablesThatNeedToBeUpdated[] = {
@@ -995,13 +1086,9 @@ bool ItemDialog::Asset_OnSave() {
             QMessageBox::critical(this, "Error", "Unable to add file to database\n" + errMsg);
             return false;
         }
-        Statement dataStmt = db->PrepareStatement(
-            "INSERT INTO AssetData (Id, Version, DataHash) VALUES (?, (SELECT COALESCE(MAX(Version), 0) + 1 FROM AssetData WHERE Id = ?), ?);"
-        );
-        dataStmt.Bind(1, newId);
-        dataStmt.Bind(2, newId); // subquery also needs the id
-        dataStmt.Bind(3, hashOutput);
-        if (dataStmt.Step() != SQLITE_DONE) {
+        int nextVersion = db->GetLatestAssetVersion(newId).value_or(0) + 1;
+        SqlDb::Response attachRes = db->AttachBlobHashToAsset(newId, nextVersion, hashOutput);
+        if (attachRes != SqlDb::Response::Success) {
             QMessageBox::critical(this, "Failed to Save Changes",
                 QString("Failed to add data.\nLast error: %1")
                     .arg(QString::fromStdString(db->GetLastErrorMsg())));
@@ -1046,6 +1133,72 @@ bool ItemDialog::Asset_OnSave() {
                     .arg(thumbnailId)
                     .arg(QString::fromStdString(db->GetLastErrorMsg())));
             return false;
+        }
+    }
+
+    const Roblox::AssetType savedAssetType = mAsset_AssetTypeInput->currentData().value<Roblox::AssetType>();
+
+    // Optional automatic 3D thumbnail render when the asset has data and no custom image/thumbnail.
+    if (mAsset_AutoRenderThumbnailCheck != nullptr && mAsset_AutoRenderThumbnailCheck->isVisible() &&
+        mAsset_AutoRenderThumbnailCheck->isChecked() && db->GetLatestAssetVersion(newId).has_value() &&
+        imageId == 0 && (mAsset_Place_ThumbnailList == nullptr || mAsset_Place_ThumbnailList->count() == 0)) {
+        QApplication::setOverrideCursor(Qt::WaitCursor);
+        db->RenderThumbnailForAsset(newId);
+        QApplication::restoreOverrideCursor();
+    }
+
+    // Link or create a Universe when saving a brand-new Place asset.
+    if (!mId.has_value() && savedAssetType == Roblox::AssetType::Place &&
+        mAsset_Place_UniverseCombo != nullptr && mAsset_Place_UniverseCombo->isEnabled()) {
+        const int64_t choice = mAsset_Place_UniverseCombo->currentData().toLongLong();
+        if (choice == -1) {
+            const int64_t universeId = GameBuilder::GenerateUniqueItemId(db, ItemType::Universe);
+            const int64_t createdTs = static_cast<int64_t>(mOwned_CreatedInput->dateTime().toSecsSinceEpoch());
+            const int64_t updatedTs = static_cast<int64_t>(mOwned_UpdatedInput->dateTime().toSecsSinceEpoch());
+
+            Statement univStmt = db->PrepareStatement(R"(
+                INSERT INTO Universe (Id, Name, Created, Updated, StartPlaceId, UserId, GroupId, Active, Visits)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?);
+            )");
+            univStmt.Bind(1, universeId);
+            univStmt.Bind(2, name);
+            univStmt.Bind(3, createdTs);
+            univStmt.Bind(4, updatedTs);
+            univStmt.Bind(5, newId);
+            univStmt.Bind(6, static_cast<int64_t>(0));
+            univStmt.Bind(7, static_cast<int64_t>(0));
+            univStmt.Bind(8, true);
+            univStmt.Bind(9, static_cast<int64_t>(0));
+            if (univStmt.Step() == SQLITE_DONE) {
+                Statement miscStmt = db->PrepareStatement(R"(
+                    INSERT OR REPLACE INTO UniverseMisc
+                        (Id, Genre, Subgenre, AvatarType, AccessType, PaymentType, AllowPrivateServers, AllowDirectAccessToPlaces, AgeRating, SupportedDevices, VoiceChatEnabled)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+                )");
+                miscStmt.Bind(1, universeId);
+                miscStmt.Bind(2, 0);
+                miscStmt.Bind(3, 0);
+                miscStmt.Bind(4, static_cast<int>(Roblox::UniverseAvatarType::PlayerChoice));
+                miscStmt.Bind(5, 0);
+                miscStmt.Bind(6, 0);
+                miscStmt.Bind(7, false);
+                miscStmt.Bind(8, false);
+                miscStmt.Bind(9, 0);
+                miscStmt.Bind(10, std::string("Computer,Phone,Tablet,Console"));
+                miscStmt.Bind(11, true);
+                miscStmt.Step();
+
+                db->AddPlaceToUniverse(universeId, newId);
+                mAsset_CreatedUniverseId = universeId;
+            }
+        } else if (choice > 0) {
+            db->AddPlaceToUniverse(choice, newId);
+            if (!db->GetStartPlaceIdForUniverse(choice).has_value()) {
+                Statement setStartStmt = db->PrepareStatement("UPDATE Universe SET StartPlaceId = ? WHERE Id = ?;");
+                setStartStmt.Bind(1, newId);
+                setStartStmt.Bind(2, choice);
+                setStartStmt.Step();
+            }
         }
     }
     return true;

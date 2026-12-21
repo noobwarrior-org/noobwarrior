@@ -66,7 +66,13 @@ namespace NoobWarrior {
 class ItemDialog : public QDialog {
 public:
     ItemDialog(EmuDb* db, ItemType type, std::optional<int64_t> id = std::nullopt, QWidget *parent = nullptr);
+
+    std::optional<int64_t> GetSavedId() const { return mSavedId; }
+    void SetInitialAssetType(Roblox::AssetType type);
+    void AddInitialDataFile(const QString &filePath);
+    void SetSuppressUniverseLink(bool suppress);
 protected:
+    Sdk* FindSdk();
     void RegenWidgets();
     void OnSave();
 
@@ -86,7 +92,9 @@ protected:
     void Asset_AddFields();
     void Asset_AddFields_AssetType();
     void Asset_AddFields_Place();
+    void Asset_AddFields_Data();
     void Asset_AddFields_MediaPreview();
+    void Asset_AddDataFile(const QString &filePath);
     void Asset_LoadMediaPreview();
     void Asset_AddThumbnailToList(int64_t thumbnailId, bool pendingAdd);
     void Asset_RenumberPendingDataRows();
@@ -117,6 +125,10 @@ protected:
 
     void Universe_AddFields();
     void Universe_AddSocialLinkRow(int linkType, const QString &title, const QString &url);
+    void Universe_SetStartPlace(std::optional<int64_t> placeId);
+    void Universe_AddPlaceToList(int64_t placeId);
+    void Universe_RemovePlaceFromList(int64_t placeId);
+    void Universe_SyncStartPlaceUi();
     bool Universe_OnSave();
 
     void User_AddFields();
@@ -128,6 +140,9 @@ protected:
     ItemType mType;
 
     std::optional<int64_t> mId;
+    std::optional<int64_t> mSavedId;
+    std::optional<int64_t> mAsset_CreatedUniverseId;
+    bool mSuppressUniverseLink { false };
 
     QLabel* mIcon;
 
@@ -158,6 +173,7 @@ protected:
     QComboBox* mAsset_AssetTypeInput;
     QTreeView* mAsset_DataView;
     QStandardItemModel* mAsset_DataModel;
+    QCheckBox* mAsset_AutoRenderThumbnailCheck { nullptr };
     QList<QString> mAsset_DataPendingFiles;
     QList<int> mAsset_DataPendingDeleteVersions;
 
@@ -182,6 +198,7 @@ protected:
     QLineEdit* mAsset_Place_MaxPlayersInput;
     QCheckBox* mAsset_Place_AllowDirectAccessInput;
     QComboBox* mAsset_Place_GearGenreInput;
+    QComboBox* mAsset_Place_UniverseCombo { nullptr };
     QList<QCheckBox*> mAsset_Place_GearTypeChecks;
 
     // Audio/Video preview (shown only when the asset type is Audio or Video).
@@ -206,6 +223,8 @@ protected:
     QList<int64_t> mAsset_Place_DataPendingDeleteThumbnails;
 
     std::optional<int64_t> mUniverse_StartPlaceId;
+    int64_t mUniverse_UserId { 0 };
+    int64_t mUniverse_GroupId { 0 };
     QLineEdit* mUniverse_VisitsInput;
     QCheckBox* mUniverse_ActiveInput;
     QLineEdit* mUniverse_FavoritesInput;
@@ -224,8 +243,13 @@ protected:
     QTableWidget* mUniverse_SocialLinkTable;
     QPushButton* mUniverse_AddSocialLinkButton;
     QFrame* mUniverse_PlaceFrame;
+    QComboBox* mUniverse_StartPlaceCombo { nullptr };
     ItemListWidget* mUniverse_PlaceList;
     QPushButton* mUniverse_AddPlaceButton;
+    QPushButton* mUniverse_NewPlaceButton { nullptr };
+    QPushButton* mUniverse_ImportPlaceButton { nullptr };
+    QPushButton* mUniverse_SetStartPlaceButton { nullptr };
+    QPushButton* mUniverse_RemovePlaceButton { nullptr };
     QList<int64_t> mUniverse_PendingPlaces;
     QList<int64_t> mUniverse_PendingDeletePlaces;
 
