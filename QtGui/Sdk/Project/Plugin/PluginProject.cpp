@@ -32,7 +32,11 @@
 
 #include <NoobWarrior/FileSystem/StdFileSystem.h>
 #include <NoobWarrior/FileSystem/VirtualFileSystem.h>
+#include <NoobWarrior/Lua/LuaState.h>
+#include <NoobWarrior/NoobWarrior.h>
 
+#include <QApplication>
+#include <QElapsedTimer>
 #include <QFileInfo>
 #include <QHBoxLayout>
 #include <QImage>
@@ -43,6 +47,7 @@
 #include <QScrollArea>
 #include <QStringDecoder>
 #include <QTabBar>
+#include <QTextBlock>
 #include <QVBoxLayout>
 
 #include <algorithm>
@@ -172,9 +177,17 @@ PluginProject::PluginProject(const std::string &path, bool createNewArchive) : P
         if (mSdk != nullptr)
             mSdk->repaint();
     });
+
+    if (IsDirectoryBacked()) {
+        MarkFilesSeen();
+        mWatchTimer.setSingleShot(true);
+        QObject::connect(&mWatchTimer, &QTimer::timeout, mTabWidget, [this]() { CheckForChangedFiles(); });
+        mWatchTimer.start(1000);
+    }
 }
 
 PluginProject::~PluginProject() {
+    mWatchTimer.stop();
     if (mVfs != nullptr) {
         VirtualFileSystem::Free(mVfs);
         mVfs = nullptr;
@@ -266,6 +279,7 @@ bool PluginProject::Save() {
         return false;
     }
 
+    const bool archiveChanged = mArchiveFs != nullptr && mArchiveFs->IsDirty();
     if (mArchiveFs != nullptr) {
         SqlDb::Response res = mArchiveFs->WriteChangesToDisk();
         if (res != SqlDb::Response::Success && res != SqlDb::Response::DidNothing) {
@@ -275,8 +289,11 @@ bool PluginProject::Save() {
     }
 
     mChangeHistory.MarkSaved();
-    if (mOverviewWidget != nullptr)
+    if (mOverviewWidget != nullptr) {
         mOverviewWidget->Refresh();
+        if (archiveChanged)
+            mOverviewWidget->ReloadAfterChange();
+    }
     if (mSdk != nullptr)
         mSdk->repaint();
     return true;
@@ -397,7 +414,96 @@ void PluginProject::OpenFile(const std::string &vfsPath) {
         OpenImageTab(normPath);
         return;
     }
+    if (ext == ".nwdb") {
+        OpenDatabase(normPath);
+        return;
+    }
     OpenTextTab(normPath);
+}
+
+void PluginProject::OpenFileAt(const std::string &vfsPath, int line) {
+    OpenFile(vfsPath);
+    auto *editor = qobject_cast<SourceEditorContainer*>(mOpenTabs.value(QString::fromStdString(NormalizeVfsPath(vfsPath))));
+    if (editor == nullptr || line <= 0)
+        return;
+    editor->Editor->setTextCursor(QTextCursor(editor->Editor->document()->findBlockByNumber(line - 1)));
+    editor->Editor->centerCursor();
+    editor->Editor->setFocus();
+}
+
+const std::vector<PluginProblem> &PluginProject::GetProblems() {
+    if (!mProblemsStale || Fail())
+        return mProblems;
+    mProblemsStale = false;
+    mProblems.clear();
+
+    LuaState &lua = *gApp->GetCore()->GetLuaState();
+    const std::string manifestPath = PluginManifest::FindManifestPath(mVfs);
+    std::vector<unsigned char> manifest;
+    if (mVfs->EntryExists(manifestPath) && PluginManifest::ReadVfsFile(mVfs, manifestPath, &manifest))
+        mProblems = CheckPluginManifest(lua, { manifest.begin(), manifest.end() }, manifestPath.substr(1), mVfs);
+    else
+        mProblems.push_back({ PluginProblem::Severity::Error, "manifest.luau", 0, "The plugin has no manifest." });
+    std::vector<PluginProblem> scripts = CheckPluginScripts(lua, mVfs);
+    mProblems.insert(mProblems.end(), std::make_move_iterator(scripts.begin()), std::make_move_iterator(scripts.end()));
+    return mProblems;
+}
+
+// Databases are left out, because a running plugin changes them.
+std::size_t PluginProject::HashFiles() const {
+    std::size_t hash = 0;
+    std::error_code ec;
+    std::filesystem::recursive_directory_iterator it(mFilePath, std::filesystem::directory_options::skip_permission_denied, ec);
+    for (; !ec && it != std::filesystem::recursive_directory_iterator(); it.increment(ec)) {
+        const std::filesystem::path &path = it->path();
+        std::error_code entryError;
+        if (it->is_directory(entryError)) {
+            if (path.filename() == ".git" || path.filename() == "node_modules")
+                it.disable_recursion_pending();
+            continue;
+        }
+        if (path.filename().string().find(".nwdb") != std::string::npos)
+            continue;
+        const std::size_t file = std::filesystem::hash_value(path) ^
+            std::hash<long long>()(static_cast<long long>(it->last_write_time(entryError).time_since_epoch().count())) * 31 ^
+            std::hash<std::uintmax_t>()(it->file_size(entryError)) * 131;
+        hash = hash * 1000003 + file;
+    }
+    return hash;
+}
+
+void PluginProject::MarkFilesSeen() {
+    if (IsDirectoryBacked())
+        mSeenFiles = mLatestFiles = HashFiles();
+}
+
+void PluginProject::CheckForChangedFiles() {
+    QElapsedTimer elapsed;
+    elapsed.start();
+    const std::size_t files = HashFiles();
+    // Big folders are checked less often.
+    mWatchTimer.start(static_cast<int>(std::max<qint64>(1000, elapsed.elapsed() * 20)));
+
+    const bool settled = files == mLatestFiles;
+    mLatestFiles = files;
+    if (files == mSeenFiles || !settled || QApplication::activeModalWidget() != nullptr)
+        return;
+    mSeenFiles = files;
+
+    for (const QString &path : mOpenTabs.keys()) {
+        auto *editor = qobject_cast<SourceEditorContainer*>(mOpenTabs.value(path));
+        if (editor == nullptr || editor->IsDirty())
+            continue;
+        std::vector<unsigned char> data;
+        if (!mVfs->EntryExists(path.toStdString()))
+            NotifyEntryDeleted(path.toStdString());
+        else if (PluginManifest::ReadVfsFile(mVfs, path.toStdString(), &data) &&
+                 EncodeLikeOriginal(editor->Editor->toPlainText(), data) != data)
+            SetEditorContents(editor, data);
+    }
+    NotifyStructureChanged();
+    if (mOverviewWidget != nullptr)
+        mOverviewWidget->ReloadAfterChange();
 }
 
 bool PluginProject::OpenTextTab(const std::string &normPath) {
@@ -461,10 +567,13 @@ bool PluginProject::OpenTextTab(const std::string &normPath) {
                 });
         }
 
-        if (currentPath == "/manifest.luau" || currentPath == "/manifest.lua")
+        mProblemsStale = true;
+        if (currentPath == "/manifest.luau" || currentPath == "/manifest.lua") {
             NotifyStructureChanged();
-        else if (mSdk != nullptr)
+        } else if (mSdk != nullptr) {
+            mSdk->RefreshProblems();
             mSdk->repaint();
+        }
         return true;
     };
 
@@ -568,6 +677,17 @@ bool PluginProject::OpenRobloxFile(const std::string &normPath) {
 
     mSdk->GetStudioPreview()->EnsureVisible();
     return mSdk->GetStudioPreview()->LoadFile(key, title, data, saveCb, {});
+}
+
+bool PluginProject::OpenDatabase(const std::string &normPath) {
+    if (!IsDirectoryBacked()) {
+        QMessageBox::information(mTabWidget, "Cannot Edit Database",
+            QString("\"%1\" is packed inside an archive, so it can't be edited here. Use Unpack to Folder on the "
+                    "Overview tab, then open the database from the unpacked plugin.")
+                .arg(QString::fromStdString(normPath)));
+        return false;
+    }
+    return mSdk != nullptr && mSdk->AddProjectFromPath(mFilePath / std::filesystem::path(normPath).relative_path());
 }
 
 void PluginProject::ReloadOpenFile(const std::string &vfsPath) {
@@ -862,6 +982,7 @@ void PluginProject::ImportLocalFiles(const QStringList &files, const std::string
 }
 
 void PluginProject::NotifyStructureChanged() {
+    mProblemsStale = true;
     if (mOverviewWidget != nullptr)
         mOverviewWidget->Refresh();
     if (mSdk != nullptr)

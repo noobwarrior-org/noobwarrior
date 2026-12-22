@@ -53,6 +53,8 @@ public:
     void ExportAsArchive();
     void UnpackToFolder();
     void ReloadInEmulator();
+    // Reloads the enabled copy if the user turned that on. Leaves it running if the change is broken.
+    void ReloadAfterChange();
 protected:
     bool eventFilter(QObject *watched, QEvent *event) override;
 private:
@@ -68,6 +70,8 @@ private:
     void ToggleEnableInEmulator();
     bool IsInPluginsFolder() const;
     class Plugin* FindMountedCopy() const;
+    void DisableInEmulator(class Plugin *mounted);
+    void UpdateProblemsLabel(bool manifestParsed, const QString &parseError);
     void RebuildStructureLinks(const struct PluginManifest *manifest);
 
     PluginProject *mProject { nullptr };
@@ -103,6 +107,7 @@ private:
     QLabel *mMountStatusLabel { nullptr };
     QPushButton *mEnableToggleButton { nullptr };
     QPushButton *mReloadPluginButton { nullptr };
+    QCheckBox *mReloadOnChangeCheck { nullptr };
     QPushButton *mExportArchiveButton { nullptr };
     QPushButton *mUnpackFolderButton { nullptr };
 };

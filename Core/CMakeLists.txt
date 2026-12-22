@@ -416,6 +416,8 @@ target_sources(NoobWarrior.Core PRIVATE
     Source/PluginDataModel.cpp
     Source/PluginTreeMaterializer.cpp
     Source/PluginManager.cpp
+    Source/PluginManifestCheck.cpp
+    Source/PluginDatabaseUpgrade.cpp
     Source/Log.cpp
     Source/Date.cpp
     Source/Shell.cpp

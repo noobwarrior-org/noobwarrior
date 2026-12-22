@@ -47,7 +47,7 @@ Raises an error if the folder can't be mounted.
 HttpServer:UnmountVolume(root: string, path: string)
 ```
 
-Stops serving a folder mounted with [MountVolume](#mountvolume). Unlike `MountVolume`, it doesn't resolve a relative `path` against your plugin, so pass the full URL.
+Stops serving a folder mounted with [MountVolume](#mountvolume). Pass the same `root` and `path`.
 
 ## GetVfs
 ```luau

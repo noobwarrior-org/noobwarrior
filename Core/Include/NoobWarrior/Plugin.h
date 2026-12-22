@@ -29,6 +29,7 @@
 #include <NoobWarrior/Lua/LuaScript.h>
 #include <NoobWarrior/Permission.h>
 #include <NoobWarrior/PluginDataModel.h>
+#include <NoobWarrior/PluginManifestCheck.h>
 #include <NoobWarrior/PluginStyle.h>
 
 #include <sol/sol.hpp>
@@ -48,6 +49,7 @@ class Plugin {
 public:
     struct Properties {
         std::filesystem::path FilePath;
+        // What plugins.selected calls it: its file name, or the whole path when it's linked.
         std::string FileName;
         std::string Identifier;
         std::string Title;
@@ -58,6 +60,7 @@ public:
         std::vector<std::string> Authors;
         std::vector<Permission> DeclaredPermissions;
         bool IsPrivileged;
+        bool IsLinked { false };
     };
 
     /**
@@ -75,13 +78,18 @@ public:
         // database needs DataStore and publish writes); everything else mounts read-only, which for
         // a directory plugin means straight off disk with no copy at all.
         bool Writable { false };
+        // The plugin's own version of a writable database, and the folder of numbered .sql files that
+        // bring older copies up to it.
+        int Version { 1 };
+        std::string Migrations;
     };
 
     enum class Response {
         Failed,
         Success,
         FileReadFailed,
-        InvalidFile
+        InvalidFile,
+        MissingDependency
     };
 
     /**
@@ -98,6 +106,17 @@ public:
     Response Execute();
     bool Fail();
     Response GetInitResponse();
+    const std::string &GetFailMsg() const;
+
+    /**
+     * @brief Cuts scripts that other code may still hold references to off from this plugin, which is
+     * about to be deleted.
+     */
+    void Detach();
+
+    std::vector<PluginProblem> CheckManifest();
+    const std::vector<PluginDependency> &GetDependencies() const;
+    std::string GetVersion();
 
     VirtualFileSystem* GetVfs();
     VirtualFileSystem* GetDataVfs();
@@ -156,8 +175,11 @@ private:
     std::filesystem::path mFilePath;
     VirtualFileSystem* mVfs;
     std::unique_ptr<StdFileSystem> mDataVfs;
-    FSEntryHandle mVfsHandle;
-    bool mIncludedInInstall;
+    bool mIsPrivileged { false };
+    std::string mFailMsg;
+    std::string mManifestFileName;
+    std::string mManifestSource;
+    std::vector<PluginDependency> mDependencies;
 
     std::vector<std::unique_ptr<LuaScript>> mScripts;
 

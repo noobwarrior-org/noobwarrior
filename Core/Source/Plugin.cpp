@@ -43,7 +43,6 @@
 #include <iterator>
 #include <limits>
 
-#define ERR_LOG_TEMPLATE "Failed to load plugin \"{}\" because "
 #define PLUGIN_OUT(format, ...) \
     mCore->Out("Plugin", "[{}] " format, identifier __VA_OPT__(,) __VA_ARGS__);
 
@@ -85,17 +84,23 @@ Plugin::Plugin(const std::filesystem::path &filePath, Core* core) :
     mFilePath(filePath),
     mVfs(nullptr)
 {
+    const auto fail = [this](std::string reason) {
+        mCore->Out("Plugin", "Failed to load plugin \"{}\" because {}", GetFileName(), reason);
+        mFailMsg = std::move(reason);
+    };
+
+    std::error_code ec;
+    mIsPrivileged = std::filesystem::equivalent(mFilePath.parent_path(), mCore->GetInstallDataDir() / NW_PATH_PRIVILEGED_PLUGINS, ec);
+
     if (!mCore->GetLuaState()->Opened()) {
-        mCore->Out("Plugin", ERR_LOG_TEMPLATE "the Lua subsystem is not open! Perhaps the plugin was initialized too early?", GetFileName());
-        mResponse = Response::Failed;
+        fail("the Lua subsystem is not open! Perhaps the plugin was initialized too early?");
         return;
     }
 
     // Use a virtual filesystem so that we can use both compressed archives and regular folders.
     VirtualFileSystem::Response fsRes = VirtualFileSystem::New(&mVfs, mFilePath);
     if (fsRes != VirtualFileSystem::Response::Success || mVfs == nullptr) {
-        mCore->Out("Plugin", ERR_LOG_TEMPLATE "the virtual filesystem failed to initialize.", GetFileName());
-        mResponse = Response::Failed;
+        fail("the virtual filesystem failed to initialize.");
         return;
     }
 
@@ -106,31 +111,28 @@ Plugin::Plugin(const std::filesystem::path &filePath, Core* core) :
         manifestFileName = "/manifest.luau";
 
     if (manifestFileName.empty()) {
-        mCore->Out("Plugin", ERR_LOG_TEMPLATE "its root directory does not contain a manifest file.", GetFileName());
-        mResponse = Response::Failed;
+        fail("its root directory does not contain a manifest file.");
         return;
     }
 
-    std::string pluginLuaString;
-
-    mVfsHandle = mVfs->OpenHandle(manifestFileName);
+    mManifestFileName = manifestFileName.substr(1);
+    const FSEntryHandle manifestHandle = mVfs->OpenHandle(manifestFileName);
     std::string buf;
-    while (mVfs->ReadHandleLine(mVfsHandle, &buf))
-        pluginLuaString.append(buf + '\n');
+    while (mVfs->ReadHandleLine(manifestHandle, &buf))
+        mManifestSource.append(buf + '\n');
+    mVfs->CloseHandle(manifestHandle);
 
     // Manifests are plain data tables, so they run in an empty environment with no globals.
     LuaState &lua = *mCore->GetLuaState();
     sol::environment manifestEnv(lua, sol::create);
-    sol::protected_function_result res = lua.safe_script(pluginLuaString, manifestEnv, sol::script_pass_on_error);
+    sol::protected_function_result res = lua.safe_script(mManifestSource, manifestEnv, sol::script_pass_on_error, "=" + mManifestFileName);
     if (!res.valid()) {
         sol::error err = res;
-        mCore->Out("Plugin", ERR_LOG_TEMPLATE "manifest file failed with error: {}", GetFileName(), err.what());
-        mResponse = Response::Failed;
+        fail(std::format("its manifest has an error: {}", err.what()));
         return;
     }
     if (res.get_type() != sol::type::table) {
-        mCore->Out("Plugin", ERR_LOG_TEMPLATE "manifest file did not return a table.", GetFileName());
-        mResponse = Response::Failed;
+        fail("its manifest did not return a table.");
         return;
     }
 
@@ -139,37 +141,60 @@ Plugin::Plugin(const std::filesystem::path &filePath, Core* core) :
     auto title = mManifestTbl.get<std::optional<std::string>>("title");
 
     if (identifier == std::nullopt) {
-        mCore->Out("Plugin", ERR_LOG_TEMPLATE "it does not have an identifier set in the manifest file.", GetFileName());
-        mResponse = Response::Failed;
+        fail("it does not have an identifier set in the manifest file.");
         return;
     }
 
     if (title == std::nullopt) {
-        mCore->Out("Plugin", ERR_LOG_TEMPLATE "it does not have a title set in the manifest file.", GetFileName());
-        mResponse = Response::Failed;
+        fail("it does not have a title set in the manifest file.");
         return;
     }
+
+    if (const int api = mManifestTbl.get<sol::optional<int>>("api_version").value_or(1); api > kPluginApiVersion) {
+        fail(std::format("it needs plugin API {}, but this version of noobWarrior supports up to {}. Update noobWarrior to use it.", api, kPluginApiVersion));
+        return;
+    }
+    mDependencies = ParsePluginDependencies(mManifestTbl["dependencies"]);
 
     sol::object permissions = mManifestTbl["permissions"];
     if (permissions.valid() && permissions.get_type() != sol::type::lua_nil && permissions.get_type() != sol::type::table)
         mCore->Out("Plugin", "[{}] \"permissions\" is not a table, so no permissions are declared.", *identifier);
-    std::vector<std::string> unknownPermissions;
-    mDeclaredPermissions = ParseDeclaredPermissions(permissions, &unknownPermissions);
-    for (const std::string &name : unknownPermissions)
-        mCore->Out("Plugin", "[{}] Ignoring unknown permission \"{}\" in the manifest.", *identifier, name);
+    mDeclaredPermissions = ParseDeclaredPermissions(permissions, nullptr);
 
     mResponse = Response::Success;
     OpenEnv();
 }
 
 Plugin::~Plugin() {
+    mScripts.clear();
+    if (mVfs != nullptr)
+        VirtualFileSystem::Free(mVfs);
+}
+
+void Plugin::Detach() {
     if (Fail())
         return;
+    for (std::unique_ptr<LuaScript> &script : mScripts)
+        script->Detach();
     mScripts.clear();
-    if (mVfs != nullptr) {
-        mVfs->CloseHandle(mVfsHandle);
-        VirtualFileSystem::Free(mVfs);
-    }
+    mEnv["plugin"] = sol::lua_nil;
+    mCore->GetLuaState()->SetEnvOwner(mEnv, nullptr);
+}
+
+const std::string &Plugin::GetFailMsg() const {
+    return mFailMsg;
+}
+
+std::vector<PluginProblem> Plugin::CheckManifest() {
+    return CheckPluginManifest(*mCore->GetLuaState(), mManifestSource, mManifestFileName, mVfs);
+}
+
+const std::vector<PluginDependency> &Plugin::GetDependencies() const {
+    return mDependencies;
+}
+
+std::string Plugin::GetVersion() {
+    return mManifestTbl.get_or<std::string>("version", "");
 }
 
 Plugin::Response Plugin::Execute() {
@@ -237,9 +262,7 @@ std::filesystem::path Plugin::GetFilePath() {
 }
 
 std::string Plugin::GetFileName() {
-    std::string str = mFilePath.string();
-    std::string::size_type last_slash = str.find_last_of("/");
-	return last_slash != std::string::npos ? str.substr(last_slash + 1) : str;
+    return (mFilePath.has_filename() ? mFilePath : mFilePath.parent_path()).filename().string();
 }
 
 std::string Plugin::GetIdentifier() {
@@ -286,6 +309,8 @@ std::vector<Plugin::DeclaredDatabase> Plugin::GetDeclaredDatabases() {
         declared.OwnerIdentifier = identifier;
         declared.Required = entry.get<sol::optional<bool>>("required").value_or(false);
         declared.Writable = entry.get<sol::optional<bool>>("writable").value_or(false);
+        declared.Version = std::max(1, entry.get<sol::optional<int>>("version").value_or(1));
+        declared.Migrations = entry.get<sol::optional<std::string>>("migrations").value_or("");
         databases.push_back(std::move(declared));
     }
 
@@ -670,7 +695,7 @@ std::vector<Permission> Plugin::ParseDeclaredPermissions(const sol::object &valu
 }
 
 bool Plugin::IsPrivileged() const {
-    return mFilePath.parent_path().filename() == "priv-plugins";
+    return mIsPrivileged;
 }
 
 bool Plugin::HasDeclaredPermission(Permission perm) const {

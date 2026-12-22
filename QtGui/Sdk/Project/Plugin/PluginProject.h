@@ -27,11 +27,13 @@
 #include "PluginManifest.h"
 #include <NoobWarrior/FileSystem/ArchiveDbFileSystem.h>
 #include <NoobWarrior/FileSystem/VirtualFileSystem.h>
+#include <NoobWarrior/PluginManifestCheck.h>
 
 #include <QMap>
 #include <QPointer>
 #include <QString>
 #include <QStringList>
+#include <QTimer>
 
 #include <filesystem>
 #include <memory>
@@ -74,6 +76,10 @@ public:
 
     // Opens a file from the plugin's VFS into a tab (code editor, image preview, or Roblox Explorer).
     void OpenFile(const std::string &vfsPath);
+    void OpenFileAt(const std::string &vfsPath, int line);
+    const std::vector<PluginProblem> &GetProblems();
+    // Treats the files as they are now as already loaded, so the watcher doesn't reload them again.
+    void MarkFilesSeen();
     // Reloads any open editor tab for `vfsPath` from the VFS (e.g. after Overview edits manifest.luau or Undo).
     void ReloadOpenFile(const std::string &vfsPath);
     void NotifyEntryRenamed(const std::string &oldPath, const std::string &newPath);
@@ -108,8 +114,11 @@ protected:
     bool OpenTextTab(const std::string &normPath);
     bool OpenImageTab(const std::string &normPath);
     bool OpenRobloxFile(const std::string &normPath);
+    bool OpenDatabase(const std::string &normPath);
     void SetEditorContents(SourceEditorContainer *container, const std::vector<unsigned char> &data);
     bool SaveModel(const std::string &path, const std::vector<unsigned char> &bytes);
+    std::size_t HashFiles() const;
+    void CheckForChangedFiles();
 
     std::filesystem::path mFilePath;
     VirtualFileSystem* mVfs { nullptr };
@@ -120,5 +129,11 @@ protected:
     std::vector<std::weak_ptr<std::string>> mOpenModelPaths;
     QString mFailMsg;
     QString mSaveFailMsg;
+
+    std::vector<PluginProblem> mProblems;
+    bool mProblemsStale { true };
+    QTimer mWatchTimer;
+    std::size_t mSeenFiles { 0 };
+    std::size_t mLatestFiles { 0 };
 };
 }

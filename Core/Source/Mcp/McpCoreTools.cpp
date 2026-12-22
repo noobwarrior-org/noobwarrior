@@ -1733,6 +1733,7 @@ void McpServer::RegisterExtendedCoreTools() {
                     { "description", props.Description },
                     { "file_name", props.FileName },
                     { "privileged", props.IsPrivileged },
+                    { "linked", props.IsLinked },
                     { "mounted", mounted != nullptr },
                     { "declared_permissions", permsToJson(props.DeclaredPermissions) },
                     { "accepted_permissions", accepted.has_value() ? permsToJson(*accepted) : json::array() },

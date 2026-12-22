@@ -3,8 +3,8 @@ return {
     title = "Master Server",
     version = "v1.0",
     description = "Adds a server list & federated community system to noobWarrior",
-    icon = "icon.png",
     authors = { "hattozo@noobwarrior.org" },
+    dependencies = { "http-base@noobwarrior.org" },
     autorun = { "lua/main.lua" },
     permissions = { "Database", "Registry", "Accounts", "FileBrowser", "AccessAllPluginDataUrl", "AccessAllPluginUrl", "NetServer", "NetClient", "NoobShell" }
 }

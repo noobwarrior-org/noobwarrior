@@ -70,8 +70,9 @@ PluginEmptyIntroPage::PluginEmptyIntroPage(QWidget *parent) : TemplatePage(paren
     mFormLayout->addRow("Identifier", mIdentifierEdit);
 
     mFormatCombo = new QComboBox(this);
-    mFormatCombo->addItem("Plugin Archive (.nwp - compressed SQLite archive)", 0);
-    mFormatCombo->addItem("Unpacked Folder (plain files on disk)", 1);
+    mFormatCombo->addItem("Folder (plain files, works with Git and other editors)", 1);
+    mFormatCombo->addItem("Plugin Archive (single .nwp file)", 0);
+    mFormatCombo->setToolTip("A folder can be exported as a .nwp file whenever you want to share it.");
     mFormLayout->addRow("Format", mFormatCombo);
 
     auto *pathRow = new QHBoxLayout();
@@ -325,7 +326,7 @@ QString PluginEmptyIntroPage::GetName() {
 }
 
 QString PluginEmptyIntroPage::GetDescription() {
-    return "Creates a new noobWarrior plugin (.nwp archive or unpacked folder) with a manifest, optional host Luau scripts, and a Rojo-shaped DataModel tree.";
+    return "Creates a new noobWarrior plugin (a folder or a .nwp archive) with a manifest, optional host Luau scripts, and a Rojo-shaped DataModel tree.";
 }
 
 QIcon PluginEmptyIntroPage::GetIcon() {

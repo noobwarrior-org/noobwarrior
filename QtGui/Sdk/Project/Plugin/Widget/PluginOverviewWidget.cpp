@@ -193,6 +193,10 @@ void PluginOverviewWidget::InitWidgets() {
         "QLabel { color: #f5b942; background-color: rgba(245, 185, 66, 28); "
         "border: 1px solid rgba(245, 185, 66, 90); border-radius: 4px; padding: 6px 8px; }");
     mManifestErrorLabel->setVisible(false);
+    connect(mManifestErrorLabel, &QLabel::linkActivated, this, [this]() {
+        if (mProject != nullptr && mProject->GetSdk() != nullptr)
+            mProject->GetSdk()->ShowProblems();
+    });
     mTopLayout->addWidget(mManifestErrorLabel);
 
     mTopLayout->addSpacing(8);
@@ -395,6 +399,13 @@ void PluginOverviewWidget::InitPackagingBox() {
     btnGrid->addWidget(mUnpackFolderButton, 1, 1);
     boxLayout->addLayout(btnGrid);
 
+    mReloadOnChangeCheck = new QCheckBox("Reload when files change", box);
+    mReloadOnChangeCheck->setToolTip("While this plugin is enabled, reload it whenever its files change, including from another editor. Applies to every plugin you open.");
+    connect(mReloadOnChangeCheck, &QCheckBox::toggled, this, [](bool checked) {
+        gApp->GetCore()->GetRegistry()->SetKeyValue("sdk.reload_plugins_on_save", checked);
+    });
+    boxLayout->addWidget(mReloadOnChangeCheck);
+
     boxLayout->addStretch();
     mGridLayout->addWidget(box, 1, 1);
 }
@@ -554,6 +565,18 @@ void PluginOverviewWidget::ShowIcon(const std::string &iconRelPath) {
     mIconLabel->setPixmap(pm);
 }
 
+void PluginOverviewWidget::UpdateProblemsLabel(bool manifestParsed, const QString &parseError) {
+    if (!manifestParsed) {
+        mManifestErrorLabel->setText(QString("Could not parse manifest: %1").arg(parseError.toHtmlEscaped()));
+        mManifestErrorLabel->setVisible(true);
+        return;
+    }
+    const std::size_t count = mProject->GetProblems().size();
+    mManifestErrorLabel->setVisible(count > 0);
+    mManifestErrorLabel->setText(QString("Found %1 problem%2 in this plugin. <a href=\"problems\">Show %3</a>")
+        .arg(count).arg(count == 1 ? "" : "s", count == 1 ? "it" : "them"));
+}
+
 void PluginOverviewWidget::Refresh() {
     if (mProject == nullptr || mProject->Fail())
         return;
@@ -569,14 +592,11 @@ void PluginOverviewWidget::Refresh() {
         : QString::fromStdString(mProject->GetFilePath().string()));
 
     if (!manifest.has_value()) {
-        mManifestErrorLabel->setText(QString("Could not parse manifest: %1").arg(QString::fromStdString(parseErr)));
-        mManifestErrorLabel->setVisible(true);
         mTitleHeader->setText(mProject->GetTitle());
         ShowIcon("");
         mSummaryLabel->setText(QString("%1 file%2 total").arg(CountVfsFiles(mProject->GetVfs())).arg(CountVfsFiles(mProject->GetVfs()) == 1 ? "" : "s"));
         RebuildStructureLinks(nullptr);
     } else {
-        mManifestErrorLabel->setVisible(false);
         mTitleHeader->setText(manifest->Title.empty() ? mProject->GetTitle() : QString::fromStdString(manifest->Title));
 
         {
@@ -621,6 +641,12 @@ void PluginOverviewWidget::Refresh() {
             .arg(manifest->DataModels.size()).arg(manifest->DataModels.size() == 1 ? "" : "s")
             .arg(manifest->Databases.size()).arg(manifest->Databases.size() == 1 ? "" : "s"));
         RebuildStructureLinks(&(*manifest));
+    }
+
+    UpdateProblemsLabel(manifest.has_value(), QString::fromStdString(parseErr));
+    {
+        QSignalBlocker blocker(mReloadOnChangeCheck);
+        mReloadOnChangeCheck->setChecked(gApp->GetCore()->GetRegistry()->GetKeyValue<bool>("sdk.reload_plugins_on_save").value_or(false));
     }
 
     const bool editable = writable &&
@@ -670,9 +696,12 @@ void PluginOverviewWidget::Refresh() {
         mEnableToggleButton->setEnabled(true);
         mReloadPluginButton->setEnabled(false);
     } else {
-        mMountStatusLabel->setText("Not installed in the plugins folder. Move or export it there to enable it.");
+        const bool saved = !mProject->GetFilePath().empty();
+        mMountStatusLabel->setText(!saved ? "Save this plugin to enable it."
+            : pm->IsPluginLinked(mProject->GetFilePath()) ? "Linked to noobWarrior from this folder (not enabled yet)."
+            : "Outside the plugins folder. Enabling it links it, so it runs from where it is.");
         mEnableToggleButton->setText("Enable Plugin");
-        mEnableToggleButton->setEnabled(false);
+        mEnableToggleButton->setEnabled(saved);
         mReloadPluginButton->setEnabled(false);
     }
 
@@ -907,35 +936,69 @@ void PluginOverviewWidget::ToggleEnableInEmulator() {
 
     PluginManager *pm = gApp->GetCore()->GetPluginManager();
     if (Plugin *mounted = FindMountedCopy(); mounted != nullptr) {
-        if (!mounted->IsPrivileged()) {
-            pm->SetPluginSelected(mounted->GetFilePath().filename().string(), false);
-            pm->Unmount(mounted);
-        }
-        Refresh();
-        return;
-    }
-    if (!IsInPluginsFolder() || pm->GetPluginFromIdentifier(manifest->Identifier) != nullptr) {
+        DisableInEmulator(mounted);
         Refresh();
         return;
     }
 
-    // Mount and execute right away.
-    const std::string fileName = mProject->GetFilePath().filename().string();
-    pm->SetPluginSelected(fileName, true);
-    if (pm->Mount(mProject->GetFilePath()) != Plugin::Response::Success) {
-        pm->SetPluginSelected(fileName, false);
-        QMessageBox::warning(this, "Load Failed",
-            "Could not mount this plugin. Check the Output dock for manifest errors.");
+    const std::filesystem::path path = mProject->GetFilePath();
+    const bool wasLinked = pm->IsPluginLinked(path);
+    if (!pm->LinkPlugin(path))
+        return;
+    const std::string name = pm->GetSelectionName(path);
+    pm->SetPluginSelected(name, true);
+    if (std::string error; !pm->Load(path, &error)) {
+        pm->SetPluginSelected(name, false);
+        if (!wasLinked)
+            pm->UnlinkPlugin(path);
+        QMessageBox::warning(this, "Load Failed", QString("This plugin wasn't loaded because %1").arg(QString::fromStdString(error)));
         Refresh();
         return;
     }
-    pm->MountRequiredDatabases();
-    if (Plugin *loaded = pm->GetPluginFromIdentifier(manifest->Identifier))
-        loaded->Execute();
+    mProject->MarkFilesSeen();
     Refresh();
     if (Sdk *sdk = mProject->GetSdk(); sdk != nullptr && sdk->GetNotifications() != nullptr) {
         sdk->GetNotifications()->Notify("Plugin Enabled",
             QString("\"%1\" is now enabled and loaded in the emulator.").arg(mProject->GetTitle()));
+    }
+}
+
+void PluginOverviewWidget::DisableInEmulator(Plugin *mounted) {
+    if (mounted->IsPrivileged())
+        return;
+    PluginManager *pm = gApp->GetCore()->GetPluginManager();
+    std::vector<Plugin*> affected = pm->GetDependents(mounted->GetIdentifier());
+    if (!affected.empty()) {
+        QStringList titles;
+        for (Plugin *dependent : affected)
+            titles << QString::fromStdString(dependent->GetProperties().Title);
+        if (QMessageBox::question(this, "Disable Plugin",
+                QString("These plugins need this one, so they'll be disabled too:\n\n%1").arg(titles.join("\n")),
+                QMessageBox::Ok | QMessageBox::Cancel, QMessageBox::Cancel) != QMessageBox::Ok)
+            return;
+    }
+    affected.insert(affected.begin(), mounted);
+    for (auto it = affected.rbegin(); it != affected.rend(); ++it) {
+        pm->SetPluginSelected(pm->GetSelectionName((*it)->GetFilePath()), false);
+        pm->Unmount(*it);
+    }
+}
+
+void PluginOverviewWidget::ReloadAfterChange() {
+    Plugin *mounted = FindMountedCopy();
+    if (mounted == nullptr || !mReloadOnChangeCheck->isChecked())
+        return;
+    QString error;
+    const auto &problems = mProject->GetProblems();
+    const auto broken = std::ranges::find(problems, PluginProblem::Severity::Error, &PluginProblem::Level);
+    if (broken != problems.end())
+        error = QString::fromStdString(broken->Describe());
+    else if (std::string reason; !gApp->GetCore()->GetPluginManager()->Reload(mounted, &reason))
+        error = QString::fromStdString(reason);
+    Refresh();
+    if (Sdk *sdk = mProject->GetSdk(); sdk != nullptr && sdk->GetNotifications() != nullptr) {
+        sdk->GetNotifications()->Notify(error.isEmpty() ? "Plugin Reloaded" : "Plugin Not Reloaded",
+            error.isEmpty() ? QString("\"%1\" changed and was reloaded.").arg(mProject->GetTitle()) : error);
     }
 }
 
@@ -957,24 +1020,14 @@ void PluginOverviewWidget::ReloadInEmulator() {
     if (!manifest || manifest->Identifier.empty())
         return;
 
-    PluginManager *pm = gApp->GetCore()->GetPluginManager();
+    // Saving may have reloaded it already.
     Plugin *mounted = FindMountedCopy();
-    if (Plugin *sameIdentifier = pm->GetPluginFromIdentifier(manifest->Identifier); sameIdentifier != nullptr && sameIdentifier != mounted) {
-        QMessageBox::warning(this, "Reload Failed", "Another plugin with this identifier is already loaded.");
-        return;
-    }
-    if (mounted != nullptr)
-        pm->Unmount(mounted);
-
-    if (pm->Mount(mProject->GetFilePath()) != Plugin::Response::Success) {
-        QMessageBox::warning(this, "Reload Failed",
-            "Could not reload this plugin. Check the Output dock for details.");
+    mProject->MarkFilesSeen();
+    if (std::string error; !gApp->GetCore()->GetPluginManager()->Reload(mounted, &error)) {
+        QMessageBox::warning(this, "Reload Failed", QString("This plugin wasn't reloaded because %1").arg(QString::fromStdString(error)));
         Refresh();
         return;
     }
-    pm->MountRequiredDatabases();
-    if (Plugin *loaded = pm->GetPluginFromIdentifier(manifest->Identifier))
-        loaded->Execute();
     Refresh();
     if (Sdk *sdk = mProject->GetSdk(); sdk != nullptr && sdk->GetNotifications() != nullptr) {
         sdk->GetNotifications()->Notify("Plugin Reloaded",

@@ -42,7 +42,38 @@ public:
     Plugin::Response Mount(Plugin* plugin, int priority = 1);
     Plugin::Response Mount(const std::filesystem::path &filePath, int priority = 1);
 
+    /**
+     * @brief Removes a plugin and what it set up: servers, request handlers, signal connections,
+     * console commands, MCP tools, cached modules and its databases. Things it left in _G stay.
+     */
     void Unmount(Plugin* plugin);
+
+    /**
+     * @brief Mounts a plugin while noobWarrior is already running: its databases mount and its code
+     * runs right away.
+     */
+    bool Load(const std::filesystem::path &filePath, std::string *error = nullptr);
+
+    /**
+     * @brief Unmounts a plugin and every plugin that depends on it, then loads them again in the same
+     * place in the load order. If the manifest is broken, the running copy is left alone.
+     */
+    bool Reload(Plugin* plugin, std::string *error = nullptr);
+
+    /**
+     * @brief The mounted plugins that depend on this one, directly or through others, in load order.
+     */
+    std::vector<Plugin*> GetDependents(const std::string &identifier);
+
+    /**
+     * @brief Linked plugins live outside the plugins folders and are listed in plugins.linked. In
+     * plugins.selected they go by their whole path.
+     */
+    bool LinkPlugin(const std::filesystem::path &filePath);
+    void UnlinkPlugin(const std::filesystem::path &filePath);
+    bool IsPluginLinked(const std::filesystem::path &filePath);
+    std::vector<std::filesystem::path> GetLinkedPluginPaths();
+    std::string GetSelectionName(const std::filesystem::path &filePath);
 
     /**
      * @brief Mounts every enabled plugin, which parses their manifests but does not run any of their
@@ -146,7 +177,15 @@ protected:
     void MountPrivilegedPlugins();
     void ApplyAcceptedPermissions(Plugin *plugin);
 private:
+    void UnmountOne(Plugin *plugin);
+    std::vector<std::string> DescribeMissingDependencies(Plugin *plugin);
+    // Mounts the optional databases of this plugin that the user turned on.
+    void MountChosenDatabases(Plugin *plugin);
+    void SetLinkedPluginPaths(const std::vector<std::filesystem::path> &paths);
+    std::vector<std::filesystem::path> FindSelectedPlugin(const std::string &name);
+
     Core* mCore;
     std::vector<Plugin*> mMountedPlugins;
+    std::string mMountError;
 };
 }

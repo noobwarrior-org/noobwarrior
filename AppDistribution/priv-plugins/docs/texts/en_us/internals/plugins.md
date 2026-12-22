@@ -2,9 +2,11 @@
 A plugin is a folder or `.zip` with a manifest at its root. The loading code is `Plugin` (one plugin) and `PluginManager` (all of them), in `Core/Source/Plugin.cpp` and `PluginManager.cpp`.
 
 # Where plugins come from
-Built-in plugins sit in `priv-plugins/` in the install folder. They load in the order listed by `priv-plugins/loadlist.lua`, which returns an array of folder names: `http-base`, `emu-frontend`, `master-server`, `docs`, `overlay` and `bundled-styles`. A plugin counts as privileged when its parent folder is named `priv-plugins`. Built-in plugins always load, get the permissions they declare without asking, and can access protected and secret registry keys.
+Built-in plugins sit in `priv-plugins/` in the install folder. They load in the order listed by `priv-plugins/loadlist.lua`, which returns an array of folder names: `http-base`, `emu-frontend`, `master-server`, `docs`, `overlay` and `bundled-styles`. A plugin counts as privileged when its parent folder is the install folder's `priv-plugins`. Built-in plugins always load, get the permissions they declare without asking, and can access protected and secret registry keys.
 
 User plugins load after the built-in ones, in the order of the `plugins.selected` registry key. Each entry is a file name, looked up first in `<userdata>/plugins/` and then in the install folder's `plugins/`. The user's copy wins, which makes it easy to override a shipped plugin. Order matters because later plugins overwrite what earlier ones put into a place, so enabling a plugin adds it to the end of the list and disabling one leaves the others where they were. Read the list by index: iterating a Luau table with `pairs` loses the order.
+
+A plugin can also be linked from anywhere on disk with `PluginManager::LinkPlugin()`, which is what the SDK does when you enable a plugin outside the plugins folder. Linked paths are listed in `plugins.linked`, and in `plugins.selected` such a plugin goes by its whole path. Any other absolute path there is ignored unless it's in a plugins folder. For both kinds, `Plugin::Properties::FileName` is the name `SetPluginSelected()` takes.
 
 # The manifest
 `Plugin`'s constructor opens the plugin through `VirtualFileSystem::New()`, which handles folders and zips alike, then runs `manifest.luau`, or `manifest.lua` if there is no `.luau` file. The manifest must return a table. These fields are read:
@@ -20,8 +22,14 @@ User plugins load after the built-in ones, in the order of the `plugins.selected
 | `engine_autorun` | No | Studio server place preparation. |
 | `styles` | No | `Plugin::GetDeclaredStyles()`, for the desktop app's Theme list. |
 | `permissions` | No | The plugin list. See the `Permission` enum. |
+| `api_version` | No | `Plugin`'s constructor, which refuses a number above `kPluginApiVersion`. |
+| `dependencies` | No | `PluginManager::Mount()`. |
 
-Unknown fields are ignored, and there is no schema or manifest version. `permissions` is parsed once, when the manifest loads, by `Plugin::ParseDeclaredPermissions()`. Names map to the `Permission` enum in `Core/Include/NoobWarrior/Permission.h`, and unknown ones are logged and skipped. The result goes into `Plugin::Properties::DeclaredPermissions` and out through `core.GetPlugins()`. A plugin that calls an API without the matching permission can be refused; see Permission checks below.
+Unknown fields are ignored, but `CheckPluginManifest()` in `PluginManifestCheck.cpp` reports them, along with wrong types and missing files. `Mount()` logs its results and the SDK's Problems panel shows them. A new manifest field has to be added to its list of known fields. Raise `kPluginApiVersion` only for a change that would break existing plugins.
+
+`Mount()` refuses a plugin whose required dependencies aren't mounted. `MountPlugins()` keeps the order of `plugins.selected`, except that it mounts a plugin's dependencies before it.
+
+`permissions` is parsed once, when the manifest loads, by `Plugin::ParseDeclaredPermissions()`. Names map to the `Permission` enum in `Core/Include/NoobWarrior/Permission.h`, and unknown ones are logged and skipped. The result goes into `Plugin::Properties::DeclaredPermissions` and out through `core.GetPlugins()`. A plugin that calls an API without the matching permission can be refused; see Permission checks below.
 
 The manifest runs before the `emu` global exists, because the server emulator is created later in startup. Manifests are plain tables, so they don't need it.
 
@@ -64,6 +72,15 @@ Manifests run in an empty environment with no globals, so a manifest can only re
 
 Plugin code runs last so it finds its databases mounted and `emu` available. `MountPlugins()` must not call `ExecutePlugins()`.
 
+# Unloading and reloading
+`PluginManager::Unmount()` undoes what a plugin set up while running. Bindings that leave something behind in the host (a server, a listener, a route, a volume, a console command) register a cleanup with `LuaState::OnPluginRelease()`, and `LuaState::ReleasePlugin()` runs them newest first. If you add a binding like that without a cleanup, the old copy keeps running after a reload. Cleanups hold weak references, because the server or console may be gone first.
+
+A cleanup belongs to the outermost user plugin on the Luau stack, not the nearest one, so a server a plugin makes through `http-base` goes away with that plugin. Callbacks waiting on a worker thread are emptied, but the work itself still finishes.
+
+After that, `Plugin::Detach()` and `LuaState::DropModules()` take `script`, `plugin`, `print` and `require` out of the plugin's script environments and clear their owner tags, since functions from them can live on in other plugins or `_G`. The plugin's databases are unmounted too, except the master database. `_G` isn't cleaned.
+
+`Reload()` constructs the plugin once more first and gives up if that fails, so a broken manifest never takes down a running plugin. It reloads everything that depends on the plugin as well, and keeps the load order.
+
 # The script environment
 Each plugin gets one `sol::environment` whose fallback is `LuaState::GetPluginGlobals()`, with `plugin` set to the plugin. Every script that plugin runs gets its own environment on top of that one, holding `script`, `plugin`, `print` and `require` (see `LuaScript::Execute()`). Writing a global from a script stays in that script's environment, while `_G` is shared by everything.
 
@@ -76,7 +93,7 @@ Each entry in `databases` has a `url`, `required` and `writable`. A relative URL
 
 SQLite can't open a file inside a zip, and a plugin shouldn't change its own files, so the manager turns each entry into a path it can open. A read-only database inside a folder plugin is opened in place. Anything else is copied to `<userdata>/data/<identifier>/db/` first.
 
-A writable copy is made once and never refreshed, because it holds what players created, such as DataStore values and published places, and a plugin update must not wipe that. Read-only copies are replaced whenever the plugin file is newer. If a database's `Mutable` flag is off, it opens read-only even when the manifest asks for `writable`.
+A writable copy is made once and never replaced, because it holds what players created, such as DataStore values and published places, and a plugin update must not wipe that. When the manifest's `version` for it is higher than the copy's, `UpgradePluginDatabase()` runs the plugin's migrations on it instead. The copy's version is the `PluginVersion` key in its `Meta` table, and a copy without one is version 1. Migrations run behind an SQLite authorizer, since the plugin may not have the `Database` permission. Read-only copies are replaced whenever the plugin file is newer. If a database's `Mutable` flag is off, it opens read-only even when the manifest asks for `writable`.
 
 Databases marked `required` mount whenever the plugin is enabled, and the user can't unmount them. Others are offered to the user, and an accepted one is stored in `databases.mounted` as its `plugin://` URL.
 

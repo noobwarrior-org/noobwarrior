@@ -32,6 +32,7 @@
 
 #include <chrono>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <vector>
 #include <unordered_set>
@@ -84,6 +85,14 @@ public:
     void SetOwnEnvTag(const sol::table &env, void *tag);
     EnvOwner GetEnvOwner(const sol::table &env);
 
+    // Runs cleanup when the plugin behind the running code is unmounted. That's the outermost user
+    // plugin on the stack, so a server someone makes through http-base goes away with their plugin.
+    void OnPluginRelease(lua_State *L, std::function<void()> cleanup);
+    // Undoes everything registered with OnPluginRelease and drops the plugin's pending callbacks.
+    void ReleasePlugin(Plugin *plugin);
+    // Forgets the modules require() cached from a plugin, so the next require() runs them again.
+    void DropModules(const std::string &pluginIdentifier);
+
     // Checks that the code calling api may use perm. While plugins.enforce_permissions is off, a
     // missing permission is only logged (once per plugin and api); when on, it raises a Luau error.
     void RequirePermission(lua_State *L, const sol::table &env, Permission perm, std::string_view api);
@@ -112,7 +121,14 @@ private:
     struct AsyncGate;
     std::shared_ptr<AsyncGate> mAsyncGate;
     uint64_t mNextCallbackId { 1 };
-    std::unordered_map<uint64_t, sol::protected_function> mPendingCallbacks;
+    struct PendingCallback {
+        sol::protected_function Function; // empty once the plugin it came from is gone
+        Plugin *Owner { nullptr };
+    };
+    uint64_t AddPendingCallback(sol::protected_function callback);
+    Plugin *GetResponsiblePlugin(lua_State *L);
+    std::unordered_map<uint64_t, PendingCallback> mPendingCallbacks;
+    std::unordered_map<Plugin *, std::vector<std::function<void()>>> mPluginCleanups;
     std::vector<std::weak_ptr<ShellSession>> mShellSessions;
     void ReportDenied(lua_State *L, const EnvOwner &owner, std::string_view api, const std::string &reason);
     sol::table mPluginGlobals;

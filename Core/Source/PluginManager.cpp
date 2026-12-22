@@ -29,8 +29,13 @@
 #include <NoobWarrior/Language.h>
 #include <NoobWarrior/Mcp/McpServer.h>
 #include <NoobWarrior/Paths.h>
+#include <NoobWarrior/PluginDatabaseUpgrade.h>
 
+#include <algorithm>
+#include <format>
+#include <functional>
 #include <iterator>
+#include <memory>
 
 using namespace NoobWarrior;
 
@@ -40,8 +45,19 @@ PluginManager::~PluginManager() {}
 
 Plugin::Response PluginManager::Mount(Plugin *plugin, int priority) {
     Plugin::Response res = plugin->GetInitResponse();
-    if (res != Plugin::Response::Success)
+    if (res != Plugin::Response::Success) {
+        mMountError = plugin->GetFailMsg();
         return res;
+    }
+    for (const PluginProblem &problem : plugin->CheckManifest())
+        mCore->Out("Plugin", "[{}] {}", plugin->GetIdentifier(), problem.Describe());
+    if (const std::vector<std::string> missing = DescribeMissingDependencies(plugin); !missing.empty()) {
+        mMountError = "it needs ";
+        for (std::size_t i = 0; i < missing.size(); i++)
+            mMountError += (i > 0 ? ", " : "") + missing[i];
+        mCore->Out("PluginManager", "Not loading \"{}\" because {}. Enable what's missing on the Plugins page.", plugin->GetIdentifier(), mMountError);
+        return Plugin::Response::MissingDependency;
+    }
     ApplyAcceptedPermissions(plugin);
     mMountedPlugins.push_back(plugin);
     if (Language *language = mCore->GetLanguage())
@@ -65,17 +81,211 @@ void PluginManager::Unmount(Plugin* plugin) {
         return;
     }
 
-    auto it = std::find(mMountedPlugins.begin(), mMountedPlugins.end(), plugin);
-    if (it != mMountedPlugins.end()) {
-        std::string fileName = plugin->GetFileName();
-        mMountedPlugins.erase(it);
-        if (Language *language = mCore->GetLanguage())
-            language->RemoveSource(plugin->GetIdentifier());
-        if (McpServer *mcp = mCore->GetMcpServer())
-            mcp->UnregisterByOwner(plugin);
-        NOOBWARRIOR_FREE_PTR(plugin)
-        mCore->Out("PluginManager", "Unmounted plugin \"{}\"", fileName);
+    if (!HasMountedPlugin(plugin))
+        return;
+    UnmountOne(plugin);
+    // Databases and files the plugin opened from Luau close when they're collected.
+    lua_gc(mCore->GetLuaState()->Get(), LUA_GCCOLLECT, 0);
+}
+
+void PluginManager::UnmountOne(Plugin *plugin) {
+    const std::string fileName = plugin->GetFileName();
+    const std::string identifier = plugin->GetIdentifier();
+    LuaState *lua = mCore->GetLuaState();
+
+    // Still mounted here, so its PreStop listeners keep their permissions.
+    lua->ReleasePlugin(plugin);
+    if (Language *language = mCore->GetLanguage())
+        language->RemoveSource(identifier);
+    if (McpServer *mcp = mCore->GetMcpServer())
+        mcp->UnregisterByOwner(plugin);
+    plugin->Detach();
+    lua->DropModules(identifier);
+    if (EmuDbManager *databases = mCore->GetEmuDbManager())
+        databases->UnmountDatabasesForPlugin(identifier);
+
+    std::erase(mMountedPlugins, plugin);
+    NOOBWARRIOR_FREE_PTR(plugin)
+    mCore->Out("PluginManager", "Unmounted plugin \"{}\"", fileName);
+}
+
+std::vector<std::string> PluginManager::DescribeMissingDependencies(Plugin *plugin) {
+    std::vector<std::string> missing;
+    for (const PluginDependency &dependency : plugin->GetDependencies()) {
+        Plugin *found = GetPluginFromIdentifier(dependency.Identifier);
+        if (found == nullptr) {
+            if (!dependency.Optional)
+                missing.push_back(dependency.Identifier + (dependency.MinVersion.empty() ? "" : " " + dependency.MinVersion));
+        } else if (!dependency.MinVersion.empty() && ComparePluginVersions(found->GetVersion(), dependency.MinVersion) < 0) {
+            missing.push_back(std::format("{} {} or newer (you have {})", dependency.Identifier, dependency.MinVersion, found->GetVersion()));
+        }
     }
+    return missing;
+}
+
+std::vector<Plugin*> PluginManager::GetDependents(const std::string &identifier) {
+    std::vector<std::string> identifiers { identifier };
+    std::vector<Plugin*> dependents;
+    for (std::size_t i = 0; i < identifiers.size(); i++) {
+        for (Plugin *plugin : mMountedPlugins) {
+            const std::string candidate = plugin->GetIdentifier();
+            if (std::ranges::find(identifiers, candidate) != identifiers.end())
+                continue;
+            if (std::ranges::any_of(plugin->GetDependencies(), [&](const PluginDependency &dependency) { return dependency.Identifier == identifiers[i]; })) {
+                identifiers.push_back(candidate);
+                dependents.push_back(plugin);
+            }
+        }
+    }
+    std::ranges::sort(dependents, {}, [this](Plugin *plugin) { return std::ranges::find(mMountedPlugins, plugin) - mMountedPlugins.begin(); });
+    return dependents;
+}
+
+void PluginManager::MountChosenDatabases(Plugin *plugin) {
+    const auto mounted = mCore->GetRegistry()->GetKeyValue<sol::table>("databases.mounted");
+    for (std::size_t i = 1; mounted.has_value() && i <= mounted->size(); i++) {
+        const sol::optional<std::string> entry = mounted->get<sol::optional<std::string>>(i);
+        if (entry && Url(*entry).DoesStringHaveProtocol() && GetPluginFromUrl(Url(*entry)) == plugin)
+            MountDeclaredDatabase(*entry, static_cast<unsigned int>(mCore->GetEmuDbManager()->GetMountedDatabases().size()));
+    }
+}
+
+bool PluginManager::Load(const std::filesystem::path &filePath, std::string *error) {
+    auto plugin = std::make_unique<Plugin>(filePath, mCore);
+    if (!plugin->Fail() && IsPluginMounted(plugin->GetIdentifier())) {
+        if (error != nullptr)
+            *error = "another plugin with the same identifier is already loaded.";
+        return false;
+    }
+    if (Mount(plugin.get()) != Plugin::Response::Success) {
+        if (error != nullptr)
+            *error = mMountError;
+        return false;
+    }
+    Plugin *mounted = plugin.release();
+    MountRequiredDatabases();
+    MountChosenDatabases(mounted);
+    mCore->GetLuaState()->SealPluginGlobals();
+    mounted->Execute();
+    return true;
+}
+
+bool PluginManager::Reload(Plugin *plugin, std::string *error) {
+    if (!HasMountedPlugin(plugin))
+        return false;
+    const std::filesystem::path target = plugin->GetFilePath();
+    const std::string identifier = plugin->GetIdentifier();
+    {
+        Plugin check(target, mCore);
+        std::string reason = check.GetFailMsg();
+        if (reason.empty() && check.GetIdentifier() != identifier && IsPluginMounted(check.GetIdentifier()))
+            reason = "another plugin with the same identifier is already loaded.";
+        if (!reason.empty()) {
+            if (error != nullptr)
+                *error = reason;
+            return false;
+        }
+    }
+
+    std::vector<std::filesystem::path> order;
+    for (Plugin *mounted : mMountedPlugins)
+        order.push_back(mounted->GetFilePath());
+
+    std::vector<Plugin*> affected = GetDependents(identifier);
+    affected.insert(affected.begin(), plugin);
+    std::vector<std::filesystem::path> paths;
+    for (Plugin *mounted : affected)
+        paths.push_back(mounted->GetFilePath());
+    for (auto it = affected.rbegin(); it != affected.rend(); ++it)
+        UnmountOne(*it);
+    lua_gc(mCore->GetLuaState()->Get(), LUA_GCCOLLECT, 0);
+
+    bool ok = true;
+    for (const std::filesystem::path &path : paths) {
+        std::string reason;
+        if (Load(path, &reason))
+            continue;
+        ok = false;
+        if (error != nullptr && error->empty())
+            *error = std::format("\"{}\" could not be loaded because {}", path.filename().string(), reason);
+    }
+    std::ranges::stable_sort(mMountedPlugins, {}, [&](Plugin *mounted) { return std::ranges::find(order, mounted->GetFilePath()) - order.begin(); });
+    return ok;
+}
+
+std::vector<std::filesystem::path> PluginManager::GetLinkedPluginPaths() {
+    std::vector<std::filesystem::path> paths;
+    const auto linked = mCore->GetRegistry()->GetKeyValue<sol::table>("plugins.linked");
+    for (std::size_t i = 1; linked.has_value() && i <= linked->size(); i++) {
+        const sol::optional<std::string> path = linked->get<sol::optional<std::string>>(i);
+        if (path && !path->empty())
+            paths.emplace_back(*path);
+    }
+    return paths;
+}
+
+void PluginManager::SetLinkedPluginPaths(const std::vector<std::filesystem::path> &paths) {
+    sol::table list = mCore->GetLuaState()->create_table();
+    for (const std::filesystem::path &path : paths)
+        list.add(path.string());
+    mCore->GetRegistry()->SetKeyValue<sol::table>("plugins.linked", list);
+}
+
+static bool IsSamePath(const std::filesystem::path &a, const std::filesystem::path &b) {
+    std::error_code ec;
+    return a == b || std::filesystem::equivalent(a, b, ec);
+}
+
+bool PluginManager::IsPluginLinked(const std::filesystem::path &filePath) {
+    return std::ranges::any_of(GetLinkedPluginPaths(), [&](const auto &linked) { return IsSamePath(linked, filePath); });
+}
+
+bool PluginManager::LinkPlugin(const std::filesystem::path &filePath) {
+    std::error_code ec;
+    const std::filesystem::path path = std::filesystem::canonical(filePath, ec);
+    if (ec)
+        return false;
+    // A plugin that's already in a plugins folder is found without a link.
+    if (std::ranges::any_of(GetPluginPaths(), [&](const auto &known) { return IsSamePath(known, path); }))
+        return true;
+    std::vector<std::filesystem::path> paths = GetLinkedPluginPaths();
+    paths.push_back(path);
+    SetLinkedPluginPaths(paths);
+    return true;
+}
+
+void PluginManager::UnlinkPlugin(const std::filesystem::path &filePath) {
+    if (!IsPluginLinked(filePath))
+        return;
+    SetPluginSelected(GetSelectionName(filePath), false);
+    std::vector<std::filesystem::path> paths = GetLinkedPluginPaths();
+    std::erase_if(paths, [&](const auto &linked) { return IsSamePath(linked, filePath); });
+    SetLinkedPluginPaths(paths);
+}
+
+std::string PluginManager::GetSelectionName(const std::filesystem::path &filePath) {
+    for (const std::filesystem::path &linked : GetLinkedPluginPaths()) {
+        if (IsSamePath(linked, filePath))
+            return linked.string();
+    }
+    return filePath.filename().string();
+}
+
+std::vector<std::filesystem::path> PluginManager::FindSelectedPlugin(const std::string &name) {
+    std::vector<std::filesystem::path> candidates;
+    if (std::filesystem::path(name).is_absolute()) {
+        if (std::ranges::any_of(GetPluginPaths(), [&](const auto &known) { return IsSamePath(known, name); }))
+            candidates.emplace_back(name);
+    } else {
+        // The user's copy comes first, in order to foster modding more easily
+        candidates.push_back(mCore->GetUserDataDir() / NW_PATH_PLUGINS / name);
+        candidates.push_back(mCore->GetInstallDataDir() / NW_PATH_PLUGINS / name);
+    }
+    std::erase_if(candidates, [](const std::filesystem::path &path) {
+        std::error_code ec;
+        return !std::filesystem::exists(path, ec);
+    });
+    return candidates;
 }
 
 bool PluginManager::IsPluginMounted(const std::string &identifier) {
@@ -186,7 +396,7 @@ void PluginManager::SetAcceptedPermissions(const std::string &identifier, const 
 
 bool PluginManager::AcceptDeclaredPermissions(const std::string &fileName) {
     for (const Plugin::Properties &props : GetPluginProperties()) {
-        if (props.IsPrivileged || props.FilePath.filename().string() != fileName)
+        if (props.IsPrivileged || props.FileName != fileName)
             continue;
         SetAcceptedPermissions(props.Identifier, props.DeclaredPermissions);
         if (Plugin *mounted = GetPluginFromIdentifier(props.Identifier))
@@ -207,22 +417,41 @@ void PluginManager::MountPlugins() {
     }
     */
 
+    std::vector<std::unique_ptr<Plugin>> selected;
     for (const std::string &fileName : ReadSelectedPluginFileNames(mCore)) {
-        std::filesystem::path installPath = mCore->GetInstallDataDir() / NW_PATH_PLUGINS / fileName;
-        std::filesystem::path userPath = mCore->GetUserDataDir() / NW_PATH_PLUGINS / fileName;
-
-        if (std::filesystem::exists(userPath) && Mount(userPath) == Plugin::Response::Success) {
-            // Plugins in the user data folder take higher priority, in order to foster modding more easily
-            loaded++;
-            continue;
-        }
-
-        if (std::filesystem::exists(installPath) && Mount(installPath) == Plugin::Response::Success) {
-            loaded++;
-            continue;
+        const std::vector<std::filesystem::path> candidates = FindSelectedPlugin(fileName);
+        if (candidates.empty())
+            mCore->Out("PluginManager", "The enabled plugin \"{}\" was not found", fileName);
+        for (const std::filesystem::path &path : candidates) {
+            auto plugin = std::make_unique<Plugin>(path, mCore);
+            if (plugin->Fail())
+                continue;
+            selected.push_back(std::move(plugin));
+            break;
         }
     }
-    
+
+    // In the user's order, except that what a plugin depends on goes before it.
+    std::vector<bool> visited(selected.size());
+    const std::function<void(std::size_t)> mount = [&](std::size_t index) {
+        if (visited[index])
+            return;
+        visited[index] = true;
+        Plugin *plugin = selected[index].get();
+        for (const PluginDependency &dependency : plugin->GetDependencies()) {
+            for (std::size_t other = 0; other < selected.size(); other++) {
+                if (selected[other] != nullptr && selected[other]->GetIdentifier() == dependency.Identifier)
+                    mount(other);
+            }
+        }
+        if (Mount(plugin) == Plugin::Response::Success) {
+            selected[index].release();
+            loaded++;
+        }
+    };
+    for (std::size_t i = 0; i < selected.size(); i++)
+        mount(i);
+
     if (loaded > 0)
         mCore->Out("PluginManager", "Loaded all enabled plugins");
 
@@ -241,8 +470,9 @@ bool PluginManager::HasMountedPlugin(const Plugin *plugin) const {
 }
 
 // Turns a declared entry into a real path SQLite can open, without ever modifying the plugin.
-// A writable copy is made exactly once and never refreshed afterwards, because by then it holds
+// A writable copy is made exactly once and never replaced afterwards, because by then it holds
 // things the user generated (DataStore values, published places) that a plugin update must not wipe.
+// Only the plugin's own migrations change it.
 // Where a declared entry's file already is, without creating or extracting anything. Empty when
 // nothing exists yet, which is the normal case for a zip plugin nobody has mounted from.
 std::filesystem::path PluginManager::ResolveDeclaredDatabasePath(const Plugin::DeclaredDatabase &declared) {
@@ -264,6 +494,38 @@ std::filesystem::path PluginManager::ResolveDeclaredDatabasePath(const Plugin::D
     std::filesystem::path staged = mCore->GetUserDataDir() / NW_PATH_PLUGINDATA /
         declared.OwnerIdentifier / "db" / std::filesystem::path(innerPath).filename();
     return std::filesystem::exists(staged) ? staged : std::filesystem::path();
+}
+
+static void UpgradeStagedDatabase(Core *core, Plugin *plugin, const Plugin::DeclaredDatabase &declared,
+                                  const std::string &innerPath, const std::filesystem::path &staged) {
+    const int before = GetPluginDatabaseVersion(staged);
+    if (before == declared.Version)
+        return;
+
+    std::filesystem::path shipped = staged;
+    shipped += ".shipped";
+    std::string error;
+    PluginDatabaseUpgradeResult result = PluginDatabaseUpgradeResult::Failed;
+    if (before < declared.Version && !plugin->ExtractFile(innerPath, shipped)) {
+        error = "the database the plugin ships could not be copied";
+    } else {
+        result = UpgradePluginDatabase(staged, shipped, declared.Version, [&](int version) -> std::optional<std::string> {
+            std::vector<unsigned char> sql;
+            if (declared.Migrations.empty() || !plugin->ReadFile(std::format("{}/{}.sql", declared.Migrations, version), &sql))
+                return std::nullopt;
+            return std::string(sql.begin(), sql.end());
+        }, &error);
+    }
+    std::error_code ec;
+    std::filesystem::remove(shipped, ec);
+
+    const std::string name = staged.filename().string();
+    if (result == PluginDatabaseUpgradeResult::Upgraded)
+        core->Out("PluginManager", "Updated \"{}\" for plugin \"{}\" from version {} to {}", name, declared.OwnerIdentifier, before, declared.Version);
+    else if (result == PluginDatabaseUpgradeResult::Newer)
+        core->Out("PluginManager", "\"{}\" for plugin \"{}\" is version {}, but the plugin is on {}. Leaving it as it is.", name, declared.OwnerIdentifier, before, declared.Version);
+    else if (result == PluginDatabaseUpgradeResult::Failed)
+        core->Out("PluginManager", "Failed to update \"{}\" for plugin \"{}\" from version {} to {}: {}. Using the old version.", name, declared.OwnerIdentifier, before, declared.Version, error);
 }
 
 static bool StageDatabase(Core *core, Plugin *plugin, const Plugin::DeclaredDatabase &declared,
@@ -318,6 +580,10 @@ static bool StageDatabase(Core *core, Plugin *plugin, const Plugin::DeclaredData
                 declared.SourceUrl, declared.OwnerIdentifier);
             return false;
         }
+        if (declared.Writable && declared.Version > 1)
+            SetPluginDatabaseVersion(staged, declared.Version);
+    } else if (declared.Writable) {
+        UpgradeStagedDatabase(core, plugin, declared, innerPath, staged);
     }
 
     *pathOutput = staged;
@@ -438,7 +704,7 @@ void PluginManager::UnmountPlugins() {
         return;
     }
     while (!mMountedPlugins.empty())
-        Unmount(mMountedPlugins.back());
+        UnmountOne(mMountedPlugins.back());
 }
 
 Plugin* PluginManager::GetPluginFromIdentifier(const std::string &identifier) {
@@ -486,6 +752,10 @@ std::vector<std::filesystem::path> PluginManager::GetPluginPaths() {
         auto userEntries = GetEntriesInDir(mCore->GetUserDataDir() / NW_PATH_PLUGINS);
         paths.insert(paths.end(), userEntries.begin(), userEntries.end());
     }
+    for (const std::filesystem::path &linked : GetLinkedPluginPaths()) {
+        if (std::filesystem::exists(linked, ec))
+            paths.push_back(linked);
+    }
     return paths;
 }
 
@@ -510,6 +780,9 @@ std::vector<Plugin::Properties> PluginManager::GetAllPluginProperties() {
         }
 
         Plugin::Properties props = plugin->GetProperties();
+        props.IsLinked = !props.IsPrivileged && IsPluginLinked(path);
+        if (props.IsLinked)
+            props.FileName = GetSelectionName(path);
         allProps.push_back(props);
 
         NOOBWARRIOR_FREE_PTR(plugin)

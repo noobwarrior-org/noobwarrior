@@ -299,11 +299,23 @@ VirtualFileSystem::Response HttpServer::MountVolume(const std::string &root, con
     if (path.extension().compare(".zip") == 0) {
         vfs = std::make_unique<ZipFileSystem>(path);
     } else vfs = std::make_unique<StdFileSystem>(path);
-    return mVfs->Mount(root, std::move(vfs));
+    VirtualFileSystem *mounted = vfs.get();
+    const VirtualFileSystem::Response res = mVfs->Mount(root, std::move(vfs));
+    if (res == VirtualFileSystem::Response::Success)
+        mVolumes.push_back({ root, urlPath.Resolve(), mounted });
+    return res;
 }
 
 VirtualFileSystem::Response HttpServer::UnmountVolume(const std::string &root, const Url &urlPath) {
-    return VirtualFileSystem::Response::Failed;
+    const std::string url = urlPath.Resolve();
+    const auto it = std::find_if(mVolumes.rbegin(), mVolumes.rend(), [&](const MountedVolume &volume) {
+        return volume.root == root && volume.url == url;
+    });
+    if (it == mVolumes.rend())
+        return VirtualFileSystem::Response::NotFound;
+    const VirtualFileSystem::Response res = mVfs->Unmount(it->vfs);
+    mVolumes.erase(std::next(it).base());
+    return res;
 }
 
 LuaSignal* HttpServer::GetPreStartSignal() {
@@ -346,6 +358,12 @@ std::string HttpServer::RegisterWasmProxySession(const std::string &host, uint16
     return mWasmClientHandler.RegisterProxySession(host, port, cookie);
 }
 
-void HttpServer::AddLuaRouteHandler(std::string route, sol::protected_function callback) {
-    mLuaRouteHandlers.push_back({std::move(route), std::move(callback)});
+uint64_t HttpServer::AddLuaRouteHandler(std::string route, sol::protected_function callback) {
+    const uint64_t id = mNextRouteHandlerId++;
+    mLuaRouteHandlers.push_back({id, std::move(route), std::move(callback)});
+    return id;
+}
+
+void HttpServer::RemoveLuaRouteHandler(uint64_t id) {
+    std::erase_if(mLuaRouteHandlers, [id](const LuaRouteHandler &handler) { return handler.id == id; });
 }

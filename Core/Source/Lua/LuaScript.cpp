@@ -94,6 +94,18 @@ LuaScript::LuaScript(LuaState* lua, sol::environment env, const std::string &src
 LuaScript::~LuaScript() {
     mResult.reset();
     mBaseEnv.abandon();
+    mSandbox.abandon();
+}
+
+void LuaScript::Detach() {
+    if (mSandbox.valid()) {
+        for (const char *name : { "script", "plugin", "print", "require" })
+            mSandbox[name] = sol::lua_nil;
+        mLua->SetEnvOwner(mSandbox, nullptr);
+    }
+    mResult.reset();
+    mSandbox = sol::environment();
+    mBaseEnv = sol::environment();
 }
 
 bool LuaScript::Fail() {
@@ -111,6 +123,7 @@ LuaScript::ExecResponse LuaScript::Execute() {
     }
 
     sol::environment sandbox = sol::environment(*mLua, sol::create, mBaseEnv);
+    mSandbox = sandbox;
     sandbox["script"] = this;
     
     if (Plugin* owner = mLua->GetCore()->GetPluginManager()->GetPluginFromUrl(mUrl)) {

@@ -73,6 +73,7 @@ public:
     static QString GetItemFilePath(const QListWidgetItem* item);
     static QString GetItemTitle(const QListWidgetItem* item);
     static bool IsItemLocked(const QListWidgetItem* item);
+    static bool IsItemLinked(const QListWidgetItem* item);
     static bool HasPendingPermissions(const QListWidgetItem* item);
     // plugins.selected as saved, ignoring any unsaved change in the dialog.
     static QStringList ReadSavedSelection();

@@ -26,6 +26,7 @@
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <string>
 #include <vector>
 
 #include <lua.h>
@@ -37,7 +38,7 @@
 namespace NoobWarrior {
 struct LuaSignalConnection {
     uint64_t Id { 0 };
-    LuaScript* OwnerScript { nullptr };
+    std::string ScriptUrl;
     sol::protected_function Function;
 };
 

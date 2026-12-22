@@ -159,6 +159,8 @@ RegistryResponse Registry::Open() {
     SetKeyComment("sdk.recent_projects", "Paths of the projects most recently opened in the SDK, most recent first. The SDK's welcome page reads this list; deleting it just empties that list.");
     SetKeyValueIfNotSet("sdk.max_recent_projects", 50);
     SetKeyComment("sdk.max_recent_projects", "How many entries sdk.recent_projects keeps before the oldest is dropped.");
+    SetKeyValueIfNotSet("sdk.reload_plugins_on_save", false);
+    SetKeyComment("sdk.reload_plugins_on_save", "If true, an enabled plugin that is open in the SDK reloads when its files change, whether you save them in the SDK or in another editor.");
 
     {
         std::random_device rd;

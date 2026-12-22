@@ -161,6 +161,7 @@ void WelcomeWidget::InitStartSection() {
 
     mStartLayout->addWidget(MakeActionButton(mSdk->GetNewProjectAction(), mStartFrame));
     mStartLayout->addWidget(MakeActionButton(mSdk->GetOpenProjectAction(), mStartFrame));
+    mStartLayout->addWidget(MakeActionButton(mSdk->GetOpenPluginFolderAction(), mStartFrame));
 
     /* useless
     QToolButton* backupButton = MakeActionButton(mSdk->GetBackupAction(), mStartFrame);
@@ -330,8 +331,8 @@ void WelcomeWidget::RefreshPlugins() {
             icon = FluentIcon("puzzle_piece");
 
         QString label = prop.Title.empty()
-            ? QString::fromStdString(prop.FileName)
-            : QString("%1 (%2)").arg(QString::fromStdString(prop.Title), QString::fromStdString(prop.FileName));
+            ? QString::fromStdString(prop.FilePath.filename().string())
+            : QString("%1 (%2)").arg(QString::fromStdString(prop.Title), QString::fromStdString(prop.FilePath.filename().string()));
         auto *item = new QListWidgetItem(icon, label, mPluginsList);
         item->setData(RecentPathRole, QString::fromStdString(prop.FilePath.string()));
         item->setToolTip(QString::fromStdString(prop.FilePath.string()));

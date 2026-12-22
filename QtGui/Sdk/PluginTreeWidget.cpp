@@ -38,6 +38,7 @@ using namespace NoobWarrior;
 static constexpr int RoleIdentifier = Qt::UserRole;
 static constexpr int RoleFilePath   = Qt::UserRole + 1;
 static constexpr int RolePrivileged = Qt::UserRole + 2;
+static constexpr int RoleFileName   = Qt::UserRole + 3;
 
 PluginTreeWidget::PluginTreeWidget(QWidget* parent) : QTreeWidget(parent) {
     setColumnCount(5);
@@ -83,6 +84,7 @@ void PluginTreeWidget::Refresh(int flags) {
         item->setData(0, RoleIdentifier, QString::fromStdString(props.Identifier));
         item->setData(0, RoleFilePath, QString::fromStdString(props.FilePath.string()));
         item->setData(0, RolePrivileged, props.IsPrivileged);
+        item->setData(0, RoleFileName, QString::fromStdString(props.FileName));
 
         if (props.IsPrivileged) {
             // PRIVILEGED PLUGINS CANNOT BE DISABLED
@@ -118,8 +120,6 @@ void PluginTreeWidget::OnItemChanged(QTreeWidgetItem* item, int column) {
     }
 
     PluginManager* plgMgr = gApp->GetCore()->GetPluginManager();
-    std::string identifier = item->data(0, RoleIdentifier).toString().toStdString();
-    std::filesystem::path filePath = item->data(0, RoleFilePath).toString().toStdString();
     bool enabled = item->checkState(1) == Qt::Checked;
-    plgMgr->SetPluginSelected(filePath.filename().string(), enabled);
+    plgMgr->SetPluginSelected(item->data(0, RoleFileName).toString().toStdString(), enabled);
 }

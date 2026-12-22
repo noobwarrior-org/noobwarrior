@@ -56,6 +56,10 @@ public:
     ExecResponse Execute();
     sol::object GetLastResult();
 
+    // Takes away script, plugin, print and require, which point at things about to be deleted.
+    // Functions the script defined may live on in other plugins' code.
+    void Detach();
+
     Url& GetUrl();
     std::string GetSource();
     ProtocolType GetLocationContext();
@@ -68,5 +72,6 @@ private:
     FailReason mFailReason;
     std::optional<sol::object> mResult;
     sol::environment mBaseEnv;
+    sol::environment mSandbox;
 };
 }

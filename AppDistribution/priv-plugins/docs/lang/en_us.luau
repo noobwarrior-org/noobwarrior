@@ -5,6 +5,8 @@ return {
     ["docs.logo_text"] = "Documentation",
     ["docs.guide"] = "Guide",
     ["docs.plugins"] = "Plugins",
+    ["docs.plugins.manifest"] = "The manifest",
+    ["docs.plugins.databases"] = "Databases",
     ["docs.plugins.styles"] = "Styles",
     ["docs.internals"] = "Internals",
     ["docs.page_not_found"] = "Page not found",

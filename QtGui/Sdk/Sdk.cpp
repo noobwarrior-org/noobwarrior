@@ -40,6 +40,7 @@
 #include "Sdk/Backup/BackupTask.h"
 #include "Sdk/Item/ItemOpenSaveDialog.h"
 #include "Sdk/OutputDockWidget.h"
+#include "Sdk/ProblemsDockWidget.h"
 #include "Sdk/ShellDockWidget.h"
 #include "Sdk/Studio/RobloxFilePreviewController.h"
 #include "Sdk/Studio/RobloxFilePreviewWindow.h"
@@ -327,7 +328,8 @@ bool Sdk::AddProject(Project* project) {
     return true;
 }
 
-bool Sdk::AddProjectFromPath(const std::filesystem::path &path) {
+bool Sdk::AddProjectFromPath(const std::filesystem::path &requestedPath) {
+    const std::filesystem::path path = PluginManifest::ResolveProjectPath(requestedPath);
     if (Project* existing = GetProjectFromPath(path); existing != nullptr) {
         FocusProject(existing);
         return true;
@@ -711,7 +713,20 @@ void Sdk::Refresh(bool refreshOverviewStats) {
     if (mFileManager != nullptr)
         mFileManager->Reload();
 
+    RefreshProblems();
     UpdateUndoActions();
+}
+
+void Sdk::RefreshProblems() {
+    if (mProblemsDock == nullptr)
+        return;
+    auto *plugin = dynamic_cast<PluginProject*>(mFocusedProject);
+    mProblemsDock->SetProblems(plugin != nullptr ? &plugin->GetProblems() : nullptr);
+}
+
+void Sdk::ShowProblems() {
+    mProblemsDock->show();
+    mProblemsDock->raise();
 }
 
 ItemBrowserWidget *Sdk::GetItemBrowser() {
@@ -736,6 +751,10 @@ QAction* Sdk::GetNewProjectAction() {
 
 QAction* Sdk::GetOpenProjectAction() {
     return mOpenProjectAction;
+}
+
+QAction* Sdk::GetOpenPluginFolderAction() {
+    return mOpenPluginFolderAction;
 }
 
 QAction* Sdk::GetBackupAction() {
@@ -871,6 +890,7 @@ void Sdk::InitMenus() {
 
     mNewProjectAction->setShortcut(QKeySequence("Ctrl+N"));
     mOpenProjectAction->setShortcut(QKeySequence("Ctrl+O"));
+    mOpenPluginFolderAction->setShortcut(QKeySequence("Ctrl+Shift+O"));
     mCloseProjectAction->setShortcut(QKeySequence("Ctrl+W"));
     mSaveProjectAction->setShortcut(QKeySequence("Ctrl+S"));
 
@@ -920,6 +940,7 @@ void Sdk::InitMenus() {
     mPreviewDockViewAction = new QAction(FluentIcon("text_bullet_list_tree"), "Explorer && Properties");
     mOutputViewAction = new QAction(FluentIcon("document_text"), "Output");
     mShellViewAction = new QAction(FluentIcon("window_console"), "Shell");
+    mProblemsViewAction = new QAction(FluentIcon("document_search"), "Problems");
 
     mViewMenu = menuBar()->addMenu(tr("&View"));
     mViewMenu->addAction(mItemBrowserViewAction);
@@ -927,6 +948,7 @@ void Sdk::InitMenus() {
     mViewMenu->addAction(mFileManagerViewAction);
     mViewMenu->addAction(mOutputViewAction);
     mViewMenu->addAction(mShellViewAction);
+    mViewMenu->addAction(mProblemsViewAction);
     // The Explorer/Properties docks add their own toggle actions here (InitWidgets).
 
     // mProjectMenu = menuBar()->addMenu(tr("&Project"));
@@ -975,7 +997,8 @@ void Sdk::InitMenus() {
             this,
             "Open Project",
             QString::fromStdString((gApp->GetCore()->GetUserDataDir() / "databases").string()),
-            "noobWarrior Projects (*.nwdb *.nwp *.sqlar);;Databases (*.nwdb);;Plugin Archives (*.nwp *.sqlar);;All Files (*.*)"
+            "noobWarrior Projects (*.nwdb *.nwp *.sqlar manifest.luau manifest.lua);;Databases (*.nwdb);;"
+            "Plugins (*.nwp *.sqlar manifest.luau manifest.lua);;All Files (*.*)"
         );
         if (!filePath.isEmpty()) AddProjectFromPath(std::filesystem::path(filePath.toStdString()));
     });
@@ -1137,6 +1160,7 @@ void Sdk::InitWidgets() {
 
     mStandardToolBar->addAction(mNewProjectAction);
     mStandardToolBar->addAction(mOpenProjectAction);
+    mStandardToolBar->addAction(mOpenPluginFolderAction);
     mStandardToolBar->addAction(mSaveProjectAction);
     mStandardToolBar->addAction(mCloseProjectAction);
     mStandardToolBar->addSeparator();
@@ -1152,6 +1176,7 @@ void Sdk::InitWidgets() {
     mViewToolBar->addAction(mPreviewDockViewAction);
     mViewToolBar->addAction(mOutputViewAction);
     mViewToolBar->addAction(mShellViewAction);
+    mViewToolBar->addAction(mProblemsViewAction);
 
     mInsertToolBar = new QToolBar("Insert", this);
 
@@ -1263,6 +1288,14 @@ void Sdk::InitWidgets() {
     mShellDock = new ShellDockWidget(this);
     addDockWidget(Qt::BottomDockWidgetArea, mShellDock);
     tabifyDockWidget(mOutputDock, mShellDock);
+
+    mProblemsDock = new ProblemsDockWidget(this);
+    addDockWidget(Qt::BottomDockWidgetArea, mProblemsDock);
+    tabifyDockWidget(mShellDock, mProblemsDock);
+    connect(mProblemsDock, &ProblemsDockWidget::problemActivated, this, [this](const QString &file, int line) {
+        if (auto *plugin = dynamic_cast<PluginProject*>(mFocusedProject))
+            plugin->OpenFileAt(file.toStdString(), line);
+    });
     mOutputDock->raise();
 
     // The docked Studio panels; files are driven by the File-menu preview actions.
@@ -1311,6 +1344,12 @@ void Sdk::InitWidgets() {
         bool show = !mOutputDock->isVisible() || mOutputDock->visibleRegion().isEmpty();
         mOutputDock->setVisible(show);
         if (show) mOutputDock->raise();
+    });
+    connect(mProblemsViewAction, &QAction::triggered, this, [this]() {
+        if (mProblemsDock->isVisible() && !mProblemsDock->visibleRegion().isEmpty())
+            mProblemsDock->hide();
+        else
+            ShowProblems();
     });
     connect(mShellViewAction, &QAction::triggered, this, [this]() {
         if (mShellDock == nullptr)

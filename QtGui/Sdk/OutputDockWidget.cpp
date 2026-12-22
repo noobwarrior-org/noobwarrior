@@ -95,6 +95,7 @@ public:
     }
 
 private:
+    // Without a console the original stream always fails, and passing that on would silence std::cerr.
     class TeeStreamBuf : public std::streambuf {
     public:
         TeeStreamBuf(std::streambuf *original, bool isStderr) :
@@ -107,20 +108,23 @@ private:
             if (traits_type::eq_int_type(ch, traits_type::eof()))
                 return traits_type::not_eof(ch);
             char c = traits_type::to_char_type(ch);
-            int_type res = mOriginal != nullptr ? mOriginal->sputc(c) : ch;
+            if (mOriginal != nullptr)
+                mOriginal->sputc(c);
             OutputHub::Instance().Publish(&c, 1, mIsStderr);
-            return res;
+            return ch;
         }
 
         std::streamsize xsputn(const char *s, std::streamsize count) override {
-            std::streamsize written = mOriginal != nullptr ? mOriginal->sputn(s, count) : count;
-            if (written > 0)
-                OutputHub::Instance().Publish(s, written, mIsStderr);
-            return written;
+            if (mOriginal != nullptr)
+                mOriginal->sputn(s, count);
+            OutputHub::Instance().Publish(s, count, mIsStderr);
+            return count;
         }
 
         int sync() override {
-            return mOriginal != nullptr ? mOriginal->pubsync() : 0;
+            if (mOriginal != nullptr)
+                mOriginal->pubsync();
+            return 0;
         }
 
     private:

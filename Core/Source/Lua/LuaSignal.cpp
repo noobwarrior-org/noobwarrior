@@ -48,7 +48,8 @@ LuaSignalListener LuaSignal::Connect(sol::this_environment tenv, sol::protected_
     LuaSignalConnection connection;
     connection.Id = mNextId++;
     connection.Function = func;
-    connection.OwnerScript = env["script"].get_or<LuaScript*>(nullptr);
+    if (LuaScript *script = env["script"].get_or<LuaScript*>(nullptr))
+        connection.ScriptUrl = script->GetUrl().Resolve();
     mConnections->push_back(std::move(connection));
 
     LuaSignalListener listener;
@@ -81,5 +82,5 @@ bool LuaSignal::IsConnected(uint64_t id) const {
 void LuaSignal::ReportError(const LuaSignalConnection &connection, sol::protected_function_result &res) {
     sol::error err = res;
     Out("LuaScript", "[{}] (Execution Failure in Signal Listener) {}",
-        connection.OwnerScript != nullptr ? connection.OwnerScript->GetUrl().Resolve() : "unknown", err.what());
+        !connection.ScriptUrl.empty() ? connection.ScriptUrl : "unknown", err.what());
 }

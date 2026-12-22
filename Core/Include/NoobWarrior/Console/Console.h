@@ -89,6 +89,9 @@ public:
     void RegisterCommand(const std::string &name, std::unique_ptr<Command> command, const std::string &desc = "",
                          const std::string &permission = "");
     void RegisterAlias(const std::string &name, const std::string &alias);
+    // Does nothing if something else has replaced the command since.
+    void UnregisterCommand(const std::string &name, const Command *command);
+    std::weak_ptr<void> GetLifetimeToken() const { return mLifetime; }
 
     Core* GetCore();
 
@@ -116,5 +119,6 @@ private:
     bool mOwningOutStream { false };
     std::optional<AuthUtil::SessionUser> mUser;
     std::vector<InputMode> mModes;
+    std::shared_ptr<void> mLifetime { std::make_shared<char>() };
 };
 }

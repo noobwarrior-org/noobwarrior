@@ -49,12 +49,10 @@ static constexpr int RoleFilePath = Qt::UserRole + 1;
 static constexpr int RoleLocked   = Qt::UserRole + 2;
 static constexpr int RolePending  = Qt::UserRole + 3;
 static constexpr int RoleTitle    = Qt::UserRole + 4;
+static constexpr int RoleLinked   = Qt::UserRole + 5;
 
-// Plugin::GetFileName() splits on '/' only, so on Windows it hands back the whole path. Everything
-// that keys on a file name (plugins.selected, PluginManager::MountPlugins) goes through the path's
-// filename() instead, so do the same here or nothing matches.
 static QString FileNameOf(const Plugin::Properties& props) {
-    return QString::fromStdString(props.FilePath.filename().string());
+    return QString::fromStdString(props.FileName);
 }
 
 // plugins.selected is an array whose order is the mount order, so it has to be read by index,
@@ -171,6 +169,8 @@ void PluginListWidget::AddPlugin(const Plugin::Properties& props, bool locked) {
         title = fileName;
     if (!props.Version.empty())
         title += QString(" (%1)").arg(QString::fromStdString(props.Version));
+    if (props.IsLinked)
+        title += " [linked]";
 
     QString authors;
     for (const std::string& author : props.Authors) {
@@ -215,6 +215,7 @@ void PluginListWidget::AddPlugin(const Plugin::Properties& props, bool locked) {
     item->setData(RoleLocked, locked);
     item->setData(RolePending, hasPending);
     item->setData(RoleTitle, title);
+    item->setData(RoleLinked, props.IsLinked);
     // On a second line, so the narrow Selected list doesn't cut it off.
     if (hasPending)
         title += "\nNew permissions to accept";
@@ -281,11 +282,14 @@ QStringList PluginListWidget::ReadSavedSelection() {
     return ReadSelectionFromRegistry();
 }
 
+bool PluginListWidget::IsItemLinked(const QListWidgetItem* item) {
+    return item != nullptr && item->data(RoleLinked).toBool();
+}
+
 bool PluginListWidget::HasPendingPermissions(const QListWidgetItem* item) {
     return item != nullptr && item->data(RolePending).toBool();
 }
 
-// A plugin is either a .zip archive or a directory holding a manifest.luau, so both are droppable.
 static QStringList ExtractPluginPaths(const QMimeData* mime) {
     QStringList paths;
     if (mime == nullptr || !mime->hasUrls())
@@ -295,7 +299,7 @@ static QStringList ExtractPluginPaths(const QMimeData* mime) {
             continue;
         QString path = url.toLocalFile();
         QFileInfo info(path);
-        if (info.isDir() || path.endsWith(".zip", Qt::CaseInsensitive))
+        if (info.isDir() || path.endsWith(".zip", Qt::CaseInsensitive) || path.endsWith(".nwp", Qt::CaseInsensitive))
             paths << path;
     }
     return paths;

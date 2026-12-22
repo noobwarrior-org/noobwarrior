@@ -405,7 +405,11 @@ int LuaState::Open() {
     signalListenerType["Disconnect"] = &LuaSignalListener::Disconnect;
 
     auto signalType = new_usertype<LuaSignal>("Signal", sol::constructors<LuaSignal()>());
-    signalType["Connect"] = &LuaSignal::Connect;
+    signalType["Connect"] = [this](LuaSignal &signal, sol::this_state state, sol::this_environment env, sol::protected_function func) {
+        LuaSignalListener listener = signal.Connect(env, std::move(func));
+        OnPluginRelease(state, [listener]() mutable { listener.Disconnect(); });
+        return listener;
+    };
     signalType["Fire"] = &LuaSignal::LuaFire;
 
     sol::table regLib = create_table();
@@ -771,8 +775,7 @@ int LuaState::Open() {
                                                  sol::protected_function callback) {
         if (!mAsyncGate || !mAsyncGate->Alive.load(std::memory_order_acquire))
             return;
-        const uint64_t cbId = mNextCallbackId++;
-        mPendingCallbacks.emplace(cbId, std::move(callback));
+        const uint64_t cbId = AddPendingCallback(std::move(callback));
         auto gate = mAsyncGate;
         {
             std::lock_guard lock(gate->Mutex);
@@ -792,7 +795,7 @@ int LuaState::Open() {
                         auto it = mPendingCallbacks.find(cbId);
                         if (it == mPendingCallbacks.end())
                             return;
-                        sol::protected_function cb = std::move(it->second);
+                        sol::protected_function cb = std::move(it->second.Function);
                         mPendingCallbacks.erase(it);
                         SqlDb::Response res = SqlDb::Response::Failed;
                         if (!token.expired() && !dbPtr->Fail() && blob->has_value()) {
@@ -802,6 +805,8 @@ int LuaState::Open() {
                             if (res == SqlDb::Response::Success)
                                 dbPtr->MarkDirty();
                         }
+                        if (!cb.valid())
+                            return;
                         sol::protected_function_result result = cb(res);
                         if (!result.valid()) {
                             sol::error err = result;
@@ -1042,9 +1047,14 @@ int LuaState::Open() {
     auto srvType = new_usertype<HttpServer>("HttpServer", sol::no_constructor);
     srvType["new"] = [this](sol::this_state state, sol::optional<std::string> logName) {
         RequirePermission(state, CallingLuaEnv(state), Permission::NetServer, "HttpServer.new");
-        if (logName && !logName->empty())
-            return std::make_unique<HttpServer>(mCore, *logName);
-        else return std::make_unique<HttpServer>(mCore);
+        auto server = logName && !logName->empty() ? std::make_unique<HttpServer>(mCore, *logName) : std::make_unique<HttpServer>(mCore);
+        OnPluginRelease(state, [raw = server.get(), alive = server->GetLifetimeToken()] {
+            if (alive.expired())
+                return;
+            raw->Stop();
+            raw->StopSecure();
+        });
+        return server;
     };
     srvType["Start"] = [this](sol::this_state state, HttpServer &srv, int port) {
         RequirePermission(state, CallingLuaEnv(state), Permission::NetServer, "HttpServer.Start");
@@ -1063,10 +1073,8 @@ int LuaState::Open() {
         return srv.StopSecure();
     };
     srvType["GetVfs"] = &HttpServer::GetVfs;
-    srvType["MountVolume"] = [this](sol::this_state state, HttpServer& self, std::string root, std::string realPath) -> void {
-        lua_State* L = state;
+    static constexpr auto resolveVolume = [](lua_State *L, const std::string &path) {
         sol::table callerEnv = CallingLuaEnv(L);
-
         UrlContext ctx {};
         LuaScript* callingScript = callerEnv.valid() ? callerEnv["script"].get_or<LuaScript*>(nullptr) : nullptr;
         if (callingScript != nullptr) {
@@ -1077,18 +1085,25 @@ int LuaState::Open() {
                 .DefaultHostName = callingScriptUrl.GetHostName(),
             };
         }
-
-        Url volume(realPath, ctx);
+        return Url(path, ctx);
+    };
+    srvType["MountVolume"] = [this](sol::this_state state, HttpServer& self, std::string root, std::string realPath) -> void {
+        lua_State* L = state;
+        Url volume = resolveVolume(L, realPath);
         RequireUrlAccess(L, volume, "HttpServer:MountVolume");
         VirtualFileSystem::Response res = self.MountVolume(root, volume);
         if (res != VirtualFileSystem::Response::Success) {
             luaL_error(L, "failed to mount volume");
         }
+        OnPluginRelease(L, [server = &self, alive = self.GetLifetimeToken(), root, volume] {
+            if (!alive.expired())
+                server->UnmountVolume(root, volume);
+        });
     };
     srvType["UnmountVolume"] = [this](sol::this_state state, HttpServer& self, std::string root, std::string realPath) -> void {
         RequirePermission(state, CallingLuaEnv(state), Permission::NetServer, "HttpServer.UnmountVolume");
         lua_State* L = state;
-        VirtualFileSystem::Response res = self.UnmountVolume(root, Url(realPath));
+        VirtualFileSystem::Response res = self.UnmountVolume(root, resolveVolume(L, realPath));
         if (res != VirtualFileSystem::Response::Success) {
             luaL_error(L, "failed to unmount volume");
         }
@@ -1110,7 +1125,11 @@ int LuaState::Open() {
     });
     srvType["AddHandler"] = [this](sol::this_state state, HttpServer &srv, std::string route, sol::protected_function callback) {
         RequirePermission(state, CallingLuaEnv(state), Permission::NetServer, "HttpServer.AddHandler");
-        srv.AddLuaRouteHandler(std::move(route), std::move(callback));
+        const uint64_t id = srv.AddLuaRouteHandler(std::move(route), std::move(callback));
+        OnPluginRelease(state, [server = &srv, alive = srv.GetLifetimeToken(), id] {
+            if (!alive.expired())
+                server->RemoveLuaRouteHandler(id);
+        });
     };
     srvType["RegisterWasmProxySession"] = [this](sol::this_state state, HttpServer &srv, const std::string &host, uint16_t port,
                                              sol::optional<std::string> cookie) {
@@ -1194,6 +1213,10 @@ int LuaState::Open() {
                                         sol::optional<std::string> permission) {
         RequirePermission(state, CallingLuaEnv(state), Permission::NoobShell, "Console.RegisterCommand");
         auto cmd = std::make_unique<FuncCommand>(func);
+        OnPluginRelease(state, [target = &console, alive = console.GetLifetimeToken(), name, command = cmd.get()] {
+            if (!alive.expired())
+                target->UnregisterCommand(name, command);
+        });
         console.RegisterCommand(name, std::move(cmd), desc, permission.value_or(""));
     };
 
@@ -1265,8 +1288,7 @@ int LuaState::Open() {
                                                      sol::protected_function callback) {
         if (!mAsyncGate || !mAsyncGate->Alive.load(std::memory_order_acquire))
             return;
-        const uint64_t id = mNextCallbackId++;
-        mPendingCallbacks.emplace(id, std::move(callback));
+        const uint64_t id = AddPendingCallback(std::move(callback));
         auto gate = mAsyncGate;
         {
             std::lock_guard lock(gate->Mutex);
@@ -1287,8 +1309,10 @@ int LuaState::Open() {
                         auto it = mPendingCallbacks.find(id);
                         if (it == mPendingCallbacks.end())
                             return;
-                        sol::protected_function cb = std::move(it->second);
+                        sol::protected_function cb = std::move(it->second.Function);
                         mPendingCallbacks.erase(it);
+                        if (!cb.valid())
+                            return;
                         sol::protected_function_result r = cb(buildResponse(*resPtr));
                         if (!r.valid()) {
                             sol::error err = r;
@@ -1986,8 +2010,7 @@ int LuaState::Open() {
         coreLib.set_function("StripWorkshopDatabaseAsync", [this](const std::string &fileUrl, sol::protected_function callback) {
             if (!mAsyncGate || !mAsyncGate->Alive.load(std::memory_order_acquire))
                 return;
-            const uint64_t cbId = mNextCallbackId++;
-            mPendingCallbacks.emplace(cbId, std::move(callback));
+            const uint64_t cbId = AddPendingCallback(std::move(callback));
             auto gate = mAsyncGate;
             {
                 std::lock_guard lock(gate->Mutex);
@@ -2004,8 +2027,10 @@ int LuaState::Open() {
                             auto it = mPendingCallbacks.find(cbId);
                             if (it == mPendingCallbacks.end())
                                 return;
-                            sol::protected_function cb = std::move(it->second);
+                            sol::protected_function cb = std::move(it->second.Function);
                             mPendingCallbacks.erase(it);
+                            if (!cb.valid())
+                                return;
                             sol::state_view lua(cb.lua_state());
                             sol::table removed = lua.create_table();
                             for (const std::string &line : result->Removed)
@@ -2165,7 +2190,13 @@ int LuaState::Open() {
         EmailSender::Callback done;
         if (callback.has_value() && callback->valid()) {
             auto fn = std::make_shared<sol::protected_function>(*callback);
+            OnPluginRelease(state, [weak = std::weak_ptr(fn)] {
+                if (auto pending = weak.lock())
+                    *pending = sol::protected_function();
+            });
             done = [this, fn](bool ok, const std::string &error) {
+                if (!fn->valid())
+                    return;
                 sol::protected_function_result res = (*fn)(ok, error);
                 if (!res.valid()) {
                     sol::error err = res;
@@ -2358,9 +2389,9 @@ int LuaState::Open() {
                 permissions.add(lua.create_table_with("Name", info.Name, "Dangerous", info.Dangerous,
                     "Accepted", isAccepted, "Pending", isPending));
             }
-            sol::table entry = lua.create_table_with("FileName", props.FilePath.filename().string(), "Identifier", props.Identifier,
+            sol::table entry = lua.create_table_with("FileName", props.FileName, "Identifier", props.Identifier,
                 "Title", props.Title, "Version", props.Version, "Description", props.Description,
-                "Privileged", props.IsPrivileged, "Mounted", plugins->IsPluginMounted(props.Identifier),
+                "Privileged", props.IsPrivileged, "Linked", props.IsLinked, "Mounted", plugins->IsPluginMounted(props.Identifier),
                 "HasIcon", !props.IconData.empty());
             entry["Authors"] = authors;
             entry["Permissions"] = permissions;
@@ -2371,7 +2402,7 @@ int LuaState::Open() {
     });
     coreLib.set_function("GetPluginIcon", [this, bytesToString](const std::string &fileName) -> std::string {
         for (const Plugin::Properties &props : mCore->GetPluginManager()->GetAllPluginProperties()) {
-            if (props.FilePath.filename().string() == fileName)
+            if (props.FileName == fileName)
                 return bytesToString(props.IconData);
         }
         return "";
@@ -2383,7 +2414,7 @@ int LuaState::Open() {
     coreLib.set_function("SetPluginSelected", [this](const std::string &fileName, bool selected) -> bool {
         PluginManager *plugins = mCore->GetPluginManager();
         for (const Plugin::Properties &props : plugins->GetPluginProperties()) {
-            if (props.FilePath.filename().string() == fileName) {
+            if (props.FileName == fileName) {
                 plugins->SetPluginSelected(fileName, selected);
                 return true;
             }
@@ -3105,6 +3136,68 @@ static sol::table CallingLuaEnv(lua_State *L) {
         return env;
     }
     return sol::table();
+}
+
+Plugin *LuaState::GetResponsiblePlugin(lua_State *L) {
+    Plugin *builtIn = nullptr;
+    Plugin *user = nullptr;
+    for (int level = 0; ; level++) {
+        lua_Debug ar {};
+#if defined(LUA_UTAG_LIMIT)
+        if (lua_getinfo(L, level, "sf", &ar) == 0)
+            break;
+#else
+        if (lua_getstack(L, level, &ar) == 0 || lua_getinfo(L, "Sf", &ar) == 0)
+            break;
+#endif
+        if (ar.what == nullptr || std::strcmp(ar.what, "C") != 0) {
+            lua_getfenv(L, -1);
+            if (lua_istable(L, -1)) {
+                if (Plugin *owner = GetEnvOwner(sol::table(L, -1)).Owner)
+                    (owner->IsPrivileged() ? builtIn : user) = owner;
+            }
+            lua_pop(L, 1);
+        }
+        lua_pop(L, 1);
+    }
+    return user != nullptr ? user : builtIn;
+}
+
+void LuaState::OnPluginRelease(lua_State *L, std::function<void()> cleanup) {
+    if (Plugin *plugin = GetResponsiblePlugin(L))
+        mPluginCleanups[plugin].push_back(std::move(cleanup));
+}
+
+uint64_t LuaState::AddPendingCallback(sol::protected_function callback) {
+    const uint64_t id = mNextCallbackId++;
+    Plugin *owner = GetResponsiblePlugin(callback.lua_state());
+    mPendingCallbacks.emplace(id, PendingCallback { std::move(callback), owner });
+    return id;
+}
+
+void LuaState::ReleasePlugin(Plugin *plugin) {
+    // Newest first, so a server stops before the PreStop and PostStop listeners connected to it go.
+    for (auto it = mPluginCleanups.find(plugin); it != mPluginCleanups.end(); it = mPluginCleanups.find(plugin)) {
+        const std::vector<std::function<void()>> cleanups = std::move(it->second);
+        mPluginCleanups.erase(it);
+        for (auto cleanup = cleanups.rbegin(); cleanup != cleanups.rend(); ++cleanup)
+            (*cleanup)();
+    }
+    // The entries stay, because the work behind some of them still has to finish.
+    for (auto &[id, callback] : mPendingCallbacks) {
+        if (callback.Owner == plugin)
+            callback = {};
+    }
+}
+
+void LuaState::DropModules(const std::string &pluginIdentifier) {
+    std::erase_if(mCachedModules, [&](const auto &entry) {
+        Url &url = entry.second->GetUrl();
+        if (url.GetProtocol() != ProtocolType::Plugin || url.GetHostName() != pluginIdentifier)
+            return false;
+        entry.second->Detach();
+        return true;
+    });
 }
 
 void LuaState::RequirePermission(lua_State *L, const sol::table &env, Permission perm, std::string_view api) {

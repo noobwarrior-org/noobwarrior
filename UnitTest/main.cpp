@@ -554,6 +554,154 @@ TEST(LuaPermission, ManifestRunsInEmptyEnvAndUnmountedTagIsIgnored) {
     std::filesystem::remove_all(sCore->GetUserDataDir() / NW_PATH_PLUGINDATA / "empty-env@example.org");
 }
 
+namespace {
+// Writes throwaway plugins, and puts the registry back when it's done.
+class PluginLifecycle : public ::testing::Test {
+protected:
+    void SetUp() override {
+        ASSERT_NE(sCore, nullptr);
+        mPlugins = sCore->GetPluginManager();
+        mDir = std::filesystem::temp_directory_path() / (std::string("nw_life_") + ::testing::UnitTest::GetInstance()->current_test_info()->name());
+        std::filesystem::remove_all(mDir);
+    }
+    void TearDown() override {
+        for (const char *id : { "life-user@example.org", "life-lib@example.org" }) {
+            if (Plugin *plugin = mPlugins->GetPluginFromIdentifier(id))
+                mPlugins->Unmount(plugin);
+            std::filesystem::remove_all(sCore->GetUserDataDir() / NW_PATH_PLUGINDATA / id);
+        }
+        for (const char *key : { "plugins.accepted_permissions", "plugins.linked", "plugins.selected" })
+            sCore->GetRegistry()->SetKeyValue(key, sol::lua_nil);
+        std::error_code ec;
+        std::filesystem::remove_all(mDir, ec);
+    }
+    std::filesystem::path Write(const std::string &name, const std::string &manifest, const std::string &main = "") {
+        std::filesystem::create_directories(mDir / name);
+        std::ofstream(mDir / name / "manifest.luau") << "return { identifier = 'life-" << name << "@example.org', title = 'T', autorun = { 'main.luau' }, " << manifest << " }";
+        std::ofstream(mDir / name / "main.luau") << main;
+        return mDir / name;
+    }
+    sol::object Global(const std::string &name) {
+        return (*sCore->GetLuaState())[name];
+    }
+
+    PluginManager *mPlugins { nullptr };
+    std::filesystem::path mDir;
+};
+}
+
+TEST_F(PluginLifecycle, UnmountingRemovesWhatThePluginSetUp) {
+    LuaState &state = *sCore->GetLuaState();
+    HttpServer server(sCore, "LifeServer");
+    state["LIFE_SERVER"] = &server;
+    state["LIFE_SIGNAL"] = std::make_shared<LuaSignal>();
+    const auto path = Write("user", "permissions = { 'NetServer' }", R"(
+        _G.LIFE_COUNT = 0
+        local module = require("plugin://life-user@example.org/module.luau")
+        _G.LIFE_MODULE = module
+        LIFE_SIGNAL:Connect(function() _G.LIFE_COUNT += 1 end)
+        LIFE_SERVER.OnRequest:Connect(function() end)
+        LIFE_SERVER:MountVolume("/", "/static")
+        _G.LIFE_LATE = function() print("still safe to call") return plugin == nil and script == nil end
+    )");
+    std::filesystem::create_directories(path / "static");
+    std::ofstream(path / "static" / "file.txt") << "hi";
+    std::ofstream(path / "module.luau") << "return { Version = 1 }";
+
+    std::string error;
+    ASSERT_TRUE(mPlugins->Load(path, &error)) << error;
+    RUN_LUA("LIFE_SIGNAL:Fire() return LIFE_COUNT")
+    EXPECT_EQ(lua.GetLastResult().as<int>(), 1);
+    EXPECT_TRUE(server.GetVfs()->EntryExists("/file.txt"));
+
+    mPlugins->Unmount(mPlugins->GetPluginFromIdentifier("life-user@example.org"));
+    {
+        RUN_LUA("LIFE_SIGNAL:Fire() return LIFE_COUNT")
+        EXPECT_EQ(lua.GetLastResult().as<int>(), 1);
+    }
+    {
+        RUN_LUA("return LIFE_LATE()")
+        EXPECT_TRUE(lua.GetLastResult().as<bool>());
+    }
+    EXPECT_FALSE(server.GetVfs()->EntryExists("/file.txt"));
+
+    std::ofstream(path / "module.luau") << "return { Version = 2 }";
+    ASSERT_TRUE(mPlugins->Load(path, &error)) << error;
+    EXPECT_EQ(Global("LIFE_MODULE").as<sol::table>()["Version"].get<int>(), 2) << "the old module was still cached";
+    mPlugins->Unmount(mPlugins->GetPluginFromIdentifier("life-user@example.org"));
+    state["LIFE_SERVER"] = sol::lua_nil;
+    state["LIFE_SIGNAL"] = sol::lua_nil;
+}
+
+TEST_F(PluginLifecycle, DependenciesAreRequiredAndReloadTogether) {
+    const auto lib = Write("lib", "version = 'v1.1'", "_G.LIFE_LOG = (_G.LIFE_LOG or '') .. 'lib '");
+    const auto user = Write("user", "dependencies = { { identifier = 'life-lib@example.org', min_version = 'v1.1' } }", "_G.LIFE_LOG = _G.LIFE_LOG .. 'user '");
+    std::string error;
+    EXPECT_FALSE(mPlugins->Load(user, &error));
+    EXPECT_NE(error.find("life-lib@example.org"), std::string::npos) << error;
+
+    error.clear();
+    ASSERT_TRUE(mPlugins->Load(lib, &error)) << error;
+    ASSERT_TRUE(mPlugins->Load(user, &error)) << error;
+    Plugin *mounted = mPlugins->GetPluginFromIdentifier("life-lib@example.org");
+    ASSERT_EQ(mPlugins->GetDependents("life-lib@example.org").size(), 1u);
+    ASSERT_TRUE(mPlugins->Reload(mounted, &error)) << error;
+    EXPECT_EQ(Global("LIFE_LOG").as<std::string>(), "lib user lib user ");
+
+    // A broken manifest leaves the running copy alone.
+    std::ofstream(lib / "manifest.luau") << "return {";
+    EXPECT_FALSE(mPlugins->Reload(mPlugins->GetPluginFromIdentifier("life-lib@example.org"), &error));
+    EXPECT_TRUE(mPlugins->IsPluginMounted("life-lib@example.org"));
+    EXPECT_TRUE(mPlugins->IsPluginMounted("life-user@example.org"));
+}
+
+TEST_F(PluginLifecycle, SelectedPluginsLoadAfterWhatTheyNeed) {
+    const auto lib = Write("lib", "");
+    const auto user = Write("user", "dependencies = { 'life-lib@example.org' }");
+    for (const auto &path : { user, lib }) {
+        ASSERT_TRUE(mPlugins->LinkPlugin(path));
+        EXPECT_TRUE(mPlugins->IsPluginLinked(path));
+        mPlugins->SetPluginSelected(mPlugins->GetSelectionName(path), true);
+    }
+    mPlugins->MountPlugins();
+    EXPECT_TRUE(mPlugins->IsPluginMounted("life-user@example.org"));
+
+    mPlugins->UnlinkPlugin(lib);
+    EXPECT_FALSE(mPlugins->IsPluginLinked(lib));
+    EXPECT_EQ(sCore->GetRegistry()->GetKeyValue<sol::table>("plugins.selected")->size(), 1u);
+}
+
+TEST_F(PluginLifecycle, AFolderNamedPrivPluginsIsNotBuiltIn) {
+    const auto path = Write("priv-plugins/user", "permissions = { 'Database' }");
+    std::ofstream(path / "manifest.luau") << "return { identifier = 'life-user@example.org', title = 'T' }";
+    EXPECT_FALSE(Plugin(path, sCore).IsPrivileged());
+}
+
+TEST_F(PluginLifecycle, WritableDatabasesFollowTheirVersion) {
+    const auto path = Write("user", "databases = { { url = 'game.nwdb', required = true, writable = true } }");
+    { EmuDb db((path / "game.nwdb").string(), true); ASSERT_FALSE(db.Fail()); }
+    std::string error;
+    ASSERT_TRUE(mPlugins->Load(path, &error)) << error;
+    const std::string url = "plugin://life-user@example.org/game.nwdb";
+    EmuDb *mounted = sCore->GetEmuDbManager()->GetDbFromSourceUrl(url);
+    ASSERT_NE(mounted, nullptr);
+    mounted->SetTitle("Player's own");
+
+    std::filesystem::create_directories(path / "steps");
+    std::ofstream(path / "steps" / "2.sql") << "CREATE TABLE Coins (UserId INTEGER);";
+    std::ofstream(path / "manifest.luau") << "return { identifier = 'life-user@example.org', title = 'T', databases = { { url = 'game.nwdb', required = true, writable = true, version = 2, migrations = 'steps' } } }";
+    ASSERT_TRUE(mPlugins->Reload(mPlugins->GetPluginFromIdentifier("life-user@example.org"), &error)) << error;
+    mounted = sCore->GetEmuDbManager()->GetDbFromSourceUrl(url);
+    ASSERT_NE(mounted, nullptr);
+    EXPECT_EQ(mounted->GetTitle(), "Player's own");
+    bool failed = false;
+    mounted->Query("SELECT * FROM Coins;", &failed);
+    EXPECT_FALSE(failed);
+
+    mPlugins->Unmount(mPlugins->GetPluginFromIdentifier("life-user@example.org"));
+    EXPECT_EQ(sCore->GetEmuDbManager()->GetDbFromSourceUrl(url), nullptr);
+}
+
 TEST(Lua, LhpEchoesLongBracketsVerbatim) {
     RUN_LUA("return lhp.Render(\"a]]b[=====[c]=====]d]\")")
     EXPECT_EQ("a]]b[=====[c]=====]d]", lua.GetLastResult().as<std::string>());
@@ -3180,8 +3328,13 @@ TEST(McpServer, LuauGlobalPermissionsAndLifecycle) {
     EXPECT_TRUE(mcp->HasTool("server_status"));
 
     // Verify overlay plugin's live in-game MCP bridge compiles and registers its tools cleanly
-    const std::filesystem::path overlayDir = std::filesystem::current_path() / "AppDistribution" / "priv-plugins" / "overlay";
-    if (std::filesystem::is_directory(overlayDir)) {
+    const std::filesystem::path overlaySource = std::filesystem::current_path() / "AppDistribution" / "priv-plugins" / "overlay";
+    if (std::filesystem::is_directory(overlaySource)) {
+        // Only a plugin in the install folder's priv-plugins is built in.
+        const std::filesystem::path overlayDir = sCore->GetInstallDataDir() / NW_PATH_PRIVILEGED_PLUGINS / "overlay";
+        std::filesystem::remove_all(overlayDir);
+        std::filesystem::create_directories(overlayDir.parent_path());
+        std::filesystem::copy(overlaySource, overlayDir, std::filesystem::copy_options::recursive);
         ASSERT_EQ(pm->Mount(overlayDir), Plugin::Response::Success);
         Plugin *overlayPlugin = pm->GetPluginFromIdentifier("overlay@noobwarrior.org");
         ASSERT_NE(overlayPlugin, nullptr);
@@ -3212,6 +3365,7 @@ TEST(McpServer, LuauGlobalPermissionsAndLifecycle) {
         pm->Unmount(overlayPlugin);
         EXPECT_FALSE(mcp->HasTool("game_list_live_servers"));
         EXPECT_FALSE(mcp->HasTool("game_eval_luau"));
+        std::filesystem::remove_all(overlayDir, ec);
     }
 
     std::filesystem::remove_all(baseDir, ec);

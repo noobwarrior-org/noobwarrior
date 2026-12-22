@@ -70,7 +70,10 @@ public:
 
     bool        IsRunning();
     void        SetRequestHandler(const char *uri, Handler *handler, void *userdata = nullptr);
-    void        AddLuaRouteHandler(std::string route, sol::protected_function callback);
+    // Returns an id for RemoveLuaRouteHandler.
+    uint64_t    AddLuaRouteHandler(std::string route, sol::protected_function callback);
+    void        RemoveLuaRouteHandler(uint64_t id);
+    std::weak_ptr<void> GetLifetimeToken() const { return mLifetime; }
     
     const std::map<std::string, std::string>& GetRouteParams() const;
     std::string GetRouteParam(const std::string &name) const;
@@ -126,11 +129,21 @@ protected:
     // Set by RootHandler when a :param route matches, read back via GetRouteParam(s).
     std::map<std::string, std::string> mRouteParams;
 
+    struct MountedVolume {
+        std::string root;
+        std::string url;
+        VirtualFileSystem *vfs;
+    };
+    std::vector<MountedVolume> mVolumes;
+    std::shared_ptr<void> mLifetime { std::make_shared<char>() };
+
     struct LuaRouteHandler {
+        uint64_t id;
         std::string route;
         sol::protected_function callback;
     };
     std::vector<LuaRouteHandler> mLuaRouteHandlers;
+    uint64_t mNextRouteHandlerId { 1 };
 
     ////////////// Signals ////////////////
     LuaSignal mPreStartSignal;

@@ -341,10 +341,26 @@ void PluginDialog::OnContextMenuRequested(const QPoint& pos) {
         });
         menu.addSeparator();
     }
-    QAction* deleteAction = menu.addAction(FluentIcon("delete"), "Delete");
-    connect(deleteAction, &QAction::triggered, this, [this, items]() {
-        DeletePlugins(items);
-    });
+    // Deleting a linked plugin would delete the folder someone is working in.
+    QList<QListWidgetItem*> linkedItems;
+    std::copy_if(items.begin(), items.end(), std::back_inserter(linkedItems), &PluginListWidget::IsItemLinked);
+    if (!linkedItems.isEmpty()) {
+        QAction* unlinkAction = menu.addAction(FluentIcon("dismiss"), "Unlink");
+        unlinkAction->setToolTip("Removes it from this list. Its files stay where they are.");
+        connect(unlinkAction, &QAction::triggered, this, [this, linkedItems]() {
+            for (QListWidgetItem* item : linkedItems) {
+                mSelection.removeAll(PluginListWidget::GetItemFileName(item));
+                gApp->GetCore()->GetPluginManager()->UnlinkPlugin(PluginListWidget::GetItemFilePath(item).toStdString());
+            }
+            gApp->GetCore()->GetRegistry()->Save();
+            RefreshLists();
+        });
+    } else {
+        QAction* deleteAction = menu.addAction(FluentIcon("delete"), "Delete");
+        connect(deleteAction, &QAction::triggered, this, [this, items]() {
+            DeletePlugins(items);
+        });
+    }
     menu.exec(list->viewport()->mapToGlobal(pos));
 }
 
@@ -368,7 +384,7 @@ void PluginDialog::DeletePlugins(const QList<QListWidgetItem*>& items) {
     mDirty = true;
     for (auto* item : items) {
         std::filesystem::path path(PluginListWidget::GetItemFilePath(item).toStdString());
-        if (path.empty())
+        if (path.empty() || PluginListWidget::IsItemLinked(item))
             continue;
 
         mSelection.removeAll(PluginListWidget::GetItemFileName(item));

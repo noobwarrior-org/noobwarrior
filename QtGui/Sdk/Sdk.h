@@ -46,6 +46,7 @@ class EmuDbProject;
 class ItemBrowserWidget;
 class OutputDockWidget;
 class PluginOutlinerWidget;
+class ProblemsDockWidget;
 class ShellDockWidget;
 class RobloxFilePreviewController;
 class Sdk : public QMainWindow {
@@ -80,6 +81,8 @@ public:
      * @brief Refreshes all widgets that may have dirty data in them
      */
     void Refresh(bool refreshOverviewStats = false);
+    void RefreshProblems();
+    void ShowProblems();
 
     Project* GetFocusedProject();
     Project* GetProjectFromPath(const std::filesystem::path &path);
@@ -94,6 +97,7 @@ public:
 
     QAction* GetNewProjectAction();
     QAction* GetOpenProjectAction();
+    QAction* GetOpenPluginFolderAction();
     QAction* GetBackupAction();
 
     static QStringList GetRecentProjects();
@@ -155,6 +159,7 @@ private:
     QAction* mPreviewDockViewAction;
     QAction* mOutputViewAction { nullptr };
     QAction* mShellViewAction { nullptr };
+    QAction* mProblemsViewAction { nullptr };
 
     QAction* mOpenPreviewAction;
     QAction* mSavePreviewAction;
@@ -176,7 +181,7 @@ private:
     //////////////////// Tool Bars ////////////////////
     QToolBar *mStandardToolBar;
     QToolBar *mViewToolBar;
-    QToolBar *mInsertToolBar;
+    QToolBar *mInsertToolBar { nullptr };
     QToolBar *mPluginToolBar { nullptr };
 
     //////////////////// Tabs ////////////////////
@@ -190,6 +195,7 @@ private:
     FileManagerWidget *mFileManager;
     OutputDockWidget *mOutputDock { nullptr };
     ShellDockWidget *mShellDock { nullptr };
+    ProblemsDockWidget *mProblemsDock { nullptr };
     RobloxFilePreviewController *mStudioPreview { nullptr };
 
     QToolButton *mMcpStatusButton { nullptr };

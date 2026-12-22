@@ -438,7 +438,8 @@ bool ApplyPreviewProperty(Roblox::Instance *inst, const std::string &propName,
 }
 }
 
-bool Sdk::OpenProjectFromPath(const std::filesystem::path &path, OpenDbMode mode, std::string *errorOut) {
+bool Sdk::OpenProjectFromPath(const std::filesystem::path &requestedPath, OpenDbMode mode, std::string *errorOut) {
+    const std::filesystem::path path = PluginManifest::ResolveProjectPath(requestedPath);
     auto fail = [&](std::string msg) {
         if (errorOut != nullptr)
             *errorOut = std::move(msg);
@@ -589,7 +590,7 @@ void Sdk::RegisterMcpTools() {
 
     mcp->RegisterTool({
         "sdk_open_project",
-        "Opens a .nwdb database or plugin project (directory, .zip, .nwp, .sqlar) in the noobWarrior SDK window without modal prompts.",
+        "Opens a .nwdb database or plugin project (directory, manifest.luau, .zip, .nwp, .sqlar) in the noobWarrior SDK window without modal prompts.",
         {
             { "type", "object" },
             { "properties", {

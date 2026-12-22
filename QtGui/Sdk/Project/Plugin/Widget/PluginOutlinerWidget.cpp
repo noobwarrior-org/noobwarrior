@@ -26,6 +26,7 @@
 #include "../../../../Style/FluentIcon.h"
 #include "Sdk/Sdk.h"
 
+#include <NoobWarrior/EmuDb/EmuDb.h>
 #include <NoobWarrior/FileSystem/ArchiveDbFileSystem.h>
 #include <NoobWarrior/FileSystem/StdFileSystem.h>
 
@@ -40,6 +41,8 @@
 #include <QMenu>
 #include <QMessageBox>
 #include <QMimeData>
+#include <QRegularExpression>
+#include <QTemporaryDir>
 #include <QUrl>
 #include <QVBoxLayout>
 
@@ -843,14 +846,17 @@ void PluginOutlinerWidget::LocateActiveFile() {
     PluginProject *project = GetFocusedPlugin();
     if (project == nullptr)
         return;
-    const QString activePath = project->GetActiveFilePath();
-    if (activePath.isEmpty())
-        return;
+    SelectPath(project->GetActiveFilePath());
+}
+
+bool PluginOutlinerWidget::SelectPath(const QString &vfsPath) {
+    if (vfsPath.isEmpty())
+        return false;
 
     std::function<QTreeWidgetItem*(QTreeWidgetItem*)> findItem = [&](QTreeWidgetItem *item) -> QTreeWidgetItem* {
         if (item == nullptr)
             return nullptr;
-        if (item->data(0, kVfsPathRole).toString() == activePath)
+        if (item->data(0, kVfsPathRole).toString() == vfsPath)
             return item;
         for (int i = 0; i < item->childCount(); ++i) {
             if (QTreeWidgetItem *found = findItem(item->child(i)))
@@ -865,9 +871,10 @@ void PluginOutlinerWidget::LocateActiveFile() {
                 p->setExpanded(true);
             mTree->setCurrentItem(found);
             mTree->scrollToItem(found);
-            return;
+            return true;
         }
     }
+    return false;
 }
 
 QIcon PluginOutlinerWidget::IconForFile(const std::string &vfsPath, bool dataModelMode) const {
@@ -964,6 +971,9 @@ void PluginOutlinerWidget::ShowNewMenu(const QPoint &globalPos) {
     QAction *importFiles = menu.addAction(FluentIcon("arrow_import"), "Import File(s)...");
     connect(importFiles, &QAction::triggered, this, [this, targetDir]() { DoImportFiles(targetDir); });
 
+    QAction *newDb = menu.addAction(FluentIcon("database"), "New Database...");
+    connect(newDb, &QAction::triggered, this, &PluginOutlinerWidget::DoNewDatabase);
+
     QAction *importDb = menu.addAction(FluentIcon("database"), "Import Database (.nwdb)...");
     connect(importDb, &QAction::triggered, this, &PluginOutlinerWidget::DoImportDatabase);
 
@@ -1016,7 +1026,9 @@ void PluginOutlinerWidget::ShowContextMenu(const QPoint &pos) {
             QAction *act = menu.addAction(FluentIcon("folder_add"), "Add DataModel Folder...");
             connect(act, &QAction::triggered, this, &PluginOutlinerWidget::DoAddDataModelMount);
         } else if (kind == NodeKind::SectionDatabases) {
-            QAction *act = menu.addAction(FluentIcon("database"), "Import Database (.nwdb)...");
+            QAction *newDb = menu.addAction(FluentIcon("document_add"), "New Database...");
+            connect(newDb, &QAction::triggered, this, &PluginOutlinerWidget::DoNewDatabase);
+            QAction *act = menu.addAction(FluentIcon("arrow_import"), "Import Database (.nwdb)...");
             connect(act, &QAction::triggered, this, &PluginOutlinerWidget::DoImportDatabase);
         } else {
             QMenu *newMenu = menu.addMenu(FluentIcon("document_add"), "New");
@@ -1291,6 +1303,54 @@ void PluginOutlinerWidget::DoImportFiles(const std::string &targetDir) {
     project->ImportLocalFiles(files, targetDir, this);
 }
 
+void PluginOutlinerWidget::DoNewDatabase() {
+    PluginProject *project = GetFocusedPlugin();
+    if (project == nullptr || !project->IsWritable())
+        return;
+
+    bool ok = false;
+    QString name = QInputDialog::getText(this, "New Database", "File name:", QLineEdit::Normal, "database.nwdb", &ok).trimmed();
+    if (!ok || name.isEmpty())
+        return;
+    if (!name.endsWith(".nwdb", Qt::CaseInsensitive))
+        name += ".nwdb";
+    const QString title = name.chopped(5);
+    if (title.isEmpty() || name.contains(QRegularExpression("[\\\\/:*?\"<>|]"))) {
+        QMessageBox::warning(this, "New Database", "That isn't a valid file name.");
+        return;
+    }
+
+    const std::string vfsPath = JoinPath("/databases", name.toStdString());
+    if (project->GetVfs()->EntryExists(vfsPath)) {
+        QMessageBox::warning(this, "New Database", QString("\"%1\" already exists.").arg(QString::fromStdString(vfsPath)));
+        return;
+    }
+
+    QTemporaryDir tempDir;
+    const std::filesystem::path tempPath = std::filesystem::path(tempDir.path().toStdString()) / "new.nwdb";
+    bool created = false;
+    if (tempDir.isValid()) {
+        EmuDb db(tempPath.string(), false);
+        if (!db.Fail()) {
+            db.SetTitle(title.toStdString());
+            if (std::optional<PluginManifest> manifest = PluginManifest::LoadFromVfs(project->GetVfs());
+                manifest && !manifest->Authors.empty())
+                db.SetAuthor(manifest->Authors.front());
+            created = db.WriteChangesToDisk() == SqlDb::Response::Success;
+        }
+    }
+    std::ifstream in(tempPath, std::ios::binary);
+    if (!created || !in.is_open()) {
+        QMessageBox::critical(this, "New Database", "Could not create the database.");
+        return;
+    }
+    const std::vector<unsigned char> bytes((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    in.close();
+
+    if (AddDatabase(project, vfsPath, bytes, "New Database"))
+        SelectPath(QString::fromStdString(vfsPath));
+}
+
 void PluginOutlinerWidget::DoImportDatabase() {
     PluginProject *project = GetFocusedPlugin();
     if (project == nullptr || !project->IsWritable())
@@ -1314,14 +1374,19 @@ void PluginOutlinerWidget::DoImportDatabase() {
             QString("\"%1\" already exists in this plugin. Replace it?").arg(QString::fromStdString(vfsPath)),
             QMessageBox::Yes | QMessageBox::No, QMessageBox::No) != QMessageBox::Yes)
         return;
+    AddDatabase(project, vfsPath, bytes, "Import Database");
+}
+
+bool PluginOutlinerWidget::AddDatabase(PluginProject *project, const std::string &vfsPath,
+                                       const std::vector<unsigned char> &bytes, const QString &label) {
     std::optional<PluginManifest> manifest = project->LoadManifestForEdit();
     if (!manifest)
-        return;
+        return false;
 
-    ChangeHistory::ScopedRecording recording(project->GetChangeHistory(), "Import Database");
-    if (!project->WriteFileRecorded(vfsPath, bytes, "Import Database")) {
-        QMessageBox::critical(this, "Import Database", "Failed to write database into the plugin.");
-        return;
+    ChangeHistory::ScopedRecording recording(project->GetChangeHistory(), label);
+    if (!project->WriteFileRecorded(vfsPath, bytes, label)) {
+        QMessageBox::critical(this, label, "Failed to write database into the plugin.");
+        return false;
     }
 
     bool found = false;
@@ -1331,10 +1396,11 @@ void PluginOutlinerWidget::DoImportDatabase() {
     }
     if (!found) {
         manifest->Databases.push_back({ vfsPath, false, false });
-        project->WriteManifest(*manifest, "Import Database");
+        project->WriteManifest(*manifest, label);
     }
     recording.Commit();
     project->NotifyStructureChanged();
+    return true;
 }
 
 void PluginOutlinerWidget::DoExportEntry(const std::string &vfsPath) {

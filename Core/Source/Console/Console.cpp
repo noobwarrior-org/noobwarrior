@@ -236,6 +236,15 @@ void Console::RegisterCommand(const std::string &name, std::unique_ptr<Command> 
     mPermissions[name] = permission;
 }
 
+void Console::UnregisterCommand(const std::string &name, const Command *command) {
+    const auto it = mCommands.find(name);
+    if (it == mCommands.end() || it->second.get() != command)
+        return;
+    mCommands.erase(it);
+    mDescriptions.erase(name);
+    mPermissions.erase(name);
+}
+
 void Console::RegisterAlias(const std::string &name, const std::string &alias) {
     mAliases[alias] = name;
 }

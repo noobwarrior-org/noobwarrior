@@ -50,6 +50,7 @@ set(SOURCES
     Sdk/SdkMcp.cpp
     Sdk/OutputDockWidget.cpp
     Sdk/ShellDockWidget.cpp
+    Sdk/ProblemsDockWidget.cpp
     Shell/ShellWidget.cpp
     Sdk/ChangeHistory.cpp
     Sdk/ModelViewerWidget.cpp

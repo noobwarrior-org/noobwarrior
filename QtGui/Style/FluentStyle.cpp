@@ -26,6 +26,7 @@
 
 #include <NoobWarrior/Macros.h>
 
+#include <QAbstractButton>
 #include <QAbstractItemView>
 #include <QAbstractSpinBox>
 #include <QAction>
@@ -54,6 +55,7 @@
 #include <QToolButton>
 #include <QTreeView>
 #include <QWindow>
+#include <QWizard>
 
 #include <vector>
 
@@ -492,6 +494,15 @@ void ApplyFrameless(QWidget *window, const FluentTheme &theme) {
 }
 #endif
 
+// QWizard's inner widget ignores the wizard's own margins.
+QWidget *DialogContentWidget(QDialog *dialog) {
+    if (auto *wizard = qobject_cast<QWizard*>(dialog)) {
+        if (QAbstractButton *button = wizard->button(QWizard::NextButton); button != nullptr && button->parentWidget() != nullptr)
+            return button->parentWidget();
+    }
+    return dialog;
+}
+
 void UpdateDialogTitle(QWidget *window) {
     auto *title = window->findChild<QWidget*>(kDialogTitleName, Qt::FindDirectChildrenOnly);
     if (title == nullptr)
@@ -737,9 +748,10 @@ void FluentStyle::polish(QWidget *widget) {
         && !(dialog->windowFlags() & Qt::FramelessWindowHint)) {
         if (!dialog->property(kFramelessProperty).toBool()) {
             dialog->setProperty(kFramelessProperty, true);
-            QMargins margins = dialog->contentsMargins();
+            QWidget *content = DialogContentWidget(dialog);
+            QMargins margins = content->contentsMargins();
             margins.setTop(margins.top() + kDialogTitleHeight);
-            dialog->setContentsMargins(margins);
+            content->setContentsMargins(margins);
             AddDialogTitle(dialog);
             const Qt::WindowFlags flags = dialog->windowFlags();
             const bool minimize = (flags & Qt::WindowMinimizeButtonHint)

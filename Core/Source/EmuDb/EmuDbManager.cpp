@@ -313,7 +313,8 @@ void EmuDbManager::UnmountDatabasesForPlugin(const std::string &identifier) {
     std::vector<EmuDb*> owned;
     for (auto *db : mMountedDatabases) {
         const MountInfo *info = GetMountInfo(db);
-        if (info != nullptr && info->OwnerPluginId == identifier)
+        // Accounts and sessions live in the master database, so it stays until restart.
+        if (info != nullptr && info->OwnerPluginId == identifier && db != GetMasterDatabase())
             owned.push_back(db);
     }
     for (auto *db : owned) {

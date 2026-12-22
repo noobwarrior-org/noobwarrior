@@ -31,6 +31,7 @@
 
 #include <set>
 #include <string>
+#include <vector>
 
 namespace NoobWarrior {
 class PluginProject;
@@ -43,6 +44,7 @@ public:
 
     void Refresh();
     void LocateActiveFile();
+    bool SelectPath(const QString &vfsPath);
 protected:
     bool eventFilter(QObject *watched, QEvent *event) override;
 private:
@@ -72,7 +74,10 @@ private:
     void DoAddDataModelMount();
     void DoAddRobloxService(const std::string &mountDir, const QString &servicePath);
     void DoImportFiles(const std::string &targetDir);
+    void DoNewDatabase();
     void DoImportDatabase();
+    bool AddDatabase(PluginProject *project, const std::string &vfsPath,
+                     const std::vector<unsigned char> &bytes, const QString &label);
     void DoExportEntry(const std::string &vfsPath);
     void DoRenameEntry(const std::string &vfsPath);
     void DoDeleteEntry(const std::string &vfsPath);

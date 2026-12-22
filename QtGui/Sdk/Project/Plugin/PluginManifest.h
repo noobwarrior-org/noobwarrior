@@ -24,6 +24,7 @@
 
 #include <NoobWarrior/FileSystem/VirtualFileSystem.h>
 
+#include <filesystem>
 #include <optional>
 #include <string>
 #include <vector>
@@ -70,6 +71,7 @@ struct PluginManifest {
 
     bool operator==(const PluginManifest &) const = default;
 
+    static std::filesystem::path ResolveProjectPath(const std::filesystem::path &path);
     static std::string FindManifestPath(VirtualFileSystem *vfs);
     static std::optional<PluginManifest> LoadFromVfs(VirtualFileSystem *vfs, std::string *errorOut = nullptr);
     static std::optional<PluginManifest> ParseFromLua(const std::string &source, std::string *errorOut = nullptr);

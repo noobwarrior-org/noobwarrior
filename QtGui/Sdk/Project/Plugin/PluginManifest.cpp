@@ -26,6 +26,7 @@
 #include <NoobWarrior/NoobWarrior.h>
 #include <NoobWarrior/Lua/LuaState.h>
 #include <NoobWarrior/FileSystem/ArchiveDbFileSystem.h>
+#include <NoobWarrior/PluginManifestCheck.h>
 
 #include <sol/sol.hpp>
 
@@ -512,6 +513,16 @@ std::optional<std::string> PluginManifest::PatchSource(const std::string &source
     return patched;
 }
 
+std::filesystem::path PluginManifest::ResolveProjectPath(const std::filesystem::path &path) {
+    std::string name = path.filename().string();
+    std::transform(name.begin(), name.end(), name.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    std::error_code ec;
+    if ((name != "manifest.luau" && name != "manifest.lua") || !std::filesystem::is_regular_file(path, ec))
+        return path;
+    const std::filesystem::path absolute = std::filesystem::absolute(path, ec);
+    return ec ? path : absolute.parent_path();
+}
+
 std::string PluginManifest::FindManifestPath(VirtualFileSystem *vfs) {
     if (vfs != nullptr) {
         if (vfs->EntryExists("/manifest.luau"))
@@ -695,6 +706,7 @@ std::string PluginManifest::SerializeToLua(const PluginManifest &m) {
     ss << "    title = " << EscapeLuaString(m.Title) << ",\n";
     ss << "    version = " << EscapeLuaString(m.Version.empty() ? "v1.0" : m.Version) << ",\n";
     ss << "    description = " << EscapeLuaString(m.Description) << ",\n";
+    ss << "    api_version = " << kPluginApiVersion << ",\n";
     if (!m.Icon.empty())
         ss << "    icon = " << EscapeLuaString(m.Icon) << ",\n";
     ss << "    authors = ";
