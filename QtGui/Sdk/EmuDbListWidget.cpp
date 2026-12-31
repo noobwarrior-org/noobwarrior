@@ -38,9 +38,23 @@
 #include <QDragMoveEvent>
 #include <QDropEvent>
 #include <QMimeData>
+#include <QStyledItemDelegate>
 #include <QUrl>
 
 using namespace NoobWarrior;
+
+namespace {
+class EmuDbItemDelegate : public QStyledItemDelegate {
+public:
+    using QStyledItemDelegate::QStyledItemDelegate;
+
+    QSize sizeHint(const QStyleOptionViewItem &option, const QModelIndex &index) const override {
+        QSize size = QStyledItemDelegate::sizeHint(option, index);
+        size.setHeight(size.height() + 8);
+        return size;
+    }
+};
+}
 
 QIcon EmuDbListWidget::IconFromData(const std::vector<unsigned char> &iconData) {
     QPixmap pixmap;
@@ -58,11 +72,7 @@ EmuDbListWidget::EmuDbListWidget(Mode mode, QWidget* parent) : QListWidget(paren
     mMode(mode)
 {
     setIconSize(QSize(48, 48));
-    setStyleSheet(R"(
-    QListWidget::item {
-        padding: 4px 4px 4px 8px;
-    }
-    )");
+    setItemDelegate(new EmuDbItemDelegate(this));
     Refresh();
 }
 

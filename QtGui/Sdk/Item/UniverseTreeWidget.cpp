@@ -23,21 +23,41 @@
 // Started on: 5/6/2026
 // Description:
 #include "UniverseTreeWidget.h"
+#include <QPainter>
+#include <QStyledItemDelegate>
 #include <algorithm>
 #include <qnamespace.h>
 
 using namespace NoobWarrior;
 
+namespace {
+class UniverseItemDelegate : public QStyledItemDelegate {
+public:
+    using QStyledItemDelegate::QStyledItemDelegate;
+
+    QSize sizeHint(const QStyleOptionViewItem &option, const QModelIndex &index) const override {
+        QSize size = QStyledItemDelegate::sizeHint(option, index);
+        size.setHeight(size.height() + 8);
+        return size;
+    }
+
+    void paint(QPainter *painter, const QStyleOptionViewItem &option, const QModelIndex &index) const override {
+        QStyledItemDelegate::paint(painter, option, index);
+        const bool isDark = option.palette.color(QPalette::Base).lightness() < 128;
+        const QColor sep = isDark ? QColor(255, 255, 255, 28) : QColor(0, 0, 0, 28);
+        painter->save();
+        painter->setPen(sep);
+        painter->drawLine(option.rect.bottomLeft(), option.rect.bottomRight());
+        painter->restore();
+    }
+};
+}
+
 UniverseTreeWidget::UniverseTreeWidget(QWidget *parent) : QTreeWidget(parent) {
     setSelectionMode(QAbstractItemView::SingleSelection);
     setHeaderLabel("Name");
     setIconSize(QSize(48, 48));
-    setStyleSheet(R"(
-    QTreeWidget::item {
-        padding: 4px 4px 4px 8px;
-        border-bottom: 1px solid #303030;
-    }
-    )");
+    setItemDelegate(new UniverseItemDelegate(this));
 }
 
 void UniverseTreeWidget::Populate(EmuDb* db) {

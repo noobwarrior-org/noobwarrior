@@ -38,10 +38,25 @@
 
 #include <QLabel>
 #include <QMessageBox>
+#include <QPalette>
 #include <qsizepolicy.h>
 #include <system_error>
 
 using namespace NoobWarrior;
+
+namespace {
+QString InfoNoticeStyle(const QPalette &pal) {
+    const bool isDark = pal.color(QPalette::Window).lightness() < 128;
+    return isDark ? QStringLiteral("QLabel { color: #f0c84b; }")
+                  : QStringLiteral("QLabel { color: #8a6100; }");
+}
+
+QString WarningNoticeStyle(const QPalette &pal) {
+    const bool isDark = pal.color(QPalette::Window).lightness() < 128;
+    return isDark ? QStringLiteral("QLabel { color: #f59b42; }")
+                  : QStringLiteral("QLabel { color: #b84a00; }");
+}
+}
 
 Q_DECLARE_METATYPE(Engine)
 
@@ -156,10 +171,10 @@ void HostServerDialog::InitWidgets() {
 
     mServerSettingsInfoLabel = new QLabel();
     mServerSettingsInfoLabel->setWordWrap(true);
-    mServerSettingsInfoLabel->setStyleSheet("QLabel { color: yellow; }");
+    mServerSettingsInfoLabel->setStyleSheet(InfoNoticeStyle(palette()));
     mServerSettingsBrowserInfoLabel = new QLabel();
     mServerSettingsBrowserInfoLabel->setWordWrap(true);
-    mServerSettingsBrowserInfoLabel->setStyleSheet("QLabel { color: yellow; }");
+    mServerSettingsBrowserInfoLabel->setStyleSheet(InfoNoticeStyle(palette()));
     auto updateText = [this]() {
         auto* registry = gApp->GetCore()->GetRegistry();
         const auto emu_https_port = registry->GetKeyValue<uint16_t>(
@@ -194,7 +209,7 @@ void HostServerDialog::InitWidgets() {
         "emu.voice_turn.relay_port_end").value_or(49200);
     mServerSettingsVcInfoLabel = new QLabel();
     mServerSettingsVcInfoLabel->setWordWrap(true);
-    mServerSettingsVcInfoLabel->setStyleSheet("QLabel { color: orange; }");
+    mServerSettingsVcInfoLabel->setStyleSheet(WarningNoticeStyle(palette()));
     mServerSettingsVcInfoLabel->setText(
         QString(
         "You have selected a game with voice chat. This feature will not work online unless if you have opened UDP port %1 and UDP ports %2-%3 on your router."
@@ -428,7 +443,7 @@ void HostServerDialog::RefreshMasterHostingState() {
 void HostServerDialog::ApplyMasterHostingState(bool reachable, bool requiresAccount) {
     if (!reachable) {
         mPublicInput->setEnabled(true);
-        mPublicHintLabel->setStyleSheet("QLabel { color: orange; }");
+        mPublicHintLabel->setStyleSheet(WarningNoticeStyle(palette()));
         mPublicHintLabel->setText("Couldn't reach that master server to check its policy. You can still "
                                   "try to make this server public, but it may not get listed.");
         mPublicHintLabel->setVisible(true);
@@ -446,7 +461,7 @@ void HostServerDialog::ApplyMasterHostingState(bool reachable, bool requiresAcco
     // It would refuse us. Say so where the decision is being made, and offer the fix inline.
     mPublicInput->setChecked(false);
     mPublicInput->setEnabled(false);
-    mPublicHintLabel->setStyleSheet("QLabel { color: orange; }");
+    mPublicHintLabel->setStyleSheet(WarningNoticeStyle(palette()));
     mPublicHintLabel->setText("This master server only lists servers hosted by its own accounts, and you "
                               "aren't signed in to it. Sign in to make this server public.");
     mPublicHintLabel->setVisible(true);
@@ -471,7 +486,7 @@ void HostServerDialog::PromptMasterSignIn() {
     MasterHttp::SignIn(this, dialog.MasterUrl(), dialog.Username(), dialog.Password(), [this](bool ok) {
         mMasterSignInButton->setEnabled(true);
         if (!ok) {
-            mPublicHintLabel->setStyleSheet("QLabel { color: orange; }");
+            mPublicHintLabel->setStyleSheet(WarningNoticeStyle(palette()));
             mPublicHintLabel->setText("That master server rejected those credentials.");
             return;
         }

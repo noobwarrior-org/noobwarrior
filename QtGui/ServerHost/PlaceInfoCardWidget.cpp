@@ -241,7 +241,10 @@ void PlaceInfoCardWidget::InitWidgets() {
 
     mWarningLabel = new QLabel();
     mWarningLabel->setWordWrap(true);
-    mWarningLabel->setStyleSheet("QLabel { color: #f5b942; background-color: rgba(245, 185, 66, 28); border: 1px solid rgba(245, 185, 66, 90); border-radius: 4px; padding: 6px 8px; }");
+    const bool isDark = palette().color(QPalette::Window).lightness() < 128;
+    mWarningLabel->setStyleSheet(isDark
+        ? QStringLiteral("QLabel { color: #f5b942; background-color: rgba(245, 185, 66, 28); border: 1px solid rgba(245, 185, 66, 90); border-radius: 4px; padding: 6px 8px; }")
+        : QStringLiteral("QLabel { color: #7a4f00; background-color: rgba(217, 148, 0, 32); border: 1px solid rgba(184, 122, 0, 120); border-radius: 4px; padding: 6px 8px; }"));
     mWarningLabel->setVisible(false);
 
     // --- thumbnail carousel ---

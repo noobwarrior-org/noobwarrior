@@ -188,6 +188,16 @@ int Application::Run() {
     mTrayMenu = new QMenu();
         QAction* rbxAcc = mTrayMenu->addAction("");
         rbxAcc->setDisabled(true);
+    auto updateRbxAccountAction = [this, rbxAcc]() {
+        const QString text = mCore->GetRbxKeychain()->IsLoggedIn()
+            ? QString("Roblox Account: ") + QString::fromStdString(mCore->GetRbxKeychain()->GetActiveAccount()->Name)
+            : QStringLiteral("Not logged into Roblox");
+        if (rbxAcc->text() != text)
+            rbxAcc->setText(text);
+    };
+    updateRbxAccountAction();
+    connect(mTrayMenu, &QMenu::aboutToShow, this, updateRbxAccountAction);
+    connect(serverConsoleTimer, &QTimer::timeout, this, updateRbxAccountAction);
     /* TODO: Comment this out when we get a way to detect how many roblox processes are owned by noobWarrior.
     mTrayMenu->addSeparator();
         QAction* robloxProcessesAction = mTrayMenu->addAction("0 Running Roblox Processes");
@@ -214,16 +224,13 @@ int Application::Run() {
     mTrayIcon->setToolTip("noobWarrior");
     mTrayIcon->setContextMenu(mTrayMenu);
 
-    connect(mTrayIcon, &QSystemTrayIcon::activated, [this, rbxAcc, openLauncherAction](QSystemTrayIcon::ActivationReason reason) {
+    connect(mTrayIcon, &QSystemTrayIcon::activated, [updateRbxAccountAction, openLauncherAction](QSystemTrayIcon::ActivationReason reason) {
 #if !defined(Q_OS_MACOS)
         if (reason == QSystemTrayIcon::Trigger) {
             openLauncherAction->trigger();
         } else if (reason == QSystemTrayIcon::Context) {
 #endif
-            rbxAcc->setText(mCore->GetRbxKeychain()->IsLoggedIn() ?
-                QString("Roblox Account: ") + QString::fromStdString(mCore->GetRbxKeychain()->GetActiveAccount()->Name) :
-                "Not logged into Roblox"
-            );
+            updateRbxAccountAction();
 #if !defined(Q_OS_MACOS)
         }
 #endif
