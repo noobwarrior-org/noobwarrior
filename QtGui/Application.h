@@ -50,6 +50,9 @@ public:
         Darcula
     };
 
+    static constexpr const char *kNativeThemeName = "native";
+    static constexpr const char *kFusionThemeName = "fusion";
+
     Application(int &argc, char **argv);
     int Run();
     Core *GetCore();
@@ -122,6 +125,7 @@ private:
     QSystemTrayIcon *mTrayIcon;
     QMenu *mTrayMenu;
     std::string mAppliedStyleKey;
+    QString mNativeStyleName;
     Qt::ColorScheme mRequestedColorScheme { Qt::ColorScheme::Unknown };
     QLocalServer *mInstanceServer { nullptr };
     QPointer<LoadingDialog> mWineDialog;

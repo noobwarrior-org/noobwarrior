@@ -38,7 +38,7 @@ SourceEditorContainer::SourceEditorContainer(QWidget* parent) : QWidget(parent) 
     layout->setSpacing(2);
 
     auto* header = new QHBoxLayout();
-    ApplyButton = new QPushButton(FluentIcon("checkmark"), "Apply Changes", this);
+    ApplyButton = new QPushButton(FluentIcon("checkmark", ":/images/silk/accept.png"), "Apply Changes", this);
     ApplyButton->setShortcut(QKeySequence::Save);
     header->addWidget(ApplyButton);
     header->addStretch(1);

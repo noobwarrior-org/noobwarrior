@@ -187,7 +187,7 @@ void OnlineSidebar::OnContextMenu(const QPoint &pos) {
         QAction *refresh = menu.addAction(FluentIcon("arrow_clockwise"), "Refresh Details");
         connect(refresh, &QAction::triggered, this, [this, masterUrl]() { RefreshBranding(masterUrl); });
 
-        QAction *remove = menu.addAction(FluentIcon("delete"), "Remove Master Server");
+        QAction *remove = menu.addAction(FluentIcon("delete", ":/images/silk/server_delete.png"), "Remove Master Server");
         connect(remove, &QAction::triggered, this, [this, masterUrl]() { RemoveMaster(masterUrl); });
     }
 

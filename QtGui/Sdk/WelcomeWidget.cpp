@@ -243,7 +243,7 @@ void WelcomeWidget::InitDatabasesSection() {
     mDatabasesHint->setWordWrap(true);
     bottomLayout->addWidget(mDatabasesHint, 1);
 
-    mOpenFolderButton = new QPushButton(FluentIcon("folder_open"),
+    mOpenFolderButton = new QPushButton(FluentIcon("folder_open", ":/images/silk/folder_database.png"),
                                         "Open Databases Folder", bottomFrame);
     connect(mOpenFolderButton, &QPushButton::clicked, this, []() {
         std::filesystem::path dbDir = gApp->GetCore()->GetUserDataDir() / NW_PATH_DATABASES;
@@ -433,7 +433,7 @@ void WelcomeWidget::OnRecentContextMenu(const QPoint &pos) {
         connect(openAction, &QAction::triggered, this, [this, path]() { OpenPath(path, true); });
         openAction->setEnabled(mSdk != nullptr);
 
-        QAction* folderAction = menu.addAction(FluentIcon("folder_open"),
+        QAction* folderAction = menu.addAction(FluentIcon("folder_open", ":/images/silk/folder_database.png"),
                                                "Open Containing Folder");
         connect(folderAction, &QAction::triggered, this, [path]() {
             QDesktopServices::openUrl(QUrl::fromLocalFile(QFileInfo(path).absolutePath()));
@@ -442,7 +442,7 @@ void WelcomeWidget::OnRecentContextMenu(const QPoint &pos) {
 
         menu.addSeparator();
 
-        QAction* removeAction = menu.addAction(FluentIcon("dismiss"),
+        QAction* removeAction = menu.addAction(FluentIcon("dismiss", ":/images/silk/database_delete.png"),
                                                "Remove from Recent List");
         connect(removeAction, &QAction::triggered, this, [this, path]() { RemoveRecentEntry(path); });
     }

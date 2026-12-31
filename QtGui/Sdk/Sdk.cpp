@@ -99,13 +99,13 @@ static QIcon GetIconFromItemType(ItemType type) {
     switch (type) {
     case ItemType::Asset: return FluentIcon("cube_add");
     case ItemType::Badge: return FluentIcon("ribbon_add");
-    case ItemType::Bundle: return FluentIcon("box_multiple");
-    case ItemType::DevProduct: return FluentIcon("key_multiple");
+    case ItemType::Bundle: return FluentIcon("box_multiple", ":/images/silk/package_add.png");
+    case ItemType::DevProduct: return FluentIcon("key_multiple", ":/images/silk/key_add.png");
     case ItemType::Group: return FluentIcon("people_team");
     case ItemType::Outfit: return FluentIcon("clothes_hanger");
-    case ItemType::Pass: return FluentIcon("ticket_diagonal");
+    case ItemType::Pass: return FluentIcon("ticket_diagonal", ":/images/silk/vcard_add.png");
     case ItemType::Set: return FluentIcon("cube_multiple");
-    case ItemType::Universe: return FluentIcon("globe_add");
+    case ItemType::Universe: return FluentIcon("globe_add", ":/images/silk/world_add.png");
     case ItemType::User: return FluentIcon("person_add");
     default: return FluentIcon("document");
     }
@@ -862,7 +862,7 @@ void Sdk::AddRecentProject(const std::filesystem::path &path) {
 
 void Sdk::InitMenus() {
     mNewProjectAction = new QAction(FluentIcon("document_add"), "New Project");
-    mOpenProjectAction = new QAction(FluentIcon("folder_open"), "Open Project...");
+    mOpenProjectAction = new QAction(FluentIcon("folder_open", ":/images/silk/page_white_edit.png"), "Open Project...");
     mOpenPluginFolderAction = new QAction(FluentIcon("puzzle_piece"), "Open Plugin Folder...");
 
     mSaveProjectAction = new QAction(FluentIcon("save"), "Save Project");
@@ -936,7 +936,7 @@ void Sdk::InitMenus() {
 
     mItemBrowserViewAction = new QAction(FluentIcon("grid"), "Content Browser");
     mPluginOutlinerViewAction = new QAction(FluentIcon("puzzle_piece"), "Plugin Outliner");
-    mFileManagerViewAction = new QAction(FluentIcon("folder"), "File Manager");
+    mFileManagerViewAction = new QAction(FluentIcon("folder", ":/images/silk/folder_page.png"), "File Manager");
     mPreviewDockViewAction = new QAction(FluentIcon("text_bullet_list_tree"), "Explorer && Properties");
     mOutputViewAction = new QAction(FluentIcon("document_text"), "Output");
     mShellViewAction = new QAction(FluentIcon("window_console"), "Shell");

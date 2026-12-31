@@ -314,7 +314,7 @@ QWidget* AccountsPage::BuildRobloxSection() {
 
         QMenu menu(this);
         QAction* setActive = menu.addAction(FluentIcon("person_arrow_right"), "Set as active account");
-        QAction* signOut = menu.addAction(FluentIcon("sign_out"), "Use no account (sign out)");
+        QAction* signOut = menu.addAction(FluentIcon("sign_out", ":/images/silk/cross.png"), "Use no account (sign out)");
         menu.addSeparator();
         QAction* del = menu.addAction(FluentIcon("person_delete"), "Delete account");
 
@@ -402,7 +402,7 @@ QWidget* AccountsPage::BuildMasterSection() {
 
         QMenu menu(this);
         QAction* setActive = menu.addAction(FluentIcon("person_arrow_right"), "Set as active account");
-        QAction* signOut = menu.addAction(FluentIcon("sign_out"), "Use no account (sign out)");
+        QAction* signOut = menu.addAction(FluentIcon("sign_out", ":/images/silk/cross.png"), "Use no account (sign out)");
         menu.addSeparator();
         QAction* remove = menu.addAction(FluentIcon("person_delete"), "Remove account");
 

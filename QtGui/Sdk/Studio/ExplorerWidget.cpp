@@ -462,7 +462,7 @@ void ExplorerWidget::ShowContextMenu(const QPoint& point) {
         if (!mOpenMenuEnabled)
             return;
         QMenu openMenu;
-        QAction* fromDb = openMenu.addAction(FluentIcon("database"),
+        QAction* fromDb = openMenu.addAction(FluentIcon("database", ":/images/silk/database_gear.png"),
                                              "Open from Database...");
         connect(fromDb, &QAction::triggered, [this]() { emit OpenFromDatabaseRequested(); });
         QAction* fromFile = openMenu.addAction(FluentIcon("folder_open"),

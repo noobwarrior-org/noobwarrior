@@ -101,7 +101,8 @@ using namespace NoobWarrior;
 Application *NoobWarrior::gApp = nullptr;
 
 Application::Application(int &argc, char **argv) : QApplication(argc, argv),
-    mLauncher(nullptr)
+    mLauncher(nullptr),
+    mNativeStyleName(style() != nullptr ? style()->name() : QString())
 {
     mInit.ArgCount = argc;
     mInit.ArgVec = argv;
@@ -2128,6 +2129,28 @@ static QStyle *BuildStyle(Core *core, const std::optional<DeclaredStyle> &plugin
 void Application::ApplyStyle() {
 #if USE_CUSTOM_STYLE
     const std::string themeId = GetRegistryString("gui.theme", FluentTheme::kBaseName);
+    if (themeId == kNativeThemeName || themeId == kFusionThemeName) {
+        const bool isNative = themeId == kNativeThemeName;
+        const Qt::ColorScheme scheme = ResolveColorScheme(nullptr);
+        const std::string key = std::format("{}:{}", themeId,
+                                            scheme == Qt::ColorScheme::Light ? "light" : "dark");
+        if (key == mAppliedStyleKey)
+            return;
+
+        mAppliedStyleKey = key;
+        const QString targetStyleName = isNative ? mNativeStyleName : QStringLiteral("Fusion");
+        const bool isCustomStyle = dynamic_cast<FluentStyle*>(style()) != nullptr ||
+                                   dynamic_cast<DarculaStyle*>(style()) != nullptr;
+        const bool styleNameMatches = style() != nullptr &&
+                                      (targetStyleName.isEmpty() ||
+                                       style()->name().compare(targetStyleName, Qt::CaseInsensitive) == 0);
+        if (isCustomStyle || !styleNameMatches) {
+            if (QStyle *nextStyle = QStyleFactory::create(targetStyleName))
+                QApplication::setStyle(nextStyle);
+        }
+        return;
+    }
+
     std::optional<DeclaredStyle> pluginStyle;
     if (themeId != FluentTheme::kBaseName && themeId != DarculaTheme::kBaseName) {
         pluginStyle = FindPluginStyle(mCore, themeId);

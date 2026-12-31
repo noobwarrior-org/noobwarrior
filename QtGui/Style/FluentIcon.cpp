@@ -23,7 +23,9 @@
 // Started on: 12/16/2026
 // Description: Monochrome Fluent System Icons tinted with the current palette
 #include "FluentIcon.h"
+#include "FluentStyle.h"
 
+#include <QApplication>
 #include <QGuiApplication>
 #include <QHash>
 #include <QIconEngine>
@@ -40,6 +42,107 @@
 
 namespace NoobWarrior {
 namespace {
+bool UseFluentIcons() {
+    if (QApplication *app = qobject_cast<QApplication*>(QCoreApplication::instance()))
+        return dynamic_cast<FluentStyle*>(app->style()) != nullptr;
+    return true;
+}
+
+QString LegacyPathFor(QStringView name) {
+    static const QHash<QString, QString> legacy = {
+        {"alert", QStringLiteral(":/images/silk/bell.png")},
+        {"app_folder", QStringLiteral(":/images/roblox_folder.png")},
+        {"app_generic", QStringLiteral(":/images/silk/application.png")},
+        {"apps_list", QStringLiteral(":/images/silk/application_view_list.png")},
+        {"arrow_clockwise", QStringLiteral(":/images/silk/arrow_refresh.png")},
+        {"arrow_download", QStringLiteral(":/images/silk/disk.png")},
+        {"arrow_import", QStringLiteral(":/images/roblox_backup.png")},
+        {"arrow_left", QStringLiteral(":/images/silk/arrow_left.png")},
+        {"arrow_redo", QStringLiteral(":/images/silk/arrow_redo.png")},
+        {"arrow_right", QStringLiteral(":/images/silk/arrow_right.png")},
+        {"arrow_undo", QStringLiteral(":/images/silk/arrow_undo.png")},
+        {"arrow_up", QStringLiteral(":/images/silk/arrow_up.png")},
+        {"arrow_upload", QStringLiteral(":/images/silk/package_add.png")},
+        {"box", QStringLiteral(":/images/silk/package.png")},
+        {"box_multiple", QStringLiteral(":/images/silk/package.png")},
+        {"camera", QStringLiteral(":/images/silk/camera.png")},
+        {"checkmark", QStringLiteral(":/images/silk/tick.png")},
+        {"circle_small", QStringLiteral(":/images/silk/bullet_black.png")},
+        {"circle_small_filled", QStringLiteral(":/images/silk/bullet_green.png")},
+        {"clipboard_paste", QStringLiteral(":/images/silk/paste_plain.png")},
+        {"clothes_hanger", QStringLiteral(":/images/silk/user_female.png")},
+        {"cloud_arrow_down", QStringLiteral(":/images/roblox_backup.png")},
+        {"cloud_arrow_up", QStringLiteral(":/images/silk/world_add.png")},
+        {"contact_card", QStringLiteral(":/images/silk/vcard.png")},
+        {"copy", QStringLiteral(":/images/silk/page_copy.png")},
+        {"copy_add", QStringLiteral(":/images/silk/page_white_copy.png")},
+        {"cube", QStringLiteral(":/images/silk/brick.png")},
+        {"cube_add", QStringLiteral(":/images/silk/brick_add.png")},
+        {"cube_link", QStringLiteral(":/images/silk/brick_link.png")},
+        {"cube_multiple", QStringLiteral(":/images/silk/bricks.png")},
+        {"cut", QStringLiteral(":/images/silk/cut.png")},
+        {"database", QStringLiteral(":/images/silk/database.png")},
+        {"database_arrow_right", QStringLiteral(":/images/silk/database_go.png")},
+        {"database_lightning", QStringLiteral(":/images/silk/database_gear.png")},
+        {"database_warning", QStringLiteral(":/images/silk/database_error.png")},
+        {"delete", QStringLiteral(":/images/silk/cross.png")},
+        {"desktop_pulse", QStringLiteral(":/images/silk/monitor.png")},
+        {"dismiss", QStringLiteral(":/images/silk/cross.png")},
+        {"document", QStringLiteral(":/images/silk/page_white.png")},
+        {"document_add", QStringLiteral(":/images/silk/page_white_add.png")},
+        {"document_dismiss", QStringLiteral(":/images/silk/page_white_delete.png")},
+        {"document_search", QStringLiteral(":/images/silk/zoom.png")},
+        {"document_text", QStringLiteral(":/images/silk/application_xp_terminal.png")},
+        {"door_arrow_right", QStringLiteral(":/images/silk/door_in.png")},
+        {"eraser", QStringLiteral(":/images/silk/database_delete.png")},
+        {"eye", QStringLiteral(":/images/silk/zoom.png")},
+        {"flash", QStringLiteral(":/images/silk/lightning.png")},
+        {"folder", QStringLiteral(":/images/silk/folder.png")},
+        {"folder_add", QStringLiteral(":/images/silk/folder_add.png")},
+        {"folder_open", QStringLiteral(":/images/silk/folder_page.png")},
+        {"games", QStringLiteral(":/images/silk/controller.png")},
+        {"globe", QStringLiteral(":/images/silk/world.png")},
+        {"globe_add", QStringLiteral(":/images/silk/server_add.png")},
+        {"grid", QStringLiteral(":/images/silk/application_view_icons.png")},
+        {"group", QStringLiteral(":/images/silk/bricks.png")},
+        {"group_dismiss", QStringLiteral(":/images/silk/bricks.png")},
+        {"history", QStringLiteral(":/images/silk/time.png")},
+        {"home", QStringLiteral(":/images/silk/house.png")},
+        {"key_multiple", QStringLiteral(":/images/silk/key.png")},
+        {"lock_closed", QStringLiteral(":/images/silk/lock.png")},
+        {"pause", QStringLiteral(":/images/silk/control_pause.png")},
+        {"people_team", QStringLiteral(":/images/silk/group.png")},
+        {"person", QStringLiteral(":/images/silk/user.png")},
+        {"person_accounts", QStringLiteral(":/images/silk/folder_user.png")},
+        {"person_add", QStringLiteral(":/images/silk/user_add.png")},
+        {"person_arrow_right", QStringLiteral(":/images/silk/user_go.png")},
+        {"person_delete", QStringLiteral(":/images/silk/user_delete.png")},
+        {"person_info", QStringLiteral(":/images/silk/report_user.png")},
+        {"play", QStringLiteral(":/images/silk/control_play.png")},
+        {"plug_connected", QStringLiteral(":/images/silk/connect.png")},
+        {"power", QStringLiteral(":/images/silk/cross.png")},
+        {"puzzle_piece", QStringLiteral(":/images/silk/plugin.png")},
+        {"question_circle", QStringLiteral(":/images/silk/help.png")},
+        {"rename", QStringLiteral(":/images/silk/pencil.png")},
+        {"ribbon", QStringLiteral(":/images/silk/medal_gold_1.png")},
+        {"ribbon_add", QStringLiteral(":/images/silk/medal_gold_add.png")},
+        {"save", QStringLiteral(":/images/silk/disk.png")},
+        {"save_edit", QStringLiteral(":/images/silk/page_white_copy.png")},
+        {"search", QStringLiteral(":/images/silk/magnifier.png")},
+        {"server", QStringLiteral(":/images/silk/server.png")},
+        {"settings", QStringLiteral(":/images/silk/cog.png")},
+        {"sign_out", QStringLiteral(":/images/silk/door_out.png")},
+        {"speaker_2", QStringLiteral(":/images/silk/sound.png")},
+        {"square", QStringLiteral(":/images/silk/shape_square.png")},
+        {"text_bullet_list_tree", QStringLiteral(":/images/silk/chart_organisation.png")},
+        {"ticket_diagonal", QStringLiteral(":/images/silk/vcard.png")},
+        {"toolbox", QStringLiteral(":/images/sdk.png")},
+        {"window_console", QStringLiteral(":/images/silk/application_osx_terminal.png")},
+        {"window_dev_tools", QStringLiteral(":/images/silk/application_side_tree.png")},
+    };
+    return legacy.value(name.toString());
+}
+
 QRgb AccentFor(QStringView name) {
     static const QHash<QString, QRgb> accents = {
         {"globe", 0x3b8eea}, {"globe_add", 0x3b8eea}, {"app_generic", 0x3b8eea}, {"cloud_arrow_up", 0x3b8eea},
@@ -147,7 +250,12 @@ private:
 };
 }
 
-QIcon FluentIcon(const QString &name) {
+QIcon FluentIcon(const QString &name, const QString &legacyPath) {
+    if (!UseFluentIcons()) {
+        const QString path = !legacyPath.isEmpty() ? legacyPath : LegacyPathFor(name);
+        if (!path.isEmpty())
+            return QIcon(path);
+    }
     return QIcon(new FluentIconEngine(name, QStringLiteral(":/images/fluent/%1.svg").arg(name)));
 }
 }

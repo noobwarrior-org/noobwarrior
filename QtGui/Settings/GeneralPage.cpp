@@ -86,9 +86,13 @@ void GeneralPage::InitWidgets() {
 
     mTheme = new QComboBox;
     mTheme->addItem("Fluent", FluentTheme::kBaseName);
-    mTheme->setItemData(0, FluentTheme::kBaseName, kThemeBaseRole);
+    mTheme->setItemData(mTheme->count() - 1, FluentTheme::kBaseName, kThemeBaseRole);
     mTheme->addItem("Darcula", DarculaTheme::kBaseName);
-    mTheme->setItemData(1, DarculaTheme::kBaseName, kThemeBaseRole);
+    mTheme->setItemData(mTheme->count() - 1, DarculaTheme::kBaseName, kThemeBaseRole);
+    mTheme->addItem("Fusion", Application::kFusionThemeName);
+    mTheme->setItemData(mTheme->count() - 1, Application::kFusionThemeName, kThemeBaseRole);
+    mTheme->addItem("Native", Application::kNativeThemeName);
+    mTheme->setItemData(mTheme->count() - 1, Application::kNativeThemeName, kThemeBaseRole);
     for (const DeclaredStyle &style : gApp->GetCore()->GetPluginManager()->GetDeclaredStyles()) {
         if (style.Base != FluentTheme::kBaseName && style.Base != DarculaTheme::kBaseName)
             continue;

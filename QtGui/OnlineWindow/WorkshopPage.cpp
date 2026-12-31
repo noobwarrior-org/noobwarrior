@@ -242,11 +242,11 @@ QWidget *WorkshopPage::BuildDetails() {
     connect(mSubscribeButton, &QPushButton::clicked, this, [this]() { LaunchWorkshopAction("subscribe"); });
     buttons->addWidget(mSubscribeButton);
 
-    mDownloadButton = new QPushButton(FluentIcon("arrow_download"), "Download", mDetails);
+    mDownloadButton = new QPushButton(FluentIcon("arrow_download", ":/images/silk/package_go.png"), "Download", mDetails);
     connect(mDownloadButton, &QPushButton::clicked, this, &WorkshopPage::Download);
     buttons->addWidget(mDownloadButton);
 
-    mDeleteButton = new QPushButton(FluentIcon("delete"), "Delete", mDetails);
+    mDeleteButton = new QPushButton(FluentIcon("delete", ":/images/silk/package_delete.png"), "Delete", mDetails);
     mDeleteButton->setVisible(false); // only shown once the item is known to be ours
     connect(mDeleteButton, &QPushButton::clicked, this, &WorkshopPage::DeleteSelected);
     buttons->addWidget(mDeleteButton);

@@ -49,7 +49,7 @@ const QString McpPage::GetDescription() {
 }
 
 const QIcon McpPage::GetIcon() {
-    return FluentIcon("plug_connected");
+    return FluentIcon("plug_connected", ":/images/silk/plugin.png");
 }
 
 void McpPage::InitWidgets() {

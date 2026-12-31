@@ -27,5 +27,5 @@
 #include <QString>
 
 namespace NoobWarrior {
-QIcon FluentIcon(const QString &name);
+QIcon FluentIcon(const QString &name, const QString &legacyPath = {});
 }

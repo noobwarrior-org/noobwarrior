@@ -206,7 +206,7 @@ const QString ServerEmulatorPage::GetDescription() {
 }
 
 const QIcon ServerEmulatorPage::GetIcon() {
-    return FluentIcon("server");
+    return FluentIcon("server", ":/images/silk/drive_web.png");
 }
 
 void ServerEmulatorPage::Deserialize(Registry* reg) {
