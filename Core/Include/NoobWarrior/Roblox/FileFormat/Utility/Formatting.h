@@ -25,19 +25,64 @@
 
 #include <pugixml.hpp>
 
+#include <cctype>
+#include <cerrno>
 #include <charconv>
 #include <cmath>
 #include <cstdint>
+#include <cstdlib>
 #include <string>
 #include <string_view>
+#include <type_traits>
 #include <vector>
+
+#if defined(__APPLE__)
+#include <xlocale.h>
+#elif !defined(_WIN32)
+#include <locale.h>
+#endif
 
 namespace NoobWarrior::Roblox::Tokens {
 template<typename T>
 inline bool FromCharsFloating(std::string_view text, T &value, const char *&end) {
-    const auto parsed = std::from_chars(text.data(), text.data() + text.size(), value);
-    end = parsed.ptr;
-    return parsed.ec == std::errc {};
+    if constexpr (requires(const char *first, const char *last, T &out) { std::from_chars(first, last, out); }) {
+        const auto parsed = std::from_chars(text.data(), text.data() + text.size(), value);
+        end = parsed.ptr;
+        return parsed.ec == std::errc {};
+    } else {
+        if (text.empty() || std::isspace(static_cast<unsigned char>(text.front())) || text.front() == '+') {
+            end = text.data();
+            return false;
+        }
+        std::string copy(text);
+        char *strEnd = nullptr;
+        errno = 0;
+        T parsed {};
+#if defined(__APPLE__)
+        if constexpr (std::is_same_v<T, float>)
+            parsed = strtof_l(copy.c_str(), &strEnd, nullptr);
+        else
+            parsed = strtod_l(copy.c_str(), &strEnd, nullptr);
+#elif !defined(_WIN32)
+        static const locale_t cLocale = newlocale(LC_NUMERIC_MASK, "C", nullptr);
+        if constexpr (std::is_same_v<T, float>)
+            parsed = strtof_l(copy.c_str(), &strEnd, cLocale);
+        else
+            parsed = strtod_l(copy.c_str(), &strEnd, cLocale);
+#else
+        if constexpr (std::is_same_v<T, float>)
+            parsed = std::strtof(copy.c_str(), &strEnd);
+        else
+            parsed = std::strtod(copy.c_str(), &strEnd);
+#endif
+        if (strEnd == copy.c_str() || (errno == ERANGE && (parsed == T(0) || std::isinf(parsed)))) {
+            end = text.data();
+            return false;
+        }
+        value = parsed;
+        end = text.data() + (strEnd - copy.c_str());
+        return true;
+    }
 }
 
 // Roblox writes INF/NAN in a few numeric fields, which from_chars rejects, so those are handled
