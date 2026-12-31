@@ -39,6 +39,7 @@
 #include <QEvent>
 #include <QIcon>
 #include <QMenu>
+#include <QPalette>
 #include <QWidgetAction>
 #include <QTime>
 
@@ -56,13 +57,18 @@ Notification::Notification(const QString& title, const QString& message,
     setObjectName("NotificationToast");
     setFrameShape(QFrame::StyledPanel);
     setFixedWidth(340);
-    setStyleSheet(
-        "#NotificationToast { background-color: #3c3f41; border: 1px solid #5a5d5e; border-radius: 6px; }"
-        "#NotificationToast QLabel { color: #e3e3e3; background: transparent; padding: 0px; margin: 0px; }"
+    const QPalette pal = palette();
+    const bool isDark = pal.color(QPalette::Window).lightness() < 128;
+    const QColor bg = pal.color(QPalette::Window);
+    const QColor border = isDark ? bg.lighter(145) : bg.darker(130);
+    const QColor fg = pal.color(QPalette::WindowText);
+    setStyleSheet(QStringLiteral(
+        "#NotificationToast { background-color: %1; border: 1px solid %2; border-radius: 6px; }"
+        "#NotificationToast QLabel { color: %3; background: transparent; padding: 0px; margin: 0px; }"
         "#NotificationToast QLabel#NotifTitle { font-weight: bold; font-size: 13px; padding: 0px; margin: 0px; }"
         "#NotificationToast QToolButton { padding: 0px; margin: 0px; border: none; }"
         "#NotificationToast QPushButton { padding: 3px 10px; margin: 0px; }"
-    );
+    ).arg(bg.name(), border.name(), fg.name()));
 
     mLayout = new QVBoxLayout(this);
     mLayout->setContentsMargins(8, 6, 5, 7);
@@ -326,6 +332,10 @@ void NotificationHistoryButton::RebuildMenu() {
         return;
     }
 
+    const bool isDark = mMenu->palette().color(QPalette::Window).lightness() < 128;
+    const QString timeColor = isDark ? QStringLiteral("#9a9a9a") : QStringLiteral("#666666");
+    const QString messageStyle = isDark ? QStringLiteral("color: #c8c8c8;") : QStringLiteral("color: #3a3a3a;");
+
     // Newest first.
     for (int i = history.size() - 1; i >= 0; --i) {
         const NotificationRecord& record = history[i];
@@ -335,15 +345,15 @@ void NotificationHistoryButton::RebuildMenu() {
         layout->setContentsMargins(8, 4, 8, 4);
         layout->setSpacing(1);
 
-        auto* titleLabel = new QLabel(QString("<b>%1</b>  <span style='color:#9a9a9a'>%2</span>")
-                                          .arg(record.Title.toHtmlEscaped(), record.Time), entry);
+        auto* titleLabel = new QLabel(QString("<b>%1</b>  <span style='color:%2'>%3</span>")
+                                          .arg(record.Title.toHtmlEscaped(), timeColor, record.Time), entry);
         layout->addWidget(titleLabel);
 
         if (!record.Message.isEmpty()) {
             auto* messageLabel = new QLabel(record.Message, entry);
             messageLabel->setWordWrap(true);
             messageLabel->setFixedWidth(300);
-            messageLabel->setStyleSheet("color: #c8c8c8;");
+            messageLabel->setStyleSheet(messageStyle);
             layout->addWidget(messageLabel);
         }
 
