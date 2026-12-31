@@ -291,7 +291,22 @@ public:
      * decimal percentage from 0 to 1 (or < 0 for indeterminate progress). */
     void UpdateWine(std::function<bool(WineUpdateState, double)> callback);
     void CancelWineUpdate();
-    void DownloadAndInstallEngine(const Engine &client, std::function<void()> callback);
+
+    /* Downloads a client from the host named by client.RemoteUrl, extracts and imports it.
+     * Runs asynchronously on a worker thread; callback receives the result (including whether it
+     * was cancelled and the installed Engine on success). progress runs on the worker thread and
+     * may return false to abort the download; its double is a fraction from 0 to 1 (or < 0 for
+     * indeterminate). */
+    void DownloadAndInstallEngine(const Engine &client,
+                                  std::function<void(const EngineDownloadResult &)> callback,
+                                  std::function<bool(EngineInstallState, double)> progress = {});
+    void DownloadAndInstallEngine(const Engine &client, std::function<void()> callback) {
+        DownloadAndInstallEngine(client, [callback = std::move(callback)](const EngineDownloadResult &res) {
+            if (res.Ok && callback)
+                callback();
+        });
+    }
+    void CancelEngineDownloads();
     EngineLaunchResponse LaunchEngine(
         EngineStartParameters params,
         const EngineLaunchProgressCallback& progressCallback = {});
@@ -405,6 +420,14 @@ private:
     std::thread                     mWineUpdateThread;
     std::atomic<bool>               mWineUpdateRunning {false};
     std::atomic<bool>               mWineUpdateCancel {false};
+    struct EngineDownloadWorker {
+        std::thread Thread;
+        std::shared_ptr<std::atomic<bool>> Done;
+    };
+    std::mutex                      mEngineDownloadThreadsMutex;
+    std::vector<EngineDownloadWorker> mEngineDownloadThreads;
+    std::atomic<bool>               mEngineDownloadCancel {false};
+    std::mutex                      mEngineInstallMutex;
 
     event_base*                     mEventBase;
 

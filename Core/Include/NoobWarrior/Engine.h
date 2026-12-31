@@ -25,12 +25,14 @@
 #pragma once
 #include <NoobWarrior/Url.h>
 
+#include <atomic>
 #include <string>
 #include <ctime>
 #include <cstdint>
 #include <filesystem>
 #include <functional>
 #include <optional>
+#include <vector>
 
 namespace NoobWarrior {
 enum class EngineSource {
@@ -197,4 +199,44 @@ extern const size_t kSupportedEngineCount;
 
 const SupportedEngine *FindSupportedEngine(const Engine &engine);
 std::optional<Engine> InspectEngineDirectory(const std::filesystem::path &dir);
+
+struct EngineDownloadResult {
+    bool Ok { false };
+    bool Cancelled { false };
+    std::optional<Engine> Installed {};
+    std::string Error {};
+};
+
+struct DownloadableEngineInfo {
+    EngineSide Side { EngineSide::Client };
+    EngineOs Os { EngineOs::Windows };
+    std::optional<EngineArchitecture> Architecture {};
+};
+
+// Modern eras (0.749 / Android 2.748+) have no desktop Windows Player; Linux, macOS (Apple silicon),
+// and Windows run them through the Android Runtime instead. Legacy eras only use Windows Players.
+bool IsModernClientEra(int era);
+bool AreClientAndServerErasCompatible(int clientEra, int serverEra);
+bool IsAndroidRuntimeSupportedOnHost();
+EngineArchitecture GetAndroidRuntimeArchitecture();
+const char *EngineOsAsQueryValue(EngineOs os);
+const char *EngineArchitectureAsQueryValue(EngineArchitecture arch);
+std::optional<EngineOs> ParseEngineOsQueryValue(const std::string &value);
+std::optional<EngineArchitecture> ParseEngineArchitectureQueryValue(const std::string &value);
+
+// Finds an installed build that can be served to or used by a joining player: an exact hash or
+// version match first, then a compatible era (exact era, or for modern clients Android 2.748
+// against a 0.749 server). Unlike PickBestMatch it never falls back to an incompatible era,
+// and Android clients are only matched for modern eras.
+std::optional<Engine> PickDownloadableEngine(const std::vector<Engine> &installed, const Engine &want,
+                                             std::optional<EngineArchitecture> arch = std::nullopt);
+// Lists the engine OS/architecture variants present in `installed` that can join `serverVersion`.
+std::vector<DownloadableEngineInfo> ListDownloadableEngines(const std::vector<Engine> &installed,
+                                                            const std::string &serverVersion);
+// Extracts a downloaded engine zip into stagingDir, rejecting path traversal, absolute paths,
+// and archives exceeding maxExtractedBytes.
+bool ExtractEngineArchive(const std::filesystem::path &archivePath, const std::filesystem::path &stagingDir,
+                          std::string &error, const std::function<bool(double)> &progress = {},
+                          const std::atomic<bool> *cancelFlag = nullptr,
+                          uint64_t maxExtractedBytes = 4ULL * 1024 * 1024 * 1024);
 }

@@ -50,6 +50,7 @@
 #include <filesystem>
 #include <atomic>
 #include <algorithm>
+#include <cctype>
 #include <sqlite3.h>
 
 #include <openssl/ssl.h>
@@ -250,6 +251,7 @@ Core::Core(Init init) :
 
 Core::~Core() {
     CancelWineUpdate();
+    CancelEngineDownloads();
     UnregisterCoreInstance(this);
 #if defined(_WIN32)
     for (const AndroidProcess &process : mAndroidProcesses)
@@ -531,6 +533,96 @@ bool Core::IsServerEmulatorRunning() {
     return mServerEmulator->IsRunning();
 }
 
+static std::string PercentEncodeQueryValue(const std::string &value) {
+    static constexpr char kHex[] = "0123456789ABCDEF";
+    std::string out;
+    for (unsigned char c : value) {
+        if (std::isalnum(c) || c == '-' || c == '_' || c == '.' || c == '~') {
+            out += static_cast<char>(c);
+        } else {
+            out += '%';
+            out += kHex[c >> 4];
+            out += kHex[c & 0x0F];
+        }
+    }
+    return out;
+}
+
+static std::string EngineDownloadUrl(const std::string &ip, uint16_t port, const Engine &engine) {
+    std::string url = "https://" + ip + ":" + std::to_string(port) +
+        "/emu/v1/engine-download?os=" + EngineOsAsQueryValue(engine.Os);
+    if (engine.Os == EngineOs::Android)
+        url += "&arch=" + PercentEncodeQueryValue(EngineArchitectureAsQueryValue(engine.Architecture));
+    if (!engine.Hash.empty())
+        url += "&hash=" + PercentEncodeQueryValue(engine.Hash);
+    else if (!engine.Version.empty())
+        url += "&version=" + PercentEncodeQueryValue(engine.Version);
+    return url;
+}
+
+static std::vector<DownloadableEngineInfo> ParseEngineDownloadOffers(const nlohmann::json &obj,
+                                                                     const char *legacyBoolKey) {
+    std::vector<DownloadableEngineInfo> offers;
+    if (obj.contains("EngineDownloads") && obj["EngineDownloads"].is_array()) {
+        for (const auto &entry : obj["EngineDownloads"]) {
+            if (!entry.is_object() || !entry.contains("Os") || !entry["Os"].is_string())
+                continue;
+            auto os = ParseEngineOsQueryValue(entry["Os"].get<std::string>());
+            if (!os.has_value())
+                continue;
+            DownloadableEngineInfo info {};
+            info.Os = *os;
+            if (entry.contains("Arch") && entry["Arch"].is_string()) {
+                info.Architecture = ParseEngineArchitectureQueryValue(entry["Arch"].get<std::string>());
+                if (!info.Architecture.has_value())
+                    continue;
+            }
+            offers.push_back(info);
+        }
+        return offers;
+    }
+    if (obj.value(legacyBoolKey, false))
+        offers.push_back({EngineSide::Client, EngineOs::Windows, std::nullopt});
+    return offers;
+}
+
+static std::optional<Engine> ResolveStrictInstalledClient(const std::vector<Engine> &installed,
+                                                          const std::string &serverVersion) {
+    Engine want {};
+    want.Side = EngineSide::Client;
+    want.Os = EngineOs::Windows;
+    want.Version = serverVersion;
+    if (auto win = PickDownloadableEngine(installed, want))
+        return win;
+
+    const int serverEra = ParseEraVersion(serverVersion);
+    if (IsModernClientEra(serverEra) && IsAndroidRuntimeSupportedOnHost()) {
+        want.Os = EngineOs::Android;
+        if (auto android = PickDownloadableEngine(installed, want, GetAndroidRuntimeArchitecture()))
+            return android;
+    }
+    return std::nullopt;
+}
+
+static std::optional<DownloadableEngineInfo> PickHostDownloadOffer(
+    const std::string &serverVersion, const std::vector<DownloadableEngineInfo> &offers) {
+    for (const auto &offer : offers) {
+        if (offer.Os == EngineOs::Windows)
+            return offer;
+    }
+    const int serverEra = ParseEraVersion(serverVersion);
+    if (IsModernClientEra(serverEra) && IsAndroidRuntimeSupportedOnHost()) {
+        const EngineArchitecture hostArch = GetAndroidRuntimeArchitecture();
+        for (const auto &offer : offers) {
+            if (offer.Os == EngineOs::Android &&
+                (!offer.Architecture.has_value() || *offer.Architecture == hostArch)) {
+                return DownloadableEngineInfo{EngineSide::Client, EngineOs::Android, hostArch};
+            }
+        }
+    }
+    return std::nullopt;
+}
+
 ServerEmulatorConnectFailReason Core::QueryGameServers(const std::string &ip, uint16_t port, const std::string &sessionToken,
                                                        std::vector<EngineStartParameters> &paramsList, bool &connectedToSelfOut) {
     {
@@ -569,6 +661,9 @@ ServerEmulatorConnectFailReason Core::QueryGameServers(const std::string &ip, ui
             return ServerEmulatorConnectFailReason::JsonFailed;
         }
         Out("ConnectToServerEmulator", "{}", json.dump());
+
+        const std::vector<Engine> installed = GetInstalledEngines();
+        const bool remote = !IsLoopbackOrEmpty(ip) && !connectedToSelf;
 
         for (auto &obj : json.items()) {
             nlohmann::json gameServerArray = obj.value();
@@ -612,15 +707,35 @@ ServerEmulatorConnectFailReason Core::QueryGameServers(const std::string &ip, ui
             }
 
             params.Engine.Side = EngineSide::Client;
-            
-            if (auto resolved = ResolveInstalledEngine(params.Engine)) {
-                resolved->Side = EngineSide::Client;
-                params.Engine = *resolved;
+            params.Engine.Os = EngineOs::Windows;
+            const std::vector<DownloadableEngineInfo> offers = ParseEngineDownloadOffers(gameServerArray, "EngineDownload");
+
+            if (auto strict = ResolveStrictInstalledClient(installed, params.Engine.Version)) {
+                strict->Side = EngineSide::Client;
+                params.Engine = *strict;
+            } else if (remote) {
+                if (auto offer = PickHostDownloadOffer(params.Engine.Version, offers)) {
+                    params.Engine.Source = EngineSource::Remote;
+                    params.Engine.Os = offer->Os;
+                    if (offer->Architecture.has_value())
+                        params.Engine.Architecture = *offer->Architecture;
+                    params.Engine.RemoteUrl = EngineDownloadUrl(ip, port, params.Engine);
+                } else if (auto fallback = ResolveInstalledEngine(params.Engine)) {
+                    fallback->Side = EngineSide::Client;
+                    params.Engine = *fallback;
+                } else {
+                    params.Engine.Source = EngineSource::Remote;
+                }
+            } else if (auto fallback = ResolveInstalledEngine(params.Engine)) {
+                fallback->Side = EngineSide::Client;
+                params.Engine = *fallback;
+            } else {
+                params.Engine.Source = EngineSource::Remote;
             }
 
             if (!sessionToken.empty())
                 params.SessionToken = sessionToken; // the account we logged in as (local launch ticket)
-            if (!IsLoopbackOrEmpty(ip) && !connectedToSelf) {
+            if (remote) {
                 params.RemoteEmulatorHost = ip;
                 params.RemoteEmulatorPort = port;
                 if (!sessionToken.empty())
@@ -670,29 +785,47 @@ void Core::PrepareJoin(const std::string &ip, uint16_t port, int64_t placeId, co
         // No server for the place yet. A Player that asks to join it makes the emulator start one if it
         // allows that, in the era the emulator chooses for the place, so ask it which.
         int era = 574;
+        std::vector<DownloadableEngineInfo> offers;
         cpr::Response eraRes = cpr::Get(
             cpr::Url{"https://" + ip + ":" + std::to_string(port) + "/emu/v1/place-engine"},
             cpr::Parameters{{"placeId", std::to_string(placeId)}},
             cpr::Timeout{std::chrono::seconds(5)}, cpr::VerifySsl{false});
         if (eraRes.status_code == 200) {
             nlohmann::json j = nlohmann::json::parse(eraRes.text, nullptr, false);
-            if (j.is_object() && j.contains("Era") && j["Era"].is_number_integer())
-                era = j["Era"].get<int>();
+            if (j.is_object()) {
+                if (j.contains("Era") && j["Era"].is_number_integer())
+                    era = j["Era"].get<int>();
+                offers = ParseEngineDownloadOffers(j, "AllowEngineDownload");
+            }
         }
         Engine want {};
         want.Side = EngineSide::Client;
+        want.Os = EngineOs::Windows;
         want.Version = std::format("0.{}.0", era);
-        std::optional<Engine> client = ResolveInstalledEngine(want);
-        if (!client.has_value())
-            return callback("No Roblox Player is installed to join with. Install one in Settings, under Installation.", std::nullopt);
+        const bool remote = !IsLoopbackOrEmpty(ip) && !connectedToSelf;
+        std::optional<Engine> client = ResolveStrictInstalledClient(GetInstalledEngines(), want.Version);
+        if (!client.has_value() && remote) {
+            if (auto offer = PickHostDownloadOffer(want.Version, offers)) {
+                want.Source = EngineSource::Remote;
+                want.Os = offer->Os;
+                if (offer->Architecture.has_value())
+                    want.Architecture = *offer->Architecture;
+                want.RemoteUrl = EngineDownloadUrl(ip, port, want);
+            }
+        }
+        if (!client.has_value() && want.RemoteUrl.IsBlank()) {
+            client = ResolveInstalledEngine(want);
+            if (!client.has_value())
+                return callback("No Roblox Player is installed to join with. Install one in Settings, under Installation.", std::nullopt);
+        }
         EngineStartParameters params {};
-        params.Engine = *client;
+        params.Engine = client.has_value() ? *client : want;
         params.Engine.Side = EngineSide::Client;
         params.Ip = ip;
         params.PlaceId = placeId;
         if (!sessionToken.empty())
             params.SessionToken = sessionToken;
-        if (!IsLoopbackOrEmpty(ip) && !connectedToSelf) {
+        if (remote) {
             params.RemoteEmulatorHost = ip;
             params.RemoteEmulatorPort = port;
             if (!sessionToken.empty())

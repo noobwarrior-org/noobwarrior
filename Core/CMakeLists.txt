@@ -450,6 +450,7 @@ target_sources(NoobWarrior.Core PRIVATE
     Source/HttpServer/Emulator/EmuLogoutHandler.cpp
     Source/HttpServer/Emulator/LoginHandler.cpp
     Source/HttpServer/Emulator/RunningGameServersHandler.cpp
+    Source/HttpServer/Emulator/EngineDownloadHandler.cpp
     Source/HttpServer/Emulator/TeleportAuthorizeHandler.cpp
     Source/Video/VideoTranscoder.cpp
     Source/HttpServer/Emulator/AssetHandler.cpp

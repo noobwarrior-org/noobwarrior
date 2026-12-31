@@ -33,8 +33,10 @@
 #include <QSystemTrayIcon>
 
 #include <functional>
+#include <map>
 #include <optional>
 #include <set>
+#include <string>
 #include <vector>
 
 class QLocalServer;
@@ -60,6 +62,7 @@ public:
 
     // GUI versions for downloading engines
     void DownloadAndInstallWine(std::function<void(bool)> callback);
+    void DownloadAndInstallEngine(const Engine &engine, std::function<void(std::optional<Engine>)> callback);
     void DownloadAndInstallEngine(const Engine &engine, std::function<void(bool)> callback);
     void LaunchEngine(EngineStartParameters params);
     void ConnectToServer(const std::string &ip, uint16_t port);
@@ -128,8 +131,13 @@ private:
     QString mNativeStyleName;
     Qt::ColorScheme mRequestedColorScheme { Qt::ColorScheme::Unknown };
     QLocalServer *mInstanceServer { nullptr };
+    struct ActiveEngineDownload {
+        QPointer<LoadingDialog> Dialog;
+        std::vector<std::function<void(std::optional<Engine>)>> Waiters;
+    };
     QPointer<LoadingDialog> mWineDialog;
     std::vector<std::function<void(bool)>> mWineWaiters;
+    std::map<std::string, ActiveEngineDownload> mEngineDownloads;
     std::set<uint64_t> mSeenServerConsoles;
     std::set<std::pair<int64_t, time_t>> mNotifiedPreparing;
     std::vector<QPointer<ServerStatusWindow>> mServerWindows;

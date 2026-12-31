@@ -122,6 +122,7 @@ ServerEmulator::ServerEmulator(Core *core) : HttpServer(core, "ServerEmulator"),
     mEmuDbGamesHandler(this),
     mLoginHandler(this),
     mRunningGameServersHandler(this),
+    mEngineDownloadHandler(this),
     mTeleportAuthorizeHandler(this),
     mAssetHandler(this, mCore->GetEmuDbManager()),
     mVideoHandler(this),
@@ -223,6 +224,7 @@ void ServerEmulator::SetupHandlers() {
 
     // all exclusive to the server eumlator, not a roblox thing
     SetRequestHandler("/emu/v1/running-game-servers", &mRunningGameServersHandler);
+    SetRequestHandler("/emu/v1/engine-download", &mEngineDownloadHandler);
     SetRequestHandler("/emu/v1/process-ping", &mProcessPingHandler);
     SetRequestHandler("/emu/v1/server-console", &mServerConsoleHandler);
     SetRequestHandler("/emu/v1/rcc-place", &mRccPlaceHandler);
@@ -574,6 +576,7 @@ void ServerEmulator::SetupHandlers() {
 }
 
 int ServerEmulator::Start(uint16_t port) {
+    mEngineDownloadHandler.Resume();
     mAssetHandler.ResumeProxy();
     mMarketplaceProductInfoHandler.ResumeProxy();
     mAuthTicketRedeemHandler.ResumeRedeems();
@@ -592,6 +595,7 @@ int ServerEmulator::Stop() {
     if (mVolunteerManager)
         mVolunteerManager->Stop();
     mVoiceChatHandler.StopTurnRelay();
+    mEngineDownloadHandler.Pause();
     mAssetHandler.PauseProxy();
     mMarketplaceProductInfoHandler.PauseProxy();
     mAuthTicketRedeemHandler.PauseRedeems();

@@ -634,6 +634,69 @@ int NoobWarrior::ParseEraVersion(const std::string &version) {
     try { return std::stoi(era); } catch (...) { return -1; }
 }
 
+bool NoobWarrior::IsModernClientEra(int era) {
+    return era >= 700;
+}
+
+bool NoobWarrior::AreClientAndServerErasCompatible(int clientEra, int serverEra) {
+    if (clientEra < 0 || serverEra < 0)
+        return false;
+    if (clientEra == serverEra)
+        return true;
+    // Modern Studio 0.749 servers are joined by Android 2.748 (and adjacent modern builds).
+    return IsModernClientEra(clientEra) && IsModernClientEra(serverEra) && std::abs(clientEra - serverEra) <= 1;
+}
+
+bool NoobWarrior::IsAndroidRuntimeSupportedOnHost() {
+#if defined(_WIN32) || (defined(__APPLE__) && defined(__aarch64__)) || (defined(__linux__) && defined(__x86_64__) && !defined(__ANDROID__)) || defined(__ANDROID__)
+    return true;
+#else
+    return false;
+#endif
+}
+
+EngineArchitecture NoobWarrior::GetAndroidRuntimeArchitecture() {
+    return kAndroidHostArchitecture;
+}
+
+const char *NoobWarrior::EngineOsAsQueryValue(EngineOs os) {
+    switch (os) {
+    case EngineOs::Windows: return "windows";
+    case EngineOs::Mac:     return "mac";
+    case EngineOs::Linux:   return "linux";
+    case EngineOs::Android: return "android";
+    case EngineOs::Ios:     return "ios";
+    case EngineOs::Web:     return "web";
+    }
+    return "windows";
+}
+
+const char *NoobWarrior::EngineArchitectureAsQueryValue(EngineArchitecture arch) {
+    return ArchitectureAsString(arch);
+}
+
+std::optional<EngineOs> NoobWarrior::ParseEngineOsQueryValue(const std::string &value) {
+    std::string os = value;
+    std::transform(os.begin(), os.end(), os.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    if (os.empty() || os == "windows") return EngineOs::Windows;
+    if (os == "android") return EngineOs::Android;
+    if (os == "mac" || os == "macos") return EngineOs::Mac;
+    if (os == "linux") return EngineOs::Linux;
+    if (os == "ios") return EngineOs::Ios;
+    if (os == "web") return EngineOs::Web;
+    return std::nullopt;
+}
+
+std::optional<EngineArchitecture> NoobWarrior::ParseEngineArchitectureQueryValue(const std::string &value) {
+    std::string arch = value;
+    std::transform(arch.begin(), arch.end(), arch.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    if (arch == "x86_64" || arch == "x64" || arch == "amd64") return EngineArchitecture::x86_64;
+    if (arch == "arm64" || arch == "aarch64" || arch == "arm64-v8a") return EngineArchitecture::arm64;
+    if (arch == "x86" || arch == "i386" || arch == "i686") return EngineArchitecture::x86;
+    if (arch == "wasm32") return EngineArchitecture::wasm32;
+    return std::nullopt;
+}
+
 static std::optional<Engine> PickBestMatch(const std::vector<Engine> &installed, const Engine &want) {
     const Engine *exactMatch = nullptr;
     const Engine *closestEra = nullptr;
@@ -650,6 +713,17 @@ static std::optional<Engine> PickBestMatch(const std::vector<Engine> &installed,
         // A WebClient runs in a browser, so a native launch must never resolve to one.
         if ((candidate.Os == EngineOs::Web) != (want.Os == EngineOs::Web))
             continue;
+        if (want.Os == EngineOs::Android && candidate.Os != EngineOs::Android)
+            continue;
+        if (candidate.Os == EngineOs::Android) {
+            if (!IsAndroidRuntimeSupportedOnHost())
+                continue;
+            if (want.Hash.empty() && candidate.Architecture != GetAndroidRuntimeArchitecture())
+                continue;
+            // Only modern clients run on the Android Runtime; never match Android for legacy eras.
+            if (want.Os != EngineOs::Android && wantEra >= 0 && !IsModernClientEra(wantEra))
+                continue;
+        }
 
         if (!want.Version.empty() && !candidate.Version.empty()
                 && candidate.Version == want.Version) {
@@ -674,6 +748,82 @@ static std::optional<Engine> PickBestMatch(const std::vector<Engine> &installed,
     if (closestEra) return *closestEra;
     if (sideOnlyFallback) return *sideOnlyFallback;
     return std::nullopt;
+}
+
+std::optional<Engine> NoobWarrior::PickDownloadableEngine(const std::vector<Engine> &installed, const Engine &want,
+                                                          std::optional<EngineArchitecture> arch) {
+    const Engine *exact = nullptr;
+    const Engine *sameEra = nullptr;
+    const Engine *compatibleEra = nullptr;
+    const Engine *anyOfSide = nullptr;
+    const int wantEra = ParseEraVersion(want.Version);
+
+    // Only modern clients support the Android Runtime; refuse Android matches for legacy eras.
+    if (want.Os == EngineOs::Android && wantEra >= 0 && !IsModernClientEra(wantEra))
+        return std::nullopt;
+
+    for (const auto &candidate : installed) {
+        if (candidate.Side != want.Side || candidate.Os != want.Os)
+            continue;
+        if (arch.has_value() && candidate.Architecture != *arch)
+            continue;
+        if (!want.Hash.empty()) {
+            if (candidate.Hash == want.Hash)
+                return candidate;
+            continue;
+        }
+        if (want.Version.empty()) {
+            if (want.Os == EngineOs::Android) {
+                const int candidateEra = ParseEraVersion(candidate.Version);
+                if (candidateEra >= 0 && !IsModernClientEra(candidateEra))
+                    continue;
+            }
+            if (anyOfSide == nullptr)
+                anyOfSide = &candidate;
+            continue;
+        }
+        if (!candidate.Version.empty() && candidate.Version == want.Version) {
+            exact = &candidate;
+            break;
+        }
+        const int candidateEra = ParseEraVersion(candidate.Version);
+        if (wantEra >= 0 && candidateEra >= 0) {
+            if (candidateEra == wantEra && sameEra == nullptr)
+                sameEra = &candidate;
+            else if (AreClientAndServerErasCompatible(candidateEra, wantEra) && compatibleEra == nullptr)
+                compatibleEra = &candidate;
+        }
+    }
+
+    if (exact) return *exact;
+    if (sameEra) return *sameEra;
+    if (compatibleEra) return *compatibleEra;
+    if (want.Version.empty() && anyOfSide) return *anyOfSide;
+    return std::nullopt;
+}
+
+std::vector<DownloadableEngineInfo> NoobWarrior::ListDownloadableEngines(const std::vector<Engine> &installed,
+                                                                         const std::string &serverVersion) {
+    std::vector<DownloadableEngineInfo> offers;
+    if (serverVersion.empty())
+        return offers;
+
+    Engine want {};
+    want.Side = EngineSide::Client;
+    want.Os = EngineOs::Windows;
+    want.Version = serverVersion;
+    if (PickDownloadableEngine(installed, want).has_value())
+        offers.push_back({EngineSide::Client, EngineOs::Windows, std::nullopt});
+
+    const int serverEra = ParseEraVersion(serverVersion);
+    if (IsModernClientEra(serverEra)) {
+        want.Os = EngineOs::Android;
+        for (EngineArchitecture arch : {EngineArchitecture::x86_64, EngineArchitecture::arm64}) {
+            if (PickDownloadableEngine(installed, want, arch).has_value())
+                offers.push_back({EngineSide::Client, EngineOs::Android, arch});
+        }
+    }
+    return offers;
 }
 
 std::filesystem::path Core::GetEngineDirectory(const Engine &engine) {
@@ -869,7 +1019,8 @@ std::optional<Engine> Core::ImportEngine(const std::filesystem::path &input, std
     }
 
     for (const auto &installed : GetInstalledEngines()) {
-        if (installed.Side == detected->Side && installed.Version == detected->Version
+        if (installed.Side == detected->Side && installed.Os == detected->Os
+                && installed.Version == detected->Version
                 && installed.Architecture == detected->Architecture) {
             error = EngineSideAsString(installed.Side) + " " + installed.Version + " is already installed as \"" + installed.Hash + "\".";
             return std::nullopt;
@@ -881,6 +1032,8 @@ std::optional<Engine> Core::ImportEngine(const std::filesystem::path &input, std
         name = supported->Hash;
     else if (source.filename().string().starts_with("version-"))
         name = source.filename().string();
+    else if (detected->Os == EngineOs::Android)
+        name = "android-" + (detected->Version.empty() ? "unknown" : detected->Version);
     else {
         name = EngineSideAsString(detected->Side) + "-" + (detected->Version.empty() ? "unknown" : detected->Version);
         std::transform(name.begin(), name.end(), name.begin(), [](unsigned char c) {
@@ -955,6 +1108,8 @@ bool Core::UninstallEngine(const Engine &engine, std::string &error) {
         error = "Could not delete \"" + dir.string() + "\": " + ec.message() + ". Close any Roblox process using it and try again.";
         return false;
     }
+    std::error_code cacheEc;
+    fs::remove(GetUserDataDir() / NW_PATH_CACHE / "engine-downloads" / (engine.Hash + ".zip"), cacheEc);
     Out("Engine", "Uninstalled \"{}\"", engine.Hash);
     return true;
 }
@@ -1311,13 +1466,547 @@ void Core::CancelWineUpdate() {
         mWineUpdateThread.join();
 }
 
-void Core::DownloadAndInstallEngine(const Engine &engine, std::function<void()> callback) {
-    nlohmann::json index;
+namespace {
 
-    bool foundEngine = false;
+constexpr uint64_t kMaxEngineArchiveDownloadBytes = 2ULL * 1024 * 1024 * 1024; // 2 GiB
 
-    if (!foundEngine) {
-        Out("Download", "Failed to find a client");
+std::string PathToUtf8(const std::filesystem::path &path) {
+    const std::u8string text = path.u8string();
+    return std::string(text.begin(), text.end());
+}
+
+std::filesystem::path LongPathForWrite(const std::filesystem::path &path) {
+#if defined(_WIN32)
+    std::error_code ec;
+    const std::wstring abs = std::filesystem::absolute(path, ec).make_preferred().wstring();
+    if (!ec && !abs.empty() && !abs.starts_with(L"\\\\?\\"))
+        return std::filesystem::path(L"\\\\?\\" + abs);
+#endif
+    return path;
+}
+
+bool DownloadEngineArchive(const std::string &url, const std::filesystem::path &destination,
+                           std::string &error, bool &cancelled,
+                           const std::function<bool(double)> &progress,
+                           const std::atomic<bool> *cancelFlag) {
+    namespace fs = std::filesystem;
+    cancelled = false;
+    std::error_code ec;
+    fs::create_directories(destination.parent_path(), ec);
+    if (ec) {
+        error = "Could not create the downloads folder: " + ec.message();
+        return false;
+    }
+
+    const fs::path temporary = destination.parent_path() / (destination.filename().string() + ".part");
+    fs::remove(temporary, ec);
+    std::ofstream out(temporary, std::ios::binary | std::ios::trunc);
+    if (!out.is_open()) {
+        error = "Could not open the download file for writing.";
+        return false;
+    }
+
+    auto lastReport = std::chrono::steady_clock::now() - std::chrono::seconds(1);
+    double lastProgress = -2.0;
+    bool callbackCancelled = false;
+    bool exceededLimit = false;
+
+    cpr::Session session;
+    session.SetUrl(cpr::Url{url});
+    session.SetVerifySsl(cpr::VerifySsl{false}); // hosts usually have self-signed certificates
+    session.SetRedirect(cpr::Redirect{false});   // do not follow redirects with TLS verification disabled
+    session.SetConnectTimeout(cpr::ConnectTimeout{std::chrono::seconds(30)});
+    session.SetLowSpeed(cpr::LowSpeed{1024, 120});
+    session.SetProgressCallback(cpr::ProgressCallback{
+        [&](cpr::cpr_pf_arg_t total, cpr::cpr_pf_arg_t now,
+            cpr::cpr_pf_arg_t, cpr::cpr_pf_arg_t, intptr_t) -> bool {
+            if (cancelFlag != nullptr && cancelFlag->load(std::memory_order_relaxed)) {
+                callbackCancelled = true;
+                return false;
+            }
+            if ((total > 0 && static_cast<uint64_t>(total) > kMaxEngineArchiveDownloadBytes) ||
+                (now > 0 && static_cast<uint64_t>(now) > kMaxEngineArchiveDownloadBytes)) {
+                exceededLimit = true;
+                return false;
+            }
+            if (!progress)
+                return true;
+            const double fraction = total > 0
+                ? std::clamp(static_cast<double>(now) / static_cast<double>(total), 0.0, 1.0)
+                : -1.0;
+            const auto time = std::chrono::steady_clock::now();
+            if (time - lastReport >= std::chrono::milliseconds(50) ||
+                std::abs(fraction - lastProgress) >= 0.01) {
+                lastReport = time;
+                lastProgress = fraction;
+                if (!progress(fraction)) {
+                    callbackCancelled = true;
+                    return false;
+                }
+            }
+            return true;
+        }
+    });
+
+    const cpr::Response response = session.Download(out);
+    out.close();
+
+    if (callbackCancelled || (cancelFlag != nullptr && cancelFlag->load(std::memory_order_relaxed))) {
+        fs::remove(temporary, ec);
+        cancelled = true;
+        error = "The download was cancelled.";
+        return false;
+    }
+    if (exceededLimit) {
+        fs::remove(temporary, ec);
+        error = "The downloaded engine archive exceeds the maximum allowed size.";
+        return false;
+    }
+    if (response.error.code != cpr::ErrorCode::OK) {
+        fs::remove(temporary, ec);
+        error = response.error.message.empty() ? "Could not reach the server." : response.error.message;
+        return false;
+    }
+    if (!out) {
+        fs::remove(temporary, ec);
+        error = "Could not finish writing the downloaded engine to disk.";
+        return false;
+    }
+    if (response.status_code == 403) {
+        fs::remove(temporary, ec);
+        error = "The server does not allow joining players to download its engines.";
+        return false;
+    }
+    if (response.status_code == 404) {
+        fs::remove(temporary, ec);
+        error = "The server does not have a matching engine to download.";
+        return false;
+    }
+    if (response.status_code < 200 || response.status_code >= 300) {
+        fs::remove(temporary, ec);
+        error = "The download failed (HTTP " + std::to_string(response.status_code) + ").";
+        return false;
+    }
+
+    fs::rename(temporary, destination, ec);
+    if (ec) {
+        fs::remove(temporary, ec);
+        error = "Could not save the downloaded engine.";
+        return false;
+    }
+    return true;
+}
+
+std::string SafeDownloadName(const std::string &text) {
+    std::string out;
+    out.reserve(text.size());
+    for (unsigned char c : text) {
+        out += std::isalnum(c) || c == '.' || c == '-' || c == '_' ? static_cast<char>(c) : '_';
+    }
+    if (out.empty())
+        out = "client";
+    return out;
+}
+
+std::string ChooseImportedEngineName(const Engine &detected) {
+    if (const SupportedEngine *supported = FindSupportedEngine(detected))
+        return supported->Hash;
+    if (detected.Os == EngineOs::Android)
+        return "android-" + (detected.Version.empty() ? "unknown" : detected.Version);
+    std::string name = EngineSideAsString(detected.Side) + "-" +
+        (detected.Version.empty() ? "unknown" : detected.Version);
+    std::transform(name.begin(), name.end(), name.begin(), [](unsigned char c) {
+        return std::isalnum(c) || c == '.' || c == '-' ? static_cast<char>(std::tolower(c)) : '_';
+    });
+    return name;
+}
+
+} // namespace
+
+bool NoobWarrior::ExtractEngineArchive(const std::filesystem::path &archivePath, const std::filesystem::path &stagingDir,
+                                       std::string &error, const std::function<bool(double)> &progress,
+                                       const std::atomic<bool> *cancelFlag, uint64_t maxExtractedBytes) {
+    namespace fs = std::filesystem;
+    int zipError = 0;
+    zip_t *archive = zip_open(PathToUtf8(archivePath).c_str(), ZIP_RDONLY, &zipError);
+    if (archive == nullptr) {
+        error = "The downloaded client is not a valid zip archive.";
+        return false;
+    }
+
+    struct Entry {
+        zip_uint64_t Index;
+        fs::path Target;
+        bool Directory;
+    };
+    std::vector<Entry> entries;
+    uint64_t totalBytes = 0;
+    const zip_int64_t count = zip_get_num_entries(archive, 0);
+    for (zip_int64_t i = 0; i < count; ++i) {
+        zip_stat_t st;
+        if (zip_stat_index(archive, static_cast<zip_uint64_t>(i), 0, &st) != 0 || st.name == nullptr)
+            continue;
+        std::string name = st.name;
+        if (name.find('\0') != std::string::npos) {
+            zip_close(archive);
+            error = "The downloaded client archive contains an unsafe file path.";
+            return false;
+        }
+        std::replace(name.begin(), name.end(), '\\', '/');
+        if (name.empty() || name[0] == '/' || (name.size() > 1 && name[1] == ':')) {
+            zip_close(archive);
+            error = "The downloaded client archive contains an unsafe file path.";
+            return false;
+        }
+        const bool directory = name.back() == '/';
+        const fs::path relative(std::u8string_view(reinterpret_cast<const char8_t *>(name.data()), name.size()));
+        if (relative.is_absolute() || relative.has_root_path()) {
+            zip_close(archive);
+            error = "The downloaded client archive contains an unsafe file path.";
+            return false;
+        }
+        bool unsafe = false;
+        for (const auto &part : relative) {
+            if (part == "..") {
+                unsafe = true;
+                break;
+            }
+        }
+        if (unsafe) {
+            zip_close(archive);
+            error = "The downloaded client archive contains an unsafe file path.";
+            return false;
+        }
+        entries.push_back({static_cast<zip_uint64_t>(i), stagingDir / relative, directory});
+        if (!directory && (st.valid & ZIP_STAT_SIZE)) {
+            if (st.size > maxExtractedBytes || totalBytes > maxExtractedBytes - st.size) {
+                zip_close(archive);
+                error = "The downloaded client archive is too large.";
+                return false;
+            }
+            totalBytes += st.size;
+        }
+    }
+
+    std::error_code ec;
+    fs::remove_all(stagingDir, ec);
+    fs::create_directories(stagingDir, ec);
+    if (ec) {
+        zip_close(archive);
+        error = "Could not create the folder for the downloaded client.";
+        return false;
+    }
+
+    uint64_t doneBytes = 0;
+    auto lastReport = std::chrono::steady_clock::now() - std::chrono::seconds(1);
+    double lastProgress = -2.0;
+    std::vector<char> buffer(1 << 16);
+    for (const Entry &entry : entries) {
+        if (cancelFlag != nullptr && cancelFlag->load(std::memory_order_relaxed)) {
+            zip_close(archive);
+            fs::remove_all(stagingDir, ec);
+            error = "The install was cancelled.";
+            return false;
+        }
+        const fs::path target = LongPathForWrite(entry.Target);
+        if (entry.Directory) {
+            fs::create_directories(target, ec);
+            if (ec) {
+                zip_close(archive);
+                fs::remove_all(stagingDir, ec);
+                error = "Could not extract the downloaded client.";
+                return false;
+            }
+            continue;
+        }
+        fs::create_directories(target.parent_path(), ec);
+        if (ec) {
+            zip_close(archive);
+            fs::remove_all(stagingDir, ec);
+            error = "Could not extract the downloaded client.";
+            return false;
+        }
+        zip_file_t *input = zip_fopen_index(archive, entry.Index, 0);
+        std::ofstream output(target, std::ios::binary | std::ios::trunc);
+        if (input == nullptr || !output.is_open()) {
+            if (input != nullptr)
+                zip_fclose(input);
+            zip_close(archive);
+            fs::remove_all(stagingDir, ec);
+            error = "Could not extract the downloaded client.";
+            return false;
+        }
+        zip_int64_t read = 0;
+        while ((read = zip_fread(input, buffer.data(), buffer.size())) > 0) {
+            if (cancelFlag != nullptr && cancelFlag->load(std::memory_order_relaxed)) {
+                zip_fclose(input);
+                output.close();
+                zip_close(archive);
+                fs::remove_all(stagingDir, ec);
+                error = "The install was cancelled.";
+                return false;
+            }
+            const uint64_t chunk = static_cast<uint64_t>(read);
+            if (chunk > maxExtractedBytes || doneBytes > maxExtractedBytes - chunk) {
+                zip_fclose(input);
+                output.close();
+                zip_close(archive);
+                fs::remove_all(stagingDir, ec);
+                error = "The downloaded client archive is too large.";
+                return false;
+            }
+            output.write(buffer.data(), read);
+            doneBytes += chunk;
+            if (progress && totalBytes > 0) {
+                const double fraction = std::clamp(static_cast<double>(doneBytes) / static_cast<double>(totalBytes), 0.0, 1.0);
+                const auto now = std::chrono::steady_clock::now();
+                if (now - lastReport >= std::chrono::milliseconds(50) ||
+                    std::abs(fraction - lastProgress) >= 0.01) {
+                    lastReport = now;
+                    lastProgress = fraction;
+                    if (!progress(fraction)) {
+                        zip_fclose(input);
+                        output.close();
+                        zip_close(archive);
+                        fs::remove_all(stagingDir, ec);
+                        error = "The install was cancelled.";
+                        return false;
+                    }
+                }
+            }
+        }
+        zip_fclose(input);
+        output.close();
+        if (read < 0 || !output) {
+            zip_close(archive);
+            fs::remove_all(stagingDir, ec);
+            error = "Could not extract the downloaded client.";
+            return false;
+        }
+    }
+    zip_close(archive);
+    return true;
+}
+
+void Core::CancelEngineDownloads() {
+    mEngineDownloadCancel.store(true);
+    std::vector<EngineDownloadWorker> workers;
+    {
+        std::lock_guard lock(mEngineDownloadThreadsMutex);
+        workers = std::move(mEngineDownloadThreads);
+        mEngineDownloadThreads.clear();
+    }
+    for (EngineDownloadWorker &worker : workers) {
+        if (worker.Thread.joinable())
+            worker.Thread.join();
+    }
+}
+
+void Core::DownloadAndInstallEngine(const Engine &engine, std::function<void(const EngineDownloadResult &)> callback,
+                                    std::function<bool(EngineInstallState, double)> progress) {
+    const std::string url = engine.RemoteUrl.IsBlank() ? std::string() : std::string(engine.RemoteUrl);
+    if (url.empty()) {
+        EngineDownloadResult res {};
+        res.Error = "No download source is available for this client.";
+        Out("Download", "Failed to find a client to download: {}", res.Error);
+        if (callback)
+            callback(res);
+        return;
+    }
+
+    auto done = std::make_shared<std::atomic<bool>>(false);
+    std::thread worker([this, engine, url, done, callback = std::move(callback), progress = std::move(progress)]() mutable {
+        struct DoneGuard {
+            std::shared_ptr<std::atomic<bool>> Flag;
+            ~DoneGuard() { Flag->store(true, std::memory_order_release); }
+        } doneGuard { done };
+
+        bool cancelled = false;
+        auto notify = [&](EngineInstallState state, double fraction) -> bool {
+            if (mEngineDownloadCancel.load(std::memory_order_relaxed)) {
+                cancelled = true;
+                return false;
+            }
+            if (progress && !progress(state, fraction)) {
+                cancelled = true;
+                return false;
+            }
+            return true;
+        };
+        auto finish = [&](const EngineDownloadResult &res) {
+            if (callback)
+                callback(res);
+        };
+        auto finishCancelled = [&]() {
+            EngineDownloadResult res {};
+            res.Cancelled = true;
+            res.Error = "The download was cancelled.";
+            finish(res);
+        };
+
+        namespace fs = std::filesystem;
+        std::error_code ec;
+        const fs::path downloadsDir = GetUserDataDir() / NW_PATH_CACHE_DOWNLOADS_ENGINES;
+        fs::create_directories(downloadsDir, ec);
+        if (ec) {
+            EngineDownloadResult res {};
+            res.Error = "Could not create the downloads folder: " + ec.message();
+            Out("Download", "{}", res.Error);
+            finish(res);
+            return;
+        }
+
+        const std::string key = SafeDownloadName(!engine.Hash.empty() ? engine.Hash : engine.Version);
+        const std::string suffix = AuthUtil::RandomHex(4);
+        const fs::path archivePath = downloadsDir / (key + "-" + suffix + ".zip");
+        fs::remove(archivePath, ec);
+
+        Out("Download", "Downloading client {} ({}) from {}", engine.Version, EngineOsAsQueryValue(engine.Os), url);
+        if (!notify(EngineInstallState::DownloadingFiles, 0.0)) {
+            finishCancelled();
+            return;
+        }
+        std::string error;
+        bool downloadCancelled = false;
+        if (!DownloadEngineArchive(url, archivePath, error, downloadCancelled,
+                                   [&](double fraction) { return notify(EngineInstallState::DownloadingFiles, fraction); },
+                                   &mEngineDownloadCancel)) {
+            if (downloadCancelled || cancelled) {
+                Out("Download", "Cancelled download of client {}", engine.Version);
+                finishCancelled();
+            } else {
+                Out("Download", "Failed to download client {}: {}", engine.Version, error);
+                EngineDownloadResult res {};
+                res.Error = error;
+                finish(res);
+            }
+            return;
+        }
+
+        if (!notify(EngineInstallState::ExtractingFiles, 0.0)) {
+            fs::remove(archivePath, ec);
+            finishCancelled();
+            return;
+        }
+        const fs::path stagingDir = GetUserDataDir() / ".engine-import" / ("download-" + key + "-" + suffix);
+        if (!ExtractEngineArchive(archivePath, stagingDir, error,
+                                  [&](double fraction) { return notify(EngineInstallState::ExtractingFiles, fraction); },
+                                  &mEngineDownloadCancel)) {
+            fs::remove(archivePath, ec);
+            fs::remove_all(stagingDir, ec);
+            if (cancelled || mEngineDownloadCancel.load(std::memory_order_relaxed)) {
+                Out("Download", "Cancelled extraction of client {}", engine.Version);
+                finishCancelled();
+            } else {
+                Out("Download", "Failed to extract client {}: {}", engine.Version, error);
+                EngineDownloadResult res {};
+                res.Error = error;
+                finish(res);
+            }
+            return;
+        }
+        fs::remove(archivePath, ec);
+
+        std::optional<Engine> detected = InspectEngineDirectory(stagingDir);
+        if (!detected) {
+            fs::remove_all(stagingDir, ec);
+            EngineDownloadResult res {};
+            res.Error = "The downloaded file did not contain a Roblox client.";
+            finish(res);
+            return;
+        }
+        const bool wrongSide = engine.Side != detected->Side;
+        const bool wrongOs = engine.Os != detected->Os;
+        const int wantedEra = engine.Version.empty() ? -1 : ParseEraVersion(engine.Version);
+        const int gotEra = ParseEraVersion(detected->Version);
+        const bool wrongVersion = wantedEra >= 0 && !AreClientAndServerErasCompatible(gotEra, wantedEra);
+        bool wrongAndroid = false;
+        if (detected->Os == EngineOs::Android) {
+            if (!IsAndroidRuntimeSupportedOnHost() ||
+                detected->Architecture != GetAndroidRuntimeArchitecture() ||
+                !IsModernClientEra(gotEra)) {
+                wrongAndroid = true;
+            }
+        }
+        if (wrongSide || wrongOs || wrongVersion || wrongAndroid) {
+            fs::remove_all(stagingDir, ec);
+            EngineDownloadResult res {};
+            res.Error = "The server sent a client that cannot join its game server on this system.";
+            finish(res);
+            return;
+        }
+
+        // Move the staged folder directly into engines/ (no second full copy).
+        Engine installedEngine {};
+        {
+            std::lock_guard installLock(mEngineInstallMutex);
+            for (const auto &existing : GetInstalledEngines()) {
+                if (existing.Side == detected->Side && existing.Os == detected->Os &&
+                    existing.Version == detected->Version && existing.Architecture == detected->Architecture) {
+                    fs::remove_all(stagingDir, ec);
+                    Out("Download", "Client {} is already installed as \"{}\"", existing.Version, existing.Hash);
+                    notify(EngineInstallState::Success, 1.0);
+                    EngineDownloadResult res {};
+                    res.Ok = true;
+                    res.Installed = existing;
+                    finish(res);
+                    return;
+                }
+            }
+
+            const fs::path enginesDir = GetUserDataDir() / NW_PATH_ENGINES;
+            fs::create_directories(enginesDir, ec);
+            if (ec) {
+                fs::remove_all(stagingDir, ec);
+                EngineDownloadResult res {};
+                res.Error = "Could not create the engines folder: " + ec.message();
+                finish(res);
+                return;
+            }
+
+            const std::string baseName = ChooseImportedEngineName(*detected);
+            std::string uniqueName = baseName;
+            for (int i = 2; fs::exists(enginesDir / uniqueName, ec); ++i)
+                uniqueName = baseName + "-" + std::to_string(i);
+
+            const fs::path destination = enginesDir / uniqueName;
+            fs::rename(stagingDir, destination, ec);
+            if (ec) {
+                fs::remove_all(stagingDir, ec);
+                EngineDownloadResult res {};
+                res.Error = "Could not move the downloaded client into \"" + destination.string() + "\": " + ec.message();
+                Out("Download", "Failed to install client {}: {}", engine.Version, res.Error);
+                finish(res);
+                return;
+            }
+            std::error_code cleanupEc;
+            fs::remove(stagingDir.parent_path(), cleanupEc);
+            fs::remove(GetUserDataDir() / NW_PATH_CACHE / "engine-downloads" / (uniqueName + ".zip"), cleanupEc);
+
+            installedEngine = *detected;
+            installedEngine.Hash = uniqueName;
+            installedEngine.FilePath = destination / detected->FilePath.filename();
+        }
+
+        Out("Download", "Installed client {} as \"{}\"", installedEngine.Version, installedEngine.Hash);
+        notify(EngineInstallState::Success, 1.0);
+        EngineDownloadResult res {};
+        res.Ok = true;
+        res.Installed = installedEngine;
+        finish(res);
+    });
+    {
+        std::lock_guard lock(mEngineDownloadThreadsMutex);
+        for (auto it = mEngineDownloadThreads.begin(); it != mEngineDownloadThreads.end();) {
+            if (it->Done->load(std::memory_order_acquire)) {
+                if (it->Thread.joinable())
+                    it->Thread.join();
+                it = mEngineDownloadThreads.erase(it);
+            } else {
+                ++it;
+            }
+        }
+        mEngineDownloadThreads.push_back({std::move(worker), std::move(done)});
     }
 }
 

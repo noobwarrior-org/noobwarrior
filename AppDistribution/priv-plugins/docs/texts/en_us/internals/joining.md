@@ -26,6 +26,8 @@ Without a ticket, because the player isn't signed in or the emulator doesn't use
 # In the app
 `Application::HandleLaunchUrl` reads the link, redeems the ticket if there is one, and calls `Core::PrepareJoin`. That fetches the emulator's running game servers and joins the one running the place. If there isn't one, it launches the installed Player closest to 0.574 for the place, since 0.574 is the era the emulator starts on-demand servers in for desktop players. The Player's join request is what starts the server, and the Player waits on the join screen until it's up.
 
+If no compatible Player is installed for the server's era and the host allows engine downloads (`emu.auto_download_engines`), `Core::PrepareJoin` puts the host's download URL in the launch parameters. `Application::LaunchEngine` downloads it first, showing a `LoadingDialog` you can cancel. See [Engines](/internals/engines#downloading-an-engine-from-a-host).
+
 The app registers itself for `noobwarrior://` links for the current user each time it starts: under `HKEY_CURRENT_USER\Software\Classes\noobwarrior` on Windows, and with a `.desktop` file and `xdg-mime` on Linux. Portable copies don't, and `gui.handle_join_links` turns it off. macOS needs the scheme in the app bundle's `Info.plist`, which isn't set up yet.
 
 Only one app runs per data folder. The first one listens on a local socket named after a hash of the data folder; a later launch, such as the browser opening a link while the app is already running, sends its link there and quits. `allow_multiple_instances` turns this off.

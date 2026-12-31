@@ -26,6 +26,7 @@
 #include <NoobWarrior/HttpServer/Emulator/ServerEmulator.h>
 #include <NoobWarrior/HttpServer/Emulator/AuthUtil.h>
 #include <NoobWarrior/NoobWarrior.h>
+#include <NoobWarrior/Registry.h>
 #include <NoobWarrior/EmuDb/EmuDbManager.h>
 
 #include <nlohmann/json.hpp>
@@ -91,7 +92,27 @@ void LaunchTicketHandler::OnRequest(evhttp_request *req, void *userdata) {
             evhttp_clear_headers(&query);
         }
         std::optional<int> era = placeId > 0 ? mEmu->ChooseEraForPlace(placeId) : std::nullopt;
-        SendJson(req, 200, {{"Era", era.has_value() ? nlohmann::json(*era) : nlohmann::json(nullptr)}});
+        bool allowEngineDownload = false;
+        nlohmann::json engineDownloads = nlohmann::json::array();
+        Core *core = mEmu->GetCore();
+        Registry *registry = core != nullptr ? core->GetRegistry() : nullptr;
+        if (core != nullptr && era.has_value() && (registry == nullptr ||
+                registry->GetKeyValue<bool>("emu.auto_download_engines").value_or(true))) {
+            const std::vector<DownloadableEngineInfo> offers = ListDownloadableEngines(
+                core->GetInstalledEngines(), std::format("0.{}.0", *era));
+            for (const auto &offer : offers) {
+                nlohmann::json item = {{"Os", EngineOsAsQueryValue(offer.Os)}};
+                if (offer.Architecture.has_value())
+                    item["Arch"] = EngineArchitectureAsQueryValue(*offer.Architecture);
+                engineDownloads.push_back(std::move(item));
+            }
+            allowEngineDownload = !offers.empty();
+        }
+        SendJson(req, 200, {
+            {"Era", era.has_value() ? nlohmann::json(*era) : nlohmann::json(nullptr)},
+            {"AllowEngineDownload", allowEngineDownload},
+            {"EngineDownloads", engineDownloads},
+        });
         return;
     }
     if (evhttp_request_get_command(req) != EVHTTP_REQ_POST) {

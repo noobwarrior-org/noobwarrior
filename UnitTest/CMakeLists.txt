@@ -30,6 +30,7 @@ target_sources(NoobWarrior.UnitTest PRIVATE
     MaterialTextureTest.cpp
     VoiceSfuSdpTest.cpp
     RenderTest.cpp
+    EngineDownloadTest.cpp
 )
 if (TARGET NoobWarrior.VoiceSfu)
     target_sources(NoobWarrior.UnitTest PRIVATE VoiceSfuTest.cpp)

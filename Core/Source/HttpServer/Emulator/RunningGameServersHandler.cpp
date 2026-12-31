@@ -26,6 +26,7 @@
 #include <NoobWarrior/HttpServer/Emulator/ServerEmulator.h>
 #include <NoobWarrior/Log.h>
 #include <NoobWarrior/NoobWarrior.h>
+#include <NoobWarrior/Registry.h>
 
 #include <nlohmann/json.hpp>
 #if !defined(_WIN32)
@@ -68,6 +69,13 @@ void RunningGameServersHandler::OnRequest(evhttp_request *req, void *userdata) {
 
     std::string advertised = mEmu->ResolveAdvertisedAddress(localAddr);
 
+    Core *core = mEmu->GetCore();
+    Registry *registry = core != nullptr ? core->GetRegistry() : nullptr;
+    const bool sharingAllowed = registry == nullptr ||
+        registry->GetKeyValue<bool>("emu.auto_download_engines").value_or(true);
+    const std::vector<Engine> installed = sharingAllowed && core != nullptr
+        ? core->GetInstalledEngines() : std::vector<Engine>{};
+
     nlohmann::json json = nlohmann::json::array();
     for (const auto &server : mEmu->GetRunningGameServers()) {
         nlohmann::json obj = nlohmann::json::object();
@@ -78,6 +86,20 @@ void RunningGameServersHandler::OnRequest(evhttp_request *req, void *userdata) {
         if (server.PlayerIds.has_value()) obj["Players"] = server.PlayerIds->size();
         obj["EngineType"] = EngineTypeAsString(EngineType::Roblox);
         obj["EngineVersion"] = server.Version;
+        if (sharingAllowed && !server.Version.empty()) {
+            const std::vector<DownloadableEngineInfo> offers = ListDownloadableEngines(installed, server.Version);
+            if (!offers.empty()) {
+                obj["EngineDownload"] = true;
+                nlohmann::json downloads = nlohmann::json::array();
+                for (const auto &offer : offers) {
+                    nlohmann::json item = {{"Os", EngineOsAsQueryValue(offer.Os)}};
+                    if (offer.Architecture.has_value())
+                        item["Arch"] = EngineArchitectureAsQueryValue(*offer.Architecture);
+                    downloads.push_back(std::move(item));
+                }
+                obj["EngineDownloads"] = std::move(downloads);
+            }
+        }
         obj["FirstSeen"] = server.FirstSeen;
         obj["LastSeen"] = server.LastSeen;
         json.push_back(obj);

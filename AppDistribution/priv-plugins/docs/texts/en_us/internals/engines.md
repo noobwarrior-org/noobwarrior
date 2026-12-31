@@ -46,6 +46,13 @@ Files are copied into `<userdata>/.engine-import/<name>/` and the finished folde
 # The settings page
 Settings > Roblox Installations (`QtGui/Settings/InstallationPage.cpp`) is the UI for all of the above. It lists `GetInstalledEngines()` each time the page is opened, marks entries without a `FindSupportedEngine()` match as Unsupported, and accepts dropped folders or executables anywhere on the page. A dropped path is inspected on the UI thread first, so the unsupported warning appears before anything is copied. Imports run one at a time from a queue.
 
+# Downloading an engine from a host
+When `emu.auto_download_engines` is on (the default), a server emulator lets players joining its game servers download any matching engine it has installed. `/emu/v1/running-game-servers` and `/emu/v1/place-engine` list what the host can share in `EngineDownloads`, and `/emu/v1/engine-download?version=<version>&os=<windows|android>[&arch=<x86_64|arm64>]` serves the build as a zip cached under `<userdata>/cache/engine-downloads/`. `EngineDownloadHandler` builds the archive on a worker thread and rebuilds it if the engine folder changes. Only Clients are served right now; asking for Studio or Server returns 403.
+
+`PickDownloadableEngine()` only picks the same version or a compatible era, so it won't send an engine that can't join the server. Older eras stay Windows-only. For modern servers (0.749), the host can also share its Android client (`2.748`) by architecture, since Windows, x86-64 Linux and Apple silicon Macs run it through the Android runtime.
+
+If the app is joining a server and doesn't have a compatible client for that era, `Application::LaunchEngine` opens a `LoadingDialog` with a Cancel button and calls `Core::DownloadAndInstallEngine()`. The zip is unpacked under `.engine-import/`, checked to make sure it matches the expected build, and moved straight into `engines/`. Turning `emu.auto_download_engines` off makes the endpoint answer 403 and stops the host advertising engines.
+
 # Picking an engine
 Callers describe the engine they want with an `Engine` struct, and `PickBestMatch()` chooses among the installed ones. If the request has a hash, only engines in a folder with that name are considered. Among engines on the same side, it takes the first match it finds in this order:
 

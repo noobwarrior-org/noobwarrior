@@ -143,6 +143,12 @@ void ServerEmulatorPage::InitWidgets() {
     announceInfo->setWordWrap(true);
     mForm->addRow(announceInfo);
 
+    mAutoDownloadEnginesInput = new QCheckBox("Allow joining players to download engines");
+    mForm->addRow(mAutoDownloadEnginesInput);
+    auto *autoDownloadInfo = new QLabel("Lets players joining your game servers download a matching Roblox engine from this computer if they do not have one installed.");
+    autoDownloadInfo->setWordWrap(true);
+    mForm->addRow(autoDownloadInfo);
+
     mVolunteerInput = new QCheckBox("Volunteer to host Workshop games on demand");
     mForm->addRow(mVolunteerInput);
     auto *volunteerInfo = new QLabel("Lets the master servers below ask this computer to download a signed Workshop game "
@@ -234,6 +240,7 @@ void ServerEmulatorPage::Deserialize(Registry* reg) {
     mAuthTicketTtlInput->setText(QString::number(reg->GetKeyValue<int64_t>("emu.auth.ticket_ttl").value_or(120)));
 
     mAnnounceInput->setChecked(reg->GetKeyValue<bool>("emu.master.announce").value_or(false));
+    mAutoDownloadEnginesInput->setChecked(reg->GetKeyValue<bool>("emu.auto_download_engines").value_or(true));
     mVolunteerInput->setChecked(reg->GetKeyValue<bool>("emu.volunteer.enabled").value_or(false));
     QStringList masters;
     if (auto list = reg->GetKeyValue<sol::table>("emu.volunteer.masters"))
@@ -293,6 +300,7 @@ void ServerEmulatorPage::Serialize(Registry* reg) {
         reg->SetKeyValue<int64_t>("emu.auth.ticket_ttl", mAuthTicketTtlInput->text().toLongLong());
 
     reg->SetKeyValue<bool>("emu.master.announce", mAnnounceInput->isChecked());
+    reg->SetKeyValue<bool>("emu.auto_download_engines", mAutoDownloadEnginesInput->isChecked());
     reg->SetKeyValue<bool>("emu.volunteer.enabled", mVolunteerInput->isChecked());
     if (LuaState *lua = gApp->GetCore()->GetLuaState()) {
         sol::table masters = lua->create_table();

@@ -530,24 +530,131 @@ void Application::DownloadAndInstallWine(std::function<void(bool)> callback) {
 }
 
 void Application::DownloadAndInstallEngine(const Engine &client, std::function<void(bool)> callback) {
-    mCore->Out("Application", "Installing client {}", client.Version);
-    auto *dialog = new LoadingDialog(nullptr);
-    dialog->setAttribute(Qt::WA_DeleteOnClose);
-    dialog->setModal(false);
-
-    connect(dialog, &QWidget::destroyed, []() {
-    });
-
-    dialog->show();
-
-    QPointer<LoadingDialog> dialogPtr(dialog);
-
-    mCore->DownloadAndInstallEngine(client, []() {
-        
+    DownloadAndInstallEngine(client, [callback = std::move(callback)](std::optional<Engine> installed) {
+        if (callback)
+            callback(installed.has_value());
     });
 }
 
+void Application::DownloadAndInstallEngine(const Engine &client, std::function<void(std::optional<Engine>)> callback) {
+    const std::string downloadKey = client.RemoteUrl.IsBlank() ? std::string() : std::string(client.RemoteUrl);
+    if (!downloadKey.empty()) {
+        if (auto it = mEngineDownloads.find(downloadKey); it != mEngineDownloads.end()) {
+            if (callback)
+                it->second.Waiters.push_back(std::move(callback));
+            if (it->second.Dialog) {
+                it->second.Dialog->raise();
+                it->second.Dialog->activateWindow();
+            }
+            return;
+        }
+    }
+
+    mCore->Out("Application", "Downloading {} {}", EngineSideAsString(client.Side), client.Version);
+    auto *dialog = new LoadingDialog(nullptr);
+    dialog->setAttribute(Qt::WA_DeleteOnClose);
+    dialog->setModal(false);
+    const QString downloadingText = QString("Downloading Roblox %1 %2...").arg(
+        QString::fromStdString(EngineSideAsString(client.Side)),
+        QString::fromStdString(client.Version));
+    dialog->SetText(downloadingText);
+    dialog->SetProgress(-1);
+    dialog->DisableCancel(false);
+    dialog->show();
+
+    QPointer<LoadingDialog> dialogPtr(dialog);
+    QPointer<Application> self(this);
+    auto cancelled = std::make_shared<std::atomic<bool>>(false);
+    auto finished = std::make_shared<std::atomic<bool>>(false);
+
+    const std::string mapKey = !downloadKey.empty()
+        ? downloadKey
+        : ("__empty_" + std::to_string(reinterpret_cast<uintptr_t>(dialog)));
+
+    auto &entry = mEngineDownloads[mapKey];
+    entry.Dialog = dialogPtr;
+    if (callback)
+        entry.Waiters.push_back(std::move(callback));
+
+    auto takeWaiters = [self, mapKey]() {
+        std::vector<std::function<void(std::optional<Engine>)>> waiters;
+        if (!self)
+            return waiters;
+        if (auto it = self->mEngineDownloads.find(mapKey); it != self->mEngineDownloads.end()) {
+            waiters = std::move(it->second.Waiters);
+            self->mEngineDownloads.erase(it);
+        }
+        return waiters;
+    };
+
+    connect(dialog, &QObject::destroyed, this, [cancelled, finished, takeWaiters]() {
+        cancelled->store(true, std::memory_order_relaxed);
+        if (finished->exchange(true))
+            return;
+        for (auto &waiter : takeWaiters())
+            if (waiter)
+                waiter(std::nullopt);
+    });
+
+    mCore->DownloadAndInstallEngine(
+        client,
+        [self, dialogPtr, cancelled, finished, takeWaiters, client](const EngineDownloadResult &res) {
+            if (!qApp)
+                return;
+            QMetaObject::invokeMethod(qApp, [self, dialogPtr, cancelled, finished, takeWaiters, client, res]() {
+                if (finished->exchange(true))
+                    return;
+                auto waiters = takeWaiters();
+                if (dialogPtr)
+                    dialogPtr->close();
+                if (!res.Ok && !res.Cancelled && !cancelled->load(std::memory_order_relaxed) && self) {
+                    QMessageBox::critical(nullptr, "Could Not Download Engine",
+                        QString("Could not download Roblox %1 %2.\n\n%3")
+                            .arg(QString::fromStdString(EngineSideAsString(client.Side)),
+                                 QString::fromStdString(client.Version),
+                                 QString::fromStdString(res.Error)));
+                }
+                if (!self)
+                    return;
+                const std::optional<Engine> installed = res.Ok ? res.Installed : std::nullopt;
+                for (auto &waiter : waiters)
+                    if (waiter)
+                        waiter(installed);
+            }, Qt::QueuedConnection);
+        },
+        [dialogPtr, cancelled, downloadingText](EngineInstallState state, double progress) -> bool {
+            if (cancelled->load(std::memory_order_relaxed))
+                return false;
+            if (!qApp)
+                return false;
+            QMetaObject::invokeMethod(qApp, [dialogPtr, cancelled, state, progress, downloadingText]() {
+                if (!dialogPtr || cancelled->load(std::memory_order_relaxed))
+                    return;
+                if (state == EngineInstallState::DownloadingFiles) {
+                    dialogPtr->SetText(downloadingText);
+                    dialogPtr->SetProgress(progress);
+                } else if (state == EngineInstallState::ExtractingFiles) {
+                    dialogPtr->SetText("Installing downloaded engine...");
+                    dialogPtr->SetProgress(progress);
+                }
+            }, Qt::QueuedConnection);
+            return !cancelled->load(std::memory_order_relaxed);
+        });
+}
+
 void Application::LaunchEngine(EngineStartParameters params) {
+    if (!params.Engine.RemoteUrl.IsBlank()) {
+        mCore->Out("LaunchEngine", "Downloading missing {} {} from host", EngineSideAsString(params.Engine.Side), params.Engine.Version);
+        QPointer<Application> self(this);
+        DownloadAndInstallEngine(params.Engine, [self, params](std::optional<Engine> installed) mutable {
+            if (!self || !installed.has_value())
+                return;
+            params.Engine = *installed;
+            params.Engine.RemoteUrl = "";
+            self->LaunchEngine(params);
+        });
+        return;
+    }
 #if (defined(__unix__) || defined(__APPLE__)) && !defined(__ANDROID__)
     auto resolvedEngine = mCore->ResolveInstalledEngine(params.Engine);
     if (resolvedEngine.has_value() && resolvedEngine->Os == EngineOs::Windows && mCore->NeedsWineUpdate()) {

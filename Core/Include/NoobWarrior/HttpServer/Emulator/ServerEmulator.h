@@ -39,6 +39,7 @@
 #include "EmuDbGamesHandler.h"
 #include "LoginHandler.h"
 #include "RunningGameServersHandler.h"
+#include "EngineDownloadHandler.h"
 #include "TeleportAuthorizeHandler.h"
 #include "ClientSettingsHandler.h"
 #include "AccessManagementHandler.h"
@@ -419,6 +420,7 @@ private:
     EmuDbGamesHandler mEmuDbGamesHandler;
     LoginHandler mLoginHandler;
     RunningGameServersHandler mRunningGameServersHandler;
+    EngineDownloadHandler mEngineDownloadHandler;
     TeleportAuthorizeHandler mTeleportAuthorizeHandler;
     AssetHandler mAssetHandler;
     VideoHandler mVideoHandler;

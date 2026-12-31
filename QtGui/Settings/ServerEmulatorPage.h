@@ -65,6 +65,7 @@ private:
     QLineEdit* mAuthTicketTtlInput;
 
     QCheckBox* mAnnounceInput;
+    QCheckBox* mAutoDownloadEnginesInput;
     QCheckBox* mVolunteerInput;
     QLineEdit* mVolunteerMastersInput;
     QComboBox* mVolunteerTrustInput;

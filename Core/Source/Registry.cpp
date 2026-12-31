@@ -341,6 +341,9 @@ RegistryResponse Registry::Open() {
     SetKeyValueIfNotSet("emu.autostart", true);
     SetKeyComment("emu.autostart", "If false, the server emulator does not start on launch.");
 
+    SetKeyValueIfNotSet("emu.auto_download_engines", true);
+    SetKeyComment("emu.auto_download_engines", "If enabled, players joining this server's game servers can automatically download a matching Roblox engine from here when they do not have one installed.");
+
     SetKeyValueIfNotSet<uint16_t>("emu.http_port", 8080);
     SetKeyComment("emu.http_port", "The port that the HTTP server emulator should listen on.");
 
