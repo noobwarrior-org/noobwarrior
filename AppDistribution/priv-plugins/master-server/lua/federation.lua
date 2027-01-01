@@ -126,19 +126,50 @@ local function parseLoopbackPort(url)
     return port
 end
 
-local function isSelfMaster(url)
+local function isSelfMaster(url, requestHost)
     local port = parseLoopbackPort(url)
-    if not port then return false end
-    return port == (tonumber(reg.GetKeyValue("master.http_port")) or 80)
-        or port == (tonumber(reg.GetKeyValue("master.https_port")) or 443)
+    if port ~= nil then
+        return port == (tonumber(reg.GetKeyValue("master.http_port")) or 80)
+            or port == (tonumber(reg.GetKeyValue("master.https_port")) or 443)
+    end
+    local _, host, targetPort = parseUrl(url)
+    if not host then return false end
+
+    local _, selfHost, selfPort = parseUrl(fed.SelfBaseUrl())
+    if selfHost ~= nil and host == selfHost
+        and (targetPort == selfPort or targetPort == 443 or targetPort == 80)
+    then
+        return true
+    end
+
+    local domain = _G.MASTERSERVER_DOMAIN():lower():gsub("^%[", ""):gsub("%]$", ""):gsub(":%d+$", "")
+    if domain ~= "" and domain ~= "localhost" and host == domain then
+        return true
+    end
+
+    if not blank(requestHost) then
+        local rawReq = tostring(requestHost):lower()
+        local reqHost, reqPortStr = rawReq:match("^%[([^%]]+)%]:?(%d*)$")
+        if not reqHost then
+            reqHost, reqPortStr = rawReq:match("^([^:]+):?(%d*)$")
+        end
+        local reqPort = tonumber(reqPortStr)
+        if reqHost and reqHost ~= "" and reqHost ~= "localhost" and reqHost ~= "127.0.0.1" and reqHost ~= "::1"
+            and host == reqHost
+            and (reqPort == nil or targetPort == reqPort or targetPort == 443 or targetPort == 80)
+        then
+            return true
+        end
+    end
+
+    return false
 end
 
 local function isSameProcessUrl(url)
+    if isSelfMaster(url) then return true end
     local port = parseLoopbackPort(url)
     if not port then return false end
-    return port == (tonumber(reg.GetKeyValue("master.http_port")) or 80)
-        or port == (tonumber(reg.GetKeyValue("master.https_port")) or 443)
-        or port == (tonumber(reg.GetKeyValue("emu.http_port")) or 8080)
+    return port == (tonumber(reg.GetKeyValue("emu.http_port")) or 8080)
         or port == (tonumber(reg.GetKeyValue("emu.https_port")) or 53640)
 end
 
@@ -1166,12 +1197,12 @@ end
 
 -- Runs on the player's HOME master. user is the authenticated local user row {Id, Name}; targetUrl is
 -- the slave's master URL. Returns { actionId, identity, body, signature } or nil, err.
-function fed.MintJoinVoucher(user, targetUrl)
+function fed.MintJoinVoucher(user, targetUrl, requestHost)
     if not user or blank(user.Name) then return nil, "not signed in" end
     if blank(targetUrl) then return nil, "missing target master url" end
 
     local targetDomain
-    if isSelfMaster(targetUrl) then
+    if isSelfMaster(targetUrl, requestHost) then
         targetDomain = _G.MASTERSERVER_DOMAIN():lower()
     else
         local info, err = fetchPeerInfo(targetUrl, nil)

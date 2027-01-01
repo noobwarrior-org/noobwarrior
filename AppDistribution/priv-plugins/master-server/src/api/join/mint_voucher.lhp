@@ -16,7 +16,7 @@ if user == nil then
     die(json.stringify({ Error = "You must be signed in to your master server" }))
 end
 
-local voucher, err = _G.MASTERSERVER_FEDERATION.MintJoinVoucher(user, _POST["target_url"])
+local voucher, err = _G.MASTERSERVER_FEDERATION.MintJoinVoucher(user, _POST["target_url"], _SERVER.HTTP_HOST)
 if not voucher then
     http_response_code(400)
     die(json.stringify({ Error = tostring(err or "could not mint voucher") }))
