@@ -55,7 +55,7 @@ bool StunTurnServer::Start(const Config &cfg) {
 
     // libjuice runs in STUN-only mode when started with zero credentials, so always seed one
     // initial credential (random unless the legacy LAN-only voice fallback is explicitly enabled).
-    const bool useLegacyLanCreds = cfg.AllowLegacyLanCreds && cfg.BindHost == cfg.AdvertisedHost;
+    const bool useLegacyLanCreds = cfg.AllowLegacyLanCreds;
     const std::string bootstrapSecret = AuthUtil::RandomHex(32);
     if (bootstrapSecret.empty())
         return false;

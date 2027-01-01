@@ -162,6 +162,22 @@ TEST(StunTurnServer, Credentials) {
 
     server.Stop();
     EXPECT_FALSE(server.IssueCredentials(60).has_value());
+
+    // Verify wildcard IPv4 bind ("0.0.0.0") with ephemeral port also answers STUN on loopback.
+    StunTurnServer wildcardServer;
+    ASSERT_TRUE(wildcardServer.Start({
+        .BindHost = "0.0.0.0",
+        .AdvertisedHost = "127.0.0.1",
+        .Port = 0,
+        .RelayPortBegin = 51100,
+        .RelayPortEnd = 51110,
+    }));
+    EXPECT_NE(wildcardServer.GetStats().Port, 0);
+    const auto wildCred = wildcardServer.IssueCredentials(60);
+    ASSERT_TRUE(wildCred.has_value());
+    EXPECT_EQ(wildCred->IceUris.back(),
+              "turn:127.0.0.1:" + std::to_string(wildcardServer.GetStats().Port) + "?transport=udp");
+    wildcardServer.Stop();
 }
 
 TEST(Tunnel, Rewrite) {

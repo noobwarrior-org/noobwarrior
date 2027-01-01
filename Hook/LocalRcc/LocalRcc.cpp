@@ -61,8 +61,10 @@
 #include <zstd.h>
 
 #include "LocalRccShared.h"
+#if defined(NOOBWARRIOR_LOCALRCC_VOICE_WEBRTC)
 #include "VoiceChat749.h"
 #include "VoiceRccGates.h"
+#endif
 #include "../SourceCarrier.h"
 
 using LocalRccShared::Log;
@@ -728,8 +730,8 @@ static bool PatchTypeForProperty(TypeForPropertyPatchState& state) {
 static void RemoveTeamTestHooks() {
 #if defined(NOOBWARRIOR_LOCALRCC_VOICE_WEBRTC)
     VoiceChat749::RemoveHooks();
-#endif
     VoiceRccGates::Remove();
+#endif
 
     struct HookTarget {
         const char* label;
@@ -1267,8 +1269,6 @@ static DWORD InitializeLocalRcc() {
         if (IsExactStudio749(identity))
             VoiceChat749::InstallHooks();
 #endif
-        if (IsExactStudio574(identity))
-            VoiceRccGates::Install(VoiceRccGates::Studio::V574);
     }
 
     // Studio-offline web-stack hooks are needed in BOTH modes -- they're what let

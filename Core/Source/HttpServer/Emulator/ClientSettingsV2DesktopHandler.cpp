@@ -39,7 +39,6 @@
 
 #include "FFlagJson/PCDesktopClientV2.dcz.inc.cpp"
 #include "FFlagJson/PCDesktopClientV2.json.inc.cpp"
-#include "FFlagJson/PCStudioAppV2.json.inc.cpp"
 
 using namespace NoobWarrior;
 
@@ -52,35 +51,12 @@ static void ApplyCustomFlags(Core* core, nlohmann::json& settings) {
     flags["FFlagVideoRegisterMpegTs"] = "True";
     flags["FFlagVideoRegisterNewWebm"] = "True";
     flags["FFlagEnableVideoPlaybackOnServer"] = "True";
-    flags["FFlagVoiceChatMultistreamSubscriptionsV3"] = "True";
     ApplyFrameRateOverride(core, settings);
 }
 
-// The desktop snapshot is a modern capture. 2023 Players read voice flags it no longer
-// carries, such as FFlagVoiceChatDUARGate, whose compiled default disables desktop voice,
-// so fill the gaps from the snapshot captured in the same era as 0.574.
-static void ApplyEra574VoiceFlags(nlohmann::json& settings) {
-    static const nlohmann::json era = nlohmann::json::parse(PCStudioAppV2_json)["applicationSettings"];
-    nlohmann::json& flags = settings["applicationSettings"];
-    for (const auto& [name, value] : era.items()) {
-        const bool voice = name.find("Voice") != std::string::npos || name.find("VCPrompt") != std::string::npos;
-        if (voice && !flags.contains(name))
-            flags[name] = value;
-    }
-}
-
-// Only the plain endpoint, which 0.574 requests.
-static nlohmann::json GetLocalDesktopSettings(Core* core, bool logVoiceTransport) {
+static nlohmann::json GetLocalDesktopSettings(Core* core) {
     nlohmann::json settings = nlohmann::json::parse(PCDesktopClientV2_json);
     ApplyCustomFlags(core, settings);
-    ApplyEra574VoiceFlags(settings);
-    if (logVoiceTransport) {
-        nlohmann::json& flags = settings["applicationSettings"];
-        for (const char* channel : {"FLogSignalRNotification", "FLogSignalRNotificationVerbose",
-                                    "DFLogSignalRConnection", "DFLogSignalRConnectionError",
-                                    "DFLogWebSocketTraceLight", "DFLogWebSocketTrace"})
-            flags[channel] = "6";
-    }
     return settings;
 }
 
@@ -134,9 +110,7 @@ void ClientSettingsV2DesktopHandler::OnRequest(evhttp_request *req, void *userda
     const char *rawUri = evhttp_request_get_uri(req);
     const std::string uri = rawUri ? rawUri : "";
     Core* core = mEmu != nullptr ? mEmu->GetCore() : nullptr;
-    const bool logVoiceTransport = core != nullptr &&
-        core->GetRegistry()->GetKeyValue<bool>("debug.log_voice_transport").value_or(false);
-    const std::string body = GetLocalDesktopSettings(core, logVoiceTransport).dump();
+    const std::string body = GetLocalDesktopSettings(core).dump();
 
     if (IsCompressedSettingsRequest(uri)) {
         evkeyvalq *headers = evhttp_request_get_output_headers(req);

@@ -110,8 +110,6 @@
 #include "UserModerationHandler.h"
 #include "VoiceChatHandler.h"
 #include "SignalRCoreHandler.h"
-#include "LegacySignalRHandler.h"
-#include "VoiceCallHandler.h"
 #include "OAuthAuthorizeHandler.h"
 #include "StudioOpenPlaceHandler.h"
 #include "AuthTicketRedeemHandler.h"
@@ -514,8 +512,6 @@ private:
     UserModerationHandler mUserModerationHandler;
     VoiceChatHandler mVoiceChatHandler;
     SignalRCoreHandler mSignalRCoreHandler;
-    LegacySignalRHandler mLegacySignalRHandler;
-    VoiceCallHandler mVoiceCallHandler;
 
     std::string mInstanceId;
 

@@ -122,27 +122,44 @@ std::optional<nlohmann::json> FetchJson(const wchar_t *path, const std::wstring 
 
 std::optional<TurnCredentials> FetchCoreTurnAuth() {
     const std::optional<nlohmann::json> document = FetchJson(L"/emu/v1/voice/turn-auth");
-    if (!document)
+    if (!document) {
+        Log("voice", "Core TURN auth request (/emu/v1/voice/turn-auth) failed or returned non-200");
         return std::nullopt;
+    }
 
     const auto uris = document->find("uris");
-    if (uris == document->end() || !uris->is_array() || uris->empty() || uris->size() > 4)
+    if (uris == document->end() || !uris->is_array() || uris->empty()) {
+        Log("voice", "Core TURN auth response has no uris array");
         return std::nullopt;
+    }
 
     TurnCredentials credentials;
+    auto pushUri = [&](const std::string &text) {
+        if ((text.starts_with("turn:") || text.starts_with("turns:")) && text.size() <= 1024 &&
+            credentials.Uris.size() < 4) {
+            credentials.Uris.push_back(text);
+        }
+    };
     for (const nlohmann::json &uri : *uris) {
-        if (!uri.is_string())
-            return std::nullopt;
-        const std::string &text = uri.get_ref<const std::string &>();
-        if (!text.starts_with("turn:") || text.size() > 1024)
-            return std::nullopt;
-        credentials.Uris.push_back(text);
+        if (uri.is_string()) {
+            pushUri(uri.get_ref<const std::string &>());
+        } else if (uri.is_array()) {
+            for (const nlohmann::json &nested : uri) {
+                if (nested.is_string())
+                    pushUri(nested.get_ref<const std::string &>());
+            }
+        }
+    }
+    if (credentials.Uris.empty()) {
+        Log("voice", "Core TURN auth response had no usable turn:/turns: URIs");
+        return std::nullopt;
     }
     credentials.Username = document->value("username", "");
     credentials.Password = document->value("password", "");
     credentials.TtlSeconds = document->value("ttl", 3600);
     if (credentials.Username.empty() || credentials.Password.empty() ||
         credentials.TtlSeconds < 60 || credentials.TtlSeconds > 86400) {
+        Log("voice", "Core TURN auth response had invalid credentials or ttl=%d", credentials.TtlSeconds);
         return std::nullopt;
     }
 

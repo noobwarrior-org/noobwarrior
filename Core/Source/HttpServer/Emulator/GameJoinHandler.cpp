@@ -250,8 +250,7 @@ bool GameJoinHandler::StartServerForJoiner(evhttp_request *req, int64_t placeId,
 }
 
 void GameJoinHandler::OnRequest(evhttp_request *req, void *userdata) {
-    // A launched Player has no cookie, and 0.574's SignalR client (which voice needs) won't
-    // connect until a .ROBLOSECURITY cookie exists.
+    // A launched Player may have no cookie yet; ensure a local placeholder .ROBLOSECURITY exists.
     const char *cookies = evhttp_find_header(evhttp_request_get_input_headers(req), "Cookie");
     if (cookies == nullptr || std::string_view(cookies).find(".ROBLOSECURITY=") == std::string_view::npos) {
         evhttp_add_header(evhttp_request_get_output_headers(req), "Set-Cookie",

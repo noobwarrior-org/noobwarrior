@@ -162,11 +162,11 @@ endif()
 
 add_library(NoobWarrior.LocalRcc SHARED
     LocalRcc.cpp
-    VoiceCoreClient.cpp
-    VoiceRccGates.cpp
 )
 if (NOOBWARRIOR_LOCALRCC_LUAU_VERSION STREQUAL "0.749")
     target_sources(NoobWarrior.LocalRcc PRIVATE
+        VoiceCoreClient.cpp
+        VoiceRccGates.cpp
         VoiceChat749.cpp
         VoiceEngine749.cpp
     )

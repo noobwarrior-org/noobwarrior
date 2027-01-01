@@ -164,7 +164,8 @@ std::vector<NetInterface> ListInterfaces() {
         const bool loopback = a->ifa_flags & IFF_LOOPBACK;
         NetInterface i;
         i.index = if_nametoindex(a->ifa_name);
-        const bool wifi = !loopback && !strncmp(a->ifa_name, "en", 2) && a->ifa_name[2] == '0';
+        const bool wifi = !loopback && (!strncmp(a->ifa_name, "wl", 2) ||
+            (!strncmp(a->ifa_name, "en", 2) && a->ifa_name[2] == '0'));
         i.name = (loopback ? "lo" : wifi ? "wlan" : "eth") + std::to_string(i.index);
         i.flags = loopback ? 0x49 : 0x1043;
         i.address = ((sockaddr_in *)a->ifa_addr)->sin_addr;
@@ -284,7 +285,7 @@ bool MapSockOpt(int &level, int &name) {
         switch (name) {
         case 1: name = IP_TOS; return true;
         case 2: name = IP_TTL; return true;
-#ifdef _WIN32
+#if defined(_WIN32) || defined(__linux__)
         case 10: name = IP_MTU_DISCOVER; return true;
 #endif
         default: return false;
@@ -397,7 +398,18 @@ struct BionicHostent {
     char **h_addr_list;
 };
 
-int HostMsgFlags(int f) { return f & (MSG_PEEK | MSG_OOB); }
+int HostMsgFlags(int f) {
+#ifdef _WIN32
+    return f & (MSG_PEEK | MSG_OOB);
+#else
+    int out = f & (MSG_PEEK | MSG_OOB);
+    if (f & 0x40) out |= MSG_DONTWAIT;
+#ifdef MSG_NOSIGNAL
+    if (f & 0x4000) out |= MSG_NOSIGNAL;
+#endif
+    return out;
+#endif
+}
 
 }
 
@@ -479,6 +491,8 @@ BIONIC_FN(int, connect, int fd, const void *addr, unsigned len) {
 }
 
 BIONIC_FN(int, bind, int fd, const void *addr, unsigned len) {
+    if (IsNetlink(fd))
+        return 0;
     SOCKET s = Sock(fd);
     if (s == INVALID_SOCKET) return -1;
     sockaddr_storage a;
@@ -630,7 +644,10 @@ BIONIC_FN(int, setsockopt, int fd, int level, int name, const void *val, unsigne
     if (s == INVALID_SOCKET) return -1;
     int lin = level, nm = name;
     if (!MapSockOpt(level, name)) {
-        Log("[setsockopt] level %d name %d ignored", lin, nm);
+        // WebRTC enables SO_TIMESTAMP (SOL_SOCKET/29) on every ICE UDP socket; recvmsg clears
+        // control data, so ignore it quietly instead of flooding the log on every probe.
+        if (!(lin == 1 && nm == 29))
+            Log("[setsockopt] level %d name %d ignored", lin, nm);
         return 0;
     }
     if (setsockopt(s, level, name, (const char *)val, (int)len) != 0) {

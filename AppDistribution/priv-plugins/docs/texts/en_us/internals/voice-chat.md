@@ -1,38 +1,28 @@
 # Voice chat
-Voice works in two engine versions, and they signal in two different ways. In the Android client hosted by Studio 0.749, the Player sends its voice handshake to the game server as `VoiceChatService` remote events, so the bridge has to live inside the server, which for a Team Test is Studio. In 0.574 the Player never involves the game server: it calls a voice web API itself and gets the results back as realtime notifications, so the emulator answers it.
+Voice chat is supported on modern 0.749 servers (Studio 0.749 Team Test hosting the Android 2.748 client). The Player sends its voice handshake to the game server as `VoiceChatService` remote events, so the bridge lives inside Studio (`Hook/LocalRcc/VoiceChat749.cpp`) and forwards WebRTC audio through a shared selective forwarding unit (`VoiceSfu`).
 
-Both versions send audio the same way, over WebRTC, through one shared selective forwarding unit.
-
-| | 0.749 | 0.574 |
-|---|---|---|
-| Who signals | Game server, through `VoiceChatService` remote events | Player, over HTTP |
-| Where noobWarrior answers | `Hook/LocalRcc/VoiceChat749.cpp`, inside Studio | `VoiceCallHandler` in Core |
-| Async replies | Remote events back to the Player | `UserNotificationHub` over classic SignalR |
-| Subscriptions | The server offers every other Player automatically | The Player asks for the feeds it wants |
-| SFU | `VoiceSfu`, automatic mode | `VoiceSfu`, client-driven mode |
+2023 (0.574) voice chat is not supported.
 
 # The SFU
-`VoiceSfu/` is a small library with no engine code in it. It builds into the LocalRcc sidecar with MSVC and Mbed TLS, and into Core with OpenSSL on Windows and Linux. Both link the same pinned libdatachannel. Core hands libdatachannel its existing libjuice target through `Core/CMake/FindLibJuice.cmake`, because the TURN relay already links that exact commit and two copies would collide at link time.
+`VoiceSfu/` is a small library with no engine code in it. It builds into the LocalRcc sidecar with MSVC and Mbed TLS (and is unit-tested in `UnitTest/VoiceSfuTest.cpp` with OpenSSL on Windows and Linux). Both link the same pinned libdatachannel. Core hands libdatachannel its existing libjuice target through `Core/CMake/FindLibJuice.cmake`, because the TURN relay already links that exact commit and two copies would collide at link time.
 
 Each participant has one publishing peer, which receives its microphone, and one subscription peer, which carries one send-only audio track per remote speaker. Packets arriving on a publisher are copied to every subscription route that names it. RTCP from a subscriber goes back to the publisher, and the `sdes:mid` header extension is rewritten when the subscriber's mid differs from the publisher's.
 
 `Sdp.h` holds the pure helpers, which `UnitTest/VoiceSfuSdpTest.cpp` covers:
 
-- `EchoAudioSsrcIntoAnswer` copies the offer's `a=ssrc` into libdatachannel's answer. Both clients read the publisher's SSRC from the answer, and libdatachannel leaves it out.
+- `EchoAudioSsrcIntoAnswer` copies the offer's `a=ssrc` into libdatachannel's answer. Clients read the publisher's SSRC from the answer, and libdatachannel leaves it out.
 - `BuildSubscriptionTrack` builds a forwarded track from the publisher's own offer, so the subscriber is offered exactly the codec setup it will receive.
-- `ParseCandidateList` accepts both clients' ICE candidate envelopes.
+- `ParseCandidateList` accepts the client's ICE candidate envelopes.
 
-Engine-specific delivery sits behind `VoiceSfu::Signaling`. The SFU calls it when a publisher connects or first sends media, when a subscription needs an offer (automatic mode only), and when a subscription answer is applied. Callbacks run on libdatachannel threads, never with the SFU's lock held.
+Engine-specific delivery sits behind `VoiceSfu::Signaling`. The SFU calls it when a publisher connects or first sends media, when a subscription needs an offer (automatic mode), and when a subscription answer is applied. Callbacks run on libdatachannel threads, never with the SFU's lock held.
 
 Peers are retired rather than freed while the SFU lives, since callbacks may still be running. The 0.749 bridge never destroys its SFU at all, because closing peers from a DLL destructor deadlocks on the Windows loader lock.
-
-`Options::AutomaticSubscriptions` picks the topology. When it's on, a new publisher is offered to everyone and everyone is offered to it. When it's off, nothing happens until the caller asks through `AddSources` and `RemoveSources`, which return the offer instead of signaling it.
 
 # 0.749
 The bridge loads only into the exact Studio 0.749 and only for Team Test, which hosts the Android client. It is split three ways:
 
 - `VoiceEngine749.cpp` is the engine ABI: remote-event descriptor addresses, the 80-byte `Reflection::Variant` layout, Studio's own SDP codec (offers and answers travel as `"pro"` plus a compressed protobuf), and reading the joining Player's UserId from the replicator.
-- `VoiceCoreClient.cpp` asks the host's Core for the universe's voice setting and for short-lived TURN credentials, falling back to a LAN address.
+- `VoiceCoreClient.cpp` asks the host's Core (`/emu/v1/voice/turn-auth` and `/v2/rccsettings/universe`) for the universe's voice setting and short-lived TURN credentials, falling back to a LAN address if Core is unavailable.
 - `VoiceChat749.cpp` installs the hooks and answers events.
 
 The ABI table is pinned to the Studio fingerprint, and `VoiceEngine749::Initialize()` refuses any Studio image that is not exact 0.749. Every address was found by comparing the binaries:
@@ -51,75 +41,18 @@ The hooks:
 
 Outgoing events are built with `EventArguments`, which places MSVC `std::string` values straight into Variant payloads and cleans them up when it goes out of scope.
 
-`VoiceRccGates` keeps one profile per supported Studio, `V574` and `V749`; the bridge installs the `V749` profile before it hooks anything.
+`VoiceRccGates` installs the Studio 0.749 `ConfigureWithoutRun` and context-gate hooks before `VoiceChat749` hooks `processRemoteEvent`.
 
-The 0.749 Android client also asks `voice.roblox.com/v4/turn/all-regions/` for TURN servers to ping. `VoiceChatHandler` answers with the local relay. Credentials still come from the game server through `UserTurnAuth`.
+# TURN credentials and Linux
+Core's `VoiceChatHandler` serves `/emu/v1/voice/turn-auth` (loopback-only) and `/v4/turn/all-regions/` for the 0.749 client:
+
+- When hosting in Automatic mode with a master server that provides TURN credentials (such as Cloudflare Realtime TURN or an external `coturn` server), `PeerTunnelHost::GetVoiceCredentials()` flattens and filters those credentials into flat `turn:` URIs (preferring UDP) and returns them to `VoiceChat749` and `/v4/turn/all-regions/`.
+- Otherwise, `VoiceChatHandler` runs Core's built-in `StunTurnServer` bound to `0.0.0.0` (so loopback, LAN, and bridge interfaces on Linux and Windows all reach it), falling back to an ephemeral UDP port if port `3478` is busy, and advertising the LAN address when an Automatic room has no master TURN server.
 
 The 0.749 game server also checks every pair of players with `/user-blocking-api/v1/users/rcc/get-user-blocking-data` before letting them use text or voice chat together. When the request fails it retries more than a hundred times a second, and each player sees the others as blocked. The emulator answers with complete, empty block lists. `AccessManagementHandler` grants the chat and age checks the server makes on the access-management API.
-
-# 0.574
-The 0.574 voice client was recovered from `VoiceChatSession` in Studio 0.574.0.5740446. The x86 Players are packed, but Studio carries the same client code unpacked.
-
-## Notifications
-`LegacySignalRHandler` serves classic ASP.NET SignalR on `/signalr/*` and `/notifications/*`: negotiate, the WebSocket connect, start, abort and ping, plus keep-alives. Voice results arrive as `UserNotificationHub.notification("VoiceNotifications", detail, sequence)`, where `detail` is a JSON string:
-
-```
-{"type": "PublishingInitiated", "sessionId": "...", "channelId": "...", "sdpAnswer": "..."}
-```
-
-The client picks the call by `sessionId`, which it generates itself. That is why every connection of a user can safely get every one of that user's notifications.
-
-| `type` | Extra fields | What the client does |
-|---|---|---|
-| `JoinedVoiceCall` | | Adopts `channelId`, fetches TURN, starts publishing |
-| `PublishingInitiated` | `sdpAnswer` or `failure` | Applies the answer |
-| `PublishingCompleted` | | Counts as joined, fetches the roster |
-| `ParticipantsJoined`, `ParticipantsLeft` | | Fetches the roster |
-| `ParticipantMuted`, `ParticipantActive` | | Fetches the roster |
-| `MuteCompleted`, `UnmuteCompleted` | | Updates its own mute state |
-| `SubscriptionsAddInitiated` | `users`, `sdpOffer`, `partial` or `failure` | Answers through `add/complete` |
-| `SubscriptionsAddCompleted` | `failure` (optional) | Finishes the add |
-| `SubscriptionsRemoveInitiated` | `removedUsers`, `sdpOffer`, `empty` or `failure` | Answers through `remove/complete` |
-| `SubscriptionsRemoveCompleted` | `failure` (optional) | Finishes the removal |
-
-Core sends `PublishingCompleted` when the publishing peer connects, not on first audio, because a Player that joins muted never sends any.
-
-Each entry in `users` and `removedUsers` ties a user to a track of the offer. The client reads the mid from `mids[0]` or from `tracks[].mid` depending on `DFFlagVoiceChatMultistreamSignalRFormatUpdate`, so Core sends both:
-
-```
-{"userId": 1, "feedReferenceId": 3, "mids": ["0"], "tracks": [{"type": "audio", "mid": "0"}]}
-```
-
-## Requests
-All bodies are JSON and carry the client's `sessionId` and, after joining, the `channelId`.
-
-| Request | Body | Reply |
-|---|---|---|
-| `POST /v1/calls/join` | `type: "group"`, `callReferenceId` | `200`, then `JoinedVoiceCall` |
-| `GET /v1/turn/auth` | | `username`, `password`, `uris`, `ttl` |
-| `POST /v1/calls/publish/start` | `offerSdp`, `isMuted` | `200`, then `PublishingInitiated` |
-| `POST /v1/calls/publish/trickle` | `candidates[]` | `200` |
-| `POST /v1/calls/publish/pause`, `/resume` | | `200`, then `MuteCompleted` or `UnmuteCompleted` |
-| `GET /v1/calls/{channelId}/users` | | `publishers[]` of `userId`, `feedReferenceId`, `isMuted` |
-| `POST /v3/calls/subscriptions/add/start` | `subscribedUsers[]` of `userId`, `feedReferenceId` | `200`, then `SubscriptionsAddInitiated` |
-| `POST /v3/calls/subscriptions/add/complete` | `sdpAnswer`, `muteUsers` | `200`, then `SubscriptionsAddCompleted` |
-| `POST /v3/calls/subscriptions/remove/start` | `subscribedUsers[]` | `200`, then `SubscriptionsRemoveInitiated` |
-| `POST /v3/calls/subscriptions/remove/complete` | `sdpAnswer` | `200`, then `SubscriptionsRemoveCompleted` |
-| `POST /v3/calls/subscriptions/trickle` | `candidates[]` | `200` |
-| `POST /v1/calls/leave` | | `200` |
-
-A participant's `feedReferenceId` is its SFU key, which is how `add/start` finds the publisher it names.
-
-The client also has an older one-peer-per-feed path under `/v1/calls/subscriptions/`. `FFlagVoiceChatMultistreamSubscriptionsV3` chooses between the two, and Core serves it `True` from both desktop settings endpoints, so only the `/v3/` path is implemented.
-
-ICE gathering blocks for seconds, and every server in the process shares one event loop. So `VoiceCallHandler` replies to each request at once and queues the SFU work on its own worker thread, which runs jobs in request order. The result reaches the Player later as a notification.
 
 # Testing
 `UnitTest/VoiceSfuTest.cpp` drives the SFU with real libdatachannel peers standing in for Players. One test publishes two clients, subscribes one to the other, checks that RTP arrives with the right SSRC and stops after removal. The other checks that automatic mode offers each publisher to the other. Expect about 13 seconds, since the peers really connect.
 
-You can check the 0.574 HTTP and SignalR flow without a Player: join, publish a hand-written offer, and watch the notifications arrive on a classic SignalR WebSocket.
-
 # Limits
-- In 0.574, voice requests go to the emulator the Player is attached to. They are not forwarded through a remote-join proxy layer, and SignalR can't be, so 0.574 voice only works for Players on the hosting emulator, which covers a Team Test on one machine.
-- 0.574 Players tell each other apart by UserId. Players sharing one identity, such as several Players with authentication off, see each other as themselves.
 - A removed subscription track keeps its media section until the peer closes. Forwarding to it stops, but its mid is not reused.

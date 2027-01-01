@@ -409,7 +409,7 @@ void VoiceChat749::InstallHooks() {
         Log("main", "Voice bridge refuses a Studio image that is not exact 0.749");
         return;
     }
-    VoiceRccGates::Install(VoiceRccGates::Studio::V749);
+    VoiceRccGates::Install();
     if (!InstallProcessRemoteEventHook())
         Log("main", "Could not install the %s voice control plane", VoiceEngine749::VersionName());
 }

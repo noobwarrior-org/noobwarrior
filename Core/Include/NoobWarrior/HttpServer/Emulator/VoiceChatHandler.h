@@ -39,7 +39,7 @@ public:
     explicit VoiceChatHandler(ServerEmulator *emulator);
     ~VoiceChatHandler() override;
 
-    bool StartTurnRelay();
+    bool StartTurnRelay(bool allowBlockingIpDetect = true, bool preferLanAddress = false);
     void StopTurnRelay();
     // {username, password, ttl, uris} for the local TURN relay, or nullopt if it cannot run.
     std::optional<nlohmann::json> IssueTurnCredentials();

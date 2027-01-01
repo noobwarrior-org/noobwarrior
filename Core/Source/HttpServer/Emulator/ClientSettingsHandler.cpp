@@ -48,7 +48,6 @@ nlohmann::json GetLocalDesktopSettings(Core *core) {
     flags["DFFlagWriteTombstoneAfterDynamicFetch"] = "False";
     flags["FIntScheduledFlagFetchPeriodMinutes"] = "525600";
     flags["FIntScheduledFlagFetchPeriodFlexMinutes"] = "0";
-    flags["FFlagVoiceChatMultistreamSubscriptionsV3"] = "True";
     ApplyFrameRateOverride(core, settings);
     return settings;
 }

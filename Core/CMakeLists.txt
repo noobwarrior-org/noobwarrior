@@ -535,8 +535,6 @@ target_sources(NoobWarrior.Core PRIVATE
     Source/Net/PeerTunnelClient.cpp
     Source/HttpServer/Emulator/VoiceChatHandler.cpp
     Source/HttpServer/Emulator/SignalRCoreHandler.cpp
-    Source/HttpServer/Emulator/LegacySignalRHandler.cpp
-    Source/HttpServer/Emulator/VoiceCallHandler.cpp
     Source/HttpServer/Emulator/UniversalAppConfigStudioHandler.cpp
     Source/HttpServer/Emulator/MySettingsJsonHandler.cpp
     Source/HttpServer/Emulator/AuthenticatedUserHandler.cpp
@@ -627,16 +625,14 @@ target_link_libraries(NoobWarrior.Core PUBLIC
     libzip::zip
     pugixml-static
 )
-if (TARGET NoobWarrior.VoiceSfu)
+if (TARGET LibDataChannel::LibDataChannelStatic)
     target_sources(NoobWarrior.Core PRIVATE Source/Net/TunnelBridge.cpp)
     target_link_libraries(NoobWarrior.Core PRIVATE
         noobwarrior_voice_juice
         LibDataChannel::LibDataChannelStatic
-        NoobWarrior.VoiceSfu
         $<$<PLATFORM_ID:Windows>:iphlpapi>)
     target_compile_definitions(NoobWarrior.Core PRIVATE
-        NOOBWARRIOR_VOICE_TURN_RELAY=1
-        NOOBWARRIOR_VOICE_SFU=1)
+        NOOBWARRIOR_VOICE_TURN_RELAY=1)
 endif()
 if (NOT ANDROID)
     target_sources(NoobWarrior.Core PRIVATE Source/Shell/SshServer.cpp)

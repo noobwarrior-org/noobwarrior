@@ -192,8 +192,6 @@ ServerEmulator::ServerEmulator(Core *core) : HttpServer(core, "ServerEmulator"),
     mUserModerationHandler(),
     mVoiceChatHandler(this),
     mSignalRCoreHandler(mCore->GetRegistry()),
-    mLegacySignalRHandler(this),
-    mVoiceCallHandler(this, &mLegacySignalRHandler, &mVoiceChatHandler),
     mInstanceId(CreateEmulatorInstanceId(this)),
     mEmulatorProxy(this),
     mAssetEnricher(mCore),
@@ -372,36 +370,6 @@ void ServerEmulator::SetupHandlers() {
     SetRequestHandler("/userhub", &mSignalRCoreHandler);
     SetRequestHandler("/userhub/", &mSignalRCoreHandler);
     SetRequestHandler("/userhub/negotiate", &mSignalRCoreHandler);
-
-    SetRequestHandler("/signalr/negotiate", &mLegacySignalRHandler);
-    SetRequestHandler("/signalr/connect", &mLegacySignalRHandler);
-    SetRequestHandler("/signalr/reconnect", &mLegacySignalRHandler);
-    SetRequestHandler("/signalr/start", &mLegacySignalRHandler);
-    SetRequestHandler("/signalr/abort", &mLegacySignalRHandler);
-    SetRequestHandler("/signalr/ping", &mLegacySignalRHandler);
-    SetRequestHandler("/notifications/negotiate", &mLegacySignalRHandler);
-    SetRequestHandler("/notifications/connect", &mLegacySignalRHandler);
-    SetRequestHandler("/notifications/reconnect", &mLegacySignalRHandler);
-    SetRequestHandler("/notifications/start", &mLegacySignalRHandler);
-    SetRequestHandler("/notifications/abort", &mLegacySignalRHandler);
-    SetRequestHandler("/notifications/ping", &mLegacySignalRHandler);
-
-    SetRequestHandler("/v1/clientlog", &mVoiceCallHandler);
-    SetRequestHandler("/v1/turn/auth", &mVoiceCallHandler);
-    SetRequestHandler("/v1/calls/join", &mVoiceCallHandler);
-    SetRequestHandler("/v2/calls/join", &mVoiceCallHandler);
-    SetRequestHandler("/v1/calls/leave", &mVoiceCallHandler);
-    SetRequestHandler("/v1/calls/:channelId/users", &mVoiceCallHandler);
-    SetRequestHandler("/v1/calls/publish/start", &mVoiceCallHandler);
-    SetRequestHandler("/v1/calls/publish/trickle", &mVoiceCallHandler);
-    SetRequestHandler("/v1/calls/publish/pause", &mVoiceCallHandler);
-    SetRequestHandler("/v1/calls/publish/resume", &mVoiceCallHandler);
-    SetRequestHandler("/v3/calls/subscriptions/add/start", &mVoiceCallHandler);
-    SetRequestHandler("/v3/calls/subscriptions/add/complete", &mVoiceCallHandler);
-    SetRequestHandler("/v3/calls/subscriptions/remove/start", &mVoiceCallHandler);
-    SetRequestHandler("/v3/calls/subscriptions/remove/complete", &mVoiceCallHandler);
-    SetRequestHandler("/v3/calls/subscriptions/trickle", &mVoiceCallHandler);
-    SetRequestHandler("/v3/calls/subscriptions/close", &mVoiceCallHandler);
 
     SetRequestHandler("/Login/Negotiate.ashx", &mNegotiateHandler);
     SetRequestHandler("/login/negotiate.ashx", &mNegotiateHandler);

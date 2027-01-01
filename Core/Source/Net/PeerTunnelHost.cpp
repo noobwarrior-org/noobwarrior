@@ -424,21 +424,75 @@ bool PeerTunnelHost::GetVoiceCredentials(Json &credentials) const {
         return false;
     const auto elapsedSecs = std::chrono::duration_cast<std::chrono::seconds>(
         Clock::now() - mImpl->mIceIssuedAt).count();
+
+    std::string username;
+    std::string password;
+    int64_t bestTtl = 0;
+    std::vector<std::string> udpUris;
+    std::vector<std::string> otherUris;
+
+    auto collectUri = [&](const std::string &uri) {
+        // Keep strictly compatible with LocalRcc's VoiceCoreClient (flat "turn:" strings, max 4).
+        if (!uri.starts_with("turn:") || uri.size() > 1024)
+            return;
+        auto &bucket = uri.find("transport=tcp") == std::string::npos ? udpUris : otherUris;
+        if (std::find(bucket.begin(), bucket.end(), uri) == bucket.end())
+            bucket.push_back(uri);
+    };
+
     for (const auto &entry : mImpl->mIceServers) {
-        if (!entry.is_object() || !entry.contains("credential"))
+        if (!entry.is_object() || !entry.contains("credential") || !entry.contains("username") ||
+            !entry.contains("urls") || !entry["username"].is_string() || !entry["credential"].is_string()) {
             continue;
-        const int64_t remaining = entry.value("ttl", 3600) - elapsedSecs;
-        if (remaining <= 0)
+        }
+        const int64_t remaining = entry.value<int64_t>("ttl", 3600) - elapsedSecs;
+        if (remaining < 60)
             continue;
-        credentials = {
-            {"username", entry.at("username")},
-            {"password", entry.at("credential")},
-            {"uris", Json::array({entry.at("urls")})},
-            {"ttl", remaining},
-        };
-        return true;
+
+        const std::string entryUser = entry["username"].get<std::string>();
+        const std::string entryPass = entry["credential"].get<std::string>();
+        if (entryUser.empty() || entryPass.empty())
+            continue;
+
+        if (!username.empty() && (username != entryUser || password != entryPass))
+            continue;
+
+        const size_t beforeCount = udpUris.size() + otherUris.size();
+        const Json &urls = entry["urls"];
+        if (urls.is_string()) {
+            collectUri(urls.get<std::string>());
+        } else if (urls.is_array()) {
+            for (const Json &u : urls) {
+                if (u.is_string())
+                    collectUri(u.get<std::string>());
+            }
+        }
+        if (udpUris.size() + otherUris.size() > beforeCount && username.empty()) {
+            username = entryUser;
+            password = entryPass;
+            bestTtl = std::clamp<int64_t>(remaining, 60, 86400);
+        }
     }
-    return false;
+
+    Json uris = Json::array();
+    for (const std::string &uri : udpUris) {
+        if (uris.size() < 4)
+            uris.push_back(uri);
+    }
+    for (const std::string &uri : otherUris) {
+        if (uris.size() < 4)
+            uris.push_back(uri);
+    }
+    if (username.empty() || password.empty() || uris.empty())
+        return false;
+
+    credentials = {
+        {"username", std::move(username)},
+        {"password", std::move(password)},
+        {"uris", std::move(uris)},
+        {"ttl", bestTtl},
+    };
+    return true;
 }
 #else
 struct PeerTunnelHost::Impl {};

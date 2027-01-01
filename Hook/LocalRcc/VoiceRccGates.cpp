@@ -65,14 +65,6 @@ constexpr Profile kStudio749 {
     0, 0x0845728a, 0x068d71a0,
 };
 
-constexpr Profile kStudio574 {
-    "0.574",
-    "48 8B C4 48 89 58 08 48 89 50 10 55 56 57 41 54 41 55 41 56 41 57 48 8D A8 C8 FC FF FF 48 81 EC 00 04 00 00 0F 29 70 B8 49 8B F8 48 8B F2 45 33 FF 44 89 BD 58 03 00 00 48 8B 0A 44 38 B9 39 03",
-    2, 0x103, 0x104,
-    "40 53 48 83 EC 20 48 8B D9 E8 ? ? ? ? 84 C0 75 08 B0 01 48 83 C4 20 5B C3 48 8B CB E8 ? ? ? ? 48 85 C0 74 10 83 B8 60 07 00 00 02 0F 94",
-    0, 0x01288ce0, 0,
-};
-
 using configure_fn = __int64 (*)(void *, void *, void *);
 using gate_fn = uint8_t (*)(void *);
 
@@ -127,8 +119,8 @@ bool Hook(const char *label, void *target, Fn detour, Fn &original) {
 }
 }
 
-bool VoiceRccGates::Install(Studio studio) {
-    gProfile = studio == Studio::V749 ? &kStudio749 : &kStudio574;
+bool VoiceRccGates::Install() {
+    gProfile = &kStudio749;
 
     gConfigure = ScanAny("voice.configureWithoutRun", {gProfile->ConfigurePattern});
     if (!gConfigure || !Hook("voice.configureWithoutRun", gConfigure, &ConfigureHook, gOrigConfigure)) {

@@ -5,6 +5,5 @@ return {
     "master-server",
     "docs",
     "overlay",
-    "bundled-styles",
-    "voice"
+    "bundled-styles"
 }
