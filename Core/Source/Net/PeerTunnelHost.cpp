@@ -36,6 +36,7 @@
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
+#include <cctype>
 #include <chrono>
 #include <list>
 #endif
@@ -53,6 +54,27 @@ constexpr auto kConnectTimeout = 15s;
 constexpr auto kHeartbeatTimeout = 30s;
 constexpr auto kPollIntervalNormal = 750ms;
 constexpr auto kPollIntervalFull = 1500ms;
+
+std::string ExtractMasterAuthority(const std::string &url) {
+    const size_t schemePos = url.find("://");
+    if (schemePos == std::string::npos)
+        return {};
+    std::string scheme = url.substr(0, schemePos);
+    std::transform(scheme.begin(), scheme.end(), scheme.begin(),
+                   [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    const size_t hostStart = schemePos + 3;
+    const size_t hostEnd = url.find_first_of("/?#", hostStart);
+    std::string authority = url.substr(hostStart, hostEnd == std::string::npos ? std::string::npos : hostEnd - hostStart);
+    if (const size_t at = authority.rfind('@'); at != std::string::npos)
+        authority.erase(0, at + 1);
+    std::transform(authority.begin(), authority.end(), authority.begin(),
+                   [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    if (scheme == "https" && authority.ends_with(":443"))
+        authority.resize(authority.size() - 4);
+    else if (scheme == "http" && authority.ends_with(":80"))
+        authority.resize(authority.size() - 3);
+    return authority;
+}
 } // namespace
 
 struct PeerTunnelHost::Impl : std::enable_shared_from_this<Impl> {
@@ -189,6 +211,8 @@ struct PeerTunnelHost::Impl : std::enable_shared_from_this<Impl> {
         try {
             mRoom.RoomId = result.at("RoomId").get<std::string>();
             mRoom.JoinCode = result.at("JoinCode").get<std::string>();
+            const std::string authority = ExtractMasterAuthority(mMasterUrl);
+            mRoom.ShareCode = authority.empty() ? mRoom.JoinCode : (mRoom.JoinCode + "@" + authority);
             mRoom.InviteUrl = mMasterUrl + "/room/" + mRoom.JoinCode;
             mHostSecret = result.at("HostSecret").get<std::string>();
             mIceServers = result.at("IceServers");

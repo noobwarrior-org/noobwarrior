@@ -38,7 +38,7 @@ DirectConnectDialog::DirectConnectDialog(QWidget *parent, QString master) : QDia
 void DirectConnectDialog::InitWidgets() {
     mLayout = new QVBoxLayout(this);
 
-    auto *lol = new QLabel("Enter a host:port, room code or invite link", this);
+    auto *lol = new QLabel("Enter a host:port, invite code (NW-XXXX-XXXX@master), or invite link", this);
     mLayout->addWidget(lol);
 
     mIpInput = new QLineEdit();

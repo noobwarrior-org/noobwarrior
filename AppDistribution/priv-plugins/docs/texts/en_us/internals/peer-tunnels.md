@@ -34,7 +34,7 @@ Room state lives in memory in `AppDistribution/priv-plugins/master-server/lua/tu
 
 | Endpoint | Method | Purpose |
 | --- | --- | --- |
-| `/v1/tunnel/rooms/create` | `POST` | Registers a room (`Visibility`: `private`, `friends`, or `public`), returns `RoomId`, `JoinCode` (`NW-XXXX-XXXX`), `HostSecret`, `IceServers`, and `WsRelayEnabled`. |
+| `/v1/tunnel/rooms/create` | `POST` | Registers a room (`Visibility`: `private`, `friends`, or `public`), returns `RoomId`, `JoinCode` (`NW-XXXX-XXXX`), `HostSecret`, `IceServers`, and `WsRelayEnabled`. The client and `/room/:code` qualify displayed join codes with `@<master-host>` (e.g. `NW-XXXX-XXXX@play.example.org`) so Direct Connect can route codes across federated masters automatically. |
 | `/v1/tunnel/rooms/resolve` | `GET` | Checks visibility/friendship for `?code=` or `?roomId=` and returns room metadata, fresh `IceServers`, and `WsRelayEnabled`. |
 | `/v1/tunnel/offer` | `POST` | Submits the joiner's gathered `OfferSdp` and returns a `SessionId`. |
 | `/v1/tunnel/host-poll` | `POST` | Authenticated by `HostSecret`. Refreshes the room heartbeat (30s TTL), updates player counts, returns queued `Offers` and `RelayRequests`, and periodically refreshes host ICE credentials. |

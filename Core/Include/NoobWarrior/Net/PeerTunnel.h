@@ -45,6 +45,7 @@ enum class TunnelTransport {
 struct RoomInfo {
     std::string RoomId;
     std::string JoinCode;
+    std::string ShareCode;
     std::string InviteUrl;
     std::string Visibility;
     std::string PlaceName;

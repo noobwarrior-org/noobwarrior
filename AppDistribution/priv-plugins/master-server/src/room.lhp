@@ -11,7 +11,8 @@ header("Referrer-Policy: no-referrer")
 header("Cache-Control: no-store")
 
 local esc = _G.MASTERSERVER_HTML_ESCAPE
-local code = tostring(_PARAMS.code or ""):upper()
+local rawCode = tostring(_PARAMS.code or "")
+local code = (rawCode:match("^([^@]+)") or rawCode):upper()
 local user = _G.MASTERSERVER_RESOLVE_SESSION_USER(_COOKIE[".ROBLOSECURITY"])
 local status, room = _G.TUNNEL.Request("invite", { code = code }, user, _G.MASTERSERVER_CLIENT_IP(_SERVER))
 
@@ -34,12 +35,17 @@ end
 
 local gameName = room.PlaceName ~= "" and room.PlaceName or ("Place " .. tostring(room.PlaceId or 0))
 local launchUrl = _G.TUNNEL.Link("code", code)
+local selfBase = tostring(_G.MASTERSERVER_FEDERATION.SelfBaseUrl() or "")
+local authority = selfBase:gsub("^https?://", ""):gsub("/.*$", ""):lower()
+if selfBase:match("^https://") then authority = authority:gsub(":443$", "")
+elseif selfBase:match("^http://") then authority = authority:gsub(":80$", "") end
+local shareCode = authority ~= "" and (code .. "@" .. authority) or code
 ?>
 
 <h1>Join <?lua echo(esc(gameName)) ?></h1>
 <p>Hosted by <strong><?lua echo(esc(room.HostName or "Host")) ?></strong>
    &middot; <?lua echo(tostring(room.Players or 0)) ?> player<?lua echo((room.Players or 0) == 1 and "" or "s") ?></p>
-<p>Join code: <code><?lua echo(esc(code)) ?></code></p>
+<p>Join code: <code><?lua echo(esc(shareCode)) ?></code></p>
 
 <p><a class="join-button" href="<?lua echo(esc(launchUrl)) ?>">Launch noobWarrior</a></p>
 

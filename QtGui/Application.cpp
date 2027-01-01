@@ -1309,6 +1309,50 @@ void Application::PrepareRoom(const QString &master, const QString &visibility, 
 }
 
 void Application::JoinRoom(QString master, QString code) {
+    code = code.trimmed();
+    const int atPos = code.indexOf('@');
+    if (atPos >= 0) {
+        if (code.indexOf('@', atPos + 1) >= 0) {
+            QMessageBox::warning(nullptr, "Join room", "Check the room code and master server address.");
+            return;
+        }
+        const QString hostPart = code.mid(atPos + 1).trimmed();
+        code = code.left(atPos).trimmed();
+        const bool badChars = hostPart.isEmpty() || hostPart.contains('/') || hostPart.contains('\\') ||
+            hostPart.contains('?') || hostPart.contains('#') || hostPart.contains(' ');
+        const QUrl probe("https://" + hostPart);
+        if (badChars || !probe.isValid() || probe.host().isEmpty() || !probe.userInfo().isEmpty() ||
+            !probe.path().isEmpty() || probe.hasQuery() || probe.hasFragment()) {
+            QMessageBox::warning(nullptr, "Join room", "Check the master server address in the invite code.");
+            return;
+        }
+
+        QString resolved;
+        for (const MasterServerEntry &entry : MasterServerStore::Load()) {
+            if (MasterServerStore::HostOf(entry.Url).compare(hostPart, Qt::CaseInsensitive) == 0 ||
+                (!entry.Domain.isEmpty() && entry.Domain.compare(hostPart, Qt::CaseInsensitive) == 0)) {
+                resolved = entry.Url;
+                break;
+            }
+        }
+        if (resolved.isEmpty()) {
+            for (const Account &acc : mCore->GetMasterKeychain()->GetAccounts()) {
+                const QString accUrl = QString::fromStdString(acc.Url);
+                if (MasterServerStore::HostOf(accUrl).compare(hostPart, Qt::CaseInsensitive) == 0) {
+                    resolved = accUrl;
+                    break;
+                }
+            }
+        }
+        if (resolved.isEmpty()) {
+            const QString hostLower = probe.host().toLower();
+            const bool isLoopback = hostLower == "localhost" || hostLower == "127.0.0.1" ||
+                hostLower == "::1" || hostLower == "[::1]";
+            resolved = (isLoopback ? QStringLiteral("http://") : QStringLiteral("https://")) + hostPart;
+        }
+        master = resolved;
+    }
+
     if (master.isEmpty()) {
         if (auto *account = mCore->GetMasterKeychain()->GetActiveAccount())
             master = QString::fromStdString(account->Url);

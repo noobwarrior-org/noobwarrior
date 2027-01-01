@@ -153,7 +153,7 @@ QWidget *ServerStatusWindow::CreateMainTab() {
     auto *copyLink = new QPushButton("Copy Invite Link");
     mHealth = new QLabel();
     row->addWidget(new QLabel("Join Code"));
-    row->addWidget(mCode);
+    row->addWidget(mCode, 1);
     row->addWidget(copyCode);
     row->addWidget(copyLink);
     row->addWidget(mHealth);
@@ -331,7 +331,8 @@ void ServerStatusWindow::Refresh() {
     mInvite->setVisible(matches && !mStopped);
     mConnections->setVisible(matches && !mStopped);
     if (matches && !mStopped) {
-        mCode->setText(QString::fromStdString(room->JoinCode));
+        const std::string &displayCode = room->ShareCode.empty() ? room->JoinCode : room->ShareCode;
+        mCode->setText(QString::fromStdString(displayCode));
         mInviteLink = QString::fromStdString(room->InviteUrl);
         const auto peers = host->GetConnectedPeers();
         mHealth->setText(QString("Ready · %1 peers").arg(peers.size()));

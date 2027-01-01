@@ -10,9 +10,9 @@ If you just want to hop into a game with a few friends, you don't have to touch 
    - **Public (Listed on Master Server)** puts your room on the master's server browser so anyone can jump in.
 4. Click **Start Server**.
 
-Once the server is up, the **Server Status** window shows a **Join Code** (something like `NW-K7P4-M9X2`) along with **Copy Code** and **Copy Invite Link** buttons. Send the link to your friends and have them paste it into **Online > Direct Connect**, or open it in their browser and click **Launch noobWarrior**.
+Once the server is up, the **Server Status** window shows a **Join Code** (something like `NW-K7P4-M9X2@play.example.org`) along with **Copy Code** and **Copy Invite Link** buttons. Send either one to your friends and have them paste it into **Online > Direct Connect**, or open the invite link in their browser and click **Launch noobWarrior**.
 
-Sending just the code works too, as long as your friend has the same master server selected in the Online window, since different master servers can hand out the same code for different games.
+Because the join code includes the master server's domain after `@`, your friends can paste it straight into **Direct Connect** even if their account is on a different federated master server or they don't have your master server selected. Bare codes without `@domain` (like `NW-K7P4-M9X2`) still work against whichever master server is currently selected in the Online window.
 
 On the **Players** tab of the status window, each connected friend shows how they are connected: **P2P** (straight between your two computers), **TURN** (through a UDP/TLS TURN relay), or **WS Relay** (through the master server's WebSocket relay over HTTPS), along with their traffic counts.
 
@@ -22,7 +22,7 @@ Keep in mind that your game's own account and guest rules still apply. If a frie
 There are four ways to join a room:
 
 - **Invite link:** Click the link in your browser and hit **Launch noobWarrior**, or paste the `https://.../room/...` or `noobwarrior://join?...` link straight into **Online > Direct Connect**.
-- **Join code:** Open **Online > Direct Connect** while the right master server is selected and paste `NW-XXXX-XXXX`.
+- **Join code:** Open **Online > Direct Connect** and paste the code (`NW-XXXX-XXXX@play.example.org`). If you omit `@domain`, it looks up the code on whichever master server is currently selected.
 - **Friends tab:** Open **Friends** under your master server in the Online window. Any friend currently hosting a **Friends Only** or **Public** room gets a **Join** button next to their name.
 - **Server browser:** Public tunneled rooms show up alongside direct servers with a `[Tunnel]` tag. Double-click one to join.
 

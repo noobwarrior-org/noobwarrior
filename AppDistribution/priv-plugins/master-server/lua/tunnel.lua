@@ -385,12 +385,18 @@ local function isJoinerAllowed(room, user, joinCode)
     return _G.MASTERSERVER_FRIENDS.Status(room.HostUserId, user.Name) == "friends"
 end
 
+local function stripCodeDomain(raw)
+    local text = sanitizeLabel(raw)
+    local bare = text:match("^([^@]+)")
+    return (bare or text):upper()
+end
+
 local function lookupRoom(body)
     local roomId = body.RoomId or body.roomId
     if roomId ~= nil and rooms[roomId] ~= nil then
-        return rooms[roomId], sanitizeLabel(body.code or body.JoinCode):upper()
+        return rooms[roomId], stripCodeDomain(body.code or body.JoinCode)
     end
-    local code = sanitizeLabel(body.code or body.JoinCode):upper()
+    local code = stripCodeDomain(body.code or body.JoinCode)
     local resolvedId = joinCodes[code]
     return resolvedId and rooms[resolvedId] or nil, code
 end
