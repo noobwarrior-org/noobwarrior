@@ -21,7 +21,7 @@
 // File: TunnelBridge.cpp
 // Started by: Hattozo
 // Started on: 12/31/2026
-// Description: Event-driven multiplexed TLS streams and per-peer UDP forwarding over WebRTC DataChannels.
+// Description: Event-driven multiplexed TLS streams and per-peer UDP forwarding over ICE or WebSocket relay.
 #include "TunnelBridge.h"
 
 #include <NoobWarrior/HttpServer/Emulator/AuthUtil.h>
@@ -64,6 +64,11 @@ constexpr size_t kBufferLimit = 2 * 1024 * 1024;
 constexpr size_t kMaxStreamsPerPeer = 32;
 constexpr size_t kMaxQueuedUdpPackets = 512;
 constexpr auto kStreamIdleTimeout = 60s;
+
+// 1-byte outer tag used when multiplexing emu-http and game-udp over a single WebSocket relay.
+constexpr std::byte kWsTagReady { 0x00 };
+constexpr std::byte kWsTagHttp { 0x01 };
+constexpr std::byte kWsTagGame { 0x02 };
 
 enum class FrameType : uint8_t {
     Open = 1,
@@ -208,9 +213,18 @@ struct TunnelBridge::Impl : std::enable_shared_from_this<Impl> {
     std::function<void()> mOnStateChanged;
     std::string mIdentity;
 
+    // ICE/WebRTC transport state
     std::shared_ptr<Connection> mPeer;
     Channel mHttpChannel;
     Channel mGameChannel;
+
+    // WebSocket relay transport state
+    bool mWsMode { false };
+    std::shared_ptr<rtc::WebSocket> mWebSocket;
+    bool mWsPaired { false };
+    bool mWsClosed { false };
+    std::atomic<size_t> mWsBytesIn { 0 };
+    std::atomic<size_t> mWsBytesOut { 0 };
 
     // Cross-thread staging filled by libdatachannel callbacks and drained on the Core event loop.
     std::mutex mCallbackMutex;
@@ -218,6 +232,8 @@ struct TunnelBridge::Impl : std::enable_shared_from_this<Impl> {
     Channel mPendingGameChannel;
     std::deque<rtc::binary> mIncomingHttp;
     std::deque<rtc::binary> mIncomingGame;
+    bool mPendingWsPaired { false };
+    bool mPendingWsClosed { false };
     bool mProtocolError { false };
     std::string mCallbackFailure;
 
@@ -237,12 +253,13 @@ struct TunnelBridge::Impl : std::enable_shared_from_this<Impl> {
     std::unordered_map<uint32_t, Stream> mStreams;
 
     Impl(ServerEmulator *emu, uint16_t targetHttpsPort, uint16_t gamePort,
-         std::function<void()> onStateChanged)
+         std::function<void()> onStateChanged, bool wsMode)
         : mEmulator(emu),
           mCore(emu->GetCore()),
           mTargetHttpsPort(targetHttpsPort),
           mGameAddress(MakeLoopbackAddr(gamePort)),
-          mOnStateChanged(std::move(onStateChanged)) {}
+          mOnStateChanged(std::move(onStateChanged)),
+          mWsMode(wsMode) {}
 
     ~Impl() {
         Shutdown();
@@ -265,6 +282,11 @@ struct TunnelBridge::Impl : std::enable_shared_from_this<Impl> {
         mUdpSocket.Reset();
         mStreams.clear();
 
+        if (mWebSocket) {
+            mWebSocket->resetCallbacks();
+            mWebSocket->close();
+            mWebSocket.reset();
+        }
         if (mHttpChannel) {
             mHttpChannel->resetCallbacks();
             mHttpChannel->close();
@@ -296,7 +318,31 @@ struct TunnelBridge::Impl : std::enable_shared_from_this<Impl> {
         });
     }
 
-    void AttachChannelCallbacks(const Channel &channel, bool isHttp) {
+    bool IsTransportOpen() const {
+        if (mWsMode)
+            return mWebSocket && mWebSocket->isOpen() && mWsPaired;
+        return mHttpChannel && mGameChannel && mHttpChannel->isOpen() && mGameChannel->isOpen();
+    }
+
+    size_t HttpBufferedAmount() const {
+        if (mWsMode)
+            return mWebSocket ? mWebSocket->bufferedAmount() : kBufferLimit;
+        return mHttpChannel ? mHttpChannel->bufferedAmount() : kBufferLimit;
+    }
+
+    size_t GameBufferedAmount() const {
+        if (mWsMode)
+            return mWebSocket ? mWebSocket->bufferedAmount() : kBufferLimit;
+        return mGameChannel ? mGameChannel->bufferedAmount() : kBufferLimit;
+    }
+
+    size_t MaxGameMessageSize() const {
+        if (mWsMode)
+            return mWebSocket ? mWebSocket->maxMessageSize() : 0;
+        return mGameChannel ? mGameChannel->maxMessageSize() : 0;
+    }
+
+    void AttachDataChannelCallbacks(const Channel &channel, bool isHttp) {
         if (isHttp)
             channel->setBufferedAmountLowThreshold(kBufferLimit / 2);
 
@@ -342,6 +388,72 @@ struct TunnelBridge::Impl : std::enable_shared_from_this<Impl> {
             });
     }
 
+    void AttachWebSocketCallbacks(const std::shared_ptr<rtc::WebSocket> &ws) {
+        ws->setBufferedAmountLowThreshold(kBufferLimit / 2);
+
+        ws->onOpen([weak = weak_from_this()]() {
+            if (auto self = weak.lock())
+                self->ScheduleWakeup();
+        });
+        ws->onClosed([weak = weak_from_this()]() {
+            if (auto self = weak.lock()) {
+                {
+                    std::lock_guard lock(self->mCallbackMutex);
+                    self->mPendingWsClosed = true;
+                }
+                self->ScheduleWakeup();
+            }
+        });
+        ws->onError([weak = weak_from_this()](std::string err) {
+            if (auto self = weak.lock()) {
+                {
+                    std::lock_guard lock(self->mCallbackMutex);
+                    self->mProtocolError = true;
+                    self->mCallbackFailure = err.empty() ? "WebSocket relay error" : std::move(err);
+                }
+                self->ScheduleWakeup();
+            }
+        });
+        ws->onBufferedAmountLow([weak = weak_from_this()]() {
+            if (auto self = weak.lock())
+                self->ScheduleWakeup();
+        });
+        ws->onMessage(
+            [weak = weak_from_this()](rtc::binary data) {
+                auto self = weak.lock();
+                if (!self || data.empty())
+                    return;
+                self->mWsBytesIn.fetch_add(data.size(), std::memory_order_relaxed);
+                {
+                    std::lock_guard lock(self->mCallbackMutex);
+                    const std::byte tag = data[0];
+                    if (tag == kWsTagReady) {
+                        self->mPendingWsPaired = true;
+                    } else if (tag == kWsTagHttp && data.size() > 1) {
+                        rtc::binary inner(data.begin() + 1, data.end());
+                        self->mIncomingHttp.push_back(std::move(inner));
+                    } else if (tag == kWsTagGame && data.size() > 1) {
+                        if (self->mIncomingGame.size() >= kMaxQueuedUdpPackets)
+                            self->mIncomingGame.pop_front();
+                        rtc::binary inner(data.begin() + 1, data.end());
+                        self->mIncomingGame.push_back(std::move(inner));
+                    }
+                }
+                self->ScheduleWakeup();
+            },
+            [weak = weak_from_this()](rtc::string) {
+                auto self = weak.lock();
+                if (!self)
+                    return;
+                {
+                    std::lock_guard lock(self->mCallbackMutex);
+                    self->mProtocolError = true;
+                    self->mCallbackFailure = "Unexpected text frame on WebSocket relay";
+                }
+                self->ScheduleWakeup();
+            });
+    }
+
     void MarkFailed(std::string reason) {
         if (mFailed)
             return;
@@ -356,17 +468,27 @@ struct TunnelBridge::Impl : std::enable_shared_from_this<Impl> {
     }
 
     void SendHttpFrame(uint32_t streamId, FrameType type, evbuffer *input = nullptr) {
-        if (!mHttpChannel || !mHttpChannel->isOpen())
+        if (!IsTransportOpen())
             return;
         const size_t payloadSize = input != nullptr ? std::min(kMaxFramePayload, evbuffer_get_length(input)) : 0;
-        rtc::binary packet(5 + payloadSize);
+        const size_t prefix = mWsMode ? 1 : 0;
+        rtc::binary packet(prefix + 5 + payloadSize);
+        if (mWsMode)
+            packet[0] = kWsTagHttp;
+
         const uint32_t networkId = htonl(streamId);
-        std::memcpy(packet.data(), &networkId, 4);
-        packet[4] = static_cast<std::byte>(type);
+        std::memcpy(packet.data() + prefix, &networkId, 4);
+        packet[prefix + 4] = static_cast<std::byte>(type);
         if (payloadSize > 0)
-            evbuffer_remove(input, packet.data() + 5, payloadSize);
+            evbuffer_remove(input, packet.data() + prefix + 5, payloadSize);
+
         try {
-            mHttpChannel->send(std::move(packet));
+            if (mWsMode) {
+                mWsBytesOut.fetch_add(packet.size(), std::memory_order_relaxed);
+                mWebSocket->send(std::move(packet));
+            } else {
+                mHttpChannel->send(std::move(packet));
+            }
         } catch (const std::exception &e) {
             MarkFailed(e.what());
         }
@@ -407,7 +529,7 @@ struct TunnelBridge::Impl : std::enable_shared_from_this<Impl> {
     static void OnTcpAccept(evconnlistener *, evutil_socket_t fd, sockaddr *, int, void *ctx) {
         auto &self = *static_cast<Impl *>(ctx);
         OwnedSocket accepted {fd};
-        if (self.mShutdown || self.mFailed || !self.mHttpChannel || !self.mHttpChannel->isOpen())
+        if (self.mShutdown || self.mFailed || !self.IsTransportOpen())
             return;
         if (self.mStreams.size() >= kMaxStreamsPerPeer)
             return;
@@ -421,16 +543,20 @@ struct TunnelBridge::Impl : std::enable_shared_from_this<Impl> {
     }
 
     void OnUdpReadable() {
-        if (mShutdown || mFailed || !mGameChannel || !mGameChannel->isOpen())
+        if (mShutdown || mFailed || !IsTransportOpen())
             return;
 
+        const size_t prefix = mWsMode ? 1 : 0;
         std::array<char, 65536> buffer;
-        buffer[0] = 0; // PortIndex = 0 (active game server RakNet UDP port).
+        if (mWsMode)
+            buffer[0] = static_cast<char>(kWsTagGame);
+        buffer[prefix] = 0; // PortIndex = 0 (active game server RakNet UDP port).
+
         for (int i = 0; i < 64; ++i) {
             sockaddr_in from {};
             ev_socklen_t fromLen = sizeof(from);
-            const int bytesRead = recvfrom(mUdpSocket.Fd, buffer.data() + 1,
-                                           static_cast<int>(buffer.size() - 1), 0,
+            const int bytesRead = recvfrom(mUdpSocket.Fd, buffer.data() + prefix + 1,
+                                           static_cast<int>(buffer.size() - prefix - 1), 0,
                                            reinterpret_cast<sockaddr *>(&from), &fromLen);
             if (bytesRead <= 0)
                 break;
@@ -440,10 +566,15 @@ struct TunnelBridge::Impl : std::enable_shared_from_this<Impl> {
                 mGameAddress = from;
             if (from.sin_port != mGameAddress.sin_port)
                 continue;
-            const size_t frameSize = static_cast<size_t>(bytesRead) + 1;
-            if (mGameChannel->bufferedAmount() < kBufferLimit && frameSize <= mGameChannel->maxMessageSize()) {
+            const size_t frameSize = prefix + 1 + static_cast<size_t>(bytesRead);
+            if (GameBufferedAmount() < kBufferLimit && frameSize <= MaxGameMessageSize()) {
                 try {
-                    mGameChannel->send(reinterpret_cast<const std::byte *>(buffer.data()), frameSize);
+                    if (mWsMode) {
+                        mWsBytesOut.fetch_add(frameSize, std::memory_order_relaxed);
+                        mWebSocket->send(reinterpret_cast<const std::byte *>(buffer.data()), frameSize);
+                    } else {
+                        mGameChannel->send(reinterpret_cast<const std::byte *>(buffer.data()), frameSize);
+                    }
                 } catch (const std::exception &e) {
                     MarkFailed(e.what());
                     return;
@@ -509,13 +640,13 @@ struct TunnelBridge::Impl : std::enable_shared_from_this<Impl> {
 
     void FlushStreamToChannel(uint32_t streamId) {
         auto it = mStreams.find(streamId);
-        if (it == mStreams.end() || !mHttpChannel || !mHttpChannel->isOpen())
+        if (it == mStreams.end() || !IsTransportOpen())
             return;
 
         Stream &stream = it->second;
         evbuffer *input = bufferevent_get_input(stream.Buffer);
         while (!stream.Error && !stream.SentClose && evbuffer_get_length(input) > 0 &&
-               mHttpChannel->bufferedAmount() < kBufferLimit) {
+               HttpBufferedAmount() < kBufferLimit) {
             SendHttpFrame(streamId, FrameType::Data, input);
             stream.LastActivity = Clock::now();
         }
@@ -585,19 +716,22 @@ struct TunnelBridge::Impl : std::enable_shared_from_this<Impl> {
         if (mShutdown || mFailed)
             return;
 
-        // 1. Adopt incoming channels and drain cross-thread queues.
         std::deque<rtc::binary> incomingHttp;
         std::deque<rtc::binary> incomingGame;
         bool protocolError = false;
         std::string failure;
         {
             std::lock_guard lock(mCallbackMutex);
-            if (mTargetHttpsPort != 0) {
+            if (!mWsMode && mTargetHttpsPort != 0) {
                 if (!mHttpChannel && mPendingHttpChannel)
                     mHttpChannel = mPendingHttpChannel;
                 if (!mGameChannel && mPendingGameChannel)
                     mGameChannel = mPendingGameChannel;
             }
+            if (mPendingWsPaired)
+                mWsPaired = true;
+            if (mPendingWsClosed)
+                mWsClosed = true;
             incomingHttp.swap(mIncomingHttp);
             incomingGame.swap(mIncomingGame);
             protocolError = mProtocolError;
@@ -609,32 +743,36 @@ struct TunnelBridge::Impl : std::enable_shared_from_this<Impl> {
             return;
         }
 
-        const auto peerState = mPeer ? mPeer->state() : Connection::State::Closed;
-        if (peerState == Connection::State::Failed || peerState == Connection::State::Closed) {
-            MarkFailed("Peer disconnected");
-            return;
-        }
-
-        if ((mHttpChannel && mHttpChannel->isClosed()) || (mGameChannel && mGameChannel->isClosed())) {
-            MarkFailed("Tunnel channel closed");
-            return;
+        if (mWsMode) {
+            if (mWsClosed || (mWebSocket && mWebSocket->isClosed())) {
+                MarkFailed("WebSocket relay disconnected");
+                return;
+            }
+        } else {
+            const auto peerState = mPeer ? mPeer->state() : Connection::State::Closed;
+            if (peerState == Connection::State::Failed || peerState == Connection::State::Closed) {
+                MarkFailed("Peer disconnected");
+                return;
+            }
+            if ((mHttpChannel && mHttpChannel->isClosed()) || (mGameChannel && mGameChannel->isClosed())) {
+                MarkFailed("Tunnel channel closed");
+                return;
+            }
         }
 
         const bool wasBound = mBridgesBound;
-        if (mHttpChannel && mGameChannel && mHttpChannel->isOpen() && mGameChannel->isOpen())
+        if (IsTransportOpen())
             BindLoopbackBridges();
 
-        // 2. Always drain incoming HTTP frames regardless of outbound buffer fullness (prevents deadlock).
+        // Always drain incoming HTTP frames regardless of outbound buffer fullness (prevents deadlock).
         for (const auto &packet : incomingHttp) {
             HandleIncomingHttpFrame(packet);
             if (mFailed)
                 return;
         }
 
-        // 3. Flush any local TCP streams waiting for SCTP send buffer headroom.
         FlushAllStreamsToChannel();
 
-        // 4. Forward incoming UDP datagrams to the local game server / Roblox client.
         if (mBridgesBound && mGameAddress.sin_port != 0) {
             for (const auto &packet : incomingGame) {
                 if (packet.size() < 2 || packet.size() > 65508 || packet[0] != std::byte {})
@@ -653,23 +791,33 @@ struct TunnelBridge::Impl : std::enable_shared_from_this<Impl> {
 TunnelBridge::TunnelBridge(ServerEmulator *emulator, const nlohmann::json &iceServers,
                            uint16_t targetHttpsPort, uint16_t gamePort,
                            bool relayOnly, std::function<void()> onStateChanged)
-    : mImpl(std::make_shared<Impl>(emulator, targetHttpsPort, gamePort, std::move(onStateChanged))) {
+    : mImpl(std::make_shared<Impl>(emulator, targetHttpsPort, gamePort, std::move(onStateChanged), false)) {
     rtc::Configuration config;
     config.disableAutoNegotiation = true;
     config.maxMessageSize = 65536;
     if (relayOnly)
         config.iceTransportPolicy = rtc::TransportPolicy::Relay;
 
-    for (const auto &item : iceServers) {
-        if (!item.is_object() || !item.contains("urls") || !item["urls"].is_string())
-            continue;
-        const std::string url = item["urls"].get<std::string>();
-        if (!url.starts_with("turn:") && !url.starts_with("stun:"))
-            continue;
+    auto addIceUrl = [&](const std::string &url, const nlohmann::json &item) {
+        if (!url.starts_with("turn:") && !url.starts_with("turns:") && !url.starts_with("stun:"))
+            return;
         rtc::IceServer server(url);
         server.username = item.value("username", std::string {});
         server.password = item.value("credential", std::string {});
         config.iceServers.push_back(std::move(server));
+    };
+
+    for (const auto &item : iceServers) {
+        if (!item.is_object() || !item.contains("urls"))
+            continue;
+        if (item["urls"].is_string()) {
+            addIceUrl(item["urls"].get<std::string>(), item);
+        } else if (item["urls"].is_array()) {
+            for (const auto &entry : item["urls"]) {
+                if (entry.is_string())
+                    addIceUrl(entry.get<std::string>(), item);
+            }
+        }
     }
 
     auto &impl = *mImpl;
@@ -709,22 +857,21 @@ TunnelBridge::TunnelBridge(ServerEmulator *emulator, const nlohmann::json &iceSe
                 channel->close();
                 return;
             }
-            self->AttachChannelCallbacks(channel, isHttp);
+            self->AttachDataChannelCallbacks(channel, isHttp);
             self->ScheduleWakeup();
         });
     } else {
         impl.mHttpChannel = impl.mPeer->createDataChannel("emu-http");
-        impl.AttachChannelCallbacks(impl.mHttpChannel, true);
+        impl.AttachDataChannelCallbacks(impl.mHttpChannel, true);
 
         rtc::DataChannelInit udpInit;
         udpInit.reliability.unordered = true;
         udpInit.reliability.maxRetransmits = 0;
         impl.mGameChannel = impl.mPeer->createDataChannel("game-udp", udpInit);
-        impl.AttachChannelCallbacks(impl.mGameChannel, false);
+        impl.AttachDataChannelCallbacks(impl.mGameChannel, false);
 
         rtc::LocalDescriptionInit description;
         if (relayOnly) {
-            // Core's libjuice build recognizes this local prefix to force relay pairs on loopback tests.
             const std::string fragment = AuthUtil::RandomHex(12);
             const std::string password = AuthUtil::RandomHex(24);
             if (fragment.empty() || password.empty())
@@ -736,6 +883,24 @@ TunnelBridge::TunnelBridge(ServerEmulator *emulator, const nlohmann::json &iceSe
     }
 }
 
+TunnelBridge::TunnelBridge(ServerEmulator *emulator, const std::string &wsRelayUrl,
+                           uint16_t targetHttpsPort, uint16_t gamePort,
+                           std::function<void()> onStateChanged)
+    : mImpl(std::make_shared<Impl>(emulator, targetHttpsPort, gamePort, std::move(onStateChanged), true)) {
+    rtc::WebSocket::Configuration wsConfig;
+    wsConfig.disableTlsVerification = true;
+    wsConfig.connectionTimeout = 10s;
+    // Keep WebSockets alive through Cloudflare Tunnel (~100s idle timeout) and reverse proxies.
+    wsConfig.pingInterval = 25s;
+    wsConfig.maxOutstandingPings = 3;
+    wsConfig.maxMessageSize = 65536 + 16;
+
+    auto &impl = *mImpl;
+    impl.mWebSocket = std::make_shared<rtc::WebSocket>(wsConfig);
+    impl.AttachWebSocketCallbacks(impl.mWebSocket);
+    impl.mWebSocket->open(wsRelayUrl);
+}
+
 TunnelBridge::~TunnelBridge() {
     if (mImpl)
         mImpl->Shutdown();
@@ -743,14 +908,18 @@ TunnelBridge::~TunnelBridge() {
 
 void TunnelBridge::SetRemoteDescription(const std::string &sdp) {
     auto &impl = *mImpl;
+    if (impl.mWsMode || !impl.mPeer)
+        return;
     impl.mPeer->setRemoteDescription(rtc::Description(sdp, impl.mTargetHttpsPort != 0 ? "offer" : "answer"));
     if (impl.mTargetHttpsPort != 0)
         impl.mPeer->setLocalDescription(rtc::Description::Type::Answer);
 }
 
 std::string TunnelBridge::LocalDescriptionIfReady() const {
-    if (!mImpl->mPeer || mImpl->mPeer->gatheringState() != Connection::GatheringState::Complete)
+    if (mImpl->mWsMode || !mImpl->mPeer ||
+        mImpl->mPeer->gatheringState() != Connection::GatheringState::Complete) {
         return {};
+    }
     auto desc = mImpl->mPeer->localDescription();
     return desc.has_value() ? std::string(*desc) : std::string {};
 }
@@ -780,6 +949,17 @@ void TunnelBridge::SweepIdleStreams() {
 }
 
 TunnelPeerInfo TunnelBridge::GetInfo() const {
+    if (mImpl->mWsMode) {
+        return TunnelPeerInfo {
+            .JoinerIdentity = mImpl->mIdentity,
+            .Transport = TunnelTransport::WebSocket,
+            .Relayed = true,
+            .RttMs = 0,
+            .BytesIn = mImpl->mWsBytesIn.load(std::memory_order_relaxed),
+            .BytesOut = mImpl->mWsBytesOut.load(std::memory_order_relaxed),
+        };
+    }
+
     auto &pc = *mImpl->mPeer;
     rtc::Candidate localCand;
     rtc::Candidate remoteCand;
@@ -788,6 +968,7 @@ TunnelPeerInfo TunnelBridge::GetInfo() const {
                           remoteCand.type() == rtc::Candidate::Type::Relayed);
     return TunnelPeerInfo {
         .JoinerIdentity = mImpl->mIdentity,
+        .Transport = relayed ? TunnelTransport::Turn : TunnelTransport::P2P,
         .Relayed = relayed,
         .RttMs = static_cast<int>(pc.rtt().value_or(0ms).count()),
         .BytesIn = pc.bytesReceived(),

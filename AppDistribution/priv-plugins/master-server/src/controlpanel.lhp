@@ -102,26 +102,31 @@ Accounts here show up elsewhere as <code>username@%s</code>. Change the domain w
     return table.concat(h)
 end
 
+local function HostingFlashHtml()
+    local esc = _G.MASTERSERVER_HTML_ESCAPE
+    if _GET["err"] then
+        return '<p class="cp-flash cp-error">' .. esc(_GET["err"]) .. "</p>"
+    end
+    if _GET["msg"] then
+        return '<p class="cp-flash">' .. esc(_GET["msg"]) .. "</p>"
+    end
+    return ""
+end
+
 local function HostingActionForm(action, key, label)
     local esc = _G.MASTERSERVER_HTML_ESCAPE
     _SESSION.HostingToken = _SESSION.HostingToken or hash.GenerateToken()
-    local field = key
-        and ('<input type="hidden" name="key" value="' .. esc(key) .. '">')
-        or '<input name="key" aria-label="Workshop SHA-256" placeholder="Workshop SHA-256" pattern="[a-fA-F0-9]{64}" required>'
     return string.format(
-        [[<form class="cp-inline-form" action="/v1/admin/hosting" method="post">
-            <input type="hidden" name="token" value="%s">
-            <input type="hidden" name="action" value="%s">
-            %s<button type="submit">%s</button>
-        </form>]],
-        esc(_SESSION.HostingToken), action, field, label
+        [[<form action="/v1/admin/hosting" method="post" style="margin:0;"><input type="hidden" name="token" value="%s"><input type="hidden" name="action" value="%s"><input type="hidden" name="key" value="%s"><button type="submit">%s</button></form>]],
+        esc(_SESSION.HostingToken), action, esc(key), label
     )
 end
 
-local function RenderHostingTable(title, columns, rows)
+local function RenderHostingTable(title, emptyText, columns, rows)
     local html = { "<h3>" .. title .. "</h3>" }
     if #rows == 0 then
-        return html[1] .. '<p class="cp-empty">None.</p>'
+        html[#html + 1] = '<p class="cp-empty">' .. emptyText .. "</p>"
+        return table.concat(html)
     end
     html[#html + 1] = '<div class="cp-table-wrap"><table class="cp-table"><thead><tr><th>'
         .. table.concat(columns, "</th><th>") .. "</th></tr></thead><tbody>"
@@ -135,26 +140,42 @@ end
 local function BuildVolunteersSection()
     local esc = _G.MASTERSERVER_HTML_ESCAPE
     _G.MASTERSERVER_VOLUNTEER.Tick()
+    _SESSION.HostingToken = _SESSION.HostingToken or hash.GenerateToken()
 
+    local enabled = reg.GetKeyValue("master.volunteer.enabled") ~= false
     local hosts, jobs, hashes = {}, {}, {}
+    local hostCount, jobCount = 0, 0
+
     for id, host in pairs(_G.VOLUNTEER_POOL) do
-        local reachable = host.Reachable == nil and "Checking" or (host.Reachable and "Yes" or "No")
+        hostCount = hostCount + 1
+        local reachBadge = host.Reachable == nil and '<span class="cp-badge">Checking</span>'
+            or (host.Reachable and '<span class="cp-badge cp-on">Reachable</span>' or '<span class="cp-badge cp-warn">Unreachable</span>')
+        local verBadge = host.Verified and '<span class="cp-badge cp-on">Verified</span>' or '<span class="cp-badge">Standard</span>'
+        local hostCell = esc(id)
+        if host.Region and host.Region ~= "" then
+            hostCell = hostCell .. '<span class="cp-sub">' .. esc(host.Region) .. "</span>"
+        end
         hosts[#hosts + 1] = {
-            esc(id),
-            esc(host.Region),
-            esc(host.FreeSlots) .. "/" .. esc(host.MaxSlots),
-            reachable,
-            host.Verified and "Yes" or "No",
+            hostCell,
+            string.format('<span class="cp-nowrap">%s / %s</span>', esc(host.FreeSlots), esc(host.MaxSlots)),
+            reachBadge,
+            verBadge,
         }
     end
+
     for _, job in pairs(_G.VOLUNTEER_JOBS) do
+        jobCount = jobCount + 1
+        local stateStr = tostring(job.State or "")
+        local stateClass = stateStr == "ready" and "cp-badge cp-on"
+            or ((stateStr == "failed" or stateStr == "stopped") and "cp-badge cp-warn" or "cp-badge")
         jobs[#jobs + 1] = {
             esc(job.HostIdentity),
-            esc(job.PlaceId),
-            esc(job.State),
-            esc(job.Players or 0),
+            "<code>" .. esc(job.PlaceId) .. "</code>",
+            string.format('<span class="%s">%s</span>', stateClass, esc(stateStr)),
+            '<span class="cp-nowrap">' .. esc(job.Players or 0) .. "</span>",
         }
     end
+
     for _, key in ipairs(reg.GetKeyValue("master.volunteer.verified_hashes") or {}) do
         hashes[#hashes + 1] = {
             "<code>" .. esc(key) .. "</code>",
@@ -162,10 +183,43 @@ local function BuildVolunteersSection()
         }
     end
 
-    return RenderHostingTable("Volunteers", { "Host", "Region", "Free slots", "Reachable", "Verified" }, hosts)
-        .. RenderHostingTable("Active jobs", { "Host", "Place", "State", "Players" }, jobs)
-        .. RenderHostingTable("Verified Workshop files", { "SHA-256", "Action" }, hashes)
-        .. HostingActionForm("verify", nil, "Add verified hash")
+    local h = { HostingFlashHtml() }
+    h[#h + 1] = string.format([[<p class="cp-note">Volunteers host signed Workshop games on demand so players can jump in without running a server themselves. Configure limits under <code>master.volunteer.*</code> in the Registry.</p>
+<div class="cp-card">
+    <div class="cp-perm">
+        <div>Volunteer hosting %s<span class="cp-sub">%d online host%s &middot; %d active job%s</span></div>
+        <a href="/control-panel?category=registry&amp;prefix=master.volunteer" class="cp-badge">Settings</a>
+    </div>
+</div>]],
+        enabled and '<span class="cp-badge cp-on">On</span>' or '<span class="cp-badge">Off</span>',
+        hostCount, hostCount == 1 and "" or "s",
+        jobCount, jobCount == 1 and "" or "s")
+
+    h[#h + 1] = RenderHostingTable("Volunteer hosts", "No volunteer hosts are connected right now.",
+        { "Host", "Free slots", "Status", "Trust" }, hosts)
+    h[#h + 1] = RenderHostingTable("Active jobs", "No volunteer jobs are running right now.",
+        { "Host", "Place ID", "State", "Players" }, jobs)
+
+    h[#h + 1] = string.format([[<h3>Verified Workshop files</h3>
+<p class="cp-note">Files whose SHA-256 hash is listed here are marked as verified for volunteers running in <code>verified_only</code> mode.</p>
+<form action="/v1/admin/hosting" method="post" class="cp-inline-form cp-search">
+    <input type="hidden" name="token" value="%s">
+    <input type="hidden" name="action" value="verify">
+    <input name="key" aria-label="Workshop SHA-256" placeholder="64-character Workshop .nwdb SHA-256 hash" pattern="[a-fA-F0-9]{64}" required style="flex: 1 1 20em;">
+    <button type="submit">Add verified hash</button>
+</form>]], esc(_SESSION.HostingToken))
+
+    if #hashes == 0 then
+        h[#h + 1] = '<p class="cp-empty">No verified hashes yet.</p>'
+    else
+        h[#h + 1] = '<div class="cp-table-wrap"><table class="cp-table"><thead><tr><th>SHA-256</th><th></th></tr></thead><tbody>'
+        for _, row in ipairs(hashes) do
+            h[#h + 1] = "<tr><td>" .. row[1] .. "</td><td>" .. row[2] .. "</td></tr>"
+        end
+        h[#h + 1] = "</tbody></table></div>"
+    end
+
+    return table.concat(h)
 end
 
 local function BuildLiveServersSection()
@@ -173,60 +227,106 @@ local function BuildLiveServersSection()
     _G.MASTERSERVER_SWEEP_EMU_SERVERS()
 
     local direct, rooms = {}, {}
-    for key, node in pairs(_G.EMU_SERVERS) do
-        if not node.RoomId then
-            direct[#direct + 1] = {
-                esc(node.Name),
-                esc(node.HostIdentity),
-                esc(node.Ip) .. ":" .. esc(node.Port),
-                node.Reachable and "Yes" or "No",
-                HostingActionForm("delist", key, "Delist"),
-            }
-        end
-    end
     for id, room in pairs(_G.TUNNEL_ROOMS) do
+        local visClass = room.Visibility == "public" and "cp-badge cp-on" or "cp-badge"
+        local gameLabel = (room.PlaceName and room.PlaceName ~= "") and esc(room.PlaceName) or ("Place " .. esc(room.PlaceId))
+        local hostCell = esc(room.HostIdentity ~= "" and room.HostIdentity or room.HostName)
+        if room.EmulatorName and room.EmulatorName ~= "" then
+            hostCell = hostCell .. '<span class="cp-sub">' .. esc(room.EmulatorName) .. "</span>"
+        end
         rooms[#rooms + 1] = {
-            esc(room.PlaceName),
-            esc(room.HostIdentity),
-            esc(room.Visibility),
-            esc(room.Players),
+            gameLabel .. '<span class="cp-sub">Place ' .. esc(room.PlaceId) .. "</span>",
+            hostCell,
+            string.format('<span class="%s">%s</span>', visClass, esc(room.Visibility)),
+            string.format('<span class="cp-nowrap">%s / %s</span>', esc(room.Players), esc(room.MaxPlayers)),
             HostingActionForm("close", id, "Close room"),
         }
     end
 
-    return RenderHostingTable("Live emulators", { "Name", "Host", "Address", "Reachable", "Action" }, direct)
-        .. RenderHostingTable("Rooms", { "Game", "Host", "Visibility", "Players", "Action" }, rooms)
-        .. '<p class="cp-note">Delisting removes the current listing. A direct server can announce itself again.</p>'
-end
-
-local function BuildTunnelsSection()
-    _G.TUNNEL.Sweep()
-
-    local roomCount, sessionCount = 0, 0
-    for _ in pairs(_G.TUNNEL_ROOMS) do roomCount = roomCount + 1 end
-    for _ in pairs(_G.TUNNEL_SESSIONS) do sessionCount = sessionCount + 1 end
-
-    local status = "TURN is disabled."
-    if _G.TUNNEL.Relay then
-        local running, port, count = _G.TUNNEL.Relay:Stats()
-        if running then
-            status = string.format("TURN is listening on UDP port %d. Active credentials: %d.", port, count)
-        else
-            status = "TURN failed to start. Check the bind port and server log."
+    for key, node in pairs(_G.EMU_SERVERS) do
+        if not node.RoomId then
+            local nameCell = esc((node.Name and node.Name ~= "") and node.Name or key)
+            local hostCell = esc(node.HostIdentity ~= "" and node.HostIdentity or "Anonymous")
+            local statusBadge = node.Reachable and '<span class="cp-badge cp-on">Reachable</span>'
+                or '<span class="cp-badge cp-warn">Unreachable</span>'
+            direct[#direct + 1] = {
+                nameCell,
+                hostCell,
+                "<code>" .. esc(node.Ip) .. ":" .. esc(node.Port) .. "</code>",
+                statusBadge,
+                HostingActionForm("delist", key, "Delist"),
+            }
         end
     end
 
-    return string.format(
-        '<div class="cp-card"><p>%s</p><p>Open rooms: %d &middot; Signaling sessions: %d</p></div>',
-        status, roomCount, sessionCount
-    )
+    local h = {
+        HostingFlashHtml(),
+        '<p class="cp-note">Active NAT-traversed rooms and directly announced server emulators on this master. Closing a room disconnects signaling and any WebSocket relays for it; delisting a direct server removes its current entry until it announces again.</p>',
+        RenderHostingTable("Active rooms", "No NAT-traversed rooms are open right now.",
+            { "Game", "Host", "Visibility", "Players", "" }, rooms),
+        RenderHostingTable("Direct emulators", "No direct server emulators are announcing right now.",
+            { "Emulator", "Host", "Address", "Status", "" }, direct),
+    }
+    return table.concat(h)
+end
+
+local function BuildTunnelsSection()
+    local esc = _G.MASTERSERVER_HTML_ESCAPE
+    local status = _G.TUNNEL.GetRelayStatus()
+    local roomsEnabled = reg.GetKeyValue("master.tunnel.enabled") ~= false
+
+    local turnBadge
+    if status.TurnMode == "builtin" then
+        turnBadge = '<span class="cp-badge cp-on">Built-in</span>'
+    elseif status.TurnMode == "cloudflare" then
+        turnBadge = '<span class="cp-badge cp-on">Cloudflare</span>'
+    elseif status.TurnMode == "external" then
+        turnBadge = '<span class="cp-badge cp-on">External</span>'
+    elseif status.TurnMode == "error" then
+        turnBadge = '<span class="cp-badge cp-warn">Error</span>'
+    else
+        turnBadge = '<span class="cp-badge">STUN only</span>'
+    end
+
+    local wsBadge = status.WsRelayEnabled
+        and '<span class="cp-badge cp-on">On</span>'
+        or '<span class="cp-badge">Off</span>'
+    local wsDetail = status.WsRelayEnabled
+        and string.format("Active relayed pairs: %d / %d &middot; Waiting sockets: %d",
+            status.WsActivePairs, status.WsMaxPairs, status.WsWaitingSockets)
+        or "Enable master.tunnel.ws_relay_enabled to let strict-NAT players fall back over HTTPS WebSockets."
+
+    local roomBadge = roomsEnabled
+        and '<span class="cp-badge cp-on">On</span>'
+        or '<span class="cp-badge">Off</span>'
+    local roomDetail = string.format("Open rooms: %d &middot; Active signaling sessions: %d",
+        status.OpenRooms, status.SignalingSessions)
+
+    return string.format([[<p class="cp-note">Peer tunnels let hosts invite friends without port forwarding. Players try direct peer-to-peer hole punching first, then fall back to TURN (if configured) or the built-in WebSocket relay over HTTPS. Configure under <code>master.tunnel.*</code> in the Registry.</p>
+<div class="cp-card">
+    <div class="cp-perm">
+        <div>Room signaling %s<span class="cp-sub">%s</span></div>
+        <a href="/control-panel?category=live-servers" class="cp-badge">View rooms</a>
+    </div>
+    <div class="cp-perm">
+        <div>TURN relay %s<span class="cp-sub">%s</span></div>
+        <a href="/control-panel?category=registry&amp;prefix=master.tunnel" class="cp-badge">Registry</a>
+    </div>
+    <div class="cp-perm">
+        <div>WebSocket relay fallback %s<span class="cp-sub">%s</span></div>
+        <a href="/control-panel?category=registry&amp;prefix=master.tunnel" class="cp-badge">Registry</a>
+    </div>
+</div>]],
+        roomBadge, roomDetail,
+        turnBadge, esc(status.TurnDetail),
+        wsBadge, wsDetail)
 end
 
 cpExtraSections = {
-    { Key = "volunteers", Name = "Volunteers", Permission = "control_panel.execute", Html = BuildVolunteersSection },
-    { Key = "live-servers", Name = "Live Servers & Rooms", Permission = "control_panel.execute", Html = BuildLiveServersSection },
-    { Key = "tunnels", Name = "Tunnels / TURN", Permission = "control_panel.execute", Html = BuildTunnelsSection },
-    { Key = "federation", Name = "Federation", Permission = "federation.manage", Html = BuildFederationSection },
+    { Key = "volunteers", Name = "Volunteers", Icon = "heart-handshake", Permission = "control_panel.execute", Html = BuildVolunteersSection },
+    { Key = "live-servers", Name = "Live Servers & Rooms", Icon = "server", Permission = "control_panel.execute", Html = BuildLiveServersSection },
+    { Key = "tunnels", Name = "Tunnels / TURN", Icon = "cable", Permission = "control_panel.execute", Html = BuildTunnelsSection },
+    { Key = "federation", Name = "Federation", Icon = "network", Permission = "federation.manage", Html = BuildFederationSection },
 }
 
 cpProfileUrl = function(id, name) return "/@" .. name end

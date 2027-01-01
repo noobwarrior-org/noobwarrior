@@ -1,0 +1,26 @@
+<?lua
+-- ////////////////////////////////////////////////////////////////////////////////
+-- noobWarrior
+-- Plugin: Master Server
+-- File: api/tunnel/relay.lhp
+-- Description: Upgrades a validated tunnel relay ticket into a paired binary WebSocket
+-- Started by: Hattozo
+-- Started on: 12/31/2026
+-- ////////////////////////////////////////////////////////////////////////////////
+local token = tostring(_GET["token"] or "")
+local role = tostring(_GET["role"] or "")
+
+local ok, maxOrStatus, errMsg = _G.TUNNEL.ConsumeRelayTicket(token, role)
+if not ok then
+    header("Content-Type: text/plain")
+    http_response_code(maxOrStatus)
+    die(errMsg or "Forbidden")
+end
+
+local opened, reason = open_tunnel_relay(token, role, maxOrStatus)
+if not opened then
+    header("Content-Type: text/plain")
+    http_response_code(400)
+    die(reason or "Could not open relay socket.")
+end
+?>

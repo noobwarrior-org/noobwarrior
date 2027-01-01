@@ -2,7 +2,7 @@
 -- noobWarrior
 -- Plugin: Master Server
 -- File: tunnel.lua
--- Description: Ephemeral room registry, invite codes, and WebRTC/ICE signaling
+-- Description: Ephemeral room registry, invite codes, external TURN, ICE signaling, and WS relay tickets
 -- Started by: Hattozo
 -- Started on: 12/31/2026
 -- ////////////////////////////////////////////////////////////////////////////////
@@ -11,8 +11,12 @@ local tunnel = {}
 local ROOM_TIMEOUT_SECS = 30
 local OFFER_TIMEOUT_SECS = 20
 local SESSION_TIMEOUT_SECS = 30
+local RELAY_TICKET_TTL_SECS = 20
 local VISITOR_TTL_SECS = 60
 local ICE_REFRESH_SECS = 3000
+local CLOUDFLARE_TTL_SECS = 3600
+local CLOUDFLARE_REFRESH_SECS = 1500
+local CLOUDFLARE_RETRY_SECS = 60
 local MAX_SDP_BYTES = 65536
 local MAX_BODY_BYTES = 131072
 local CODE_ALPHABET = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"
@@ -21,6 +25,17 @@ local rooms = {}
 local sessions = {}
 local joinCodes = {}
 local visitors = {}
+local relayTickets = {}
+
+-- Cached Cloudflare Realtime TURN credentials refreshed asynchronously so requests never block.
+local cfState = {
+    Servers = nil,
+    FetchedAt = 0,
+    ExpiresAt = 0,
+    InFlight = false,
+    NextAttemptAt = 0,
+    LastError = nil,
+}
 
 _G.TUNNEL_ROOMS = rooms
 _G.TUNNEL_SESSIONS = sessions
@@ -44,8 +59,16 @@ defineSetting("max_allocations", 128, "Maximum simultaneous TURN allocations on 
 defineSetting(
     "external_stun_urls",
     { "stun:stun.l.google.com:19302", "stun:stun.cloudflare.com:3478" },
-    "Public STUN fallback servers used for P2P hole punching when TURN is disabled."
+    "Public STUN fallback servers used for P2P hole punching."
 )
+defineSetting("ws_relay_enabled", true, "Allow WebSocket relay fallback over HTTPS when direct P2P hole punching fails. Works behind Cloudflare Tunnel and reverse proxies.")
+defineSetting("max_ws_relays", 32, "Maximum simultaneous WebSocket-relayed peer connections on this master server.")
+defineSetting("cloudflare_turn_token_id", "", "Cloudflare Realtime TURN key ID. When set alongside cloudflare_turn_api_token, mints global anycast TURN credentials automatically.")
+defineSetting("cloudflare_turn_api_token", "", "Cloudflare Realtime TURN API token matching cloudflare_turn_token_id.")
+defineSetting("external_turn_urls", {}, "External TURN server URIs, e.g. { \"turn:turn.example.org:3478?transport=udp\", \"turns:turn.example.org:5349?transport=tcp\" }.")
+defineSetting("external_turn_secret", "", "Shared secret for RFC 5766 / coturn time-limited HMAC-SHA1 TURN credentials.")
+defineSetting("external_turn_username", "", "Static username for external TURN servers that do not use a shared HMAC secret.")
+defineSetting("external_turn_password", "", "Static password for external TURN servers that do not use a shared HMAC secret.")
 defineSetting("max_rooms_per_user", 4, "Maximum concurrent rooms per account or anonymous IP.")
 defineSetting("max_pending_offers_per_room", 16, "Maximum unanswered join offers queued per room.")
 
@@ -80,6 +103,10 @@ local function sanitizeLabel(value)
     return value:sub(1, 200)
 end
 
+local function isNonEmptyString(value)
+    return type(value) == "string" and value:match("%S") ~= nil
+end
+
 local function generateJoinCode()
     local code
     repeat
@@ -92,7 +119,149 @@ local function generateJoinCode()
     return code
 end
 
+local function hasCloudflareTurnConfig()
+    return isNonEmptyString(getConfig("cloudflare_turn_token_id"))
+        and isNonEmptyString(getConfig("cloudflare_turn_api_token"))
+end
+
+local function normalizeCloudflareIceServers(rawList, ttl)
+    local out = {}
+    if type(rawList) ~= "table" then
+        return out
+    end
+    local items = rawList
+    -- Cloudflare may return either an object { urls = {...}, username, credential } or an array of them.
+    if rawList.urls ~= nil then
+        items = { rawList }
+    end
+    for _, item in ipairs(items) do
+        if type(item) == "table" then
+            local urls = type(item.urls) == "table" and item.urls or { item.urls }
+            for _, u in ipairs(urls) do
+                if type(u) == "string" and u ~= "" then
+                    if u:sub(1, 5) == "stun:" then
+                        out[#out + 1] = { urls = u }
+                    elseif u:sub(1, 5) == "turn:" or u:sub(1, 6) == "turns:" then
+                        out[#out + 1] = {
+                            urls = u,
+                            username = item.username,
+                            credential = item.credential,
+                            ttl = ttl,
+                        }
+                    end
+                end
+            end
+        end
+    end
+    return out
+end
+
+function tunnel.RefreshCloudflareTurn()
+    if not getConfig("enabled") or not hasCloudflareTurnConfig() then
+        cfState.Servers = nil
+        cfState.LastError = nil
+        return
+    end
+    local now = os.time()
+    if cfState.InFlight or now < cfState.NextAttemptAt then
+        return
+    end
+    if cfState.Servers ~= nil and (now - cfState.FetchedAt) < CLOUDFLARE_REFRESH_SECS and cfState.ExpiresAt > now + 300 then
+        return
+    end
+
+    local tokenId = tostring(getConfig("cloudflare_turn_token_id"))
+    local apiToken = tostring(getConfig("cloudflare_turn_api_token"))
+    local endpoint = "https://rtc.live.cloudflare.com/v1/turn/keys/"
+        .. _G.MASTERSERVER_URL_ENCODE(tokenId)
+        .. "/credentials/generate-ice-servers"
+
+    cfState.InFlight = true
+    local client = NetClient.new()
+    client:SetTimeout(8)
+    client:SetConnectTimeout(4)
+    client:SetHeader("Authorization", "Bearer " .. apiToken)
+    client:PostAsync(endpoint, json.stringify({ ttl = CLOUDFLARE_TTL_SECS }), "application/json", function(res)
+        cfState.InFlight = false
+        local finishedAt = os.time()
+        if not res or not res.Ok or (res.Status and res.Status >= 400) then
+            cfState.LastError = (res and res.Status) and ("HTTP " .. tostring(res.Status)) or "request failed"
+            cfState.NextAttemptAt = finishedAt + CLOUDFLARE_RETRY_SECS
+            return
+        end
+        local ok, parsed = pcall(json.parse, res.Body or "")
+        if not ok or type(parsed) ~= "table" or type(parsed.iceServers) ~= "table" then
+            cfState.LastError = "malformed response"
+            cfState.NextAttemptAt = finishedAt + CLOUDFLARE_RETRY_SECS
+            return
+        end
+        local normalized = normalizeCloudflareIceServers(parsed.iceServers, CLOUDFLARE_TTL_SECS)
+        if #normalized == 0 then
+            cfState.LastError = "no ICE servers returned"
+            cfState.NextAttemptAt = finishedAt + CLOUDFLARE_RETRY_SECS
+            return
+        end
+        cfState.Servers = normalized
+        cfState.FetchedAt = finishedAt
+        cfState.ExpiresAt = finishedAt + CLOUDFLARE_TTL_SECS
+        cfState.NextAttemptAt = finishedAt + CLOUDFLARE_REFRESH_SECS
+        cfState.LastError = nil
+    end)
+end
+
+-- Kick off an initial Cloudflare TURN fetch at startup if configured.
+tunnel.RefreshCloudflareTurn()
+
+local function appendFallbackStun(servers)
+    for _, url in ipairs(getConfig("external_stun_urls") or {}) do
+        if type(url) == "string" and url ~= "" then
+            servers[#servers + 1] = { urls = url }
+        end
+    end
+end
+
+local function buildExternalTurnServers()
+    local urls = getConfig("external_turn_urls")
+    if type(urls) ~= "table" or #urls == 0 then
+        return nil
+    end
+
+    local username, password
+    local ttl = 3600
+    local secret = getConfig("external_turn_secret")
+    if isNonEmptyString(secret) then
+        local expiry = os.time() + ttl
+        username = tostring(expiry) .. ":nw-" .. randomHex(4)
+        password = crypto.HmacSha1Base64(secret, username)
+        if password == "" then
+            return nil
+        end
+    elseif isNonEmptyString(getConfig("external_turn_username"))
+        and isNonEmptyString(getConfig("external_turn_password"))
+    then
+        username = tostring(getConfig("external_turn_username"))
+        password = tostring(getConfig("external_turn_password"))
+    else
+        return nil
+    end
+
+    local servers = {}
+    appendFallbackStun(servers)
+    for _, url in ipairs(urls) do
+        if type(url) == "string" and (url:sub(1, 5) == "turn:" or url:sub(1, 6) == "turns:") then
+            servers[#servers + 1] = {
+                urls = url,
+                username = username,
+                credential = password,
+                ttl = ttl,
+            }
+        end
+    end
+    return servers
+end
+
 local function buildIceServers(quota)
+    -- 1. Built-in local libjuice STUN/TURN server
     if tunnel.Relay ~= nil then
         local username, password, urls = tunnel.Relay:IssueCredentials(3600, quota or 4)
         if username ~= "" then
@@ -103,10 +272,37 @@ local function buildIceServers(quota)
         end
     end
 
-    local servers = {}
-    for _, url in ipairs(getConfig("external_stun_urls") or {}) do
-        servers[#servers + 1] = { urls = url }
+    -- 2. Cloudflare Realtime TURN (async-refreshed cache)
+    if hasCloudflareTurnConfig() then
+        tunnel.RefreshCloudflareTurn()
+        if cfState.Servers ~= nil and cfState.ExpiresAt > os.time() + 60 then
+            local remaining = math.max(60, cfState.ExpiresAt - os.time())
+            local servers = {}
+            for _, entry in ipairs(cfState.Servers) do
+                if entry.credential ~= nil then
+                    servers[#servers + 1] = {
+                        urls = entry.urls,
+                        username = entry.username,
+                        credential = entry.credential,
+                        ttl = remaining,
+                    }
+                else
+                    servers[#servers + 1] = { urls = entry.urls }
+                end
+            end
+            return servers
+        end
     end
+
+    -- 3. External TURN (coturn HMAC shared secret or static credentials)
+    local externalTurn = buildExternalTurnServers()
+    if externalTurn ~= nil then
+        return externalTurn
+    end
+
+    -- 4. Public STUN fallback for direct P2P hole punching
+    local servers = {}
+    appendFallbackStun(servers)
     return servers
 end
 
@@ -125,6 +321,17 @@ local function ownerKey(user, clientIp)
         return "user:" .. tostring(user.Id or formatIdentity(user))
     end
     return "ip:" .. tostring(clientIp or "")
+end
+
+local function buildWebSocketBaseUrl()
+    local base = tostring(_G.MASTERSERVER_FEDERATION.SelfBaseUrl() or ""):gsub("/+$", "")
+    if base:sub(1, 8) == "https://" then
+        return "wss://" .. base:sub(9)
+    end
+    if base:sub(1, 7) == "http://" then
+        return "ws://" .. base:sub(8)
+    end
+    return base
 end
 
 local function publishPublicRoom(room)
@@ -201,6 +408,15 @@ function tunnel.Close(roomId)
             sessions[sessionId] = nil
         end
     end
+    for relayToken, ticket in pairs(relayTickets) do
+        if ticket.RoomId == roomId then
+            relayTickets[relayToken] = nil
+            core.TunnelRelayClose(relayToken)
+        end
+    end
+    for relayToken in pairs(room.ActiveRelayTokens or {}) do
+        core.TunnelRelayClose(relayToken)
+    end
 end
 
 function tunnel.Sweep()
@@ -225,6 +441,16 @@ function tunnel.Sweep()
             end
         end
     end
+    for relayToken, ticket in pairs(relayTickets) do
+        if now - ticket.CreatedAt >= RELAY_TICKET_TTL_SECS then
+            relayTickets[relayToken] = nil
+            local room = rooms[ticket.RoomId]
+            if room ~= nil and room.PendingRelays ~= nil then
+                room.PendingRelays[relayToken] = nil
+            end
+        end
+    end
+    tunnel.RefreshCloudflareTurn()
 end
 
 -- Exchanges a single-use federated join voucher for a short-lived signaling token.
@@ -271,6 +497,54 @@ function tunnel.Link(field, value)
     return "noobwarrior://join?v=3&master="
         .. _G.MASTERSERVER_URL_ENCODE(_G.MASTERSERVER_FEDERATION.SelfBaseUrl())
         .. "&" .. field .. "=" .. _G.MASTERSERVER_URL_ENCODE(tostring(value))
+end
+
+function tunnel.GetRelayStatus()
+    tunnel.Sweep()
+    local roomCount, sessionCount = 0, 0
+    for _ in pairs(rooms) do roomCount = roomCount + 1 end
+    for _ in pairs(sessions) do sessionCount = sessionCount + 1 end
+
+    local wsActive, wsWaiting = core.TunnelRelayStats()
+
+    local turnMode = "disabled"
+    local turnDetail = "TURN is off (using public STUN for direct P2P hole punching)."
+    if tunnel.Relay ~= nil then
+        local running, port, count = tunnel.Relay:Stats()
+        if running then
+            turnMode = "builtin"
+            turnDetail = string.format("Built-in TURN is listening on UDP port %d (%d active credentials).", port, count)
+        else
+            turnMode = "error"
+            turnDetail = "Built-in TURN failed to start. Check the bind port and server log."
+        end
+    elseif hasCloudflareTurnConfig() then
+        if cfState.Servers ~= nil and cfState.ExpiresAt > os.time() then
+            turnMode = "cloudflare"
+            turnDetail = "Cloudflare Realtime TURN is active (global UDP + TLS 443 relay)."
+        elseif cfState.LastError ~= nil then
+            turnMode = "error"
+            turnDetail = "Cloudflare Realtime TURN refresh failed (" .. tostring(cfState.LastError) .. ")."
+        else
+            turnMode = "cloudflare"
+            turnDetail = "Fetching Cloudflare Realtime TURN credentials..."
+        end
+    elseif buildExternalTurnServers() ~= nil then
+        turnMode = "external"
+        local count = #(getConfig("external_turn_urls") or {})
+        turnDetail = string.format("External TURN configured (%d server URI%s).", count, count == 1 and "" or "s")
+    end
+
+    return {
+        TurnMode = turnMode,
+        TurnDetail = turnDetail,
+        WsRelayEnabled = getConfig("ws_relay_enabled") == true,
+        WsMaxPairs = tonumber(getConfig("max_ws_relays")) or 32,
+        WsActivePairs = wsActive,
+        WsWaitingSockets = wsWaiting,
+        OpenRooms = roomCount,
+        SignalingSessions = sessionCount,
+    }
 end
 
 function tunnel.CreateRoom(body, user, clientIp)
@@ -320,6 +594,8 @@ function tunnel.CreateRoom(body, user, clientIp)
         CreatedAt = now,
         LastIceRefresh = now,
         PendingOffers = {},
+        PendingRelays = {},
+        ActiveRelayTokens = {},
     }
     rooms[roomId] = room
     joinCodes[code] = roomId
@@ -330,6 +606,7 @@ function tunnel.CreateRoom(body, user, clientIp)
         JoinCode = code,
         HostSecret = hostSecret,
         IceServers = buildIceServers(64),
+        WsRelayEnabled = getConfig("ws_relay_enabled") == true,
     }
 end
 
@@ -352,6 +629,7 @@ function tunnel.ResolveRoom(body, user, includeIce)
         Players = room.Players,
         Visibility = room.Visibility,
         IceServers = includeIce and buildIceServers() or nil,
+        WsRelayEnabled = includeIce and (getConfig("ws_relay_enabled") == true) or nil,
     }
 end
 
@@ -390,6 +668,86 @@ function tunnel.SubmitOffer(body, user, clientIp)
         RelayOnly = body.RelayOnly == true,
     }
     return 200, { SessionId = sessionId }
+end
+
+function tunnel.RequestRelay(body, user, clientIp)
+    if getConfig("ws_relay_enabled") ~= true then
+        return 503
+    end
+    local room, code = lookupRoom(body)
+    if room == nil then
+        return 404
+    end
+    if not isJoinerAllowed(room, user, code) then
+        return 403
+    end
+
+    local activePairs, waitingSockets = core.TunnelRelayStats()
+    local maxPairs = tonumber(getConfig("max_ws_relays")) or 32
+    if activePairs + waitingSockets >= maxPairs then
+        return 429
+    end
+
+    local pendingCount = 0
+    for _ in pairs(room.PendingRelays) do
+        pendingCount = pendingCount + 1
+    end
+    if pendingCount >= (tonumber(getConfig("max_pending_offers_per_room")) or 16) then
+        return 429
+    end
+
+    local relayToken = randomHex(32)
+    local wsBase = buildWebSocketBaseUrl()
+    local joinerUrl = wsBase .. "/v1/tunnel/relay?token=" .. relayToken .. "&role=joiner"
+    local hostUrl = wsBase .. "/v1/tunnel/relay?token=" .. relayToken .. "&role=host"
+
+    relayTickets[relayToken] = {
+        RoomId = room.RoomId,
+        CreatedAt = os.time(),
+        HostUsed = false,
+        JoinerUsed = false,
+    }
+    room.PendingRelays[relayToken] = {
+        RelayToken = relayToken,
+        RelayUrl = hostUrl,
+        JoinerIdentity = formatIdentity(user),
+        Sent = false,
+    }
+    room.ActiveRelayTokens[relayToken] = true
+
+    return 200, {
+        RelayToken = relayToken,
+        RelayUrl = joinerUrl,
+    }
+end
+
+function tunnel.ConsumeRelayTicket(relayToken, role)
+    tunnel.Sweep()
+    if getConfig("ws_relay_enabled") ~= true then
+        return false, 503, "WebSocket relay is disabled."
+    end
+    if type(relayToken) ~= "string" or (role ~= "host" and role ~= "joiner") then
+        return false, 400, "Invalid relay parameters."
+    end
+    local ticket = relayTickets[relayToken]
+    if ticket == nil then
+        return false, 403, "Invalid or expired relay token."
+    end
+    if role == "host" then
+        if ticket.HostUsed then
+            return false, 403, "Host relay slot already used."
+        end
+        ticket.HostUsed = true
+    else
+        if ticket.JoinerUsed then
+            return false, 403, "Joiner relay slot already used."
+        end
+        ticket.JoinerUsed = true
+    end
+    if ticket.HostUsed and ticket.JoinerUsed then
+        relayTickets[relayToken] = nil
+    end
+    return true, tonumber(getConfig("max_ws_relays")) or 32
 end
 
 function tunnel.PollSession(body, user, clientIp)
@@ -449,14 +807,31 @@ function tunnel.HostPoll(body)
         if session == nil then
             room.PendingOffers[sessionId] = nil
         elseif not session.Sent then
-            -- Give each peer its own TURN allocation quota; voice uses room credentials separately.
             offer.IceServers = buildIceServers()
             offers[#offers + 1] = offer
             session.Sent = true
         end
     end
 
-    local reply = { Offers = offers }
+    local relayRequests = {}
+    for relayToken, relayReq in pairs(room.PendingRelays) do
+        if relayTickets[relayToken] == nil then
+            room.PendingRelays[relayToken] = nil
+        elseif not relayReq.Sent then
+            relayRequests[#relayRequests + 1] = {
+                RelayToken = relayReq.RelayToken,
+                RelayUrl = relayReq.RelayUrl,
+                JoinerIdentity = relayReq.JoinerIdentity,
+            }
+            relayReq.Sent = true
+            room.PendingRelays[relayToken] = nil
+        end
+    end
+
+    local reply = {
+        Offers = offers,
+        RelayRequests = relayRequests,
+    }
     if now - room.LastIceRefresh >= ICE_REFRESH_SECS then
         reply.IceServers = buildIceServers(64)
         room.LastIceRefresh = now
@@ -497,6 +872,7 @@ function tunnel.Request(action, body, user, clientIp)
     if action == "resolve" then return tunnel.ResolveRoom(body, user, true) end
     if action == "invite" then return tunnel.ResolveRoom(body, user, false) end
     if action == "offer" then return tunnel.SubmitOffer(body, user, clientIp) end
+    if action == "relay-request" then return tunnel.RequestRelay(body, user, clientIp) end
     if action == "session" then return tunnel.PollSession(body, user, clientIp) end
     if action == "close" then return tunnel.CloseRoom(body) end
     if action == "host-poll" then return tunnel.HostPoll(body) end

@@ -21,7 +21,7 @@
 // File: PeerTunnel.h
 // Started by: Hattozo
 // Started on: 12/31/2026
-// Description: ICE/WebRTC peer tunnel host and client for NAT-traversed room hosting and joining.
+// Description: ICE/WebRTC and WebSocket-relay peer tunnel host and client for NAT-traversed rooms.
 #pragma once
 
 #include <cstdint>
@@ -35,6 +35,12 @@
 
 namespace NoobWarrior {
 class ServerEmulator;
+
+enum class TunnelTransport {
+    P2P,
+    Turn,
+    WebSocket,
+};
 
 struct RoomInfo {
     std::string RoomId;
@@ -58,6 +64,7 @@ struct HostedPlace {
 
 struct TunnelPeerInfo {
     std::string JoinerIdentity;
+    TunnelTransport Transport { TunnelTransport::P2P };
     bool Relayed { false };
     int RttMs { 0 };
     size_t BytesIn { 0 };
@@ -90,7 +97,8 @@ public:
     ~PeerTunnelClient();
 
     void Connect(std::string masterUrl, std::string sessionToken, std::string roomIdOrCode,
-                 std::function<void(std::string)> onStatus, TunnelCallback onDone, bool relayOnly = false);
+                 std::function<void(std::string)> onStatus, TunnelCallback onDone,
+                 bool relayOnly = false, bool wsRelayOnly = false);
     void Disconnect();
 
     std::optional<uint16_t> UdpPort(uint16_t tcpPort = 0) const;

@@ -338,8 +338,14 @@ void ServerStatusWindow::Refresh() {
         mConnections->clear();
         for (const auto &peer : peers) {
             const auto name = peer.JoinerIdentity.empty() ? "Guest" : QString::fromStdString(peer.JoinerIdentity);
-            mConnections->addTopLevelItem(new QTreeWidgetItem({name, peer.Relayed ? "Relayed" : "P2P",
-                QString("%1 ms").arg(peer.RttMs), QString::number(peer.BytesIn), QString::number(peer.BytesOut)}));
+            const char *transport = peer.Transport == TunnelTransport::WebSocket ? "WS Relay"
+                                  : peer.Transport == TunnelTransport::Turn      ? "TURN"
+                                                                                 : "P2P";
+            const QString rtt = peer.Transport == TunnelTransport::WebSocket
+                ? "-"
+                : QString("%1 ms").arg(peer.RttMs);
+            mConnections->addTopLevelItem(new QTreeWidgetItem({name, transport, rtt,
+                QString::number(peer.BytesIn), QString::number(peer.BytesOut)}));
         }
     }
 

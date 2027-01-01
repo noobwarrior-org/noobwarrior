@@ -34,6 +34,7 @@
 #include <NoobWarrior/Shell/WebShell.h>
 #include <NoobWarrior/Mcp/McpServer.h>
 #include <NoobWarrior/Chat/ChatHub.h>
+#include <NoobWarrior/Net/TunnelRelayHub.h>
 #include <NoobWarrior/TaskScheduler.h>
 #include <NoobWarrior/Render/RenderService.h>
 #include <NoobWarrior/Email/EmailSender.h>
@@ -228,6 +229,7 @@ Core::Core(Init init) :
                           GetRegistry()->GetKeyValue<uint16_t>("mcp.port").value_or(9090));
     }
     mChatHub = new ChatHub(this);
+    mTunnelRelayHub = new TunnelRelayHub(this);
     mTaskScheduler = new TaskScheduler(this);
 
 #ifdef NOOBWARRIOR_SSH_SERVER
@@ -267,6 +269,7 @@ Core::~Core() {
     NOOBWARRIOR_FREE_PTR(mMcpServer)
     NOOBWARRIOR_FREE_PTR(mWebShell)
     NOOBWARRIOR_FREE_PTR(mChatHub)
+    NOOBWARRIOR_FREE_PTR(mTunnelRelayHub)
 #ifdef NOOBWARRIOR_SSH_SERVER
     NOOBWARRIOR_FREE_PTR(mSshServer)
 #endif
@@ -391,6 +394,10 @@ McpServer *Core::GetMcpServer() {
 
 ChatHub *Core::GetChatHub() {
     return mChatHub;
+}
+
+TunnelRelayHub *Core::GetTunnelRelayHub() {
+    return mTunnelRelayHub;
 }
 
 TaskScheduler *Core::GetTaskScheduler() {

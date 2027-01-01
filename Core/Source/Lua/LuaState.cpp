@@ -38,6 +38,7 @@
 #include <NoobWarrior/HttpServer/Emulator/BuiltinPlaces.h>
 #include <NoobWarrior/Shell/WebShell.h>
 #include <NoobWarrior/Chat/ChatHub.h>
+#include <NoobWarrior/Net/TunnelRelayHub.h>
 #include <NoobWarrior/FileSystem/FileBrowser.h>
 #include <NoobWarrior/Net/StunTurnServer.h>
 #include <event2/event.h>
@@ -70,6 +71,8 @@
 
 #include <openssl/rand.h>
 #include <openssl/sha.h>
+#include <openssl/hmac.h>
+#include <openssl/evp.h>
 #include <openssl/kdf.h>
 #include <openssl/params.h>
 #include <openssl/core_names.h>
@@ -1560,6 +1563,20 @@ int LuaState::Open() {
     cryptoLib.set_function("Verify", [](const std::string &pubHex, const std::string &msg, const std::string &sigHex) -> bool {
         return AuthUtil::Ed25519Verify(pubHex, msg, sigHex);
     });
+    cryptoLib.set_function("HmacSha1Base64", [](const std::string &secret, const std::string &msg) -> std::string {
+        unsigned char digest[EVP_MAX_MD_SIZE];
+        unsigned int digestLen = 0;
+        if (!HMAC(EVP_sha1(), secret.data(), static_cast<int>(secret.size()),
+                  reinterpret_cast<const unsigned char *>(msg.data()), msg.size(),
+                  digest, &digestLen) || digestLen == 0) {
+            return {};
+        }
+        std::string encoded(((digestLen + 2) / 3) * 4 + 1, '\0');
+        const int written = EVP_EncodeBlock(reinterpret_cast<unsigned char *>(encoded.data()),
+                                            digest, static_cast<int>(digestLen));
+        encoded.resize(written > 0 ? static_cast<size_t>(written) : 0);
+        return encoded;
+    });
     set("crypto", cryptoLib);
 
     // The place/avatar renderer. Calls block until the image is ready (asset lookups keep being
@@ -1903,6 +1920,16 @@ int LuaState::Open() {
     coreLib.set_function("ChatCloseSockets", [this](std::string key) {
         if (mCore->GetChatHub())
             mCore->GetChatHub()->Close(key);
+    });
+    coreLib.set_function("TunnelRelayStats", [this]() -> std::tuple<int64_t, int64_t> {
+        if (!mCore->GetTunnelRelayHub())
+            return {0, 0};
+        const auto stats = mCore->GetTunnelRelayHub()->GetStats();
+        return {static_cast<int64_t>(stats.ActivePairs), static_cast<int64_t>(stats.WaitingSockets)};
+    });
+    coreLib.set_function("TunnelRelayClose", [this](std::string token) {
+        if (mCore->GetTunnelRelayHub())
+            mCore->GetTunnelRelayHub()->Close(token);
     });
     coreLib.set_function("OpenShellSession", [this](sol::this_state state, sol::optional<int64_t> userId) -> std::tuple<sol::object, sol::object> {
         std::optional<int64_t> accountId = userId.has_value() ? std::optional<int64_t>(*userId) : std::nullopt;

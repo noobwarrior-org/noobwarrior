@@ -104,6 +104,6 @@ On a master server, the control panel adds four sections for running an online c
 - **Federation** manages peer master servers, automatic federation, and per-peer policies (feed, forums, workshop, servers, joins, DMs).
 - **Volunteers** shows active volunteer hosts, running jobs, and lets you add or remove SHA-256 hashes in `master.volunteer.verified_hashes`.
 - **Live Servers & Rooms** lists currently announced direct emulators and open NAT-traversed rooms, with buttons to delist a direct server or close a room.
-- **Tunnels / TURN** shows whether the built-in STUN/TURN relay is listening, how many credentials are active, and how many rooms and signaling sessions are currently open.
+- **Tunnels / TURN** shows room signaling counts, whether TURN (built-in, Cloudflare Realtime, or external `coturn`) is active, and how many peers are currently using the WebSocket relay fallback.
 
 If you're putting a master server on a public domain, you can point `master.ssl.cert` and `master.ssl.key` at a real PEM certificate chain and key (such as Let's Encrypt) without replacing the emulator's self-signed certificate. See [Hosting for friends](/guide/003-server-guides/007-hosting-for-friends) for the full setup. Public endpoints on the master server (logins, signups, pings, room signaling, uploads, and federation) are also automatically rate-limited per IP.

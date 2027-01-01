@@ -26,9 +26,12 @@
 #include <gtest/gtest.h>
 #include <nlohmann/json.hpp>
 
+#include <NoobWarrior/HttpServer/Base/Handler.h>
+#include <NoobWarrior/HttpServer/Base/HttpServer.h>
 #include <NoobWarrior/HttpServer/Emulator/ServerEmulator.h>
 #include <NoobWarrior/Net/PeerTunnel.h>
 #include <NoobWarrior/Net/StunTurnServer.h>
+#include <NoobWarrior/Net/TunnelRelayHub.h>
 #include <NoobWarrior/NoobWarrior.h>
 #include <NoobWarrior/Registry.h>
 
@@ -91,6 +94,25 @@ std::future<long> AsyncEmulatorGet(uint16_t port, std::string path) {
             cpr::Timeout {5000}
         ).status_code;
     });
+}
+uint16_t EnsureEmulatorHttpsPort(Core *core, ServerEmulator *emu) {
+    static uint16_t sBoundHttpsPort = 0;
+    if (sBoundHttpsPort != 0)
+        return sBoundHttpsPort;
+
+    const uint16_t configured = core->GetRegistry()
+        ->GetKeyValue<uint16_t>("emu.https_port").value_or(53640);
+    if (emu->StartSecure(configured) >= 0) {
+        sBoundHttpsPort = configured;
+        return sBoundHttpsPort;
+    }
+    for (uint16_t fallback = 53641; fallback < 53660; ++fallback) {
+        if (emu->StartSecure(fallback) >= 0) {
+            sBoundHttpsPort = fallback;
+            return sBoundHttpsPort;
+        }
+    }
+    return configured;
 }
 } // namespace
 
@@ -163,8 +185,7 @@ TEST(Tunnel, LoopbackBridge) {
 
     ServerEmulator *emu = core->GetServerEmulator();
     ASSERT_NE(emu, nullptr);
-    const uint16_t emuHttpsPort = core->GetRegistry()
-        ->GetKeyValue<uint16_t>("emu.https_port").value_or(53640);
+    const uint16_t emuHttpsPort = EnsureEmulatorHttpsPort(core, emu);
 
     LoopbackUdpSocket mockGameServer;
     LoopbackUdpSocket mockPlayerA;
@@ -268,6 +289,99 @@ TEST(Tunnel, LoopbackBridge) {
     }));
     EXPECT_EQ(std::string(recvBuf, 4), "peer");
     EXPECT_NE(fromA.sin_port, fromB.sin_port);
+}
+
+TEST(Tunnel, WebSocketRelay) {
+    Core *core = Core::GetSingleton();
+    if (core == nullptr)
+        GTEST_SKIP() << "Requires Core.Init to initialize ServerEmulator.";
+
+    ServerEmulator *emu = core->GetServerEmulator();
+    ASSERT_NE(emu, nullptr);
+    const uint16_t emuHttpsPort = EnsureEmulatorHttpsPort(core, emu);
+
+    class RelayEndpointHandler : public Handler {
+    public:
+        void OnRequest(evhttp_request *req, void *) override {
+            evkeyvalq query {};
+            if (Handler::ParseQuery(evhttp_request_get_uri(req), &query) != 0) {
+                evhttp_send_error(req, HTTP_BADREQUEST, "Bad query");
+                return;
+            }
+            ScopedHeaders guard(&query);
+            const char *token = evhttp_find_header(&query, "token");
+            const char *role = evhttp_find_header(&query, "role");
+            if (token == nullptr || role == nullptr) {
+                evhttp_send_error(req, HTTP_BADREQUEST, "Missing params");
+                return;
+            }
+            const auto res = mCore->GetTunnelRelayHub()->Open(req, token, std::string(role) == "host", 8);
+            if (res != TunnelRelayHub::OpenResult::Opened && res != TunnelRelayHub::OpenResult::NotWebSocket)
+                evhttp_send_error(req, HTTP_FORBIDDEN, "Relay refused");
+        }
+    };
+
+    HttpServer relayServer(core, "TestRelayHttp");
+    RelayEndpointHandler relayHandler;
+    relayServer.SetRequestHandler("/relay", &relayHandler);
+    const uint16_t relayPort = 43123;
+    ASSERT_EQ(relayServer.Start(relayPort), 1);
+
+    LoopbackUdpSocket mockGameServer;
+    LoopbackUdpSocket mockPlayer;
+
+    const std::string baseUrl = "ws://127.0.0.1:" + std::to_string(relayPort) + "/relay?token=test-relay-token";
+    auto hostBridge = std::make_unique<TunnelBridge>(emu, baseUrl + "&role=host", emuHttpsPort, mockGameServer.Port());
+    auto clientBridge = std::make_unique<TunnelBridge>(emu, baseUrl + "&role=joiner", 0, 0);
+
+    ASSERT_TRUE(PumpUntil(core, [&]() { return hostBridge->IsOpen() && clientBridge->IsOpen(); }));
+    ASSERT_NE(clientBridge->LocalTcpPort(), 0);
+    ASSERT_NE(clientBridge->LocalUdpPort(), 0);
+
+    EXPECT_EQ(hostBridge->GetInfo().Transport, TunnelTransport::WebSocket);
+    EXPECT_TRUE(hostBridge->GetInfo().Relayed);
+    EXPECT_EQ(core->GetTunnelRelayHub()->GetStats().ActivePairs, 1u);
+
+    // Verify loopback security boundary and concurrent HTTPS streams over the WebSocket relay.
+    auto tunneledConsole = AsyncEmulatorGet(clientBridge->LocalTcpPort(), "server-console");
+    auto tunneledRccPlace = AsyncEmulatorGet(clientBridge->LocalTcpPort(), "rcc-place");
+    auto tunneledProcessPing = AsyncEmulatorGet(clientBridge->LocalTcpPort(), "process-ping");
+    auto tunneledServers1 = AsyncEmulatorGet(clientBridge->LocalTcpPort(), "running-game-servers");
+    auto tunneledServers2 = AsyncEmulatorGet(clientBridge->LocalTcpPort(), "running-game-servers");
+
+    for (auto *future : {&tunneledConsole, &tunneledRccPlace, &tunneledProcessPing,
+                         &tunneledServers1, &tunneledServers2}) {
+        ASSERT_TRUE(PumpUntil(core, [&]() { return future->wait_for(0ms) == std::future_status::ready; }));
+    }
+
+    EXPECT_EQ(tunneledConsole.get(), 404);
+    EXPECT_EQ(tunneledRccPlace.get(), 404);
+    EXPECT_EQ(tunneledProcessPing.get(), 404);
+    EXPECT_EQ(tunneledServers1.get(), 200);
+    EXPECT_EQ(tunneledServers2.get(), 200);
+
+    // Verify bidirectional UDP forwarding over the WebSocket relay.
+    sockaddr_in dest = mockPlayer.Address;
+    dest.sin_port = htons(clientBridge->LocalUdpPort());
+    ASSERT_EQ(sendto(mockPlayer.Fd, "wspg", 4, 0, reinterpret_cast<sockaddr *>(&dest), sizeof(dest)), 4);
+
+    char recvBuf[16] {};
+    sockaddr_in fromHost {};
+    ev_socklen_t fromHostLen = sizeof(fromHost);
+    ASSERT_TRUE(PumpUntil(core, [&]() {
+        return recvfrom(mockGameServer.Fd, recvBuf, sizeof(recvBuf), 0,
+                        reinterpret_cast<sockaddr *>(&fromHost), &fromHostLen) == 4;
+    }));
+    EXPECT_EQ(std::string(recvBuf, 4), "wspg");
+
+    ASSERT_EQ(sendto(mockGameServer.Fd, "wsok", 4, 0, reinterpret_cast<sockaddr *>(&fromHost), fromHostLen), 4);
+    ASSERT_TRUE(PumpUntil(core, [&]() { return recv(mockPlayer.Fd, recvBuf, sizeof(recvBuf), 0) == 4; }));
+    EXPECT_EQ(std::string(recvBuf, 4), "wsok");
+
+    clientBridge.reset();
+    hostBridge.reset();
+    EXPECT_TRUE(PumpUntil(core, [&]() { return core->GetTunnelRelayHub()->GetStats().ActivePairs == 0u; }));
+    relayServer.Stop();
 }
 
 TEST(Tunnel, LiveMaster) {

@@ -266,7 +266,7 @@ if (WIN32 OR CMAKE_SYSTEM_NAME STREQUAL "Linux")
             "USE_SYSTEM_USRSCTP OFF"
             "USE_SYSTEM_PLOG OFF"
             "USE_SYSTEM_JSON OFF"
-            "NO_WEBSOCKET ON"
+            "NO_WEBSOCKET OFF"
             "NO_MEDIA OFF"
             "NO_EXAMPLES ON"
             "NO_TESTS ON"
@@ -530,6 +530,7 @@ target_sources(NoobWarrior.Core PRIVATE
     Source/HttpServer/Emulator/UserModerationHandler.cpp
     Source/Net/LanDiscovery.cpp
     Source/Net/StunTurnServer.cpp
+    Source/Net/TunnelRelayHub.cpp
     Source/Net/PeerTunnelHost.cpp
     Source/Net/PeerTunnelClient.cpp
     Source/HttpServer/Emulator/VoiceChatHandler.cpp

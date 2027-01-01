@@ -21,7 +21,7 @@
 // File: PeerTunnelClient.cpp
 // Started by: Hattozo
 // Started on: 12/31/2026
-// Description: Joiner-side room resolution, ICE handshake, and loopback bridge lifecycle.
+// Description: Joiner-side room resolution, ICE handshake, automatic WebSocket relay fallback, and loopback bridge.
 #include <NoobWarrior/Net/PeerTunnel.h>
 
 #include <nlohmann/json.hpp>
@@ -56,6 +56,7 @@ using Clock = std::chrono::steady_clock;
 using Json = nlohmann::json;
 
 constexpr auto kGatherTimeout = 8s;
+constexpr auto kIceConnectTimeout = 8s;
 constexpr auto kHandshakeTimeout = 15s;
 constexpr auto kSessionPollInterval = 250ms;
 
@@ -73,6 +74,9 @@ struct PeerTunnelClient::Impl : std::enable_shared_from_this<Impl> {
 
     bool mActive { false };
     bool mRelayOnly { false };
+    bool mWsRelayOnly { false };
+    bool mWsRelayAvailable { false };
+    bool mUsingWsRelay { false };
     bool mOfferSent { false };
     bool mSessionPollInFlight { false };
     bool mConnected { false };
@@ -112,7 +116,8 @@ struct PeerTunnelClient::Impl : std::enable_shared_from_this<Impl> {
     }
 
     void Connect(std::string masterUrl, std::string sessionToken, std::string roomIdOrCode,
-                 std::function<void(std::string)> onStatus, TunnelCallback onDone, bool relayOnly) {
+                 std::function<void(std::string)> onStatus, TunnelCallback onDone,
+                 bool relayOnly, bool wsRelayOnly) {
         Disconnect();
 
         mMasterUrl = TunnelHttpQueue::StripTrailingSlashes(std::move(masterUrl));
@@ -120,6 +125,7 @@ struct PeerTunnelClient::Impl : std::enable_shared_from_this<Impl> {
         mOnStatus = std::move(onStatus);
         mOnDone = std::move(onDone);
         mRelayOnly = relayOnly;
+        mWsRelayOnly = wsRelayOnly;
         mActive = true;
         mDeadline = Clock::now() + kHandshakeTimeout;
         mNextSessionPollAt = Clock::now();
@@ -157,6 +163,8 @@ struct PeerTunnelClient::Impl : std::enable_shared_from_this<Impl> {
             mEmulator->RemoveProxyLayer("127.0.0.1", oldTcpPort);
 
         mActive = false;
+        mWsRelayAvailable = false;
+        mUsingWsRelay = false;
         mOfferSent = false;
         mSessionPollInFlight = false;
         mConnected = false;
@@ -183,6 +191,58 @@ struct PeerTunnelClient::Impl : std::enable_shared_from_this<Impl> {
             callback(std::move(error), std::move(room));
     }
 
+    bool CanFallbackToWebSocket() const {
+        return mWsRelayAvailable && !mUsingWsRelay && !mRelayOnly;
+    }
+
+    void StartWebSocketFallback() {
+        mUsingWsRelay = true;
+        mOfferSent = true;
+        mSessionPollInFlight = false;
+        mSessionId.clear();
+        mBridge.reset();
+        mDeadline = Clock::now() + kHandshakeTimeout;
+
+        if (mOnStatus)
+            mOnStatus("Direct connection blocked, switching to WebSocket relay...");
+
+        const Json body = {
+            {"RoomId", mRoom.RoomId},
+            {"JoinCode", mRoom.JoinCode},
+        };
+        std::weak_ptr<Impl> weak = weak_from_this();
+        mHttp.Enqueue(mMasterUrl + "/v1/tunnel/relay-request", mSessionToken, body, [weak](Json result) {
+            if (auto self = weak.lock())
+                self->OnRelayRequested(std::move(result));
+        });
+    }
+
+    void OnRelayRequested(Json result) {
+        if (!mActive)
+            return;
+        if (result.contains("Failure")) {
+            Finish(TunnelHttpQueue::FormatHttpError(result["Failure"].get<int>()));
+            return;
+        }
+        try {
+            const std::string relayUrl = result.at("RelayUrl").get<std::string>();
+            if (mOnStatus)
+                mOnStatus("Connecting through WebSocket relay...");
+
+            std::weak_ptr<Impl> weak = weak_from_this();
+            mBridge = std::make_unique<TunnelBridge>(
+                mEmulator, relayUrl, 0, 0,
+                [weak]() {
+                    if (auto self = weak.lock())
+                        self->OnBridgeStateChanged();
+                });
+            mDeadline = Clock::now() + kHandshakeTimeout;
+            OnBridgeStateChanged();
+        } catch (const std::exception &e) {
+            Finish(std::string("Malformed relay response: ") + e.what());
+        }
+    }
+
     void OnRoomResolved(Json result) {
         if (!mActive)
             return;
@@ -195,6 +255,16 @@ struct PeerTunnelClient::Impl : std::enable_shared_from_this<Impl> {
             mRoom.PlaceId = result.at("PlaceId").get<int64_t>();
             mRoom.PlaceName = result.value("PlaceName", std::string {});
             mRoom.Visibility = result.value("Visibility", std::string {});
+            mWsRelayAvailable = result.value("WsRelayEnabled", false);
+
+            if (mWsRelayOnly) {
+                if (!mWsRelayAvailable) {
+                    Finish("WebSocket relay is disabled on this master server.");
+                    return;
+                }
+                StartWebSocketFallback();
+                return;
+            }
 
             if (mOnStatus)
                 mOnStatus("Hole punching...");
@@ -218,11 +288,15 @@ struct PeerTunnelClient::Impl : std::enable_shared_from_this<Impl> {
             return;
 
         if (mBridge->IsFailed()) {
+            if (!mConnected && CanFallbackToWebSocket()) {
+                StartWebSocketFallback();
+                return;
+            }
             Finish(mBridge->FailureReason().empty() ? "Peer disconnected." : mBridge->FailureReason());
             return;
         }
 
-        if (!mOfferSent) {
+        if (!mUsingWsRelay && !mOfferSent) {
             const std::string offerSdp = mBridge->LocalDescriptionIfReady();
             if (!offerSdp.empty()) {
                 mOfferSent = true;
@@ -251,7 +325,6 @@ struct PeerTunnelClient::Impl : std::enable_shared_from_this<Impl> {
             mLocalTcpPort.store(mRoom.LocalTcpPort, std::memory_order_release);
             mLocalUdpPort.store(mRoom.LocalUdpPort, std::memory_order_release);
 
-            // Switch maintenance timer to a slow 1s idle-stream sweep once connected.
             if (mMaintenanceTimer != nullptr) {
                 event_del(mMaintenanceTimer);
                 timeval interval {1, 0};
@@ -280,7 +353,7 @@ struct PeerTunnelClient::Impl : std::enable_shared_from_this<Impl> {
     }
 
     void PollSession() {
-        if (!mActive || mConnected || mSessionPollInFlight || mSessionId.empty())
+        if (!mActive || mConnected || mUsingWsRelay || mSessionPollInFlight || mSessionId.empty())
             return;
         mSessionPollInFlight = true;
         std::weak_ptr<Impl> weak = weak_from_this();
@@ -292,7 +365,7 @@ struct PeerTunnelClient::Impl : std::enable_shared_from_this<Impl> {
     }
 
     void OnSessionReply(Json result) {
-        if (!mActive)
+        if (!mActive || mUsingWsRelay)
             return;
         mSessionPollInFlight = false;
         mNextSessionPollAt = Clock::now() + kSessionPollInterval;
@@ -314,9 +387,13 @@ struct PeerTunnelClient::Impl : std::enable_shared_from_this<Impl> {
         mSessionId.clear();
         try {
             mBridge->SetRemoteDescription(result.at("AnswerSdp").get<std::string>());
-            mDeadline = Clock::now() + kHandshakeTimeout;
+            mDeadline = Clock::now() + (CanFallbackToWebSocket() ? kIceConnectTimeout : kHandshakeTimeout);
             OnBridgeStateChanged();
         } catch (const std::exception &e) {
+            if (CanFallbackToWebSocket()) {
+                StartWebSocketFallback();
+                return;
+            }
             Finish(std::string("Invalid answer from host: ") + e.what());
         }
     }
@@ -326,10 +403,14 @@ struct PeerTunnelClient::Impl : std::enable_shared_from_this<Impl> {
             return;
         if (!mConnected) {
             if (Clock::now() > mDeadline) {
+                if (mBridge && CanFallbackToWebSocket()) {
+                    StartWebSocketFallback();
+                    return;
+                }
                 Finish("Room connection timed out.");
                 return;
             }
-            if (!mSessionId.empty() && !mSessionPollInFlight && Clock::now() >= mNextSessionPollAt)
+            if (!mUsingWsRelay && !mSessionId.empty() && !mSessionPollInFlight && Clock::now() >= mNextSessionPollAt)
                 PollSession();
             OnBridgeStateChanged();
         } else if (mBridge) {
@@ -346,9 +427,10 @@ PeerTunnelClient::~PeerTunnelClient() {
 }
 
 void PeerTunnelClient::Connect(std::string masterUrl, std::string sessionToken, std::string roomIdOrCode,
-                               std::function<void(std::string)> onStatus, TunnelCallback onDone, bool relayOnly) {
+                               std::function<void(std::string)> onStatus, TunnelCallback onDone,
+                               bool relayOnly, bool wsRelayOnly) {
     mImpl->Connect(std::move(masterUrl), std::move(sessionToken), std::move(roomIdOrCode),
-                   std::move(onStatus), std::move(onDone), relayOnly);
+                   std::move(onStatus), std::move(onDone), relayOnly, wsRelayOnly);
 }
 
 void PeerTunnelClient::Disconnect() {
@@ -372,7 +454,7 @@ PeerTunnelClient::PeerTunnelClient(ServerEmulator *) {}
 PeerTunnelClient::~PeerTunnelClient() = default;
 
 void PeerTunnelClient::Connect(std::string, std::string, std::string,
-                               std::function<void(std::string)>, TunnelCallback done, bool) {
+                               std::function<void(std::string)>, TunnelCallback done, bool, bool) {
     if (done)
         done("ICE support is unavailable in this build.", {});
 }

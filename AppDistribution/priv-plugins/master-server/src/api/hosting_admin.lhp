@@ -25,8 +25,10 @@ local action = _POST.action
 local key = tostring(_POST.key or "")
 local category = "live-servers"
 
+local message = "Updated hosting settings."
 if action == "close" then
     _G.TUNNEL.Close(key)
+    message = "Closed room."
 elseif action == "delist" then
     local node = _G.EMU_SERVERS[key]
     if node == nil or node.RoomId ~= nil then
@@ -34,6 +36,7 @@ elseif action == "delist" then
         die("Server no longer listed.")
     end
     _G.EMU_SERVERS[key] = nil
+    message = "Delisted server."
 elseif action == "verify" or action == "remove" then
     category = "volunteers"
     key = key:lower()
@@ -49,6 +52,9 @@ elseif action == "verify" or action == "remove" then
     end
     if action == "verify" then
         hashes[#hashes + 1] = key
+        message = "Added verified Workshop hash."
+    else
+        message = "Removed verified Workshop hash."
     end
     reg.SetKeyValue("master.volunteer.verified_hashes", hashes)
     reg.Save()
@@ -57,7 +63,7 @@ else
     die("Unknown action.")
 end
 
-audit("hosting." .. tostring(action), key, "Updated hosting settings.")
-header("Location: /control-panel?category=" .. category)
+audit("hosting." .. tostring(action), key, message)
+header("Location: /control-panel?category=" .. category .. "&msg=" .. _G.MASTERSERVER_URL_ENCODE(message))
 http_response_code(303)
 die("")

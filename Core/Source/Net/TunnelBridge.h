@@ -21,7 +21,7 @@
 // File: TunnelBridge.h
 // Started by: Hattozo
 // Started on: 12/31/2026
-// Description: Event-driven ICE peer connection bridging multiplexed TCP streams and UDP datagrams.
+// Description: Event-driven peer bridge supporting ICE/WebRTC DataChannels and WebSocket relay transport.
 #pragma once
 
 #include <NoobWarrior/Net/PeerTunnel.h>
@@ -33,13 +33,19 @@
 namespace NoobWarrior {
 class TunnelBridge {
 public:
-    // targetHttpsPort > 0 configures the host side (accepts emu-http streams and forwards them to
-    // 127.0.0.1:targetHttpsPort, and sends game-udp datagrams to 127.0.0.1:gamePort).
-    // targetHttpsPort == 0 configures the client side (creates DataChannels and binds local
-    // loopback TCP/UDP forwarders once open).
+    // ICE/WebRTC mode:
+    // targetHttpsPort > 0 configures the host side (forwards emu-http to 127.0.0.1:targetHttpsPort
+    // and game-udp to 127.0.0.1:gamePort). targetHttpsPort == 0 configures the client side.
     TunnelBridge(ServerEmulator *emulator, const nlohmann::json &iceServers,
                  uint16_t targetHttpsPort, uint16_t gamePort,
                  bool relayOnly = false, std::function<void()> onStateChanged = {});
+
+    // WebSocket relay mode:
+    // Connects both peers through a master server's /v1/tunnel/relay WebSocket when ICE/UDP is blocked.
+    TunnelBridge(ServerEmulator *emulator, const std::string &wsRelayUrl,
+                 uint16_t targetHttpsPort, uint16_t gamePort,
+                 std::function<void()> onStateChanged = {});
+
     ~TunnelBridge();
 
     void SetRemoteDescription(const std::string &sdp);

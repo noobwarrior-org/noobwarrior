@@ -96,13 +96,6 @@ local button_names = {
     ["about"] = "About"
 }
 
-if cpExtraSections then
-    for _, s in ipairs(cpExtraSections) do
-        button_names[s.Key] = s.Name
-        category_permissions[s.Key] = s.Permission
-    end
-end
-
 -- Lucide icon file names, in static/img/lucide.
 local button_icons = {
     overview = "layout-dashboard", branding = "palette", registration = "user-plus", items = "package",
@@ -112,7 +105,18 @@ local button_icons = {
     shell = "square-terminal", logs = "scroll-text", users = "users", invites = "ticket",
     auditlog = "history", reports = "flag", chat = "message-circle", bans = "ban", ranks = "shield",
     emergency = "siren", about = "info", federation = "network",
+    volunteers = "heart-handshake", ["live-servers"] = "server", tunnels = "cable",
 }
+
+if cpExtraSections then
+    for _, s in ipairs(cpExtraSections) do
+        button_names[s.Key] = s.Name
+        category_permissions[s.Key] = s.Permission
+        if s.Icon then
+            button_icons[s.Key] = s.Icon
+        end
+    end
+end
 
 local function SetupSidebar(categories)
     for _, category in categories do

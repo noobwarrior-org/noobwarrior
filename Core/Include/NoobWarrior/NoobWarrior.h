@@ -72,6 +72,7 @@ class SshServer;
 class WebShell;
 class McpServer;
 class ChatHub;
+class TunnelRelayHub;
 class TaskScheduler;
 namespace Render { class RenderService; }
 class EmailSender;
@@ -216,6 +217,7 @@ public:
     WebShell *GetWebShell();
     McpServer *GetMcpServer();
     ChatHub *GetChatHub();
+    TunnelRelayHub *GetTunnelRelayHub();
     TaskScheduler *GetTaskScheduler();
     Render::RenderService *GetRenderService();
     EmailSender *GetEmailSender();
@@ -448,6 +450,7 @@ private:
     WebShell*                       mWebShell { nullptr };
     McpServer*                      mMcpServer { nullptr };
     ChatHub*                        mChatHub { nullptr };
+    TunnelRelayHub*                 mTunnelRelayHub { nullptr };
     TaskScheduler*                  mTaskScheduler { nullptr };
     Render::RenderService*          mRenderService { nullptr };
     EmailSender*                    mEmailSender { nullptr };

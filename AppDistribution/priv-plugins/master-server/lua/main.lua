@@ -521,6 +521,8 @@ local sitemap = {
     ["/v1/tunnel/offer"] = "/src/api/tunnel/offer.lhp",
     ["/v1/tunnel/answer"] = "/src/api/tunnel/answer.lhp",
     ["/v1/tunnel/session"] = "/src/api/tunnel/session.lhp",
+    ["/v1/tunnel/relay-request"] = "/src/api/tunnel/relay_request.lhp",
+    ["/v1/tunnel/relay"] = "/src/api/tunnel/relay.lhp",
 
     ["/"] = "/src/index.lhp",
     ["/css/theme.css"] = "/src/theme_css.lhp",
@@ -758,6 +760,8 @@ local perMinute = {
     ["/v1/tunnel/rooms/resolve"] = 60,
     ["/v1/tunnel/visit"] = 30,
     ["/v1/tunnel/offer"] = 60,
+    ["/v1/tunnel/relay-request"] = 60,
+    ["/v1/tunnel/relay"] = 120,
     ["/v1/tunnel/host-poll"] = 1200,
     ["/v1/tunnel/session"] = 2400,
     ["/v1/workshop/start-upload"] = 10,

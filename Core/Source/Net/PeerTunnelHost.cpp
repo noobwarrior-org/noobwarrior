@@ -247,39 +247,66 @@ struct PeerTunnelHost::Impl : std::enable_shared_from_this<Impl> {
             mIceIssuedAt = mLastHeartbeatAt;
         }
 
-        if (!result.contains("Offers") || !result["Offers"].is_array())
-            return;
-
         const size_t peerLimit = static_cast<size_t>(std::clamp(mPlace.MaxPlayers, 1, 32));
-        for (const auto &offer : result["Offers"]) {
-            if (!offer.is_object() || !offer.contains("SessionId") || !offer["SessionId"].is_string())
-                continue;
-            const std::string sessionId = offer["SessionId"].get<std::string>();
-            if (mPeers.size() >= peerLimit || static_cast<int>(playerCount) >= mPlace.MaxPlayers) {
-                SendAnswer(sessionId, Json {{"Error", "Room full"}});
-                continue;
-            }
-            try {
-                const uint16_t emuHttpsPort = mEmulator->GetCore()->GetRegistry()
-                    ->GetKeyValue<uint16_t>("emu.https_port").value_or(53640);
-                const Json &ice = offer.contains("IceServers") ? offer.at("IceServers") : mIceServers;
-                std::weak_ptr<Impl> weak = weak_from_this();
-                auto bridge = std::make_unique<TunnelBridge>(
-                    mEmulator, ice, emuHttpsPort, mPlace.GamePort,
-                    offer.value("RelayOnly", false),
-                    [weak]() {
-                        if (auto self = weak.lock())
-                            self->UpdatePeers();
+        const uint16_t emuHttpsPort = mEmulator->GetCore()->GetRegistry()
+            ->GetKeyValue<uint16_t>("emu.https_port").value_or(53640);
+
+        if (result.contains("Offers") && result["Offers"].is_array()) {
+            for (const auto &offer : result["Offers"]) {
+                if (!offer.is_object() || !offer.contains("SessionId") || !offer["SessionId"].is_string())
+                    continue;
+                const std::string sessionId = offer["SessionId"].get<std::string>();
+                if (mPeers.size() >= peerLimit || static_cast<int>(playerCount) >= mPlace.MaxPlayers) {
+                    SendAnswer(sessionId, Json {{"Error", "Room full"}});
+                    continue;
+                }
+                try {
+                    const Json &ice = offer.contains("IceServers") ? offer.at("IceServers") : mIceServers;
+                    std::weak_ptr<Impl> weak = weak_from_this();
+                    auto bridge = std::make_unique<TunnelBridge>(
+                        mEmulator, ice, emuHttpsPort, mPlace.GamePort,
+                        offer.value("RelayOnly", false),
+                        [weak]() {
+                            if (auto self = weak.lock())
+                                self->UpdatePeers();
+                        });
+                    bridge->SetIdentity(offer.value("JoinerIdentity", std::string {}));
+                    bridge->SetRemoteDescription(offer.at("OfferSdp").get<std::string>());
+                    mPeers.push_back(PeerEntry {
+                        .Bridge = std::move(bridge),
+                        .SessionId = sessionId,
+                        .Deadline = Clock::now() + kGatherTimeout,
                     });
-                bridge->SetIdentity(offer.value("JoinerIdentity", std::string {}));
-                bridge->SetRemoteDescription(offer.at("OfferSdp").get<std::string>());
-                mPeers.push_back(PeerEntry {
-                    .Bridge = std::move(bridge),
-                    .SessionId = sessionId,
-                    .Deadline = Clock::now() + kGatherTimeout,
-                });
-            } catch (...) {
-                SendAnswer(sessionId, Json {{"Error", "Invalid offer"}});
+                } catch (...) {
+                    SendAnswer(sessionId, Json {{"Error", "Invalid offer"}});
+                }
+            }
+        }
+
+        if (result.contains("RelayRequests") && result["RelayRequests"].is_array()) {
+            for (const auto &relay : result["RelayRequests"]) {
+                if (!relay.is_object() || !relay.contains("RelayUrl") || !relay["RelayUrl"].is_string())
+                    continue;
+                if (mPeers.size() >= peerLimit || static_cast<int>(playerCount) >= mPlace.MaxPlayers)
+                    continue;
+                try {
+                    std::weak_ptr<Impl> weak = weak_from_this();
+                    auto bridge = std::make_unique<TunnelBridge>(
+                        mEmulator, relay["RelayUrl"].get<std::string>(), emuHttpsPort, mPlace.GamePort,
+                        [weak]() {
+                            if (auto self = weak.lock())
+                                self->UpdatePeers();
+                        });
+                    bridge->SetIdentity(relay.value("JoinerIdentity", std::string {}));
+                    mPeers.push_back(PeerEntry {
+                        .Bridge = std::move(bridge),
+                        .SessionId = relay.value("RelayToken", std::string {}),
+                        .Deadline = Clock::now() + kConnectTimeout,
+                        .AnswerSent = true,
+                    });
+                } catch (...) {
+                    continue;
+                }
             }
         }
     }

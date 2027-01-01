@@ -30,6 +30,7 @@
 #include <NoobWarrior/Render/RenderService.h>
 #include <NoobWarrior/Shell/WebShell.h>
 #include <NoobWarrior/Chat/ChatHub.h>
+#include <NoobWarrior/Net/TunnelRelayHub.h>
 #include <NoobWarrior/FileSystem/FileBrowser.h>
 
 #include <event2/buffer.h>
@@ -307,6 +308,32 @@ void RootHandler::OnRequest(evhttp_request* req, void *userdata) {
         case ChatHub::OpenResult::TooMany:
         default:
             return { false, "Too many chat windows are open. Close one and try again." };
+        }
+    };
+    // Upgrades a request into a binary WebSocket tunnel relay paired by token + role ("host" or "joiner").
+    reqTbl["OpenTunnelRelay"] = [this, req, &sentReply, recorder, recording](sol::table self, std::string token,
+                                                                              std::string role,
+                                                                              sol::optional<int> maxPairs)
+                                                                              -> std::tuple<bool, std::string> {
+        if (sentReply)
+            return { false, "This request was already answered." };
+        if (token.empty() || (role != "host" && role != "joiner"))
+            return { false, "Missing relay token or role." };
+        const size_t limit = maxPairs && *maxPairs > 0 ? static_cast<size_t>(*maxPairs) : 32;
+        switch (mServer->GetCore()->GetTunnelRelayHub()->Open(req, token, role == "host", limit)) {
+        case TunnelRelayHub::OpenResult::Opened:
+            if (recording)
+                recorder->SetNote(req, "Tunnel relay WebSocket");
+            sentReply = true;
+            return { true, "" };
+        case TunnelRelayHub::OpenResult::NotWebSocket:
+            sentReply = true;
+            return { false, "This address only takes WebSocket connections." };
+        case TunnelRelayHub::OpenResult::DuplicateRole:
+            return { false, "That relay slot is already in use." };
+        case TunnelRelayHub::OpenResult::TooMany:
+        default:
+            return { false, "Too many relay sessions are active right now." };
         }
     };
     // Sends a file from the file browser's folders straight from disk, so a big one never passes

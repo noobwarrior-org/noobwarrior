@@ -547,6 +547,10 @@ function http_base.AttachToServer(srv, params)
                     ["open_chat_socket"] = function(key)
                         return req:OpenChatSocket(tostring(key or ""))
                     end,
+                    -- Turns this request into a binary WebSocket tunnel relay paired by token and role.
+                    ["open_tunnel_relay"] = function(token, role, maxPairs)
+                        return req:OpenTunnelRelay(tostring(token or ""), tostring(role or ""), maxPairs)
+                    end,
                     -- Sends a file from the file browser's "data" or "install" folder straight from disk.
                     -- Nothing can be sent on the request after it.
                     ["send_file"] = function(root, path, inline, name)
