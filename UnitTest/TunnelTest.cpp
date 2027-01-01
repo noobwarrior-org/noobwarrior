@@ -512,3 +512,119 @@ TEST(Tunnel, LiveMaster) {
     EXPECT_FALSE(client.UdpPort().has_value());
     EXPECT_FALSE(host.GetRoomInfo().has_value());
 }
+
+TEST(Tunnel, FederatedVoucherCache) {
+    Core *core = Core::GetSingleton();
+    if (core == nullptr)
+        GTEST_SKIP() << "Requires Core.Init to initialize ServerEmulator.";
+
+    ServerEmulator *emu = core->GetServerEmulator();
+    ASSERT_NE(emu, nullptr);
+
+    // Mock master /v1/join/verify-federated that strictly enforces single-use actionIds.
+    class MockVerifyHandler : public Handler {
+    public:
+        std::atomic<int> Calls {0};
+        std::set<std::string> UsedActions;
+        bool ReplyLocal {true};
+
+        void OnRequest(evhttp_request *req, void *) override {
+            ++Calls;
+            std::string body;
+            if (evbuffer *buf = evhttp_request_get_input_buffer(req)) {
+                body.resize(evbuffer_get_length(buf));
+                if (!body.empty())
+                    evbuffer_copyout(buf, body.data(), body.size());
+            }
+            const auto parsed = nlohmann::json::parse(body, nullptr, false);
+            const std::string actionId = parsed.is_object() ? parsed.value("actionId", "") : "";
+            const std::string identity = parsed.is_object() ? parsed.value("identity", "") : "";
+            evhttp_add_header(evhttp_request_get_output_headers(req), "Content-Type", "application/json");
+            evbuffer *reply = evbuffer_new();
+            if (actionId.empty() || !UsedActions.insert(actionId).second) {
+                const std::string err = R"({"ok":false,"Error":"voucher already used"})";
+                evbuffer_add(reply, err.data(), err.size());
+                evhttp_send_reply(req, 401, nullptr, reply);
+                evbuffer_free(reply);
+                return;
+            }
+            const nlohmann::json ok = {
+                {"ok", true},
+                {"user", {
+                    {"id", ReplyLocal ? "9001001" : "9001002"},
+                    {"name", identity},
+                    {"displayName", "tester"},
+                    {"homeBaseUrl", "http://127.0.0.1:43124"},
+                    {"isLocal", ReplyLocal},
+                }},
+            };
+            const std::string text = ok.dump();
+            evbuffer_add(reply, text.data(), text.size());
+            evhttp_send_reply(req, 200, nullptr, reply);
+            evbuffer_free(reply);
+        }
+    };
+
+    HttpServer mockMaster(core, "MockVerifyMaster");
+    MockVerifyHandler verifyHandler;
+    mockMaster.SetRequestHandler("/v1/join/verify-federated", &verifyHandler);
+    const uint16_t masterPort = 43124;
+    ASSERT_EQ(mockMaster.Start(masterPort), 1);
+
+    Registry *reg = core->GetRegistry();
+    const std::string prevType = reg->GetKeyValue<std::string>("emu.auth.type").value_or("master");
+    const std::string prevMaster = reg->GetKeyValue<std::string>("emu.auth.master").value_or("");
+    const bool prevFed = reg->GetKeyValue<bool>("emu.auth.federated_login").value_or(true);
+    reg->SetKeyValue<std::string>("emu.auth.type", "slave");
+    reg->SetKeyValue<std::string>("emu.auth.master", "http://127.0.0.1:" + std::to_string(masterPort));
+    reg->SetKeyValue<bool>("emu.auth.federated_login", true);
+
+    auto makeVoucher = [](const std::string &identity, const std::string &actionId) {
+        return "fedvoucher." + AuthUtil::Base64UrlEncode(identity) + "." + actionId + "." +
+               AuthUtil::Base64UrlEncode("join\n" + identity + "\nexample\nnonce\n1700000000") + ".deadbeef";
+    };
+
+    auto resolveAsync = [&](const std::string &voucher) {
+        auto fut = std::async(std::launch::async, [emu, voucher]() {
+            return emu->ResolveFederatedVoucher(voucher);
+        });
+        EXPECT_TRUE(PumpUntil(core, [&]() { return fut.wait_for(0ms) == std::future_status::ready; }));
+        return fut.get();
+    };
+
+    const std::string localVoucher = makeVoucher("alice@test.example", "action-local-1");
+    auto first = resolveAsync(localVoucher);
+    ASSERT_TRUE(first.has_value());
+    EXPECT_EQ(first->id, 9001001);
+    EXPECT_EQ(first->name, "alice@test.example");
+    EXPECT_TRUE(first->isFederated);
+    EXPECT_EQ(verifyHandler.Calls.load(), 1);
+
+    // Second lookup with the same single-use voucher must hit the cache instead of re-posting.
+    auto second = resolveAsync(localVoucher);
+    ASSERT_TRUE(second.has_value());
+    EXPECT_EQ(second->id, 9001001);
+    EXPECT_EQ(second->name, "alice@test.example");
+    EXPECT_EQ(verifyHandler.Calls.load(), 1);
+
+    // Foreign voucher cached while federated_login is enabled must be denied once federated_login is turned off.
+    verifyHandler.ReplyLocal = false;
+    const std::string foreignVoucher = makeVoucher("bob@foreign.example", "action-foreign-1");
+    auto foreignFirst = resolveAsync(foreignVoucher);
+    ASSERT_TRUE(foreignFirst.has_value());
+    EXPECT_EQ(foreignFirst->id, 9001002);
+    EXPECT_EQ(verifyHandler.Calls.load(), 2);
+
+    reg->SetKeyValue<bool>("emu.auth.federated_login", false);
+    auto localStillAllowed = resolveAsync(localVoucher);
+    EXPECT_TRUE(localStillAllowed.has_value());
+    EXPECT_EQ(verifyHandler.Calls.load(), 2);
+
+    auto foreignDenied = resolveAsync(foreignVoucher);
+    EXPECT_FALSE(foreignDenied.has_value());
+
+    reg->SetKeyValue<std::string>("emu.auth.type", prevType);
+    reg->SetKeyValue<std::string>("emu.auth.master", prevMaster);
+    reg->SetKeyValue<bool>("emu.auth.federated_login", prevFed);
+    mockMaster.Stop();
+}

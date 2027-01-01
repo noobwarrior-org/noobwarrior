@@ -347,8 +347,8 @@ void GameJoinHandler::HandleLocally(evhttp_request *req) {
     auto sendWaiting = [&]() {
         // Keep the authentication gate intact even while there is no server. Otherwise an
         // unauthenticated caller could distinguish "waiting" from "authentication required".
-        if (authEnabled && !mEmu->ResolveJoiningUser(req)
-            && !reg->GetKeyValue<bool>("emu.auth.allow_guests").value_or(false)) {
+        const bool allowGuests = reg->GetKeyValue<bool>("emu.auth.allow_guests").value_or(false);
+        if (authEnabled && !allowGuests && !mEmu->ResolveJoiningUser(req)) {
             mCore->Out("GameJoinHandler", "Refused join: authentication required and guests disabled");
             nlohmann::json denied = {
                 {"jobId", gameJoinAttemptId},

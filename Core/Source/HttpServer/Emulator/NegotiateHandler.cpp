@@ -63,6 +63,8 @@ void NegotiateHandler::OnRequest(evhttp_request *req, void *userdata) {
             user = guest;
         else if (auto federated = AuthUtil::DecodeFederatedTicket(ticket))
             user = federated;
+        else if (ticket.rfind("fedvoucher.", 0) == 0)
+            user = mEmu->ResolveFederatedVoucher(ticket);
         else if (EmuDb *master = mEmu->GetCore()->GetEmuDbManager()->GetMasterDatabase(); master && ticket.size() > 1)
             user = AuthUtil::RedeemAuthTicket(master, ticket, reg->GetKeyValue<int64_t>("emu.auth.ticket_ttl").value_or(120));
         if (user) {

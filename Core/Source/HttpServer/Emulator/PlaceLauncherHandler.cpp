@@ -67,7 +67,7 @@ void PlaceLauncherHandler::OnRequest(evhttp_request *req, void *userdata) {
     if (Registry *reg = mEmu->GetCore()->GetRegistry();
         reg != nullptr && reg->GetKeyValue<bool>("emu.auth.enabled").value_or(false)) {
         bool allowGuests = reg->GetKeyValue<bool>("emu.auth.allow_guests").value_or(false);
-        if (!mEmu->ResolveJoiningUser(req) && !allowGuests) {
+        if (!allowGuests && !mEmu->ResolveJoiningUser(req)) {
             nlohmann::json denied = nlohmann::json::object();
             denied["jobId"] = "Test";
             denied["status"] = 22; // non-2: the client treats this as a failed launch

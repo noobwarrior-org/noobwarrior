@@ -137,6 +137,7 @@
 #include <set>
 #include <string>
 #include <thread>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -550,6 +551,18 @@ private:
     // handle, so the same id under a different handle means a collision/spoof attempt (see BindFederatedHandle).
     mutable std::mutex mFederatedHandlesMutex;
     std::map<int64_t, std::string> mFederatedHandles;
+
+    // Master servers treat each fedvoucher. as single-use, while a single join presents the same
+    // cookie across multiple endpoints (waiting polls, PlaceLauncher -> Join.ashx, voice/SignalR).
+    // Once verified with the master, cache the resolved identity locally so retries don't demote to guest.
+    struct VerifiedVoucher {
+        AuthUtil::SessionUser User;
+        std::string MasterUrl;
+        bool IsLocal {false};
+        std::chrono::steady_clock::time_point ExpiresAt;
+    };
+    mutable std::mutex mVerifiedVouchersMutex;
+    std::unordered_map<std::string, VerifiedVoucher> mVerifiedVouchers;
 
     // Database file name and id of the place currently open for editing (see Set/GetActiveEditDbFile).
     mutable std::mutex mActiveEditDbMutex;

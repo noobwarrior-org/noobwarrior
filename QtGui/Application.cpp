@@ -847,9 +847,15 @@ void Application::PromptAndConnect(const std::string &ip, uint16_t port, bool au
         return;
     }
 
-    // Slave mode: identity comes from a master server. Reuse the active master account if we have one,
-    // otherwise prompt the player to sign in to their master (or play as guest).
+    // Slave mode: identity comes from a master server. Prefer a direct login on the host's master,
+    // otherwise reuse the active master account (for federation), else prompt to sign in (or play as guest).
     if (authType == "slave") {
+        if (Account *direct = MasterHttp::FindAccount(authMasterUrl);
+            direct != nullptr && !direct->Token.empty() && !direct->Url.empty()) {
+            ConnectWithMaster(ip, port, QString::fromStdString(direct->Url),
+                              QString::fromStdString(direct->Token), authMasterUrl, join);
+            return;
+        }
         if (Account *active = mCore->GetMasterKeychain()->GetActiveAccount();
             active != nullptr && !active->Token.empty() && !active->Url.empty()) {
             ConnectWithMaster(ip, port, QString::fromStdString(active->Url),

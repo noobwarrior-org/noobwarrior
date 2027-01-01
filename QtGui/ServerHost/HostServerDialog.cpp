@@ -39,6 +39,7 @@
 #include <QLabel>
 #include <QMessageBox>
 #include <QPalette>
+#include <QStandardItemModel>
 #include <qsizepolicy.h>
 #include <system_error>
 
@@ -441,20 +442,28 @@ void HostServerDialog::SelectDatabaseAndPlace(const std::filesystem::path &dbPat
 
 void HostServerDialog::RefreshMasterHostingState() {
     QString masterUrl = mMasterServerBox->currentData().toString();
+    const bool hasMaster = !masterUrl.isEmpty();
+
+    if (auto *model = qobject_cast<QStandardItemModel *>(mConnectivity->model())) {
+        if (QStandardItem *autoItem = model->item(0))
+            autoItem->setEnabled(hasMaster);
+    }
+    if (!hasMaster && mConnectivity->currentIndex() == 0) {
+        mConnectivity->setCurrentIndex(1);
+        return; // currentIndexChanged runs updateMode(), which calls RefreshMasterHostingState() again
+    }
 
     const bool automatic = mConnectivity->currentIndex() == 0;
     const bool friends = mVisibility->currentData() == "friends";
-    mVisibility->setEnabled(automatic || !masterUrl.isEmpty());
+    mVisibility->setEnabled(automatic || hasMaster);
     mRequiresAccount = false;
     mMasterSignInButton->hide();
     mPublicHintLabel->hide();
-    if (masterUrl.isEmpty()) {
-        if (!automatic)
-            mVisibility->setCurrentIndex(0);
-        else {
-            mPublicHintLabel->setText("Select a master server for Automatic hosting.");
-            mPublicHintLabel->show();
-        }
+    if (!hasMaster) {
+        mVisibility->setCurrentIndex(0);
+        mPublicHintLabel->setStyleSheet(QString());
+        mPublicHintLabel->setText("Select a master server to enable Automatic hosting, invite codes, and public listing.");
+        mPublicHintLabel->show();
         return;
     }
     if (MasterHttp::IsSignedIn(masterUrl) || (!automatic && mVisibility->currentIndex() == 0))

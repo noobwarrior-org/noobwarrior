@@ -594,6 +594,10 @@ int ServerEmulator::Start(uint16_t port) {
 int ServerEmulator::Stop() {
     mTunnelClient.Disconnect();
     mTunnelHost.StopRoom();
+    {
+        std::lock_guard lock(mVerifiedVouchersMutex);
+        mVerifiedVouchers.clear();
+    }
 
     // Must pause the proxy pools before HttpServer::Stop frees the evhttp, so no in-flight proxy
     // fetch/forward replies to a freed connection.
@@ -868,6 +872,18 @@ std::optional<AuthUtil::SessionUser> ServerEmulator::ResolveFederatedVoucher(con
     // Our master accepts our own users always; only foreign federated masters are gated by this flag.
     bool allowForeign = reg->GetKeyValue<bool>("emu.auth.federated_login").value_or(true);
 
+    // Master servers mark each join voucher single-use on the first /v1/join/verify-federated call,
+    // while a single client join sends that same cookie across waiting polls, Join.ashx, and voice.
+    const auto now = std::chrono::steady_clock::now();
+    {
+        std::lock_guard lock(mVerifiedVouchersMutex);
+        std::erase_if(mVerifiedVouchers, [now](const auto &entry) { return entry.second.ExpiresAt <= now; });
+        if (auto it = mVerifiedVouchers.find(cookieValue); it != mVerifiedVouchers.end()) {
+            if (it->second.MasterUrl == masterUrl && (allowForeign || it->second.IsLocal))
+                return it->second.User;
+        }
+    }
+
     // cookieValue = "fedvoucher.<b64url identity>.<actionId>.<b64url body>.<signature hex>"
     std::vector<std::string> parts;
     size_t start = 0;
@@ -949,11 +965,27 @@ std::optional<AuthUtil::SessionUser> ServerEmulator::ResolveFederatedVoucher(con
         // serve it instead of the local default. When the home master IS our own master, prefer the URL we
         // already reached it at (masterUrl == emu.auth.master) over its self-reported homeBaseUrl, which may
         // be unset/misconfigured (e.g. an identity-only domain like "a" that isn't a reachable host).
-        std::string avatarBase = u.value("isLocal", false) ? masterUrl : u.value("homeBaseUrl", "");
+        const bool isLocal = u.value("isLocal", false);
+        std::string avatarBase = isLocal ? masterUrl : u.value("homeBaseUrl", "");
         while (!avatarBase.empty() && avatarBase.back() == '/')
             avatarBase.pop_back();
         if (!avatarBase.empty())
             SetFederatedAvatarSource(user.id, avatarBase + "/fed/v1/avatar?handle=" + cpr::util::urlEncode(user.name), avatarBase);
+
+        {
+            static constexpr size_t kMaxCachedVouchers = 256;
+            static constexpr auto kVoucherCacheTtl = std::chrono::minutes(30);
+            const auto cacheNow = std::chrono::steady_clock::now();
+            std::lock_guard lock(mVerifiedVouchersMutex);
+            std::erase_if(mVerifiedVouchers, [cacheNow](const auto &entry) { return entry.second.ExpiresAt <= cacheNow; });
+            if (mVerifiedVouchers.size() >= kMaxCachedVouchers) {
+                auto oldest = std::min_element(mVerifiedVouchers.begin(), mVerifiedVouchers.end(),
+                    [](const auto &a, const auto &b) { return a.second.ExpiresAt < b.second.ExpiresAt; });
+                if (oldest != mVerifiedVouchers.end())
+                    mVerifiedVouchers.erase(oldest);
+            }
+            mVerifiedVouchers[cookieValue] = VerifiedVoucher{user, masterUrl, isLocal, cacheNow + kVoucherCacheTtl};
+        }
         return user;
     } catch (json::exception &) {
         return std::nullopt;
