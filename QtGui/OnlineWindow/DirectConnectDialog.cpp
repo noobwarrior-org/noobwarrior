@@ -26,10 +26,11 @@
 #include "../Application.h"
 
 #include <QMessageBox>
+#include <QUrl>
 
 using namespace NoobWarrior;
 
-DirectConnectDialog::DirectConnectDialog(QWidget *parent) : QDialog(parent) {
+DirectConnectDialog::DirectConnectDialog(QWidget *parent, QString master) : QDialog(parent), mMaster(std::move(master)) {
     setWindowTitle("Direct Connect");
     InitWidgets();
 }
@@ -37,7 +38,7 @@ DirectConnectDialog::DirectConnectDialog(QWidget *parent) : QDialog(parent) {
 void DirectConnectDialog::InitWidgets() {
     mLayout = new QVBoxLayout(this);
 
-    auto *lol = new QLabel("Connect to IP Address", this);
+    auto *lol = new QLabel("Enter a host:port, room code or invite link", this);
     mLayout->addWidget(lol);
 
     mIpInput = new QLineEdit();
@@ -48,9 +49,31 @@ void DirectConnectDialog::InitWidgets() {
     mButtonBox->addButton("Cancel", QDialogButtonBox::RejectRole);
 
     connect(mButtonBox, &QDialogButtonBox::accepted, [this]() {
-        close();
-
-        QStringList list = mIpInput->text().split(":");
+        const QString target = mIpInput->text().trimmed();
+        const QUrl url(target);
+        if (target.startsWith("NW-", Qt::CaseInsensitive)) {
+            gApp->JoinRoom(mMaster, target);
+            return accept();
+        }
+        if (url.scheme() == "noobwarrior" && url.host() == "join") {
+            gApp->HandleLaunchUrl(target);
+            return accept();
+        }
+        if (url.scheme() == "https" || url.scheme() == "http") {
+            const int pos = url.path().lastIndexOf("/room/");
+            if (pos < 0) {
+                QMessageBox::warning(this, "Join", "The invite link needs a room code.");
+                return;
+            }
+            QString code = url.path().mid(pos + 6);
+            while (code.endsWith('/'))
+                code.chop(1);
+            QUrl master = url.adjusted(QUrl::RemoveQuery | QUrl::RemoveFragment);
+            master.setPath(url.path().left(pos));
+            gApp->JoinRoom(master.toString(), code);
+            return accept();
+        }
+        QStringList list = target.split(":");
         if (list.at(0).isEmpty()) {
             QMessageBox::critical(this, "Error", "No IP address entered!");
             return;
@@ -65,13 +88,14 @@ void DirectConnectDialog::InitWidgets() {
             }
             bool ok = false;
             port = portStr.toUInt(&ok);
-            if (!ok) {
+            if (!ok || !port || list.size() > 2) {
                 QMessageBox::critical(this, "Error", "Please enter a valid port number!");
                 return;
             }
         }
 
         gApp->ConnectToServer(ipAddress.toStdString(), port);
+        accept();
     });
 
     connect(mButtonBox, &QDialogButtonBox::rejected, [this]() {

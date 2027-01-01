@@ -41,6 +41,7 @@ set(SOURCES
     OnlineWindow/WorkshopPage.cpp
     OnlineWindow/GamesPage.cpp
     OnlineWindow/MasterServerStore.cpp
+    OnlineWindow/ServerHistory.cpp
     OnlineWindow/MasterHttp.cpp
     OnlineWindow/AddMasterServerDialog.cpp
     OnlineWindow/DirectConnectDialog.cpp

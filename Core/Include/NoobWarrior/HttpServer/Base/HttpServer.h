@@ -42,6 +42,7 @@
 #include <map>
 
 #include <evhttp.h>
+#include <filesystem>
 #include <openssl/ssl.h>
 #include <nlohmann/json_fwd.hpp>
 
@@ -65,6 +66,7 @@ public:
     virtual int Start(uint16_t port);
     virtual int Stop();
 
+    bool SetTlsCertificatePaths(std::filesystem::path certificate, std::filesystem::path key);
     virtual int StartSecure(uint16_t port);
     virtual int StopSecure();
 
@@ -106,6 +108,8 @@ protected:
     evhttp* mServer;
     OverlayFileSystem* mVfs;
 
+    std::filesystem::path mCertificatePath;
+    std::filesystem::path mPrivateKeyPath;
     SSL_CTX* mSslCtx;
     evhttp* mServerSecure;
     bool mRunningSecure;

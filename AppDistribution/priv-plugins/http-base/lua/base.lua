@@ -84,6 +84,7 @@ local site_pages = require("plugin://http-base@noobwarrior.org/lua/site_pages.lu
 require("plugin://http-base@noobwarrior.org/lua/item_schema.lua")
 require("plugin://http-base@noobwarrior.org/lua/markdown.lua")
 local http_base = {}
+http_base.RateLimit = require("plugin://http-base@noobwarrior.org/lua/rate_limit.lua")
 
 local SESSION_COOKIE = "NWSESSID"
 local SESSION_STORE = {} -- { [id] = { data = {}, last_used = number } }
@@ -354,6 +355,22 @@ function http_base.AttachToServer(srv, params)
 
         local uri_query_pos = string.find(req.Uri, "?")
         local uri_without_params = uri_query_pos and string.sub(req.Uri, 1, uri_query_pos - 1) or req.Uri
+        if params.RatePolicy then
+            local kind, limit, window = params.RatePolicy(uri_without_params)
+            if kind then
+                local client = params.ClientIp({
+                    REMOTE_ADDR = req.PeerIp or "",
+                    HTTP_X_FORWARDED_FOR = req.Headers["X-Forwarded-For"] or "",
+                    HTTP_X_REAL_IP = req.Headers["X-Real-IP"] or "",
+                })
+                local allowed, retry = http_base.RateLimit.Check(kind, client, limit, window)
+                if not allowed then
+                    req:AddHeader("Retry-After", tostring(retry))
+                    req:SendReplyString(429, "Too Many Requests", "Too many requests. Try again later.")
+                    return
+                end
+            end
+        end
         local uri_with_params_only = uri_query_pos and string.sub(req.Uri, uri_query_pos + 1) or ""
         for param in string.gmatch(uri_with_params_only, '([^&]+)') do
             local equals_index = string.find(param, "=")
@@ -502,6 +519,7 @@ function http_base.AttachToServer(srv, params)
                         HTTP_X_REAL_IP = req.Headers["X-Real-IP"] or "",
                         QUERY_STRING = uri_with_params_only,
                     },
+                    ["rate_limit"] = http_base.RateLimit.Check,
                     ["_GET"] = get_tbl,
                     ["_POST"] = post_tbl,
                     ["_RAW_POST"] = req.PostBody or "",

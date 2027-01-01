@@ -33,6 +33,7 @@
 #include <QMainWindow>
 #include <QStackedWidget>
 #include <QToolBar>
+#include <QTreeWidget>
 
 class QAction;
 class QLabel;
@@ -51,6 +52,11 @@ private:
     void ShowNode(OnlineNodeKind kind, const QString &masterUrl);
     // Re-runs whatever the visible page does to load itself.
     void RefreshCurrentPage();
+    void RefreshDirectory();
+    void AddServer(const QString &name, const QString &detail, const QString &target, bool allowFavorite = true);
+
+    QTreeWidget *mDirectory { nullptr };
+    bool mLoadingFriends { false };
 
     QToolBar *mToolBar { nullptr };
     QAction *mRefreshAction { nullptr };

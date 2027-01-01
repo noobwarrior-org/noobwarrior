@@ -663,7 +663,9 @@ ServerEmulatorConnectFailReason Core::QueryGameServers(const std::string &ip, ui
         Out("ConnectToServerEmulator", "{}", json.dump());
 
         const std::vector<Engine> installed = GetInstalledEngines();
-        const bool remote = !IsLoopbackOrEmpty(ip) && !connectedToSelf;
+        const auto tunnelPort = ip == "127.0.0.1" && mServerEmulator
+            ? mServerEmulator->GetActiveTunnelUdpPort(port) : std::nullopt;
+        const bool remote = tunnelPort || (!IsLoopbackOrEmpty(ip) && !connectedToSelf);
 
         for (auto &obj : json.items()) {
             nlohmann::json gameServerArray = obj.value();
@@ -706,6 +708,10 @@ ServerEmulatorConnectFailReason Core::QueryGameServers(const std::string &ip, ui
                 params.PlaceId = gameServerArray["PlaceId"].get<int64_t>();
             }
 
+            if (tunnelPort) {
+                params.Ip = "127.0.0.1";
+                params.Port = *tunnelPort;
+            }
             params.Engine.Side = EngineSide::Client;
             params.Engine.Os = EngineOs::Windows;
             const std::vector<DownloadableEngineInfo> offers = ParseEngineDownloadOffers(gameServerArray, "EngineDownload");
@@ -802,7 +808,8 @@ void Core::PrepareJoin(const std::string &ip, uint16_t port, int64_t placeId, co
         want.Side = EngineSide::Client;
         want.Os = EngineOs::Windows;
         want.Version = std::format("0.{}.0", era);
-        const bool remote = !IsLoopbackOrEmpty(ip) && !connectedToSelf;
+        const bool remote = (!IsLoopbackOrEmpty(ip) && !connectedToSelf) ||
+            (ip == "127.0.0.1" && mServerEmulator && mServerEmulator->GetActiveTunnelUdpPort(port));
         std::optional<Engine> client = ResolveStrictInstalledClient(GetInstalledEngines(), want.Version);
         if (!client.has_value() && remote) {
             if (auto offer = PickHostDownloadOffer(want.Version, offers)) {

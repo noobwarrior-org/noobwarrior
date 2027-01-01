@@ -31,6 +31,8 @@
 #include "Sdk/OutputDockWidget.h"
 #include "OnlineWindow/MasterServerStore.h"
 #include "OnlineWindow/MasterHttp.h"
+#include "OnlineWindow/ServerHistory.h"
+#include <QRegularExpression>
 #include "OnlineWindow/ServerLoginDialog.h"
 #include "OnlineWindow/MasterLoginDialog.h"
 #include "ServerHost/ServerStatusWindow.h"
@@ -115,6 +117,8 @@ int Application::Run() {
 
     OutputDockWidget::InstallStreamCapture();
     mCore = new Core(mInit);
+    if (!mCore->Fail())
+        mLan = std::make_unique<LanDiscovery>(mCore);
 
 #if USE_CUSTOM_STYLE
     /*
@@ -292,6 +296,7 @@ cleanup:
     curl_global_cleanup();
     mCore->StopServerEmulator();
 
+    mLan.reset();
     NOOBWARRIOR_FREE_PTR(mCore)
     return ret;
 }
@@ -729,6 +734,25 @@ void Application::LaunchPreparedEngine(EngineStartParameters params, bool placeP
             dialogPtr->SetProgress(progress.Progress);
             QCoreApplication::processEvents(QEventLoop::ExcludeUserInputEvents);
         });
+    if (params.LaunchSide == EngineSide::Server && mPendingPlace &&
+        params.PlaceId == mPendingPlace->PlaceId && params.Port == mPendingPlace->GamePort) {
+        auto place = std::move(*mPendingPlace);
+        mPendingPlace.reset();
+        if (res == EngineLaunchResponse::Success) {
+            mCore->GetServerEmulator()->GetPeerTunnelHost()->StartRoom(
+                mRoomMaster.toStdString(), MasterHttp::SessionToken(mRoomMaster), mVisibility.toStdString(),
+                std::move(place), [](std::string error, RoomInfo) {
+                    if (!error.empty())
+                        QMessageBox::warning(nullptr, "Invite unavailable",
+                            "The game started, but the room could not open. " + QString::fromStdString(error));
+                });
+        }
+    }
+    if (res == EngineLaunchResponse::Success && params.RemoteEmulatorHost && params.RemoteEmulatorPort &&
+        !mCore->GetServerEmulator()->GetActiveTunnelUdpPort(*params.RemoteEmulatorPort)) {
+        ServerHistory::Remember(QString::fromStdString(*params.RemoteEmulatorHost) + ":" +
+                                QString::number(*params.RemoteEmulatorPort));
+    }
     if (res != EngineLaunchResponse::Success) {
         QString errMsg;
         switch (res) {
@@ -1272,10 +1296,95 @@ void RecordWorkshopSubscription(Core *core, const std::string &domain, int64_t i
 
 } // namespace
 
+void Application::PrepareRoom(const QString &master, const QString &visibility, HostedPlace place) {
+    mRoomMaster = master;
+    mVisibility = visibility;
+    mPendingPlace = std::move(place);
+}
+
+void Application::JoinRoom(QString master, QString code) {
+    if (master.isEmpty()) {
+        if (auto *account = mCore->GetMasterKeychain()->GetActiveAccount())
+            master = QString::fromStdString(account->Url);
+    }
+    master = MasterServerStore::NormalizeUrl(master);
+    const QUrl endpoint(master);
+    static const QRegularExpression validRoom("^(NW-[0-9A-Z]{4}-[0-9A-Z]{4}|[0-9a-f]{32})$",
+                                             QRegularExpression::CaseInsensitiveOption);
+    if (!validRoom.match(code).hasMatch() || !endpoint.isValid() || endpoint.host().isEmpty() ||
+        !endpoint.userInfo().isEmpty() || endpoint.hasQuery() || endpoint.hasFragment() ||
+        (endpoint.scheme() != "https" && endpoint.scheme() != "http")) {
+        QMessageBox::warning(nullptr, "Join room", "Check the room code and select a master server.");
+        return;
+    }
+
+    auto *client = mCore->GetServerEmulator()->GetPeerTunnelClient();
+    auto *loading = new LoadingDialog(nullptr);
+    loading->setAttribute(Qt::WA_DeleteOnClose);
+    loading->DisableCancel(false);
+    loading->show();
+    QPointer<LoadingDialog> dialog(loading);
+    auto pending = std::make_shared<bool>(true);
+    connect(loading, &QObject::destroyed, this, [pending, client] {
+        if (*pending)
+            client->Disconnect();
+    });
+    auto start = [this, client, pending, master, code, dialog](std::string token) {
+        if (!dialog)
+            return;
+        client->Connect(master.toStdString(), token, code.toStdString(),
+            [dialog](std::string status) {
+                if (dialog)
+                    dialog->SetText(QString::fromStdString(status));
+            },
+            [this, dialog, pending, master](std::string error, RoomInfo room) {
+                *pending = false;
+                if (dialog)
+                    dialog->close();
+                if (!error.empty()) {
+                    QMessageBox::warning(nullptr, "Join room", QString::fromStdString(error));
+                    return;
+                }
+                // A private invite code grants access. Don't put it in the history file.
+                if (room.Visibility != "private")
+                    ServerHistory::Remember(ServerHistory::Link(master, QString::fromStdString(room.RoomId)),
+                                            QString::fromStdString(room.PlaceName));
+                ConnectToServer("127.0.0.1", room.LocalTcpPort, JoinTarget{room.PlaceId, room.LocalUdpPort});
+            });
+    };
+
+    const auto token = MasterHttp::SessionToken(master);
+    auto *active = mCore->GetMasterKeychain()->GetActiveAccount();
+    if (!token.empty() || !active || active->Token.empty())
+        return start(token);
+
+    // Send only the signed voucher across masters. The account's session stays on its home server.
+    const auto home = QString::fromStdString(active->Url);
+    loading->SetText("Checking your account with the room's master server...");
+    MasterHttp::Post(this, home, "/v1/join/mint-voucher", {{"target_url", master.toStdString()}},
+        [this, master, dialog, start](const MasterResponse &mint) {
+            if (!dialog)
+                return;
+            if (!mint.Ok)
+                return start({});
+            MasterHttp::Post(this, master, "/v1/tunnel/visit", {{"voucher", mint.Body}},
+                [start](const MasterResponse &visit) {
+                    auto reply = nlohmann::json::parse(visit.Body, nullptr, false);
+                    start(visit.Ok && reply.is_object() && reply["Token"].is_string()
+                        ? reply["Token"].get<std::string>() : std::string());
+                });
+        });
+}
+
 void Application::HandleLaunchUrl(const QString &url) {
     const QUrl link(url);
     const QUrlQuery query(link);
     const QString host = link.host().toLower();
+    if (host == "join" && query.queryItemValue("v") == "3") {
+        JoinRoom(query.queryItemValue("master", QUrl::FullyDecoded),
+                 query.queryItemValue(query.hasQueryItem("code") ? "code" : "room"));
+        return;
+    }
     if (host == "play" || host == "play-solo" || host == "subscribe") {
         HandleWorkshopUrl(link);
         return;

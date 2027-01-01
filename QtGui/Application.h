@@ -32,6 +32,8 @@
 #include <QPointer>
 #include <QSystemTrayIcon>
 
+#include <NoobWarrior/Net/PeerTunnel.h>
+#include <NoobWarrior/Net/LanDiscovery.h>
 #include <functional>
 #include <map>
 #include <optional>
@@ -68,6 +70,9 @@ public:
     void ConnectToServer(const std::string &ip, uint16_t port);
     // Opens a noobwarrior://join link from a website: signs in with its launch ticket, or the usual way
     // when it has none, then joins the place, starting a server for it if the emulator allows that.
+    void PrepareRoom(const QString &master, const QString &visibility, HostedPlace place);
+    void JoinRoom(QString master, QString code);
+    LanDiscovery *GetLanDiscovery() const { return mLan.get(); }
     void HandleLaunchUrl(const QString &url);
     // noobwarrior://play, play-solo and subscribe links: verify a workshop manifest, download its
     // .nwdb, then mount it and (for play modes) start and join a local server.
@@ -78,6 +83,9 @@ protected:
     // macOS quits through the Dock and Cmd+Q, which do not use the tray menu.
     bool event(QEvent *e) override;
 private:
+    std::unique_ptr<LanDiscovery> mLan;
+    std::optional<HostedPlace> mPendingPlace;
+    QString mRoomMaster, mVisibility;
     std::string GetRegistryString(const std::string &key, const std::string &fallback);
     Qt::ColorScheme ResolveColorScheme(const DeclaredStyle *style);
     void RequestColorScheme(Qt::ColorScheme requested);

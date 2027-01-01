@@ -1,0 +1,25 @@
+<?lua
+-- ////////////////////////////////////////////////////////////////////////////////
+-- noobWarrior
+-- Plugin: Master Server
+-- File: api/tunnel/visit.lhp
+-- Description: Exchanges a federated join voucher for a short-lived signaling token
+-- Started by: Hattozo
+-- Started on: 12/31/2026
+-- ////////////////////////////////////////////////////////////////////////////////
+if _SERVER.REQUEST_METHOD ~= "POST" then
+    http_response_code(405)
+    die("")
+end
+
+local ok, voucher = pcall(json.parse, _POST.voucher or "")
+local key = ok and type(voucher) == "table" and _G.TUNNEL.Visit(voucher) or nil
+if key == nil then
+    http_response_code(403)
+    die("")
+end
+
+header("Cache-Control: no-store")
+header("Content-Type: application/json")
+http_response_code(200)
+die(json.stringify({ Token = key }))

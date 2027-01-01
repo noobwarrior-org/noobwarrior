@@ -2622,7 +2622,7 @@ EngineLaunchResponse Core::LaunchAndroidEngine(const std::filesystem::path &engi
 
 void Core::EnterRemoteHost(const std::string &host, uint16_t port, const std::string &sessionToken,
                            std::optional<int64_t> placeId) {
-    mServerEmulator->ClearProxyLayers();
+    mServerEmulator->ClearProxyLayers(host == "127.0.0.1" && mServerEmulator->GetActiveTunnelUdpPort(port).has_value());
     mServerEmulator->PushProxyLayer(host, port, sessionToken);
     mServerEmulator->SetJoinedPlaceId(placeId);
 

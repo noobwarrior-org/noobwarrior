@@ -45,6 +45,28 @@ end
 -- Where an account is playing, from the directories emulators publish here, or from what its own
 -- emulator last said. Type is 0 offline, 1 online, 2 in a game.
 function friends.PresenceOf(userId, identity)
+    if userId and _G.TUNNEL then
+        _G.TUNNEL.Sweep()
+        local beat = _G.MASTERSERVER_PRESENCE[tonumber(userId)]
+        local candidate
+        for _, r in pairs(_G.TUNNEL_ROOMS) do
+            if r.HostUserId == userId and r.Visibility ~= "private" then
+                candidate = r
+                if beat and beat.RoomId == r.RoomId then break end
+            end
+        end
+        if candidate then
+            return {
+                Type = 2,
+                Game = {
+                    Name = candidate.PlaceName,
+                    RoomId = candidate.RoomId,
+                    MasterUrl = fed().SelfBaseUrl(),
+                    RootPlaceId = candidate.PlaceId,
+                }
+            }
+        end
+    end
     local onlineId = _G.MASTERSERVER_ONLINE_USER_ID(identity)
     _G.MASTERSERVER_SWEEP_EMU_GAMES()
     for _, node in pairs(_G.EMU_GAMES) do

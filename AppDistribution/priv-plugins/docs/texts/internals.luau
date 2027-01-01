@@ -30,6 +30,7 @@ return {
             page("rendering", "Rendering", "rendering.md"),
             page("registration", "Registration and invites", "registration.md"),
             page("joining", "Joining from the website", "joining.md"),
+            page("peer_tunnels", "Peer tunnels and NAT traversal", "peer-tunnels.md"),
             page("federation", "Master server federation", "federation.md"),
             page("workshop_volunteers", "Workshop and volunteer hosting", "workshop-and-volunteers.md"),
             page("roblox_files", "Roblox files", "roblox-files.md")

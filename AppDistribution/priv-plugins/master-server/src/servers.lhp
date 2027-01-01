@@ -49,15 +49,15 @@ local running = {}
 for _, node in pairs(_G.EMU_SERVERS) do
     for _, s in pairs(node.Servers or {}) do
         running[#running + 1] = {
-            Game = _G.MASTERSERVER_RESOLVE_PLACE_NAME(s.PlaceId), PlaceId = s.PlaceId,
+            Game = s.PlaceName or _G.MASTERSERVER_RESOLVE_PLACE_NAME(s.PlaceId), PlaceId = s.PlaceId,
             Icon = iconFor[gameKey(node.Ip, node.Port, s.PlaceId)],
             Emulator = (node.Name ~= nil and node.Name ~= "") and node.Name or (node.Ip .. ":" .. tostring(node.Port)),
-            Host = node.HostName ~= "" and node.HostName or nil, Ip = node.Ip, Port = node.Port,
+            Host = node.HostName ~= "" and node.HostName or nil, Ip = node.Ip ~= "" and node.Ip or nil, Port = node.Port,
             Players = tonumber(s.Players), Version = s.Version, Since = s.FirstSeen,
             Reachable = node.Reachable, LatencyMs = node.LatencyMs,
-            Join = string.format("/join?emu=%s&port=%d&placeId=%s&serverId=%d", enc(node.Ip), tonumber(node.Port) or 0,
+            Join = node.RoomId and _G.TUNNEL.Link("room", node.RoomId) or string.format("/join?emu=%s&port=%d&placeId=%s&serverId=%d", enc(node.Ip), tonumber(node.Port) or 0,
                 enc(tostring(s.PlaceId or "")), tonumber(s.Pid) or 0),
-            Wasm = core.HasWasmClient() and tonumber(s.PlaceId) and tonumber(s.PlaceId) > 0
+            Wasm = not node.RoomId and core.HasWasmClient() and tonumber(s.PlaceId) and tonumber(s.PlaceId) > 0
                 and string.format("/play/wasm?emu=%s&port=%d&placeId=%s", enc(node.Ip), tonumber(node.Port) or 0, enc(tostring(s.PlaceId))) or nil,
         }
     end
@@ -67,9 +67,11 @@ for _, s in ipairs(fed.AggregatePeerServers() or {}) do
         Game = _G.MASTERSERVER_RESOLVE_PLACE_NAME(s.PlaceId), PlaceId = s.PlaceId,
         Icon = iconFor[gameKey(s.EmulatorIp, s.EmulatorPort, s.PlaceId)],
         Emulator = (s.EmulatorName ~= nil and s.EmulatorName ~= "") and s.EmulatorName or "Unnamed emulator",
-        Ip = s.EmulatorIp, Port = s.EmulatorPort, Peer = s.PeerDomain,
+        Ip = s.EmulatorIp ~= "" and s.EmulatorIp or nil, Port = s.EmulatorPort, Peer = s.PeerDomain,
         Players = tonumber(s.Players), Version = s.Version,
-        Join = tostring(s.PeerBaseUrl or "") .. string.format("/join?emu=%s&port=%d&placeId=%s&serverId=%d",
+        Join = s.Transport == "tunnel" and s.RoomId
+            and ("noobwarrior://join?v=3&master=" .. enc(s.PeerBaseUrl) .. "&room=" .. enc(s.RoomId))
+            or tostring(s.PeerBaseUrl or "") .. string.format("/join?emu=%s&port=%d&placeId=%s&serverId=%d",
             enc(tostring(s.EmulatorIp or "")), tonumber(s.EmulatorPort) or 0, enc(tostring(s.PlaceId or "")), tonumber(s.ServerId) or 0),
     }
 end

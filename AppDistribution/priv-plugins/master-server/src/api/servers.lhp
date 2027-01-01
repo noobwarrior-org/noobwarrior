@@ -7,6 +7,8 @@ for _, node in pairs(_G.EMU_SERVERS) do
         local emuName = (not _G.MASTERSERVER_BLANK(node.Name)) and node.Name
             or (tostring(node.Ip) .. ":" .. tostring(node.Port))
         list[#list + 1] = {
+            Transport    = node.Transport or "direct",
+            RoomId       = node.RoomId,
             EmulatorIp   = node.Ip,
             EmulatorPort = node.Port,
             EmulatorName = emuName,
@@ -15,11 +17,11 @@ for _, node in pairs(_G.EMU_SERVERS) do
             HostName     = node.HostName or "",
             ServerId   = s.Pid,
             PlaceId    = s.PlaceId,
-            PlaceName  = _G.MASTERSERVER_RESOLVE_PLACE_NAME(s.PlaceId),
+            PlaceName  = s.PlaceName or _G.MASTERSERVER_RESOLVE_PLACE_NAME(s.PlaceId),
             GamePort   = s.Port,
             Version    = s.Version or node.Version,
             Players    = s.Players or 0,
-            MaxPlayers = 0,
+            MaxPlayers = s.MaxPlayers or 0,
             Reachable  = node.Reachable ~= false,
             FirstSeen  = s.FirstSeen,
             LastSeen   = s.LastSeen,

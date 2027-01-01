@@ -1,0 +1,19 @@
+<?lua
+-- ////////////////////////////////////////////////////////////////////////////////
+-- noobWarrior
+-- Plugin: Master Server
+-- File: api/tunnel/host_poll.lhp
+-- Description: Polls queued joiner offers and refreshes room heartbeat
+-- Started by: Hattozo
+-- Started on: 12/31/2026
+-- ////////////////////////////////////////////////////////////////////////////////
+local status, body = _G.TUNNEL.HandleEndpoint("POST", "host-poll", false, {
+    Method = _SERVER.REQUEST_METHOD,
+    RawPost = _RAW_POST,
+    Cookie = _COOKIE[".ROBLOSECURITY"],
+    Server = _SERVER,
+})
+header("Cache-Control: no-store")
+header("Content-Type: application/json")
+http_response_code(status)
+die(body or "")

@@ -140,6 +140,8 @@
 #include <utility>
 #include <vector>
 
+#include <NoobWarrior/Net/PeerTunnel.h>
+
 namespace NoobWarrior {
 class Core;
 class VolunteerManager;
@@ -177,6 +179,13 @@ public:
 
     ServerEmulator(Core *core);
     ~ServerEmulator();
+
+    void RegisterTunneledPeerPort(uint16_t port);
+    void UnregisterTunneledPeerPort(uint16_t port);
+    bool IsTrustedLoopback(evhttp_request *req) const;
+    PeerTunnelHost *GetPeerTunnelHost() { return &mTunnelHost; }
+    PeerTunnelClient *GetPeerTunnelClient() { return &mTunnelClient; }
+    std::optional<uint16_t> GetActiveTunnelUdpPort(uint16_t tcpPort = 0) const;
 
     int Start(uint16_t port) override;
     int Stop() override;
@@ -313,7 +322,7 @@ public:
     void PushProxyLayer(const std::string &host, uint16_t port, const std::string &sessionToken = "");
     bool PopProxyLayer();
     void RemoveProxyLayer(const std::string &host, uint16_t port);
-    void ClearProxyLayers();
+    void ClearProxyLayers(bool preserveTunnel = false);
     std::vector<std::pair<std::string, uint16_t>> GetProxyLayers() const;
 
     /* The place we joined on a remote host, recorded when that join's proxy layer is pushed and
@@ -406,6 +415,9 @@ public:
     // serves them). Owned here so both see the same resolved ffmpeg paths and the same cache layout.
     VideoTranscoder* GetVideoTranscoder();
 private:
+    std::map<uint16_t, std::chrono::steady_clock::time_point> mTunnelPorts;
+    PeerTunnelHost mTunnelHost{this};
+    PeerTunnelClient mTunnelClient{this};
     Mode mMode {Mode::Local};
     std::optional<Engine> mCurrentEngine;
 

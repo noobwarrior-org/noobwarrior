@@ -102,8 +102,131 @@ Accounts here show up elsewhere as <code>username@%s</code>. Change the domain w
     return table.concat(h)
 end
 
+local function HostingActionForm(action, key, label)
+    local esc = _G.MASTERSERVER_HTML_ESCAPE
+    _SESSION.HostingToken = _SESSION.HostingToken or hash.GenerateToken()
+    local field = key
+        and ('<input type="hidden" name="key" value="' .. esc(key) .. '">')
+        or '<input name="key" aria-label="Workshop SHA-256" placeholder="Workshop SHA-256" pattern="[a-fA-F0-9]{64}" required>'
+    return string.format(
+        [[<form class="cp-inline-form" action="/v1/admin/hosting" method="post">
+            <input type="hidden" name="token" value="%s">
+            <input type="hidden" name="action" value="%s">
+            %s<button type="submit">%s</button>
+        </form>]],
+        esc(_SESSION.HostingToken), action, field, label
+    )
+end
+
+local function RenderHostingTable(title, columns, rows)
+    local html = { "<h3>" .. title .. "</h3>" }
+    if #rows == 0 then
+        return html[1] .. '<p class="cp-empty">None.</p>'
+    end
+    html[#html + 1] = '<div class="cp-table-wrap"><table class="cp-table"><thead><tr><th>'
+        .. table.concat(columns, "</th><th>") .. "</th></tr></thead><tbody>"
+    for _, row in ipairs(rows) do
+        html[#html + 1] = "<tr><td>" .. table.concat(row, "</td><td>") .. "</td></tr>"
+    end
+    html[#html + 1] = "</tbody></table></div>"
+    return table.concat(html)
+end
+
+local function BuildVolunteersSection()
+    local esc = _G.MASTERSERVER_HTML_ESCAPE
+    _G.MASTERSERVER_VOLUNTEER.Tick()
+
+    local hosts, jobs, hashes = {}, {}, {}
+    for id, host in pairs(_G.VOLUNTEER_POOL) do
+        local reachable = host.Reachable == nil and "Checking" or (host.Reachable and "Yes" or "No")
+        hosts[#hosts + 1] = {
+            esc(id),
+            esc(host.Region),
+            esc(host.FreeSlots) .. "/" .. esc(host.MaxSlots),
+            reachable,
+            host.Verified and "Yes" or "No",
+        }
+    end
+    for _, job in pairs(_G.VOLUNTEER_JOBS) do
+        jobs[#jobs + 1] = {
+            esc(job.HostIdentity),
+            esc(job.PlaceId),
+            esc(job.State),
+            esc(job.Players or 0),
+        }
+    end
+    for _, key in ipairs(reg.GetKeyValue("master.volunteer.verified_hashes") or {}) do
+        hashes[#hashes + 1] = {
+            "<code>" .. esc(key) .. "</code>",
+            HostingActionForm("remove", key, "Remove"),
+        }
+    end
+
+    return RenderHostingTable("Volunteers", { "Host", "Region", "Free slots", "Reachable", "Verified" }, hosts)
+        .. RenderHostingTable("Active jobs", { "Host", "Place", "State", "Players" }, jobs)
+        .. RenderHostingTable("Verified Workshop files", { "SHA-256", "Action" }, hashes)
+        .. HostingActionForm("verify", nil, "Add verified hash")
+end
+
+local function BuildLiveServersSection()
+    local esc = _G.MASTERSERVER_HTML_ESCAPE
+    _G.MASTERSERVER_SWEEP_EMU_SERVERS()
+
+    local direct, rooms = {}, {}
+    for key, node in pairs(_G.EMU_SERVERS) do
+        if not node.RoomId then
+            direct[#direct + 1] = {
+                esc(node.Name),
+                esc(node.HostIdentity),
+                esc(node.Ip) .. ":" .. esc(node.Port),
+                node.Reachable and "Yes" or "No",
+                HostingActionForm("delist", key, "Delist"),
+            }
+        end
+    end
+    for id, room in pairs(_G.TUNNEL_ROOMS) do
+        rooms[#rooms + 1] = {
+            esc(room.PlaceName),
+            esc(room.HostIdentity),
+            esc(room.Visibility),
+            esc(room.Players),
+            HostingActionForm("close", id, "Close room"),
+        }
+    end
+
+    return RenderHostingTable("Live emulators", { "Name", "Host", "Address", "Reachable", "Action" }, direct)
+        .. RenderHostingTable("Rooms", { "Game", "Host", "Visibility", "Players", "Action" }, rooms)
+        .. '<p class="cp-note">Delisting removes the current listing. A direct server can announce itself again.</p>'
+end
+
+local function BuildTunnelsSection()
+    _G.TUNNEL.Sweep()
+
+    local roomCount, sessionCount = 0, 0
+    for _ in pairs(_G.TUNNEL_ROOMS) do roomCount = roomCount + 1 end
+    for _ in pairs(_G.TUNNEL_SESSIONS) do sessionCount = sessionCount + 1 end
+
+    local status = "TURN is disabled."
+    if _G.TUNNEL.Relay then
+        local running, port, count = _G.TUNNEL.Relay:Stats()
+        if running then
+            status = string.format("TURN is listening on UDP port %d. Active credentials: %d.", port, count)
+        else
+            status = "TURN failed to start. Check the bind port and server log."
+        end
+    end
+
+    return string.format(
+        '<div class="cp-card"><p>%s</p><p>Open rooms: %d &middot; Signaling sessions: %d</p></div>',
+        status, roomCount, sessionCount
+    )
+end
+
 cpExtraSections = {
-    { Key = "federation", Name = "Federation", Permission = "federation.manage", Html = BuildFederationSection }
+    { Key = "volunteers", Name = "Volunteers", Permission = "control_panel.execute", Html = BuildVolunteersSection },
+    { Key = "live-servers", Name = "Live Servers & Rooms", Permission = "control_panel.execute", Html = BuildLiveServersSection },
+    { Key = "tunnels", Name = "Tunnels / TURN", Permission = "control_panel.execute", Html = BuildTunnelsSection },
+    { Key = "federation", Name = "Federation", Permission = "federation.manage", Html = BuildFederationSection },
 }
 
 cpProfileUrl = function(id, name) return "/@" .. name end

@@ -51,8 +51,7 @@ void NegotiateHandler::OnRequest(evhttp_request *req, void *userdata) {
     // ask PlaceLauncher and Join.ashx, which then read the launch user. The client asks twice, so a
     // ticket already used leaves the identity it set alone.
     Registry *reg = mEmu->GetCore()->GetRegistry();
-    const bool localPeer = peer_address != nullptr &&
-        (strcmp(peer_address, "127.0.0.1") == 0 || strcmp(peer_address, "::1") == 0);
+    const bool localPeer = mEmu->IsTrustedLoopback(req);
     evkeyvalq query;
     if (localPeer && reg != nullptr && reg->GetKeyValue<bool>("emu.auth.enabled").value_or(false) &&
         Handler::ParseQuery(uri, &query) == 0) {

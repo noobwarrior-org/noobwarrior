@@ -145,15 +145,17 @@ void HostServerDialog::InitWidgets() {
         }
     }
 
-    mPublicInput = new QCheckBox();
-    if (!mMasterServerBox->currentData().toString().isEmpty()) {
-        mPublicInput->setChecked(
-            gApp->GetCore()->GetRegistry()->GetKeyValue<bool>("emu.master.announce").value_or(false));
-    }
-    mServerSettingsFormLayout->addRow("Public", mPublicInput);
+    auto *settings = gApp->GetCore()->GetRegistry();
+    mConnectivity = new QComboBox();
+    mConnectivity->addItem("Automatic - No Port Forwarding", "auto");
+    mConnectivity->addItem("Direct - Port Forwarded / LAN", "direct");
+    auto mode = settings->GetKeyValue<std::string>("emu.hosting.connectivity").value_or("auto");
+    if (mode == "direct" || (mode == "auto" && mMasterServerBox->currentIndex() == 0))
+        mConnectivity->setCurrentIndex(1);
+    mServerSettingsFormLayout->addRow("Connectivity", mConnectivity);
 
-    // A master may only list servers hosted by its own accounts. Asking it up front beats letting
-    // the user tick Public, start a server, and find out from a log line that it was never listed.
+    mVisibility = new QComboBox();
+    mServerSettingsFormLayout->addRow("Visibility", mVisibility);
     mPublicHintLabel = new QLabel();
     mPublicHintLabel->setWordWrap(true);
     mPublicHintLabel->setVisible(false);
@@ -167,7 +169,6 @@ void HostServerDialog::InitWidgets() {
     connect(mMasterServerBox, &QComboBox::currentIndexChanged, this, [this]() {
         RefreshMasterHostingState();
     });
-    RefreshMasterHostingState();
 
     mServerSettingsInfoLabel = new QLabel();
     mServerSettingsInfoLabel->setWordWrap(true);
@@ -218,6 +219,7 @@ void HostServerDialog::InitWidgets() {
     mServerSettingsVcInfoLabel->setVisible(false);
     mServerSettingsLayout->addWidget(mServerSettingsVcInfoLabel);
     connect(mUniverseTreeWidget, &QTreeWidget::currentItemChanged, [this](QTreeWidgetItem *current, QTreeWidgetItem *previous) {
+        mVoiceEnabled = false;
         mServerSettingsVcInfoLabel->setVisible(false);
         if (!current)
             return;
@@ -238,8 +240,32 @@ void HostServerDialog::InitWidgets() {
         if (!universeId)
             return;
 
-        mServerSettingsVcInfoLabel->setVisible(db->GetUniverseVoiceChatEnabled(*universeId).value_or(false));
+        mVoiceEnabled = db->GetUniverseVoiceChatEnabled(*universeId).value_or(false);
+        mServerSettingsVcInfoLabel->setVisible(mVoiceEnabled && mConnectivity->currentIndex() == 1);
     });
+
+    auto *note = new QLabel("Share the invite code to play without forwarding ports. Browser players need Direct mode.");
+    note->setWordWrap(true);
+    mServerSettingsLayout->addWidget(note);
+    auto updateMode = [this, note, settings]() {
+        const bool automatic = mConnectivity->currentIndex() == 0;
+        note->setVisible(automatic);
+        mServerSettingsInfoLabel->setVisible(!automatic);
+        mServerSettingsBrowserInfoLabel->setVisible(!automatic);
+        mServerSettingsVcInfoLabel->setVisible(!automatic && mVoiceEnabled);
+        QSignalBlocker blocker(mVisibility);
+        mVisibility->clear();
+        mVisibility->addItem(automatic ? "Private (Invite Code Only)" : "Unlisted", "private");
+        if (automatic)
+            mVisibility->addItem("Friends Only", "friends");
+        mVisibility->addItem("Public (Listed on Master Server)", "public");
+        const auto visibility = settings->GetKeyValue<std::string>("emu.hosting.visibility").value_or("friends");
+        mVisibility->setCurrentIndex(std::max(0, mVisibility->findData(QString::fromStdString(visibility))));
+        RefreshMasterHostingState();
+    };
+    connect(mConnectivity, &QComboBox::currentIndexChanged, this, updateMode);
+    connect(mVisibility, &QComboBox::currentIndexChanged, this, &HostServerDialog::RefreshMasterHostingState);
+    updateMode();
 
     auto* engineRow = new QHBoxLayout();
     engineRow->addWidget(new QLabel("Host engine:"));
@@ -301,14 +327,35 @@ void HostServerDialog::InitWidgets() {
         }
 
         if (mEngineCombo->currentData().canConvert<Engine>()) {
-            ApplyMasterServerSelection();
+            const bool automatic = mConnectivity->currentIndex() == 0;
+            const QString master = mMasterServerBox->currentData().toString();
+            if (automatic && master.isEmpty()) {
+                QMessageBox::warning(this, "Hosting", "Choose a master server or select Direct mode.");
+                return;
+            }
+            if (mRequiresAccount && !MasterHttp::IsSignedIn(master)) {
+                PromptMasterSignIn();
+                return;
+            }
+            if (automatic && gApp->GetCore()->GetServerEmulator()->GetPeerTunnelHost()->GetRoomInfo()) {
+                QMessageBox::warning(this, "Hosting", "Stop your current invite room before opening another one.");
+                return;
+            }
 
             const auto engine = mEngineCombo->currentData().value<Engine>();
             bool portOk = false;
-            uint16_t gamePort = static_cast<uint16_t>(mPortInput->text().toUInt(&portOk));
+            uint16_t gamePort = mPortInput->text().toUShort(&portOk);
             if (!portOk || gamePort == 0) {
                 QMessageBox::critical(this, "Error", "Please enter a valid game server port!");
                 return;
+            }
+            ApplyMasterServerSelection();
+            if (automatic) {
+                auto *db = mDbListWidget->GetSelectedDatabase();
+                const auto name = db->GetItemName(ItemType::Asset, *placeId).value_or("Place " + std::to_string(*placeId));
+                const auto title = gApp->GetCore()->GetRegistry()->GetKeyValue<std::string>("emu.branding.title");
+                HostedPlace place{title.value_or("noobWarrior"), name, engine.Version, *placeId, gamePort};
+                gApp->PrepareRoom(master, mVisibility->currentData().toString(), place);
             }
             gApp->LaunchEngine({
                 .Engine = engine,
@@ -395,34 +442,34 @@ void HostServerDialog::SelectDatabaseAndPlace(const std::filesystem::path &dbPat
 void HostServerDialog::RefreshMasterHostingState() {
     QString masterUrl = mMasterServerBox->currentData().toString();
 
-    // "None" means nothing is announced anywhere, so Public has nothing to mean.
+    const bool automatic = mConnectivity->currentIndex() == 0;
+    const bool friends = mVisibility->currentData() == "friends";
+    mVisibility->setEnabled(automatic || !masterUrl.isEmpty());
+    mRequiresAccount = false;
+    mMasterSignInButton->hide();
+    mPublicHintLabel->hide();
     if (masterUrl.isEmpty()) {
-        mPublicInput->setChecked(false);
-        mPublicInput->setEnabled(false);
-        mPublicHintLabel->setVisible(false);
-        mMasterSignInButton->setVisible(false);
+        if (!automatic)
+            mVisibility->setCurrentIndex(0);
+        else {
+            mPublicHintLabel->setText("Select a master server for Automatic hosting.");
+            mPublicHintLabel->show();
+        }
         return;
     }
-
-    // Already signed in to it, so it will take our announce whatever its policy is.
-    if (MasterHttp::IsSignedIn(masterUrl)) {
-        mPublicInput->setEnabled(true);
-        mPublicHintLabel->setVisible(false);
-        mMasterSignInButton->setVisible(false);
+    if (MasterHttp::IsSignedIn(masterUrl) || (!automatic && mVisibility->currentIndex() == 0))
+        return;
+    if (friends) {
+        ApplyMasterHostingState(true, true);
         return;
     }
-
-    // Signed out, ask before letting the user commit to something the master will refuse.
-    mPublicInput->setEnabled(false);
-    mMasterSignInButton->setVisible(false);
-    mPublicHintLabel->setStyleSheet(QString());
-    mPublicHintLabel->setText("Checking whether this master server accepts servers from signed-out hosts...");
-    mPublicHintLabel->setVisible(true);
-
+    mPublicHintLabel->setText("Checking this master server's hosting policy...");
+    mPublicHintLabel->show();
     QString pending = masterUrl;
     MasterHttp::Get(this, masterUrl, "/fed/v1/info", [this, pending](const MasterResponse &response) {
         // The user may have picked a different master while this was in flight.
-        if (mMasterServerBox->currentData().toString() != pending)
+        if (mMasterServerBox->currentData().toString() != pending || MasterHttp::IsSignedIn(pending) ||
+            mVisibility->currentData() == "friends" || (mConnectivity->currentIndex() == 1 && mVisibility->currentIndex() == 0))
             return;
 
         if (!response.Ok) {
@@ -441,31 +488,12 @@ void HostServerDialog::RefreshMasterHostingState() {
 }
 
 void HostServerDialog::ApplyMasterHostingState(bool reachable, bool requiresAccount) {
-    if (!reachable) {
-        mPublicInput->setEnabled(true);
-        mPublicHintLabel->setStyleSheet(WarningNoticeStyle(palette()));
-        mPublicHintLabel->setText("Couldn't reach that master server to check its policy. You can still "
-                                  "try to make this server public, but it may not get listed.");
-        mPublicHintLabel->setVisible(true);
-        mMasterSignInButton->setVisible(false);
-        return;
-    }
-
-    if (!requiresAccount) {
-        mPublicInput->setEnabled(true);
-        mPublicHintLabel->setVisible(false);
-        mMasterSignInButton->setVisible(false);
-        return;
-    }
-
-    // It would refuse us. Say so where the decision is being made, and offer the fix inline.
-    mPublicInput->setChecked(false);
-    mPublicInput->setEnabled(false);
+    mRequiresAccount = requiresAccount;
     mPublicHintLabel->setStyleSheet(WarningNoticeStyle(palette()));
-    mPublicHintLabel->setText("This master server only lists servers hosted by its own accounts, and you "
-                              "aren't signed in to it. Sign in to make this server public.");
-    mPublicHintLabel->setVisible(true);
-    mMasterSignInButton->setVisible(true);
+    mPublicHintLabel->setText(reachable ? "Sign in to this master server to host with this visibility."
+                                        : "Could not check this master server's hosting policy.");
+    mPublicHintLabel->setVisible(!reachable || requiresAccount);
+    mMasterSignInButton->setVisible(requiresAccount);
 }
 
 void HostServerDialog::PromptMasterSignIn() {
@@ -473,8 +501,8 @@ void HostServerDialog::PromptMasterSignIn() {
     if (masterUrl.isEmpty())
         return;
 
-    MasterLoginDialog dialog(this, "Sign in to host publicly",
-                             "Signing in lets this master server list the server you are about to start.",
+    MasterLoginDialog dialog(this, "Sign in to host",
+                             "Use your account on the selected master server.",
                              masterUrl, false);
     if (dialog.exec() != QDialog::Accepted)
         return;
@@ -491,13 +519,16 @@ void HostServerDialog::PromptMasterSignIn() {
             return;
         }
         RefreshMasterHostingState();
-        mPublicInput->setChecked(true);
+
     });
 }
 
 void HostServerDialog::ApplyMasterServerSelection() {
     auto *registry = gApp->GetCore()->GetRegistry();
     QString masterUrl = mMasterServerBox->currentData().toString();
+
+    registry->SetKeyValue<std::string>("emu.hosting.connectivity", mConnectivity->currentData().toString().toStdString());
+    registry->SetKeyValue<std::string>("emu.hosting.visibility", mVisibility->currentData().toString().toStdString());
 
     if (masterUrl.isEmpty()) {
         registry->SetKeyValue<std::string>("emu.auth.type", "master");
@@ -510,6 +541,6 @@ void HostServerDialog::ApplyMasterServerSelection() {
     registry->SetKeyValue<std::string>("emu.auth.master", masterUrl.toStdString());
     // Slave mode is meaningless with the auth surface bypassed, so turn it on with the mode.
     registry->SetKeyValue<bool>("emu.auth.enabled", true);
-    registry->SetKeyValue<bool>("emu.master.announce", mPublicInput->isChecked());
+    registry->SetKeyValue<bool>("emu.master.announce", mConnectivity->currentIndex() == 1 && mVisibility->currentData() == "public");
     registry->Save();
 }

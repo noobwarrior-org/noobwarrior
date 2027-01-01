@@ -162,9 +162,24 @@ if (WIN32 OR CMAKE_SYSTEM_NAME STREQUAL "Linux")
     set(noobwarrior_voice_juice_server_source
         "${noobwarrior_libjuice_SOURCE_DIR}/src/server.c")
 
+    # libdatachannel's relay policy filters SDP, but libjuice can still form a direct
+    # peer-reflexive pair during connectivity checks. Skip direct pairs when the
+    # local offer explicitly requests relay-only mode. Never modify the CPM checkout.
+    file(READ "${noobwarrior_libjuice_SOURCE_DIR}/src/agent.c" juice_agent)
+    set(direct_pair "if (agent_add_candidate_pair(agent, NULL, remote))")
+    string(FIND "${juice_agent}" "${direct_pair}" direct_pair_offset)
+    if (direct_pair_offset EQUAL -1)
+        message(FATAL_ERROR "Pinned libjuice candidate pairing changed")
+    endif()
+    string(REPLACE "${direct_pair}"
+        [=[if (strncmp(agent->local.ice_ufrag, "nwRelayOnly", 11) != 0 && agent_add_candidate_pair(agent, NULL, remote))]=]
+        juice_agent "${juice_agent}")
+    file(CONFIGURE OUTPUT "${noobwarrior_voice_juice_generated_dir}/agent.c"
+        CONTENT "@juice_agent@" @ONLY)
+
     add_library(noobwarrior_voice_juice STATIC
         ${noobwarrior_libjuice_SOURCE_DIR}/src/addr.c
-        ${noobwarrior_libjuice_SOURCE_DIR}/src/agent.c
+        ${noobwarrior_voice_juice_generated_dir}/agent.c
         ${noobwarrior_libjuice_SOURCE_DIR}/src/base64.c
         ${noobwarrior_libjuice_SOURCE_DIR}/src/conn.c
         ${noobwarrior_libjuice_SOURCE_DIR}/src/conn_mux.c
@@ -513,6 +528,10 @@ target_sources(NoobWarrior.Core PRIVATE
     Source/HttpServer/Emulator/TelemetryHandler.cpp
     Source/HttpServer/Emulator/GuacBundlesStudioHandler.cpp
     Source/HttpServer/Emulator/UserModerationHandler.cpp
+    Source/Net/LanDiscovery.cpp
+    Source/Net/StunTurnServer.cpp
+    Source/Net/PeerTunnelHost.cpp
+    Source/Net/PeerTunnelClient.cpp
     Source/HttpServer/Emulator/VoiceChatHandler.cpp
     Source/HttpServer/Emulator/SignalRCoreHandler.cpp
     Source/HttpServer/Emulator/LegacySignalRHandler.cpp
@@ -608,8 +627,10 @@ target_link_libraries(NoobWarrior.Core PUBLIC
     pugixml-static
 )
 if (TARGET NoobWarrior.VoiceSfu)
+    target_sources(NoobWarrior.Core PRIVATE Source/Net/TunnelBridge.cpp)
     target_link_libraries(NoobWarrior.Core PRIVATE
         noobwarrior_voice_juice
+        LibDataChannel::LibDataChannelStatic
         NoobWarrior.VoiceSfu
         $<$<PLATFORM_ID:Windows>:iphlpapi>)
     target_compile_definitions(NoobWarrior.Core PRIVATE

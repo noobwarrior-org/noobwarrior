@@ -745,7 +745,7 @@ void AssetHandler::OnRequest(evhttp_request *req, void *userdata) {
 
     // Pre-463 RCCService loads places from /asset/?id= directly instead of PlaceFetchUrl,
     // so serve the prepared place with the server console script while it is still booting.
-    if (!bypassForMaterial && ver == 0 && IsLoopbackOrEmpty(peer_address ? peer_address : "")
+    if (!bypassForMaterial && ver == 0 && mServerEmulator->IsTrustedLoopback(req)
         && HasPendingLegacyRccLoad(mServerEmulator, id)) {
         const std::filesystem::path rccPlace = mCore->GetRccServerPlacePath(id);
         std::error_code ec;

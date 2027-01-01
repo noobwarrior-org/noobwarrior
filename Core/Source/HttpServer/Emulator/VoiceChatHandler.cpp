@@ -41,7 +41,7 @@
 
 #include <NoobWarrior/HttpServer/Emulator/VoiceChatHandler.h>
 #include <NoobWarrior/EmuDb/EmuDbManager.h>
-#include <NoobWarrior/HttpServer/Emulator/AuthUtil.h>
+#include <NoobWarrior/Net/StunTurnServer.h>
 #include <NoobWarrior/HttpServer/Emulator/ServerEmulator.h>
 #include <NoobWarrior/Log.h>
 #include <NoobWarrior/NoobWarrior.h>
@@ -269,15 +269,8 @@ void LogTurnRelay(juice_log_level_t level, const char *message) {
 #endif
 }
 
-struct VoiceChatHandler::TurnRelayState {
-#if defined(NOOBWARRIOR_VOICE_TURN_RELAY)
-    juice_server_t *Server {nullptr};
-    std::string BindHost;
-    std::string AdvertisedHost;
-    uint16_t Port {3478};
-    uint16_t RelayPortBegin {49160};
-    uint16_t RelayPortEnd {49200};
-#endif
+struct VoiceChatHandler::TurnRelayState : StunTurnServer::Config {
+    StunTurnServer Server;
 };
 
 VoiceChatHandler::VoiceChatHandler(ServerEmulator *emulator) :
@@ -290,7 +283,7 @@ VoiceChatHandler::~VoiceChatHandler() {
 
 bool VoiceChatHandler::StartTurnRelay() {
 #if defined(NOOBWARRIOR_VOICE_TURN_RELAY)
-    if (mTurnRelay->Server)
+    if (mTurnRelay->Server.IsRunning())
         return true;
 
     Registry *registry = mEmulator && mEmulator->GetCore()
@@ -326,29 +319,10 @@ bool VoiceChatHandler::StartTurnRelay() {
         mTurnRelay->RelayPortEnd = 49200;
     }
 
-    // Preserve the validated LAN fallback for older LocalRCC builds. Do not
-    // expose that source-known credential on a publicly advertised relay;
-    // current LocalRCC obtains a random, expiring credential per request.
-    juice_server_credentials_t credentials {};
-    credentials.username = "local-turn";
-    credentials.password = "local-pass";
-    credentials.allocations_quota = 8;
-    const bool isPublicRelay =
-        mTurnRelay->AdvertisedHost != mTurnRelay->BindHost;
-
-    juice_server_config_t config {};
-    config.credentials = isPublicRelay ? nullptr : &credentials;
-    config.credentials_count = isPublicRelay ? 0 : 1;
-    config.max_allocations = configuredInt(
-        "emu.voice_turn.max_allocations", 64, 8, 1024);
-    config.max_peers = 64;
-    config.bind_address = mTurnRelay->BindHost.c_str();
-    config.external_address = mTurnRelay->AdvertisedHost.c_str();
-    config.port = mTurnRelay->Port;
-    config.relay_port_range_begin = mTurnRelay->RelayPortBegin;
-    config.relay_port_range_end = mTurnRelay->RelayPortEnd;
-    config.realm = "noobWarrior local voice";
-
+    mTurnRelay->AllowLegacyLanCreds = true;
+    mTurnRelay->InstallDefaultLogger = false;
+    mTurnRelay->Realm = "noobWarrior local voice";
+    mTurnRelay->MaxAllocations = configuredInt("emu.voice_turn.max_allocations", 64, 8, 1024);
     juice_set_log_handler(&LogTurnRelay);
     const bool verboseTransportLogging = registry != nullptr &&
         registry->GetKeyValue<bool>("debug.log_voice_transport").value_or(false);
@@ -356,8 +330,7 @@ bool VoiceChatHandler::StartTurnRelay() {
     // Keep DEBUG enabled so one-time lifecycle diagnostics remain visible. The log
     // callback filters only known packet-frequency messages unless explicitly enabled.
     juice_set_log_level(JUICE_LOG_LEVEL_DEBUG);
-    mTurnRelay->Server = juice_server_create(&config);
-    if (!mTurnRelay->Server) {
+    if (!mTurnRelay->Server.Start(*mTurnRelay)) {
         mCore->Out("VoiceTurnRelay", "Failed to start TURN relay on {}:{}",
             mTurnRelay->BindHost, mTurnRelay->Port);
         return false;
@@ -365,7 +338,7 @@ bool VoiceChatHandler::StartTurnRelay() {
 
     mCore->Out("VoiceTurnRelay",
         "Started TURN relay bind={}:{} advertised={}:{} relayPorts={}-{}",
-        mTurnRelay->BindHost, juice_server_get_port(mTurnRelay->Server),
+        mTurnRelay->BindHost, mTurnRelay->Server.GetStats().Port,
         mTurnRelay->AdvertisedHost, mTurnRelay->Port,
         mTurnRelay->RelayPortBegin, mTurnRelay->RelayPortEnd);
     return true;
@@ -376,17 +349,19 @@ bool VoiceChatHandler::StartTurnRelay() {
 
 void VoiceChatHandler::StopTurnRelay() {
 #if defined(NOOBWARRIOR_VOICE_TURN_RELAY)
-    if (!mTurnRelay || !mTurnRelay->Server)
+    if (!mTurnRelay || !mTurnRelay->Server.IsRunning())
         return;
 
-    juice_server_destroy(mTurnRelay->Server);
-    mTurnRelay->Server = nullptr;
+    mTurnRelay->Server.Stop();
     mCore->Out("VoiceTurnRelay", "Stopped TURN relay");
 #endif
 }
 
 std::optional<nlohmann::json> VoiceChatHandler::IssueTurnCredentials() {
 #if defined(NOOBWARRIOR_VOICE_TURN_RELAY)
+    nlohmann::json masterCredentials;
+    if (mEmulator && mEmulator->GetPeerTunnelHost()->GetVoiceCredentials(masterCredentials))
+        return masterCredentials;
     if (!StartTurnRelay())
         return std::nullopt;
 
@@ -398,27 +373,10 @@ std::optional<nlohmann::json> VoiceChatHandler::IssueTurnCredentials() {
             "emu.voice_turn.credential_ttl_seconds").value_or(3600)
             : 3600,
         300, 86400);
-    const std::string username = "nw-" + AuthUtil::RandomHex(8);
-    const std::string password = AuthUtil::RandomHex(32);
-    if (username.size() <= 3 || password.empty())
+    auto credentials = mTurnRelay->Server.IssueCredentials(ttlSeconds);
+    if (!credentials)
         return std::nullopt;
-
-    juice_server_credentials_t credentials {};
-    credentials.username = username.c_str();
-    credentials.password = password.c_str();
-    credentials.allocations_quota = 4;
-    const int credentialResult = juice_server_add_credentials(
-        mTurnRelay->Server, &credentials,
-        static_cast<unsigned long>(ttlSeconds) * 1000UL);
-    if (credentialResult != JUICE_ERR_SUCCESS) {
-        mCore->Out("VoiceTurnRelay",
-            "Could not add short-lived TURN credentials result={}",
-            credentialResult);
-        return std::nullopt;
-    }
-
-    const std::string publicTurnUri = "turn:" + mTurnRelay->AdvertisedHost +
-        ":" + std::to_string(mTurnRelay->Port) + "?transport=udp";
+    const auto &publicTurnUri = credentials->IceUris.back();
     nlohmann::json turnUris = nlohmann::json::array({publicTurnUri});
     if (mTurnRelay->BindHost != mTurnRelay->AdvertisedHost) {
         // LAN clients can use this candidate when the router does not
@@ -428,8 +386,8 @@ std::optional<nlohmann::json> VoiceChatHandler::IssueTurnCredentials() {
             std::to_string(mTurnRelay->Port) + "?transport=udp");
     }
     nlohmann::json response = {
-        {"username", username},
-        {"password", password},
+        {"username", credentials->Username},
+        {"password", credentials->Password},
         {"ttl", ttlSeconds},
         {"uris", std::move(turnUris)},
     };
@@ -468,13 +426,7 @@ void VoiceChatHandler::OnRequest(evhttp_request *req, void *userdata) {
 
     if (path == "/emu/v1/voice/turn-auth") {
 #if defined(NOOBWARRIOR_VOICE_TURN_RELAY)
-        const char *peer = nullptr;
-        uint16_t peerPort = 0;
-        evhttp_connection *connection = evhttp_request_get_connection(req);
-        if (connection != nullptr)
-            evhttp_connection_get_peer(connection, &peer, &peerPort);
-        if (method != EVHTTP_REQ_GET || peer == nullptr ||
-            !IsLoopbackOrEmpty(peer)) {
+        if (method != EVHTTP_REQ_GET || !mEmulator->IsTrustedLoopback(req)) {
             evhttp_send_error(req, HTTP_FORBIDDEN, nullptr);
             return;
         }
@@ -494,7 +446,7 @@ void VoiceChatHandler::OnRequest(evhttp_request *req, void *userdata) {
     if (path.starts_with("/v4/turn/all-regions")) {
         nlohmann::json servers = nlohmann::json::array();
 #if defined(NOOBWARRIOR_VOICE_TURN_RELAY)
-        if (mTurnRelay->Server) {
+        if (mTurnRelay->Server.IsRunning()) {
             servers.push_back({{"dataCenterId", 1},
                                {"dataCenterPop", "local"},
                                {"uri", mTurnRelay->AdvertisedHost + ":" + std::to_string(mTurnRelay->Port)}});

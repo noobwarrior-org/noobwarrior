@@ -32,6 +32,8 @@ namespace NoobWarrior {
 // Servers/Games/Profile/Workshop child under it; the window keeps one page per kind.
 enum class OnlineNodeKind {
     None,
+    Friends,
+    Lan,
     Favorites,
     Recents,
     MasterRoot,

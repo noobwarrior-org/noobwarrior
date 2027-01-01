@@ -24,6 +24,7 @@
 #include <cpr/cpr.h>
 
 #include "ServerListWidget.h"
+#include "ServerHistory.h"
 #include "../Style/FluentIcon.h"
 #include "MasterServerStore.h"
 #include "../Application.h"
@@ -173,7 +174,7 @@ void ServerListWidget::Refresh() {
     std::string url = MasterServerStore::NormalizeUrl(mMasterUrl).toStdString() + "/v1/servers";
     QPointer<ServerListWidget> self(this);
 
-    std::thread([url = std::move(url), self]() {
+    std::thread([url = std::move(url), self, master = mMasterUrl]() {
         std::vector<GameServerInfo> servers;
         QString error;
 
@@ -191,6 +192,8 @@ void ServerListWidget::Refresh() {
             } else {
                 for (const auto &srv : list) {
                     GameServerInfo info {};
+                    if (srv.value("Transport", "") == "tunnel" && srv.contains("RoomId"))
+                        info.RoomLink = ServerHistory::Link(master, QString::fromStdString(srv.value("RoomId", "")));
                     info.EmulatorIp = QString::fromStdString(srv.value("EmulatorIp", std::string{}));
                     info.EmulatorPort = srv.value("EmulatorPort", 53640);
                     info.EmulatorName = QString::fromStdString(srv.value("EmulatorName", std::string{}));
@@ -213,6 +216,10 @@ void ServerListWidget::Refresh() {
                 // Several game servers usually share one emulator; probe each host once.
                 std::map<std::pair<QString, int>, EmulatorProbe> probes;
                 for (GameServerInfo &info : servers) {
+                    if (!info.RoomLink.isEmpty()) {
+                        info.Reachable = true;
+                        continue;
+                    }
                     auto key = std::make_pair(info.EmulatorIp, info.EmulatorPort);
                     auto it = probes.find(key);
                     if (it == probes.end())
@@ -266,8 +273,12 @@ void ServerListWidget::Populate(const std::vector<GameServerInfo> &servers) {
         if (info.PingMs < 0)
             pingItem->setToolTip("The emulator did not answer a probe. It may be behind a firewall.");
 
-        auto *serverItem = new QStandardItem(info.EmulatorName);
-        serverItem->setToolTip(QString("%1:%2").arg(info.EmulatorIp).arg(info.EmulatorPort));
+        auto *serverItem = new QStandardItem(info.RoomLink.isEmpty() ? info.EmulatorName : info.EmulatorName + "  [Tunnel]");
+        if (!info.RoomLink.isEmpty()) {
+            pingItem->setToolTip("The route is selected when you join.");
+            serverItem->setToolTip(info.RoomLink);
+        } else
+            serverItem->setToolTip(QString("%1:%2").arg(info.EmulatorIp).arg(info.EmulatorPort));
 
         QString gameName = info.PlaceName.isEmpty()
             ? QString("Place %1").arg(info.PlaceId)
@@ -328,6 +339,8 @@ void ServerListWidget::OnDoubleClicked(const QModelIndex &index) {
         return;
     }
 
+    if (!info.RoomLink.isEmpty())
+        return gApp->HandleLaunchUrl(info.RoomLink);
     if (info.EmulatorIp.isEmpty())
         return;
 
@@ -349,8 +362,16 @@ void ServerListWidget::OnContextMenu(const QPoint &pos) {
     const GameServerInfo info = mServers[serverIndex];
 
     QMenu menu(this);
+    const auto target = info.RoomLink.isEmpty() ? info.EmulatorIp + ":" + QString::number(info.EmulatorPort)
+                                                 : info.RoomLink;
+    auto *favorite = menu.addAction(ServerHistory::Favorite(target) ? "Remove from Favorites" : "Add to Favorites");
+    connect(favorite, &QAction::triggered, this, [target, info] {
+        ServerHistory::Toggle(target, info.EmulatorName);
+    });
     QAction *join = menu.addAction(FluentIcon("games"), "Join Server");
     connect(join, &QAction::triggered, this, [info]() {
+        if (!info.RoomLink.isEmpty())
+            return gApp->HandleLaunchUrl(info.RoomLink);
         if (info.EmulatorIp.isEmpty())
             return;
         gApp->ConnectToServer(info.EmulatorIp.toStdString(), static_cast<uint16_t>(info.EmulatorPort));

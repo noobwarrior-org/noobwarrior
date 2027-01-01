@@ -24,6 +24,7 @@
 // Description: Stands in for the window of a game server started headless: its details, players,
 //              output and a command bar that runs Luau on it.
 #pragma once
+#include <QLabel>
 #include <NoobWarrior/HttpServer/Emulator/ServerConsole.h>
 
 #include <QElapsedTimer>
@@ -93,6 +94,11 @@ private:
     QLineEdit *mUptimeField;
     QTreeWidget *mVariables;
     QPushButton *mStopButton;
+    QWidget *mInvite;
+    QLineEdit *mCode;
+    QLabel *mHealth;
+    QString mInviteLink;
+    QTreeWidget *mConnections;
     QTreeWidget *mPlayers;
     QPushButton *mKickButton;
     QPlainTextEdit *mOutput;

@@ -77,7 +77,10 @@ private:
 
     QLineEdit* mPortInput;
     QComboBox* mMasterServerBox;
-    QCheckBox* mPublicInput;
+    QComboBox *mConnectivity;
+    QComboBox *mVisibility;
+    bool mRequiresAccount{false};
+    bool mVoiceEnabled{false};
     QLabel* mPublicHintLabel;
     QPushButton* mMasterSignInButton;
 

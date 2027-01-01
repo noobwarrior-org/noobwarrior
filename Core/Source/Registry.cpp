@@ -356,6 +356,11 @@ RegistryResponse Registry::Open() {
     SetKeyValueIfNotSet("emu.public_url", "");
     SetKeyComment("emu.public_url", "The public URL that master servers and remote clients should use to reach this server emulator's web/API server, e.g. https://emu.example.com (useful behind a reverse proxy or Cloudflare Tunnel). Leave empty to advertise your detected IP and emu.https_port.");
 
+    SetKeyValueIfNotSet<std::string>("emu.hosting.connectivity", "auto");
+    SetKeyComment("emu.hosting.connectivity", "Use auto, tunnel (master required), or direct (LAN or forwarded ports).");
+    SetKeyValueIfNotSet<std::string>("emu.hosting.visibility", "friends");
+    SetKeyComment("emu.hosting.visibility", "Room access: private (code), friends or public.");
+
     SetKeyValueIfNotSet<int>("emu.voice_turn.port", 3478);
     SetKeyComment("emu.voice_turn.port", "The public and local UDP port used by the built-in voice TURN relay. Forward this UDP port from your router to the host.");
 

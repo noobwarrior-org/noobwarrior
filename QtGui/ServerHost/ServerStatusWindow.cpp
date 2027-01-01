@@ -35,6 +35,8 @@
 #include <QElapsedTimer>
 #include <QFontDatabase>
 #include <QGridLayout>
+#include <QClipboard>
+#include <QApplication>
 #include <QHBoxLayout>
 #include <QHeaderView>
 #include <QKeyEvent>
@@ -143,6 +145,23 @@ QWidget *ServerStatusWindow::CreateMainTab() {
     grid->setColumnStretch(4, 1);
     layout->addLayout(grid);
 
+    mInvite = new QWidget();
+    auto *row = new QHBoxLayout(mInvite);
+    row->setContentsMargins(0, 0, 0, 0);
+    mCode = ReadOnlyField();
+    auto *copyCode = new QPushButton("Copy Code");
+    auto *copyLink = new QPushButton("Copy Invite Link");
+    mHealth = new QLabel();
+    row->addWidget(new QLabel("Join Code"));
+    row->addWidget(mCode);
+    row->addWidget(copyCode);
+    row->addWidget(copyLink);
+    row->addWidget(mHealth);
+    layout->addWidget(mInvite);
+    mInvite->hide();
+    connect(copyCode, &QPushButton::clicked, this, [this] { QApplication::clipboard()->setText(mCode->text()); });
+    connect(copyLink, &QPushButton::clicked, this, [this] { QApplication::clipboard()->setText(mInviteLink); });
+
     mVariables = new QTreeWidget();
     mVariables->setHeaderLabels({"Variable", "Value"});
     mVariables->setRootIsDecorated(false);
@@ -172,6 +191,11 @@ QWidget *ServerStatusWindow::CreatePlayersTab() {
     mPlayers->setHeaderLabels({"Name", "User ID"});
     mPlayers->setRootIsDecorated(false);
     layout->addWidget(mPlayers, 1);
+    mConnections = new QTreeWidget();
+    mConnections->setHeaderLabels({"Peer", "Connection", "RTT", "Bytes in", "Bytes out"});
+    mConnections->setRootIsDecorated(false);
+    mConnections->hide();
+    layout->addWidget(mConnections);
 
     mKickButton = new QPushButton("Kick");
     mKickButton->setEnabled(false);
@@ -299,6 +323,26 @@ void ServerStatusWindow::Refresh() {
         : QString::number(session->Players.size()));
     mUptimeField->setText(mSawProcess && !mStopped ? FormatUptime(now - mProcessStartedAt) : FormatUptime(0));
 
+    auto *host = emu->GetPeerTunnelHost();
+    auto room = host->GetRoomInfo();
+    const bool matches = room && room->PlaceId == session->PlaceId && room->LocalUdpPort == session->Port;
+    if (matches && mStopped)
+        host->StopRoom();
+    mInvite->setVisible(matches && !mStopped);
+    mConnections->setVisible(matches && !mStopped);
+    if (matches && !mStopped) {
+        mCode->setText(QString::fromStdString(room->JoinCode));
+        mInviteLink = QString::fromStdString(room->InviteUrl);
+        const auto peers = host->GetConnectedPeers();
+        mHealth->setText(QString("Ready · %1 peers").arg(peers.size()));
+        mConnections->clear();
+        for (const auto &peer : peers) {
+            const auto name = peer.JoinerIdentity.empty() ? "Guest" : QString::fromStdString(peer.JoinerIdentity);
+            mConnections->addTopLevelItem(new QTreeWidgetItem({name, peer.Relayed ? "Relayed" : "P2P",
+                QString("%1 ms").arg(peer.RttMs), QString::number(peer.BytesIn), QString::number(peer.BytesOut)}));
+        }
+    }
+
     SetVariable(RowServerName, placeName);
     SetVariable(RowPlaceId, QString::number(session->PlaceId));
     SetVariable(RowUniverseId, QString::number(mUniverseId));
@@ -415,6 +459,8 @@ void ServerStatusWindow::TerminateNow() {
     mStopping = false;
     ServerEmulator *emu = mCore->GetServerEmulator();
     if (mPid.has_value() && emu != nullptr && emu->StopGameServer(*mPid)) {
+        if (!mInvite->isHidden())
+            emu->GetPeerTunnelHost()->StopRoom();
         Refresh();
         if (mCloseWhenStopped)
             QTimer::singleShot(0, this, &QWidget::close);
@@ -448,7 +494,10 @@ bool ServerStatusWindow::StopServer() {
         }
     }
     mStopping = false;
-    return emu->StopGameServer(*mPid);
+    const bool stopped = emu->StopGameServer(*mPid);
+    if (stopped && !mInvite->isHidden())
+        emu->GetPeerTunnelHost()->StopRoom();
+    return stopped;
 }
 
 void ServerStatusWindow::closeEvent(QCloseEvent *event) {

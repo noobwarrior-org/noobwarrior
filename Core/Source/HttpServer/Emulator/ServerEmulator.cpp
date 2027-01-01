@@ -205,6 +205,8 @@ ServerEmulator::ServerEmulator(Core *core) : HttpServer(core, "ServerEmulator"),
 }
 
 ServerEmulator::~ServerEmulator() {
+    mTunnelClient.Disconnect();
+    mTunnelHost.StopRoom();
     if (mVolunteerManager)
         mVolunteerManager->Stop();
     StopAnnouncer();
@@ -590,6 +592,9 @@ int ServerEmulator::Start(uint16_t port) {
 }
 
 int ServerEmulator::Stop() {
+    mTunnelClient.Disconnect();
+    mTunnelHost.StopRoom();
+
     // Must pause the proxy pools before HttpServer::Stop frees the evhttp, so no in-flight proxy
     // fetch/forward replies to a freed connection.
     if (mVolunteerManager)
@@ -616,7 +621,38 @@ void ServerEmulator::RemoveProxyLayer(const std::string &host, uint16_t port) {
     mEmulatorProxy.RemoveLayer(host, port);
 }
 
-void ServerEmulator::ClearProxyLayers() {
+void ServerEmulator::RegisterTunneledPeerPort(uint16_t port) {
+    const auto now = std::chrono::steady_clock::now();
+    std::erase_if(mTunnelPorts, [now](const auto &entry) { return entry.second <= now; });
+    mTunnelPorts[port] = std::chrono::steady_clock::time_point::max();
+}
+
+void ServerEmulator::UnregisterTunneledPeerPort(uint16_t port) {
+    // Keep a brief grace window in case an evhttp request on the just-closed loopback socket
+    // is still queued on the event loop, without holding ephemeral ports long enough to collide
+    // with reused OS ports.
+    mTunnelPorts[port] = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+}
+
+bool ServerEmulator::IsTrustedLoopback(evhttp_request *req) const {
+    auto *connection = evhttp_request_get_connection(req);
+    if (!connection)
+        return false;
+    const char *address = nullptr;
+    uint16_t port{};
+    evhttp_connection_get_peer(connection, &address, &port);
+    auto found = mTunnelPorts.find(port);
+    return address && *address && IsLoopbackOrEmpty(address) &&
+        (found == mTunnelPorts.end() || found->second <= std::chrono::steady_clock::now());
+}
+
+std::optional<uint16_t> ServerEmulator::GetActiveTunnelUdpPort(uint16_t tcpPort) const {
+    return mTunnelClient.UdpPort(tcpPort);
+}
+
+void ServerEmulator::ClearProxyLayers(bool preserveTunnel) {
+    if (!preserveTunnel)
+        mTunnelClient.Disconnect();
     mEmulatorProxy.ClearLayers();
     // The joined place belongs to the join those layers represented, so it dies with them.
     SetJoinedPlaceId(std::nullopt);
@@ -642,6 +678,9 @@ std::vector<std::pair<std::string, uint16_t>> ServerEmulator::GetProxyLayers() c
 bool ServerEmulator::TryProxyRequest(evhttp_request *req, std::function<void(evhttp_request *)> localFallback,
                                      EmulatorProxy::ResponseTransform responseTransform,
                                      EmulatorProxy::LayerPolicy layerPolicy) {
+    // An inbound peer must not borrow this machine's session with another host.
+    if (!IsTrustedLoopback(req))
+        return false;
     return mEmulatorProxy.TryProxy(req, std::move(localFallback),
                                    std::move(responseTransform), layerPolicy);
 }
@@ -795,12 +834,7 @@ int ServerEmulator::GetCurrentLaunchEra() const {
 }
 
 std::optional<AuthUtil::SessionUser> ServerEmulator::ResolveJoiningUser(evhttp_request *req) {
-    const char *peer = "";
-    uint16_t peerPort = 0;
-    if (evhttp_connection *conn = evhttp_request_get_connection(req))
-        evhttp_connection_get_peer(conn, &peer, &peerPort);
-    
-    if (IsLoopbackOrEmpty(peer ? peer : "")) {
+    if (IsTrustedLoopback(req)) {
         if (auto launchUser = GetCurrentLaunchUser())
             return launchUser;
     }

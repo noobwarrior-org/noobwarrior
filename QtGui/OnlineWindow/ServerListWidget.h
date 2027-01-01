@@ -33,6 +33,7 @@
 
 namespace NoobWarrior {
 struct GameServerInfo {
+    QString RoomLink;
     QString EmulatorIp;
     int     EmulatorPort { 0 };   // the emulator's HTTPS port, which is what we connect to
     QString EmulatorName;

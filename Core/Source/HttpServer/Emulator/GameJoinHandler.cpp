@@ -259,46 +259,33 @@ void GameJoinHandler::OnRequest(evhttp_request *req, void *userdata) {
             "Max-Age=2592000; Secure; HttpOnly; SameSite=None");
     }
 
-    if (HandleRemoteJoin(req))
+    if (mEmu->IsTrustedLoopback(req) && !mEmu->GetActiveTunnelUdpPort() && HandleRemoteJoin(req))
         return;
 
     // When joining a remote host, the host's emulator authors the join script (only it knows the real
     // game server address/port/place). But the joining PLAYER's identity (name, id) lives only on
     // this client, so we overlay it onto the host's join script before handing it back. The player's
     // avatar is a separate, purely-local concern (see AvatarFetchHandler).
-    auto mergeIdentity = [this](std::vector<unsigned char> body) -> std::vector<unsigned char> {
-        try {
-            nlohmann::json j = nlohmann::json::parse(body);
-            // Never overwrite an identity the host already authenticated (a real ticket, not the "1"
-            // placeholder). The host is authoritative there, whatever our local auth setting is.
-            std::string ticket = j.contains("authenticationTicket") && j["authenticationTicket"].is_string()
-                ? j["authenticationTicket"].get<std::string>() : "";
-            bool hostAuthenticated = !ticket.empty() && ticket != "1";
-            if (!hostAuthenticated && j.contains("joinScript") && j["joinScript"].is_object()) {
-                ApplyLocalIdentity(j["joinScript"]);
-                std::string merged = j.dump();
-                return std::vector<unsigned char>(merged.begin(), merged.end());
-            }
-        } catch (const nlohmann::json::exception &e) {
-            mCore->Out("GameJoinHandler", "Couldn't merge local identity into proxied join script: {}", e.what());
-        }
-        return body; // not JSON / no joinScript / host-authenticated -> forward untouched
-    };
-
-    // Under auth the remote host authors the authoritative identity and mints the ticket, so we must
-    // forward its join script untouched. Only overlay our local identity when auth is off.
     Registry *reg = mEmu->GetCore()->GetRegistry();
-    bool authEnabled = reg != nullptr && reg->GetKeyValue<bool>("emu.auth.enabled").value_or(false);
+    const bool authEnabled = reg && reg->GetKeyValue<bool>("emu.auth.enabled").value_or(false);
+    auto transform = [this, authEnabled](std::vector<unsigned char> body) {
+        auto response = nlohmann::json::parse(body, nullptr, false);
+        if (!response.is_object() || !response.contains("joinScript") || !response["joinScript"].is_object())
+            return body;
 
-    if (authEnabled) {
-        if (mEmu->TryProxyRequest(req, [this](evhttp_request *r) { HandleLocally(r); })) {
-            mCore->Out("GameJoinHandler", "Proxying join-game to joined remote emulator (host-authenticated)");
-            return;
-        }
-    } else if (mEmu->TryProxyRequest(req, [this](evhttp_request *r) { HandleLocally(r); }, mergeIdentity)) {
-        mCore->Out("GameJoinHandler", "Proxying join-game to joined remote emulator (with local identity)");
+        auto &script = response["joinScript"];
+        const auto ticket = response.find("authenticationTicket");
+        const bool hostAuthenticated = ticket != response.end() && ticket->is_string() && *ticket != "" && *ticket != "1";
+        if (!authEnabled && !hostAuthenticated)
+            ApplyLocalIdentity(script);
+        if (auto port = mEmu->GetActiveTunnelUdpPort())
+            RewriteTunnelAddress(script, *port);
+
+        const std::string encoded = response.dump();
+        return std::vector<unsigned char>(encoded.begin(), encoded.end());
+    };
+    if (mEmu->TryProxyRequest(req, [this](evhttp_request *r) { HandleLocally(r); }, transform))
         return;
-    }
     HandleLocally(req);
 }
 
@@ -446,7 +433,7 @@ void GameJoinHandler::HandleLocally(evhttp_request *req) {
     if (!chosen->Ip.empty()) address = chosen->Ip;
     port = *chosen->Port;
     if (placeId == 0 && chosen->PlaceId.has_value()) placeId = chosen->PlaceId.value();
-    if (!IsLoopbackOrEmpty(peer_address)) {
+    if (!mEmu->IsTrustedLoopback(req)) {
         std::string advertised = mEmu->ResolveAdvertisedAddress(localAddr);
         if (!advertised.empty()) address = advertised;
     }

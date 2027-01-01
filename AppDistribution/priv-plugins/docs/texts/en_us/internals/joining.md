@@ -16,6 +16,14 @@ noobwarrior://join?v=2&host=play.example.com&port=53640&place=1818&ticket=6d81..
 
 Who joins is decided by the ticket or by signing in, so a link holds no name or user id. Older links with a JSON `descriptor` still open, but the app takes only the emulator and the place from them and ignores the player id and name they carry, since anybody could edit those.
 
+## Room links (v3)
+```
+noobwarrior://join?v=3&master=https%3A%2F%2Fplay.example.org&code=NW-K7P4-M9X2
+noobwarrior://join?v=3&master=https%3A%2F%2Fplay.example.org&room=<32-hex-id>
+```
+
+Version 3 links join a NAT-traversed room hosted through a master server (`code` for private/shared invites, `room` for public or friends-only rooms). `Application::JoinRoom` connects `PeerTunnelClient` through `master`, binds local loopback TCP/UDP bridges, and then hands off to the normal `ConnectToServer` flow. See [Peer tunnels and NAT traversal](/internals/peer-tunnels).
+
 # Launch tickets
 Buttons post to `/play` (`http-base/src/play.lhp`). A server card's Join button also posts `server`, which goes into the link. For a signed-in player on an emulator with `emu.auth.enabled`, it asks for a ticket with `emu:MintLaunchTicket(userId, placeId)`, then sends the browser to the link. Only a POST makes a ticket, and the login cookie is `SameSite=Lax`, so a button on another site can't make one for a visitor. A GET to `/play` shows the button instead.
 

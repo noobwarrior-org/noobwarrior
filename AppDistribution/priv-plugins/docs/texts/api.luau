@@ -62,7 +62,7 @@ return {
                 Children = pages("luau/classes", {
                     "CommandContext", "Console", "EmuDb", "EmuDbManager", "HttpRequest", "HttpServer",
                     "NetClient", "Plugin", "Script", "ServerEmulator", "ShellSession", "Signal", "SignalListener", "SqlDb",
-                    "VirtualFileSystem"
+                    "StunTurnServer", "VirtualFileSystem"
                 })
             },
             {

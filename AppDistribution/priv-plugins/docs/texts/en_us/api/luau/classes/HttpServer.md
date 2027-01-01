@@ -24,7 +24,21 @@ Starts serving plain HTTP on `port`, on every network interface. Returns 1 if it
 HttpServer:StartSecure(port: number): number
 ```
 
-Starts serving HTTPS on `port`, using the certificate and key in the `ssl` folder of the user's data directory (`cert.pem` and `key.pem`). Returns 1 if it started, 0 if it was already running, and a negative number if the certificate or key couldn't be loaded.
+Starts serving HTTPS on `port`, using the paths configured by [SetTlsCertificates](#settlscertificates) or falling back to `cert.pem` and `key.pem` in the `ssl` folder of the user's data directory. Returns 1 if it started, 0 if it was already running, and a negative number if the certificate or key couldn't be loaded or the port couldn't be bound.
+
+## SetTlsCertificates
+```luau
+HttpServer:SetTlsCertificates(certPath: string, keyPath: string): boolean
+```
+
+Overrides the PEM certificate chain (including intermediates) and matching private key used by [StartSecure](#startsecure). Pass empty strings for both to go back to the default emulator certificate. Must be called while HTTPS is stopped, and requires a privileged plugin. Returns `false` if HTTPS is already running or only one of the two paths is empty.
+
+## OnMaintenance
+```luau
+HttpServer:OnMaintenance(callback: () -> ())
+```
+
+Registers a periodic maintenance callback that runs on Core's event loop every five seconds until the plugin unloads. Used by the master server to sweep expired rooms, listings, and rate-limit buckets. Requires a privileged plugin.
 
 ## Stop
 ```luau

@@ -86,6 +86,8 @@ void ServerInformationSidebar::InitWidgets() {
 
     mJoinButton = new QPushButton(FluentIcon("games"), "Join", mDetails);
     connect(mJoinButton, &QPushButton::clicked, this, [this]() {
+        if (mHasCurrent && !mCurrent.RoomLink.isEmpty())
+            return gApp->HandleLaunchUrl(mCurrent.RoomLink);
         if (!mHasCurrent || mCurrent.EmulatorIp.isEmpty())
             return;
         gApp->ConnectToServer(mCurrent.EmulatorIp.toStdString(),
@@ -117,7 +119,7 @@ void ServerInformationSidebar::ShowServer(const GameServerInfo &server) {
         : server.PlaceName);
 
     mHostLabel->setText(server.EmulatorName);
-    mAddressLabel->setText(QString("%1:%2").arg(server.EmulatorIp).arg(server.EmulatorPort));
+    mAddressLabel->setText(!server.RoomLink.isEmpty() ? "Automatic (Tunnel)" : QString("%1:%2").arg(server.EmulatorIp).arg(server.EmulatorPort));
     mPlaceLabel->setText(QString::number(server.PlaceId));
 
     mPlayersLabel->setText(server.MaxPlayers > 0

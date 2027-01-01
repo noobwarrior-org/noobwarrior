@@ -42,6 +42,10 @@ static EngineSide ParseSide(const std::string &s) {
 }
 
 void ProcessPingHandler::OnRequest(evhttp_request *req, void *userdata) {
+    if (!mEmu->IsTrustedLoopback(req)) {
+        evhttp_send_error(req, HTTP_NOTFOUND, nullptr);
+        return;
+    }
     if (evhttp_request_get_command(req) != EVHTTP_REQ_POST) {
         evhttp_send_error(req, HTTP_BADMETHOD, "Request method needs to be POST");
         return;

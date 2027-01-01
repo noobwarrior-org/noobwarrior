@@ -59,6 +59,11 @@ return {
                 Title = "docs.server_guides.website",
                 Fallback = "Running your website",
                 File = "003-server-guides/006-website.md"
+            },
+            {
+                Title = "docs.server_guides.hosting_for_friends",
+                Fallback = "Hosting for friends",
+                File = "003-server-guides/007-hosting-for-friends.md"
             }
         }
     },

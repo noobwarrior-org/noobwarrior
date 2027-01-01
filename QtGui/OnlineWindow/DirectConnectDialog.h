@@ -32,10 +32,11 @@
 namespace NoobWarrior {
 class DirectConnectDialog : public QDialog {
 public:
-    DirectConnectDialog(QWidget *parent = nullptr);
+    DirectConnectDialog(QWidget *parent = nullptr, QString master = {});
 protected:
     void InitWidgets();
 private:
+    QString mMaster;
     QVBoxLayout* mLayout;
     QLineEdit* mIpInput;
     QDialogButtonBox* mButtonBox;

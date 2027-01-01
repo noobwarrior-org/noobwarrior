@@ -9,6 +9,11 @@
 reg.SetKeyValueIfNotSet("master.autostart", false)
 reg.SetKeyComment("master.autostart", "Set to true to automatically make the master server start listening on startup.")
 
+reg.SetKeyValueIfNotSet("master.ssl.cert", "")
+reg.SetKeyComment("master.ssl.cert", "PEM certificate chain for this master, including intermediates. Set master.ssl.key too.")
+reg.SetKeyValueIfNotSet("master.ssl.key", "")
+reg.SetKeyComment("master.ssl.key", "PEM private key matching master.ssl.cert. Leave both blank to use the emulator certificate.")
+
 reg.SetKeyValueIfNotSet("master.http_port", 80)
 reg.SetKeyComment("master.http_port", "Port the master server HTTP webserver binds to.")
 
@@ -227,6 +232,7 @@ _G.EMU_SERVERS = {}
 local EMU_SERVER_TIMEOUT = 30 -- seconds before a server we haven't heard from is swept
 
 function _G.MASTERSERVER_SWEEP_EMU_SERVERS()
+    if _G.TUNNEL then _G.TUNNEL.Sweep() end
     local now = os.time()
     for key, srv in pairs(_G.EMU_SERVERS) do
         if now - srv.LastSeen > EMU_SERVER_TIMEOUT then
@@ -503,7 +509,19 @@ end
 
 local http_base = require("plugin://http-base@noobwarrior.org/lua/base.lua")
 
+_G.TUNNEL = require("plugin://master-server@noobwarrior.org/lua/tunnel.lua")
 local sitemap = {
+    ["/room/:code"] = "/src/room.lhp",
+    ["/v1/tunnel/rooms/create"] = "/src/api/tunnel/room_create.lhp",
+    ["/v1/tunnel/rooms/close"] = "/src/api/tunnel/room_close.lhp",
+    ["/v1/tunnel/rooms/resolve"] = "/src/api/tunnel/room_resolve.lhp",
+    ["/v1/tunnel/host-poll"] = "/src/api/tunnel/host_poll.lhp",
+    ["/v1/admin/hosting"] = { Page = "/src/api/hosting_admin.lhp", Permission = "control_panel.execute" },
+    ["/v1/tunnel/visit"] = "/src/api/tunnel/visit.lhp",
+    ["/v1/tunnel/offer"] = "/src/api/tunnel/offer.lhp",
+    ["/v1/tunnel/answer"] = "/src/api/tunnel/answer.lhp",
+    ["/v1/tunnel/session"] = "/src/api/tunnel/session.lhp",
+
     ["/"] = "/src/index.lhp",
     ["/css/theme.css"] = "/src/theme_css.lhp",
     ["/master/icon"] = "/src/api/icon.lhp",
@@ -731,18 +749,48 @@ local sitemap = {
     ["/fed/v1/status-reply"] = "/src/api/fed/status_reply.lhp"
 }
 
+-- Polling traffic has its own budget so a busy room doesn't consume the sign-in allowance.
+local perMinute = {
+    ["/v1/login"] = 20,
+    ["/v1/create-account"] = 5,
+    ["/v1/emu-ping"] = 120,
+    ["/v1/tunnel/rooms/create"] = 12,
+    ["/v1/tunnel/rooms/resolve"] = 60,
+    ["/v1/tunnel/visit"] = 30,
+    ["/v1/tunnel/offer"] = 60,
+    ["/v1/tunnel/host-poll"] = 1200,
+    ["/v1/tunnel/session"] = 2400,
+    ["/v1/workshop/start-upload"] = 10,
+}
+local function ratePolicy(path)
+    if path:sub(1, 8) == "/fed/v1/" then return "federation", 300, 60 end
+    if path:sub(1, 6) == "/room/" then return "invite", 60, 60 end
+    if perMinute[path] then return path, perMinute[path], 60 end
+end
+
 master = http_base.CreateServer({
+    RatePolicy = ratePolicy,
+    ClientIp = _G.MASTERSERVER_CLIENT_IP,
     Name = "MasterServer",
     Sitemap = sitemap,
     OfflinePage = "/src/offline.lhp",
     Target = "master",
 })
+assert(master:SetTlsCertificates(reg.GetKeyValue("master.ssl.cert"), reg.GetKeyValue("master.ssl.key")),
+    "Set both master.ssl.cert and master.ssl.key or leave both blank.")
+master:OnMaintenance(function()
+    http_base.RateLimit.Sweep()
+    _G.MASTERSERVER_SWEEP_EMU_SERVERS()
+end)
 _G.MASTERSERVER_HTTP = master
 master:MountVolume("/", "/static") -- also mount our own static directory alongside the shared http server's
 if reg.GetKeyValue("master.autostart") then
     local http_port = reg.GetKeyValue("master.http_port") or 80
     local https_port = reg.GetKeyValue("master.https_port") or 443
     master:Start(http_port)
-    master:StartSecure(https_port)
+    if master:StartSecure(https_port) < 0 then
+        print("Could not start master HTTPS. Check the certificate, key and port.")
+        return
+    end
     print(string.format("Automatically started master server! HTTP server listening on port %d and HTTPS server listening on port %d", http_port, https_port))
 end

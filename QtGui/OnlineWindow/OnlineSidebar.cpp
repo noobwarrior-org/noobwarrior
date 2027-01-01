@@ -80,6 +80,7 @@ QStandardItem *OnlineSidebar::AppendMaster(const QString &url, const QString &na
     masterRow->appendRow(MakeItem("games", "Servers", OnlineNodeKind::Servers, url));
     masterRow->appendRow(MakeItem("games", "Games", OnlineNodeKind::Games, url));
     masterRow->appendRow(MakeItem("person_info", "Profile", OnlineNodeKind::Profile, url));
+    masterRow->appendRow(MakeItem("person_info", "Friends", OnlineNodeKind::Friends, url));
     masterRow->appendRow(MakeItem("box", "Workshop", OnlineNodeKind::Workshop, url));
 
     mModel->invisibleRootItem()->appendRow(masterRow);
@@ -95,7 +96,9 @@ void OnlineSidebar::Reload() {
     mModel->clear();
 
     mModel->invisibleRootItem()->appendRow(
-        MakeItem("home", "Favorites & LAN Servers", OnlineNodeKind::Favorites, QString()));
+        MakeItem("home", "Favorites", OnlineNodeKind::Favorites, QString()));
+    mModel->invisibleRootItem()->appendRow(
+        MakeItem("server", "LAN Servers", OnlineNodeKind::Lan, QString()));
     mModel->invisibleRootItem()->appendRow(
         MakeItem("history", "Recently Played Servers", OnlineNodeKind::Recents, QString()));
 

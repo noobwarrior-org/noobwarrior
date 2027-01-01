@@ -169,6 +169,14 @@ static int HttpServerAlpnSelectCb(SSL*, const unsigned char** out, unsigned char
     return SSL_TLSEXT_ERR_OK;
 }
 
+bool HttpServer::SetTlsCertificatePaths(std::filesystem::path certificate, std::filesystem::path key) {
+    if (mRunningSecure || certificate.empty() != key.empty())
+        return false;
+    mCertificatePath = std::move(certificate);
+    mPrivateKeyPath = std::move(key);
+    return true;
+}
+
 int HttpServer::StartSecure(uint16_t port) {
     if (mRunningSecure)
         return 0;
@@ -187,30 +195,20 @@ int HttpServer::StartSecure(uint16_t port) {
 
         SSL_CTX_set_alpn_select_cb(mSslCtx, HttpServerAlpnSelectCb, nullptr); // force HTTP/1.1 (evhttp can't do h2)
 
-        // mCore->Out(mLogName, "OpenSSL: Using passphrase \"noobwarrior\"");
-        // SSL_CTX_set_default_passwd_cb(mSslCtx, pem_passwd_cb);
-        // SSL_CTX_set_default_passwd_cb_userdata(mSslCtx, (void*)"farted");
-
-        std::filesystem::path certPath = mCore->GetUserDataDir() / NW_PATH_SSL / "cert.pem";
-        std::filesystem::path keyPath = mCore->GetUserDataDir() / NW_PATH_SSL / "key.pem";
-
-
-#if defined(_WIN32)
-        if (!SSL_CTX_use_certificate_file(mSslCtx, WideCharToUTF8((wchar_t*)certPath.c_str()).c_str(), SSL_FILETYPE_PEM)) {
-#else
-        if (!SSL_CTX_use_certificate_file(mSslCtx, certPath.c_str(), SSL_FILETYPE_PEM)) {
-#endif
-            mCore->Out(mLogName, "OpenSSL: Failed to use public key certificate \"cert.pem\"!");
+        const auto directory = mCore->GetUserDataDir() / NW_PATH_SSL;
+        const auto certPath = mCertificatePath.empty() ? directory / "cert.pem" : mCertificatePath;
+        const auto keyPath = mPrivateKeyPath.empty() ? directory / "key.pem" : mPrivateKeyPath;
+        const auto certificate = certPath.u8string();
+        const auto key = keyPath.u8string();
+        if (!SSL_CTX_use_certificate_chain_file(mSslCtx, reinterpret_cast<const char *>(certificate.c_str()))) {
+            mCore->Out(mLogName, "OpenSSL could not load the TLS certificate chain from {}", certPath.string());
             SSL_CTX_free(mSslCtx);
             mSslCtx = nullptr;
             return -2;
         }
-#if defined(_WIN32)
-        if (!SSL_CTX_use_PrivateKey_file(mSslCtx, WideCharToUTF8((wchar_t*)keyPath.c_str()).c_str(), SSL_FILETYPE_PEM)) {
-#else
-        if (!SSL_CTX_use_PrivateKey_file(mSslCtx, keyPath.c_str(), SSL_FILETYPE_PEM)) {
-#endif
-            mCore->Out(mLogName, "OpenSSL: Failed to use private key \"key.pem\"! Maybe the passphrase is incorrect?");
+        if (!SSL_CTX_use_PrivateKey_file(mSslCtx, reinterpret_cast<const char *>(key.c_str()), SSL_FILETYPE_PEM) ||
+            !SSL_CTX_check_private_key(mSslCtx)) {
+            mCore->Out(mLogName, "OpenSSL could not load a matching TLS key from {}", keyPath.string());
             SSL_CTX_free(mSslCtx);
             mSslCtx = nullptr;
             return -3;
@@ -220,7 +218,14 @@ int HttpServer::StartSecure(uint16_t port) {
     mServerSecure = evhttp_new(mCore->GetEventBase());
     evhttp_set_allowed_methods(mServerSecure, EVHTTP_REQ_GET | EVHTTP_REQ_POST | EVHTTP_REQ_HEAD |
         EVHTTP_REQ_PUT | EVHTTP_REQ_DELETE | EVHTTP_REQ_OPTIONS | EVHTTP_REQ_PATCH);
-    evhttp_bind_socket(mServerSecure, "0.0.0.0", port);
+    if (evhttp_bind_socket(mServerSecure, "0.0.0.0", port) != 0) {
+        mCore->Out(mLogName, "Failed to bind HTTPS port {}", port);
+        evhttp_free(mServerSecure);
+        mServerSecure = nullptr;
+        SSL_CTX_free(mSslCtx);
+        mSslCtx = nullptr;
+        return -4;
+    }
     evhttp_set_bevcb(mServerSecure, bevcb, mSslCtx);
 
     if (!mHandlersSetUp) {

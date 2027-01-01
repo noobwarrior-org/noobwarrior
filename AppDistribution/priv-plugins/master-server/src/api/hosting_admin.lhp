@@ -1,0 +1,63 @@
+<?lua
+-- ////////////////////////////////////////////////////////////////////////////////
+-- noobWarrior
+-- Plugin: Master Server
+-- File: api/hosting_admin.lhp
+-- Description: Control panel actions for active rooms, server listings, and verified Workshop hashes
+-- Started by: Hattozo
+-- Started on: 12/31/2026
+-- ////////////////////////////////////////////////////////////////////////////////
+if _SERVER.REQUEST_METHOD ~= "POST" then
+    http_response_code(405)
+    die("")
+end
+
+if not has_permission("control_panel.execute")
+    or not has_permission("access.control_panel")
+    or not _SESSION.HostingToken
+    or _SESSION.HostingToken ~= _POST.token
+then
+    http_response_code(403)
+    die("Open the control panel and try again.")
+end
+
+local action = _POST.action
+local key = tostring(_POST.key or "")
+local category = "live-servers"
+
+if action == "close" then
+    _G.TUNNEL.Close(key)
+elseif action == "delist" then
+    local node = _G.EMU_SERVERS[key]
+    if node == nil or node.RoomId ~= nil then
+        http_response_code(404)
+        die("Server no longer listed.")
+    end
+    _G.EMU_SERVERS[key] = nil
+elseif action == "verify" or action == "remove" then
+    category = "volunteers"
+    key = key:lower()
+    if #key ~= 64 or not key:match("^%x+$") then
+        http_response_code(400)
+        die("Enter a 64-character SHA-256 hash.")
+    end
+    local hashes = {}
+    for _, current in ipairs(reg.GetKeyValue("master.volunteer.verified_hashes") or {}) do
+        if tostring(current):lower() ~= key then
+            hashes[#hashes + 1] = current
+        end
+    end
+    if action == "verify" then
+        hashes[#hashes + 1] = key
+    end
+    reg.SetKeyValue("master.volunteer.verified_hashes", hashes)
+    reg.Save()
+else
+    http_response_code(400)
+    die("Unknown action.")
+end
+
+audit("hosting." .. tostring(action), key, "Updated hosting settings.")
+header("Location: /control-panel?category=" .. category)
+http_response_code(303)
+die("")

@@ -39,6 +39,8 @@
 #include <NoobWarrior/Shell/WebShell.h>
 #include <NoobWarrior/Chat/ChatHub.h>
 #include <NoobWarrior/FileSystem/FileBrowser.h>
+#include <NoobWarrior/Net/StunTurnServer.h>
+#include <event2/event.h>
 #include <NoobWarrior/TaskScheduler.h>
 #include <NoobWarrior/Email/EmailSender.h>
 #include <NoobWarrior/EmuDb/UserRank.h>
@@ -1044,6 +1046,36 @@ int LuaState::Open() {
         return bytesToString(icon);
     };
 
+    auto relay = new_usertype<StunTurnServer>("StunTurnServer", sol::no_constructor);
+    relay["new"] = [this](sol::this_state state) {
+        RequirePermission(state, CallingLuaEnv(state), Permission::NetServer, "StunTurnServer.new");
+        auto server = std::make_shared<StunTurnServer>();
+        OnPluginRelease(state, [weak = std::weak_ptr(server)] {
+            if (auto active = weak.lock()) active->Stop();
+        });
+        return server;
+    };
+    relay["Start"] = [this](sol::this_state state, StunTurnServer &server, sol::table options) {
+        RequirePermission(state, CallingLuaEnv(state), Permission::NetServer, "StunTurnServer.Start");
+        StunTurnServer::Config cfg;
+        cfg.AdvertisedHost = options.get<std::string>("Host");
+        cfg.Port = options.get<uint16_t>("Port");
+        cfg.RelayPortBegin = options.get<uint16_t>("Begin");
+        cfg.RelayPortEnd = options.get<uint16_t>("End");
+        cfg.MaxAllocations = options.get<int>("Max");
+        return server.Start(cfg);
+    };
+    relay["Stop"] = &StunTurnServer::Stop;
+    relay["Stats"] = [](StunTurnServer &server) {
+        auto stats = server.GetStats();
+        return std::make_tuple(stats.Running, stats.Port, stats.ActiveCredentials);
+    };
+    relay["IssueCredentials"] = [](StunTurnServer &server, int ttl, sol::optional<int> quota) {
+        auto c = server.IssueCredentials(ttl, std::clamp(quota.value_or(4), 1, 64)).value_or(StunTurnServer::TurnCredentials{});
+        return std::make_tuple(c.Username, c.Password, sol::as_table(std::move(c.IceUris)));
+    };
+    relay["Token"] = [](unsigned bytes) { return AuthUtil::RandomHex(std::min(bytes, 32u)); };
+
     auto srvType = new_usertype<HttpServer>("HttpServer", sol::no_constructor);
     srvType["new"] = [this](sol::this_state state, sol::optional<std::string> logName) {
         RequirePermission(state, CallingLuaEnv(state), Permission::NetServer, "HttpServer.new");
@@ -1063,6 +1095,34 @@ int LuaState::Open() {
     srvType["Stop"] = [this](sol::this_state state, HttpServer &srv) {
         RequirePermission(state, CallingLuaEnv(state), Permission::NetServer, "HttpServer.Stop");
         return srv.Stop();
+    };
+    srvType["SetTlsCertificates"] = [this](sol::this_state state, HttpServer &server,
+                                            const std::string &cert, const std::string &key) {
+        const auto caller = GetEnvOwner(CallingLuaEnv(state));
+        if (!caller.Host && (!caller.Owner || !caller.Owner->IsPrivileged()))
+            luaL_error(state, "Only privileged plugins can load server keys");
+        auto path = [](const std::string &value) {
+            return std::filesystem::path(std::u8string(value.begin(), value.end()));
+        };
+        return server.SetTlsCertificatePaths(path(cert), path(key));
+    };
+    srvType["OnMaintenance"] = [this](sol::this_state state, HttpServer &, sol::protected_function tick) {
+        auto *plugin = GetResponsiblePlugin(state);
+        if (!plugin || !plugin->IsPrivileged())
+            luaL_error(state, "Server maintenance requires a privileged plugin");
+        auto callback = std::make_shared<sol::protected_function>(std::move(tick));
+        auto *timer = event_new(mCore->GetEventBase(), -1, EV_PERSIST, [](evutil_socket_t, short, void *arg) {
+            auto result = (*static_cast<sol::protected_function *>(arg))();
+            if (!result.valid()) {
+                sol::error error = result;
+                Out("HttpServer", "Maintenance failed: {}", error.what());
+            }
+        }, callback.get());
+        if (!timer)
+            luaL_error(state, "Could not create maintenance timer");
+        timeval interval{5, 0};
+        event_add(timer, &interval);
+        OnPluginRelease(state, [timer, callback] { event_free(timer); });
     };
     srvType["StartSecure"] = [this](sol::this_state state, HttpServer &srv, int port) {
         RequirePermission(state, CallingLuaEnv(state), Permission::NetServer, "HttpServer.StartSecure");
@@ -3358,7 +3418,7 @@ void LuaState::SealPluginGlobals() {
     // doesn't stop assignments to them; replace __newindex on their metatable as well.
     static constexpr const char *kUsertypes[] {
         "Script", "Plugin", "Signal", "SignalListener", "VirtualFileSystem", "OverlayFileSystem",
-        "StdFileSystem", "ZipFileSystem", "SqlDb", "EmuDb", "EmuDbManager", "HttpServer",
+        "StdFileSystem", "ZipFileSystem", "SqlDb", "EmuDb", "EmuDbManager", "HttpServer", "StunTurnServer",
         "ServerEmulator", "CommandContext", "Console", "ShellSession", "NetClient",
     };
     for (const char *name : kUsertypes) {

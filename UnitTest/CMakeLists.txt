@@ -33,7 +33,7 @@ target_sources(NoobWarrior.UnitTest PRIVATE
     EngineDownloadTest.cpp
 )
 if (TARGET NoobWarrior.VoiceSfu)
-    target_sources(NoobWarrior.UnitTest PRIVATE VoiceSfuTest.cpp)
+    target_sources(NoobWarrior.UnitTest PRIVATE VoiceSfuTest.cpp TunnelTest.cpp)
     target_link_libraries(NoobWarrior.UnitTest PUBLIC NoobWarrior.VoiceSfu)
 endif()
 target_link_libraries(NoobWarrior.UnitTest PUBLIC NoobWarrior.Core NoobWarrior.VoiceSfu.Sdp GTest::gtest)

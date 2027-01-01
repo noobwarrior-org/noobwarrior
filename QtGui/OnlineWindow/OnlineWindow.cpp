@@ -25,6 +25,15 @@
 #include "OnlineWindow.h"
 #include "../Style/FluentIcon.h"
 #include "DirectConnectDialog.h"
+#include "ServerHistory.h"
+#include "MasterHttp.h"
+#include "../Application.h"
+#include <QHeaderView>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QPushButton>
+#include <QTimer>
+#include <QUrl>
 
 #include <QAction>
 #include <QLabel>
@@ -47,8 +56,8 @@ void OnlineWindow::InitWidgets() {
     addToolBar(mToolBar);
 
     QAction *directConnect = mToolBar->addAction(FluentIcon("plug_connected"), "Direct Connect");
-    connect(directConnect, &QAction::triggered, this, []() {
-        DirectConnectDialog dialog;
+    connect(directConnect, &QAction::triggered, this, [this]() {
+        DirectConnectDialog dialog(this, mCurrentMaster);
         dialog.exec();
     });
 
@@ -76,6 +85,18 @@ void OnlineWindow::InitWidgets() {
     mPages->addWidget(mProfilePage);
     mPages->addWidget(mWorkshopPage);
     mPages->addWidget(mPlaceholderPage);
+    mDirectory = new QTreeWidget(mPages);
+    mDirectory->setRootIsDecorated(false);
+    mDirectory->setHeaderLabels({"Name", "Status or address", "Join", "Favorites"});
+    mDirectory->header()->setSectionResizeMode(0, QHeaderView::Stretch);
+    mDirectory->header()->setSectionResizeMode(1, QHeaderView::Stretch);
+    mPages->addWidget(mDirectory);
+    auto *refresh = new QTimer(this);
+    connect(refresh, &QTimer::timeout, this, [this] {
+        if (isVisible() && (mCurrentKind == OnlineNodeKind::Friends || mCurrentKind == OnlineNodeKind::Lan))
+            RefreshDirectory();
+    });
+    refresh->start(5000);
     setCentralWidget(mPages);
 
     mSidebar = new OnlineSidebar(this);
@@ -156,14 +177,13 @@ void OnlineWindow::ShowNode(OnlineNodeKind kind, const QString &masterUrl) {
         mWorkshopPage->SetMaster(masterUrl);
         mPages->setCurrentWidget(mWorkshopPage);
         break;
+    case OnlineNodeKind::Friends:
+    case OnlineNodeKind::Lan:
     case OnlineNodeKind::Favorites:
-        mPlaceholderLabel->setText("Favorites and LAN discovery are not implemented yet.\n\n"
-                                   "Use Direct Connect to join a server emulator by address.");
-        mPages->setCurrentWidget(mPlaceholderPage);
-        break;
     case OnlineNodeKind::Recents:
-        mPlaceholderLabel->setText("Recently played servers are not implemented yet.");
-        mPages->setCurrentWidget(mPlaceholderPage);
+        mDirectory->clear();
+        mPages->setCurrentWidget(mDirectory);
+        RefreshDirectory();
         break;
     default:
         mPlaceholderLabel->setText("Add a master server from the toolbar or by right-clicking the\n"
@@ -172,11 +192,12 @@ void OnlineWindow::ShowNode(OnlineNodeKind kind, const QString &masterUrl) {
         break;
     }
 
-    mRefreshAction->setEnabled(kind == OnlineNodeKind::Servers || kind == OnlineNodeKind::Games || kind == OnlineNodeKind::Profile ||
-                               kind == OnlineNodeKind::Workshop);
+    mRefreshAction->setEnabled(kind != OnlineNodeKind::None);
 }
 
 void OnlineWindow::RefreshCurrentPage() {
+    if (mPages->currentWidget() == mDirectory)
+        return RefreshDirectory();
     switch (mCurrentKind) {
     case OnlineNodeKind::Servers:
         mServerList->Refresh();
@@ -192,5 +213,82 @@ void OnlineWindow::RefreshCurrentPage() {
         break;
     default:
         break;
+    }
+}
+
+void OnlineWindow::AddServer(const QString &name, const QString &detail, const QString &target,
+                             bool allowFavorite) {
+    auto *row = new QTreeWidgetItem(mDirectory, {name, detail});
+    if (target.isEmpty())
+        return;
+    auto *join = new QPushButton("Join");
+    mDirectory->setItemWidget(row, 2, join);
+    connect(join, &QPushButton::clicked, this, [target] { ServerHistory::Join(target); });
+    if (!allowFavorite)
+        return;
+    auto *favorite = new QPushButton(ServerHistory::Favorite(target) ? "Remove" : "Add");
+    mDirectory->setItemWidget(row, 3, favorite);
+    connect(favorite, &QPushButton::clicked, this, [this, name, target] {
+        ServerHistory::Toggle(target, name);
+        RefreshDirectory();
+    });
+}
+
+void OnlineWindow::RefreshDirectory() {
+    if (mCurrentKind == OnlineNodeKind::Friends) {
+        if (mLoadingFriends)
+            return;
+        mLoadingFriends = true;
+        MasterHttp::Get(this, mCurrentMaster, "/v1/friends", [this, master = mCurrentMaster](const MasterResponse &response) {
+            mLoadingFriends = false;
+            if (mCurrentKind != OnlineNodeKind::Friends || master != mCurrentMaster)
+                return;
+            mDirectory->clear();
+            if (!response.Ok) {
+                statusBar()->showMessage(response.Status == 401 ? "Sign in to see friends." : "Could not load friends.");
+                return;
+            }
+            auto list = QJsonDocument::fromJson(QByteArray::fromStdString(response.Body)).object()["Friends"].toArray();
+            for (auto item : list) {
+                auto person = item.toObject();
+                auto presence = person["Presence"].toObject();
+                auto game = presence["Game"].toObject();
+                auto room = game["RoomId"].toString();
+                QString target;
+                if (!room.isEmpty()) {
+                    QString origin = person["Remote"].toBool() ? game["MasterUrl"].toString() : master;
+                    if (!origin.isEmpty())
+                        target = ServerHistory::Link(origin, room);
+                } else if (!game["EmulatorIp"].toString().isEmpty() && game["EmulatorPort"].toInt() > 0) {
+                    target = game["EmulatorIp"].toString() + ":" + QString::number(game["EmulatorPort"].toInt());
+                }
+                const QString status = presence["Type"].toInt() == 2 ? "In game · " + game["Name"].toString()
+                                     : presence["Type"].toInt() == 1 ? "Online" : "Offline";
+                // Ephemeral tunnel rooms expire when the host closes the game, so don't offer Favoriting them.
+                const bool canFavorite = !target.startsWith("noobwarrior://join?");
+                AddServer(person["Identity"].toString(), status, target, canFavorite);
+            }
+            statusBar()->showMessage(list.isEmpty() ? "No friends on this master server yet." : QString());
+        });
+        return;
+    }
+
+    mDirectory->clear();
+    if (mCurrentKind == OnlineNodeKind::Lan) {
+        for (auto &server : gApp->GetLanDiscovery()->Servers()) {
+            auto target = QString::fromStdString(server.Address) + ":" + QString::number(server.Port);
+            QStringList places;
+            for (auto id : server.Places)
+                places << QString::number(id);
+            AddServer(QString::fromStdString(server.Name), target + " · " + places.join(", "), target);
+        }
+        statusBar()->showMessage(mDirectory->topLevelItemCount() ? QString() : "Looking for direct servers on this network...");
+    } else {
+        for (auto row : ServerHistory::List(mCurrentKind == OnlineNodeKind::Favorites)) {
+            auto entry = row.toObject();
+            auto target = entry["target"].toString();
+            AddServer(entry["label"].toString(), target.startsWith("noobwarrior:") ? "Tunnel room" : target, target);
+        }
+        statusBar()->showMessage(mDirectory->topLevelItemCount() ? QString() : "No saved servers yet.");
     }
 }

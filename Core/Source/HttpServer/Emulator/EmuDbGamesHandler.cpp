@@ -63,7 +63,7 @@ void EmuDbGamesHandler::OnRequest(evhttp_request *req, void *userdata) {
         evhttp_connection_get_peer(conn, &peerAddress, &peerPort);
     
     std::string peer = peerAddress ? peerAddress : "";
-    if (peer.empty() || !IsLoopbackOrEmpty(peer)) {
+    if (!mEmu->IsTrustedLoopback(req)) {
         mCore->Out("EmuDbGamesHandler", "Refused non-loopback request from {}:{}", peer, peerPort);
         evhttp_send_error(req, HTTP_NOTFOUND, "Not Found");
         return;

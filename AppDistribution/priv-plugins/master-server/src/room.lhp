@@ -1,0 +1,49 @@
+<?lua
+-- ////////////////////////////////////////////////////////////////////////////////
+-- noobWarrior
+-- Plugin: Master Server
+-- File: room.lhp
+-- Description: Room invitation landing page
+-- Started by: Hattozo
+-- Started on: 12/31/2026
+-- ////////////////////////////////////////////////////////////////////////////////
+header("Referrer-Policy: no-referrer")
+header("Cache-Control: no-store")
+
+local esc = _G.MASTERSERVER_HTML_ESCAPE
+local code = tostring(_PARAMS.code or ""):upper()
+local user = _G.MASTERSERVER_RESOLVE_SESSION_USER(_COOKIE[".ROBLOSECURITY"])
+local status, room = _G.TUNNEL.Request("invite", { code = code }, user, _G.MASTERSERVER_CLIENT_IP(_SERVER))
+
+pageTitle = (room and room.PlaceName ~= "") and ("Join " .. room.PlaceName) or "Join Room"
+include("header.lhp")
+
+if room == nil then
+    http_response_code(status)
+    echo("<h1>Room Unavailable</h1>")
+    if status == 403 and user == nil then
+        echo('<p>This room requires you to <a href="/login">sign in</a> to join.</p>')
+    elseif status == 403 then
+        echo("<p>You don't have permission to join this room. Check your invitation or friendship with the host.</p>")
+    else
+        echo("<p>This room has closed or the invite code is invalid.</p>")
+    end
+    include("footer.lhp")
+    die("")
+end
+
+local gameName = room.PlaceName ~= "" and room.PlaceName or ("Place " .. tostring(room.PlaceId or 0))
+local launchUrl = _G.TUNNEL.Link("code", code)
+?>
+
+<h1>Join <?lua echo(esc(gameName)) ?></h1>
+<p>Hosted by <strong><?lua echo(esc(room.HostName or "Host")) ?></strong>
+   &middot; <?lua echo(tostring(room.Players or 0)) ?> player<?lua echo((room.Players or 0) == 1 and "" or "s") ?></p>
+<p>Join code: <code><?lua echo(esc(code)) ?></code></p>
+
+<p><a class="join-button" href="<?lua echo(esc(launchUrl)) ?>">Launch noobWarrior</a></p>
+
+<p class="server-list-empty">If nothing happens, open noobWarrior and paste this invite link or join code into
+   <strong>Online &rarr; Direct Connect</strong>.</p>
+
+<?lua include("footer.lhp") ?>

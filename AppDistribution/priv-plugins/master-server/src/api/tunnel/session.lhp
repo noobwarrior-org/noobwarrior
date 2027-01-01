@@ -1,0 +1,19 @@
+<?lua
+-- ////////////////////////////////////////////////////////////////////////////////
+-- noobWarrior
+-- Plugin: Master Server
+-- File: api/tunnel/session.lhp
+-- Description: Polls a signaling session for the host's ICE answer
+-- Started by: Hattozo
+-- Started on: 12/31/2026
+-- ////////////////////////////////////////////////////////////////////////////////
+local status, body = _G.TUNNEL.HandleEndpoint("GET", "session", true, {
+    Method = _SERVER.REQUEST_METHOD,
+    Get = _GET,
+    Cookie = _COOKIE[".ROBLOSECURITY"],
+    Server = _SERVER,
+})
+header("Cache-Control: no-store")
+header("Content-Type: application/json")
+http_response_code(status)
+die(body or "")

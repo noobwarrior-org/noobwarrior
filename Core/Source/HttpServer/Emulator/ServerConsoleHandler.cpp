@@ -38,12 +38,7 @@ ServerConsoleHandler::ServerConsoleHandler(ServerEmulator* emu) : mEmu(emu) {
 void ServerConsoleHandler::OnRequest(evhttp_request *req, void *userdata) {
     // The reply carries what the host types, and the commands run on the server, so only a game
     // server on this machine may use it.
-    const char *peerAddress = "";
-    uint16_t peerPort {};
-    if (evhttp_connection *conn = evhttp_request_get_connection(req))
-        evhttp_connection_get_peer(conn, &peerAddress, &peerPort);
-    const std::string peer = peerAddress ? peerAddress : "";
-    if (peer.empty() || !IsLoopbackOrEmpty(peer)) {
+    if (!mEmu->IsTrustedLoopback(req)) {
         evhttp_send_error(req, HTTP_NOTFOUND, "Not Found");
         return;
     }

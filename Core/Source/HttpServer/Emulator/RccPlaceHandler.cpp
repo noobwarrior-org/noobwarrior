@@ -26,6 +26,7 @@
 //              script in gameserver.json.
 #include <NoobWarrior/HttpServer/Emulator/RccPlaceHandler.h>
 #include <NoobWarrior/NoobWarrior.h>
+#include <NoobWarrior/HttpServer/Emulator/ServerEmulator.h>
 
 #include <cstdlib>
 #include <fstream>
@@ -35,11 +36,7 @@
 using namespace NoobWarrior;
 
 void RccPlaceHandler::OnRequest(evhttp_request *req, void *userdata) {
-    const char *peerAddress = "";
-    uint16_t peerPort {};
-    if (evhttp_connection *conn = evhttp_request_get_connection(req))
-        evhttp_connection_get_peer(conn, &peerAddress, &peerPort);
-    if (peerAddress == nullptr || *peerAddress == '\0' || !IsLoopbackOrEmpty(peerAddress)) {
+    if (!mCore->GetServerEmulator()->IsTrustedLoopback(req)) {
         evhttp_send_error(req, HTTP_NOTFOUND, "Not Found");
         return;
     }

@@ -27,6 +27,7 @@ return {
     ["docs.server_guides.game_servers"] = "Running game servers",
     ["docs.server_guides.dedicated_server"] = "Running a dedicated server",
     ["docs.server_guides.website"] = "Running your website",
+    ["docs.server_guides.hosting_for_friends"] = "Hosting for friends",
     ["docs.dev_guides"] = "Developer Guides",
     ["docs.dev_guides.first_plugin"] = "Making your first plugin",
     ["docs.dev_guides.lhp_introduction"] = "Introduction to LHP",
@@ -65,6 +66,7 @@ return {
     ["docs.internals.rendering"] = "Rendering",
     ["docs.internals.registration"] = "Registration and invites",
     ["docs.internals.joining"] = "Joining from the website",
+    ["docs.internals.peer_tunnels"] = "Peer tunnels and NAT traversal",
     ["docs.internals.federation"] = "Master server federation",
     ["docs.internals.workshop_volunteers"] = "Workshop and volunteer hosting",
     ["docs.internals.roblox_files"] = "Roblox files"

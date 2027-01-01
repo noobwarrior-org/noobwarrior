@@ -67,7 +67,8 @@ void RunningGameServersHandler::OnRequest(evhttp_request *req, void *userdata) {
         }
     }
 
-    std::string advertised = mEmu->ResolveAdvertisedAddress(localAddr);
+    // Only a local client can use a local server address without translation.
+    const std::string advertised = mEmu->IsTrustedLoopback(req) ? "" : mEmu->ResolveAdvertisedAddress(localAddr);
 
     Core *core = mEmu->GetCore();
     Registry *registry = core != nullptr ? core->GetRegistry() : nullptr;

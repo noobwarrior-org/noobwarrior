@@ -97,3 +97,13 @@ Saving writes the file at once. Some settings, like ports, only take effect afte
 This is host access: a wrong value can stop the server from starting or lock people out. That's why it needs `emu.permissions.control_panel.execute`, which only rank 255 has by default.
 
 Every change made in Users, Items, Pages, Header and Registry is written to the **Audit Log**, with the value for registry changes unless it's a secret.
+
+# Master server sections
+On a master server, the control panel adds four sections for running an online community:
+
+- **Federation** manages peer master servers, automatic federation, and per-peer policies (feed, forums, workshop, servers, joins, DMs).
+- **Volunteers** shows active volunteer hosts, running jobs, and lets you add or remove SHA-256 hashes in `master.volunteer.verified_hashes`.
+- **Live Servers & Rooms** lists currently announced direct emulators and open NAT-traversed rooms, with buttons to delist a direct server or close a room.
+- **Tunnels / TURN** shows whether the built-in STUN/TURN relay is listening, how many credentials are active, and how many rooms and signaling sessions are currently open.
+
+If you're putting a master server on a public domain, you can point `master.ssl.cert` and `master.ssl.key` at a real PEM certificate chain and key (such as Let's Encrypt) without replacing the emulator's self-signed certificate. See [Hosting for friends](/guide/003-server-guides/007-hosting-for-friends) for the full setup. Public endpoints on the master server (logins, signups, pings, room signaling, uploads, and federation) are also automatically rate-limited per IP.

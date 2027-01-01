@@ -43,6 +43,20 @@ JoinScriptJsonHandler::JoinScriptJsonHandler(ServerEmulator* emu) : mEmu(emu) {
 }
 
 void JoinScriptJsonHandler::OnRequest(evhttp_request *req, void *userdata) {
+    if (auto port = mEmu->GetActiveTunnelUdpPort()) {
+        // Legacy scripts are signed over the complete JSON. Sign again after changing the route.
+        auto transform = [this, port](std::vector<unsigned char> body) {
+            auto first = std::find(body.begin(), body.end(), '{');
+            auto script = nlohmann::json::parse(first, body.end(), nullptr, false);
+            if (!script.is_object() || !script.contains("MachineAddress"))
+                return body;
+            RewriteTunnelAddress(script, *port);
+            auto signedScript = ScriptSigning::Sign(mCore->GetUserDataDir() / NW_PATH_SSL, "\r\n" + script.dump());
+            return std::vector<unsigned char>(signedScript.begin(), signedScript.end());
+        };
+        if (mEmu->TryProxyRequest(req, {}, transform))
+            return;
+    }
     const char* uri = evhttp_request_get_uri(req);
     evhttp_connection* conn = evhttp_request_get_connection(req);
 
@@ -130,7 +144,7 @@ void JoinScriptJsonHandler::OnRequest(evhttp_request *req, void *userdata) {
     // A 2016 Player builds its character from this URL and is otherwise a grey dummy. Later Players
     // already get their avatar from characterAppearanceId, so they keep the empty value.
     const int launchEra = mEmu->GetCurrentLaunchEra();
-    const bool localPeer = strcmp(peer_address, "127.0.0.1") == 0 || strcmp(peer_address, "::1") == 0;
+    const bool localPeer = mEmu->IsTrustedLoopback(req);
     joinScript["CharacterAppearance"] = localPeer && launchEra >= 0 && launchEra < 463
         ? std::format("http://www.roblox.com/Asset/CharacterFetch.ashx?userId={}&placeId={}", identId, placeId)
         : std::string();

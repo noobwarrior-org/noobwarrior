@@ -140,30 +140,8 @@ function account.send_password_confirm(userId, name, email, hashed)
 end
 
 -- A few requests per address per window, kept in memory, for the pages anybody can reach.
-_G.NW_ACCOUNT_RATE = _G.NW_ACCOUNT_RATE or {}
 function account.rate_ok(kind, limit, window)
-    local key = kind .. "|" .. (_SERVER.REMOTE_ADDR or "")
-    local now = os.time()
-    local entry = _G.NW_ACCOUNT_RATE[key]
-    if entry == nil then
-        local count = 0
-        for k, e in pairs(_G.NW_ACCOUNT_RATE) do
-            if now - e.start > 3600 then
-                _G.NW_ACCOUNT_RATE[k] = nil
-            else
-                count = count + 1
-            end
-        end
-        if count > 5000 then
-            return false
-        end
-    end
-    if entry == nil or now - entry.start > window then
-        entry = { start = now, count = 0 }
-        _G.NW_ACCOUNT_RATE[key] = entry
-    end
-    entry.count = entry.count + 1
-    return entry.count <= limit
+    return rate_limit("account:" .. kind, _SERVER.REMOTE_ADDR, limit, window)
 end
 
 function account.flash()
