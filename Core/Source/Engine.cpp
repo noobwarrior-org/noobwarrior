@@ -24,6 +24,7 @@
 // Description: Implementation for all methods related to handling Roblox clients
 #include <cpr/cpr.h>
 
+#include <NoobWarrior/Date.h>
 #include <NoobWarrior/Log.h>
 #include <NoobWarrior/Engine.h>
 #include <NoobWarrior/NoobWarrior.h>
@@ -40,6 +41,7 @@
 #include <NoobWarrior/Paths.h>
 
 #include <curl/curl.h>
+#include <openssl/evp.h>
 #include <nlohmann/json.hpp>
 #include <zip.h>
 #include <zipconf.h>
@@ -113,12 +115,340 @@ const SupportedEngine NoobWarrior::kSupportedEngines[] = {
 };
 const size_t NoobWarrior::kSupportedEngineCount = std::size(kSupportedEngines);
 
+namespace {
+
+std::string PathToUtf8(const std::filesystem::path &path) {
+    const std::u8string text = path.u8string();
+    return std::string(text.begin(), text.end());
+}
+
+std::filesystem::path LongPathForWrite(const std::filesystem::path &path) {
+#if defined(_WIN32)
+    std::error_code ec;
+    const std::wstring abs = std::filesystem::absolute(path, ec).make_preferred().wstring();
+    if (!ec && !abs.empty() && !abs.starts_with(L"\\\\?\\"))
+        return std::filesystem::path(L"\\\\?\\" + abs);
+#endif
+    return path;
+}
+
+std::string AsciiLower(std::string text) {
+    for (char &c : text) {
+        if (c >= 'A' && c <= 'Z')
+            c = static_cast<char>(c - 'A' + 'a');
+    }
+    return text;
+}
+
+struct SupportedEngineCodeDigest {
+    EngineSide Side;
+    EngineOs Os;
+    EngineArchitecture Architecture;
+    const char *Version;
+    const char *Sha256;
+};
+
+constexpr SupportedEngineCodeDigest kSupportedEngineCodeDigests[] = {
+    { EngineSide::Studio, EngineOs::Windows, EngineArchitecture::x86_64, "0.749.0.7491426", "a1b8e5eb95a9ca373a7901146f678fe09cff26b8623705fa8189ac3ec0f39c97" },
+    { EngineSide::Client, EngineOs::Web, EngineArchitecture::wasm32, "0.749.0.7491426", "fd4828cf17d31dedaa4222f12b01670c3512b503204c6d354ea0e483cdb00f0b" },
+    { EngineSide::Client, EngineOs::Android, EngineArchitecture::x86_64, "2.748.1527", "a0fa9e4a13f77eeb76dda4c7c5ce895f98307e84ddacf0a7d9cd955c2c1c0a78" },
+    { EngineSide::Client, EngineOs::Windows, EngineArchitecture::x86, "0.574.0.5740446", "84ed36db619e218ab054c41c3699340b39cdb808164714134b8870db1229aa25" },
+    { EngineSide::Studio, EngineOs::Windows, EngineArchitecture::x86_64, "0.574.0.5740446", "27e94f55910b26d71171835bb694820175260ba4aaceccb854e3ea9553b517ff" },
+    { EngineSide::Client, EngineOs::Windows, EngineArchitecture::x86, "0.463.0.417004", "3d590a9c016dd6d13d89386b0b763cf757e017d8f687c5d3ac902af565ee15f2" },
+    { EngineSide::Studio, EngineOs::Windows, EngineArchitecture::x86_64, "0.463.0.417004", "5cf7871fdf18f519bb0961de3f9677797bddfeb184a82f71fd7c9087293946fc" },
+    { EngineSide::Server, EngineOs::Windows, EngineArchitecture::x86, "0.463.0.417004", "c56aafd4ea1278588961ce939d8911b94c16e96f859c5f73762a253b1d2e9329" },
+    { EngineSide::Client, EngineOs::Windows, EngineArchitecture::x86, "0.271.1.97962", "31a2d3b197013b9aa56f0f2660524311f651b8b1c9ffe4b37f4e1fa07244e8bc" },
+    { EngineSide::Studio, EngineOs::Windows, EngineArchitecture::x86, "0.271.1.97962", "b399092496f497f4f72d04763388d14d84897b1b027bb4a4a7c85ce36eb0bc2d" },
+    { EngineSide::Server, EngineOs::Windows, EngineArchitecture::x86, "0.271.1.97962", "a63f5f327dd3f465840489b9a9ae1b5e25ecb1a525f87af1d794f87abc65e45c" },
+};
+
+bool IsEngineCodeFile(const std::filesystem::path &path) {
+    const std::string name = AsciiLower(PathToUtf8(path.filename()));
+    static constexpr std::string_view kExactNames[] = {
+        "appsettings.xml",
+        "qt.conf",
+    };
+    for (std::string_view exact : kExactNames) {
+        if (name == exact)
+            return true;
+    }
+    static constexpr std::string_view kExtensions[] = {
+        ".exe", ".dll", ".so", ".dylib", ".wasm", ".js", ".mjs", ".cjs",
+        ".lua", ".luac", ".luau", ".rbxm", ".rbxmx", ".rbxl", ".rbxlx", ".rbxp",
+        ".bat", ".cmd", ".com", ".scr", ".ps1", ".vbs", ".vbe", ".wsf", ".wsh", ".jar", ".pyd",
+        ".ocx", ".cpl", ".drv", ".ax", ".asi", ".msi", ".msp", ".hta", ".pif", ".lnk", ".msc",
+        ".reg", ".inf", ".manifest", ".local", ".config", ".node",
+        ".sh", ".dex", ".odex", ".vdex", ".apk", ".py", ".pyc", ".html", ".htm",
+    };
+    for (std::string_view extension : kExtensions) {
+        if (name.size() >= extension.size() &&
+            name.compare(name.size() - extension.size(), extension.size(), extension) == 0)
+            return true;
+    }
+    return name.find(".so.") != std::string::npos;
+}
+
+bool DigestUint32(EVP_MD_CTX *context, uint32_t value) {
+    unsigned char bytes[4] = {
+        static_cast<unsigned char>(value >> 24),
+        static_cast<unsigned char>(value >> 16),
+        static_cast<unsigned char>(value >> 8),
+        static_cast<unsigned char>(value),
+    };
+    return EVP_DigestUpdate(context, bytes, sizeof(bytes)) == 1;
+}
+
+bool DigestUint64(EVP_MD_CTX *context, uint64_t value) {
+    unsigned char bytes[8] = {
+        static_cast<unsigned char>(value >> 56),
+        static_cast<unsigned char>(value >> 48),
+        static_cast<unsigned char>(value >> 40),
+        static_cast<unsigned char>(value >> 32),
+        static_cast<unsigned char>(value >> 24),
+        static_cast<unsigned char>(value >> 16),
+        static_cast<unsigned char>(value >> 8),
+        static_cast<unsigned char>(value),
+    };
+    return EVP_DigestUpdate(context, bytes, sizeof(bytes)) == 1;
+}
+
+std::string DigestHex(const unsigned char *digest, unsigned int length) {
+    static constexpr char kHex[] = "0123456789abcdef";
+    std::string text;
+    text.reserve(length * 2);
+    for (unsigned int i = 0; i < length; ++i) {
+        text.push_back(kHex[digest[i] >> 4]);
+        text.push_back(kHex[digest[i] & 0xF]);
+    }
+    return text;
+}
+
+bool IsEraPlaceholderVersion(const std::string &version) {
+    // PrepareJoin uses "0.<era>.0" when no game server is running yet.
+    if (version.size() < 5 || !version.starts_with("0.") || !version.ends_with(".0"))
+        return false;
+    const std::string_view middle(version.data() + 2, version.size() - 4);
+    return !middle.empty() && std::all_of(middle.begin(), middle.end(), [](unsigned char c) {
+        return std::isdigit(c) != 0;
+    });
+}
+
+bool HasSupportedEngineCodeDigest(const SupportedEngine &supported, const Engine &request) {
+    for (const auto &entry : kSupportedEngineCodeDigests) {
+        if (entry.Side != supported.Side || entry.Os != supported.Os ||
+            entry.Version != std::string_view(supported.Version))
+            continue;
+        if (supported.Os == EngineOs::Android && entry.Architecture != request.Architecture)
+            continue;
+        return true;
+    }
+    return false;
+}
+
+bool IsSupportedModernServerForAndroid(const std::string &version, int androidEra, bool allowPlaceholder) {
+    const int wantedEra = ParseEraVersion(version);
+    if (wantedEra < 0 || !AreClientAndServerErasCompatible(androidEra, wantedEra))
+        return false;
+    for (const auto &server : kSupportedEngines) {
+        if (server.Side != EngineSide::Studio && server.Side != EngineSide::Server)
+            continue;
+        if (version == server.Version)
+            return true;
+        if (allowPlaceholder && ParseEraVersion(server.Version) == wantedEra)
+            return true;
+    }
+    return false;
+}
+
+} // namespace
+
+const char *NoobWarrior::FindSupportedEngineCodeDigest(const Engine &engine) {
+    for (const auto &entry : kSupportedEngineCodeDigests) {
+        if (entry.Side == engine.Side && entry.Os == engine.Os &&
+            entry.Architecture == engine.Architecture && engine.Version == entry.Version)
+            return entry.Sha256;
+    }
+    return nullptr;
+}
+
+std::optional<std::string> NoobWarrior::ComputeEngineCodeDigest(const std::filesystem::path &dir, std::string &error) {
+    namespace fs = std::filesystem;
+    struct Entry {
+        std::string Path;
+        uint64_t Size { 0 };
+        std::array<unsigned char, 32> Digest {};
+    };
+    struct EvpCtxGuard {
+        EVP_MD_CTX *Ctx { nullptr };
+        ~EvpCtxGuard() {
+            if (Ctx != nullptr)
+                EVP_MD_CTX_free(Ctx);
+        }
+    };
+
+    const fs::path root = LongPathForWrite(dir);
+    std::error_code ec;
+    if (!fs::is_directory(root, ec) || ec) {
+        error = "The engine folder could not be read.";
+        return std::nullopt;
+    }
+
+    EvpCtxGuard fileContext { EVP_MD_CTX_new() };
+    if (fileContext.Ctx == nullptr) {
+        error = "Could not hash the engine files.";
+        return std::nullopt;
+    }
+    std::vector<char> buffer(1 << 16);
+    std::vector<Entry> entries;
+    for (fs::recursive_directory_iterator it(root, ec), end; !ec && it != end; it.increment(ec)) {
+        std::error_code itemEc;
+        const fs::file_status status = it->symlink_status(itemEc);
+        if (itemEc) {
+            error = "Could not read the engine folder.";
+            return std::nullopt;
+        }
+        if (fs::is_symlink(status)) {
+            error = "The engine folder contains a symbolic link.";
+            return std::nullopt;
+        }
+        if (!fs::is_regular_file(status) || !IsEngineCodeFile(it->path()))
+            continue;
+
+        const fs::path relative = fs::relative(it->path(), root, itemEc);
+        if (itemEc) {
+            error = "Could not read the engine folder.";
+            return std::nullopt;
+        }
+        const std::u8string utf8Path = relative.generic_u8string();
+        std::string path(utf8Path.begin(), utf8Path.end());
+
+        std::ifstream input(it->path(), std::ios::binary);
+        if (!input.is_open() || EVP_DigestInit_ex(fileContext.Ctx, EVP_sha256(), nullptr) != 1) {
+            error = "Could not read an engine file for verification.";
+            return std::nullopt;
+        }
+        uint64_t bytesRead = 0;
+        bool updateOk = true;
+        while (input) {
+            input.read(buffer.data(), static_cast<std::streamsize>(buffer.size()));
+            const std::streamsize count = input.gcount();
+            if (count > 0) {
+                bytesRead += static_cast<uint64_t>(count);
+                if (EVP_DigestUpdate(fileContext.Ctx, buffer.data(), static_cast<size_t>(count)) != 1) {
+                    updateOk = false;
+                    break;
+                }
+            }
+        }
+        unsigned char digest[EVP_MAX_MD_SIZE];
+        unsigned int digestLength = 0;
+        const bool readOk = !input.bad();
+        const bool finalOk = updateOk && EVP_DigestFinal_ex(fileContext.Ctx, digest, &digestLength) == 1;
+        if (!readOk || !finalOk || digestLength != 32) {
+            error = "Could not read an engine file for verification.";
+            return std::nullopt;
+        }
+        Entry entry {};
+        entry.Path = std::move(path);
+        entry.Size = bytesRead;
+        std::copy_n(digest, 32, entry.Digest.begin());
+        entries.push_back(std::move(entry));
+    }
+    if (ec) {
+        error = "Could not read the engine folder.";
+        return std::nullopt;
+    }
+    if (entries.empty()) {
+        error = "The engine has no executable files.";
+        return std::nullopt;
+    }
+    std::sort(entries.begin(), entries.end(), [](const Entry &a, const Entry &b) { return a.Path < b.Path; });
+
+    EvpCtxGuard manifest { EVP_MD_CTX_new() };
+    if (manifest.Ctx == nullptr || EVP_DigestInit_ex(manifest.Ctx, EVP_sha256(), nullptr) != 1) {
+        error = "Could not hash the engine files.";
+        return std::nullopt;
+    }
+    static constexpr std::string_view kHeader = "nw-engine-code-v1";
+    bool ok = EVP_DigestUpdate(manifest.Ctx, kHeader.data(), kHeader.size()) == 1 &&
+              DigestUint64(manifest.Ctx, entries.size());
+    for (const Entry &entry : entries) {
+        if (!ok)
+            break;
+        ok = DigestUint32(manifest.Ctx, static_cast<uint32_t>(entry.Path.size())) &&
+             EVP_DigestUpdate(manifest.Ctx, entry.Path.data(), entry.Path.size()) == 1 &&
+             DigestUint64(manifest.Ctx, entry.Size) &&
+             EVP_DigestUpdate(manifest.Ctx, entry.Digest.data(), entry.Digest.size()) == 1;
+    }
+    unsigned char digest[EVP_MAX_MD_SIZE];
+    unsigned int digestLength = 0;
+    if (!ok || EVP_DigestFinal_ex(manifest.Ctx, digest, &digestLength) != 1) {
+        error = "Could not hash the engine files.";
+        return std::nullopt;
+    }
+    return DigestHex(digest, digestLength);
+}
+
+bool NoobWarrior::VerifyDownloadedEngine(const std::filesystem::path &dir, const Engine &detected,
+                                         bool allowUnverified, std::string &error,
+                                         std::string *actualDigestOut) {
+    if (const char *trustedDigest = FindSupportedEngineCodeDigest(detected)) {
+        std::string verifyError;
+        const std::optional<std::string> actualDigest = ComputeEngineCodeDigest(dir, verifyError);
+        if (actualDigestOut != nullptr)
+            *actualDigestOut = actualDigest.value_or(std::string());
+        if (!actualDigest.has_value()) {
+            error = verifyError;
+            return false;
+        }
+        if (*actualDigest != trustedDigest) {
+            error = "The downloaded engine's executable files do not match the trusted build.";
+            return false;
+        }
+        return true;
+    }
+    if (!allowUnverified) {
+        error = "The server sent an engine build that does not match any verified build.";
+        return false;
+    }
+    return true;
+}
+
 const SupportedEngine *NoobWarrior::FindSupportedEngine(const Engine &engine) {
     for (const auto &supported : kSupportedEngines) {
         if (supported.Side == engine.Side && supported.Os == engine.Os && engine.Version == supported.Version)
             return &supported;
     }
     return nullptr;
+}
+
+bool NoobWarrior::IsSupportedEngineDownload(const Engine &engine) {
+    const int wantedEra = ParseEraVersion(engine.Version);
+    const bool placeholder = IsEraPlaceholderVersion(engine.Version);
+    for (const auto &supported : kSupportedEngines) {
+        if (supported.Side != engine.Side || supported.Os != engine.Os)
+            continue;
+        bool matches = false;
+        if (!engine.Hash.empty()) {
+            matches = engine.Hash == supported.Hash;
+        } else if (!engine.Version.empty()) {
+            if (engine.Version == supported.Version) {
+                matches = true;
+            } else {
+                const int supportedEra = ParseEraVersion(supported.Version);
+                if (placeholder && wantedEra >= 0 && wantedEra == supportedEra)
+                    matches = true;
+                else if (engine.Os == EngineOs::Android &&
+                         IsSupportedModernServerForAndroid(engine.Version, supportedEra, placeholder))
+                    matches = true;
+            }
+        }
+        if (!matches)
+            continue;
+        if (HasSupportedEngineCodeDigest(supported, engine))
+            return true;
+    }
+    return false;
 }
 
 namespace {
@@ -1470,21 +1800,6 @@ namespace {
 
 constexpr uint64_t kMaxEngineArchiveDownloadBytes = 2ULL * 1024 * 1024 * 1024; // 2 GiB
 
-std::string PathToUtf8(const std::filesystem::path &path) {
-    const std::u8string text = path.u8string();
-    return std::string(text.begin(), text.end());
-}
-
-std::filesystem::path LongPathForWrite(const std::filesystem::path &path) {
-#if defined(_WIN32)
-    std::error_code ec;
-    const std::wstring abs = std::filesystem::absolute(path, ec).make_preferred().wstring();
-    if (!ec && !abs.empty() && !abs.starts_with(L"\\\\?\\"))
-        return std::filesystem::path(L"\\\\?\\" + abs);
-#endif
-    return path;
-}
-
 bool DownloadEngineArchive(const std::string &url, const std::filesystem::path &destination,
                            std::string &error, bool &cancelled,
                            const std::function<bool(double)> &progress,
@@ -1803,7 +2118,8 @@ void Core::CancelEngineDownloads() {
 }
 
 void Core::DownloadAndInstallEngine(const Engine &engine, std::function<void(const EngineDownloadResult &)> callback,
-                                    std::function<bool(EngineInstallState, double)> progress) {
+                                    std::function<bool(EngineInstallState, double)> progress,
+                                    bool allowUnverified) {
     const std::string url = engine.RemoteUrl.IsBlank() ? std::string() : std::string(engine.RemoteUrl);
     if (url.empty()) {
         EngineDownloadResult res {};
@@ -1815,7 +2131,7 @@ void Core::DownloadAndInstallEngine(const Engine &engine, std::function<void(con
     }
 
     auto done = std::make_shared<std::atomic<bool>>(false);
-    std::thread worker([this, engine, url, done, callback = std::move(callback), progress = std::move(progress)]() mutable {
+    std::thread worker([this, engine, url, done, allowUnverified, callback = std::move(callback), progress = std::move(progress)]() mutable {
         struct DoneGuard {
             std::shared_ptr<std::atomic<bool>> Flag;
             ~DoneGuard() { Flag->store(true, std::memory_order_release); }
@@ -1934,6 +2250,45 @@ void Core::DownloadAndInstallEngine(const Engine &engine, std::function<void(con
             res.Error = "The server sent a client that cannot join its game server on this system.";
             finish(res);
             return;
+        }
+
+        std::string verifyError;
+        std::string actualDigest;
+        if (!VerifyDownloadedEngine(stagingDir, *detected, allowUnverified, verifyError, &actualDigest)) {
+            fs::remove_all(stagingDir, ec);
+            if (const char *trustedDigest = FindSupportedEngineCodeDigest(*detected)) {
+                Out("Download", "Executable code digest mismatch for engine {} ({}): expected {}, got {}",
+                    detected->Version, EngineSideAsString(detected->Side),
+                    trustedDigest, actualDigest.empty() ? verifyError : actualDigest);
+            } else {
+                Out("Download", "Refusing unverified engine {} ({}, {}, {}) without explicit approval",
+                    detected->Version, EngineSideAsString(detected->Side),
+                    EngineOsAsQueryValue(detected->Os), EngineArchitectureAsQueryValue(detected->Architecture));
+            }
+            EngineDownloadResult res {};
+            res.Error = verifyError;
+            finish(res);
+            return;
+        }
+
+        if (FindSupportedEngineCodeDigest(*detected) != nullptr) {
+            // Drop any host-supplied fast-flag overrides (e.g. ClientSettings/ClientAppSettings.json)
+            // so a host cannot inject FFlags into a verified client build while still allowing hosts
+            // with local FFlag tweaks to share their installation.
+            const fs::path stagingRoot = LongPathForWrite(stagingDir);
+            std::error_code walkEc;
+            std::vector<fs::path> flagOverrides;
+            for (fs::recursive_directory_iterator it(stagingRoot, walkEc), end; !walkEc && it != end; it.increment(walkEc)) {
+                std::error_code itemEc;
+                if (it->is_regular_file(itemEc) && !itemEc &&
+                    AsciiLower(PathToUtf8(it->path().filename())) == "clientappsettings.json") {
+                    flagOverrides.push_back(it->path());
+                }
+            }
+            for (const fs::path &overrideFile : flagOverrides) {
+                std::error_code removeEc;
+                fs::remove(overrideFile, removeEc);
+            }
         }
 
         // Move the staged folder directly into engines/ (no second full copy).
@@ -2198,6 +2553,19 @@ EngineLaunchResponse Core::LaunchProcessThroughInjector(EngineArchitecture arch,
     }
     // 2016-era engines check downloaded scripts against a key the hook swaps for this one.
     const std::string scriptKey = era >= 0 && era < 463 ? ScriptSigning::PublicKeyBlob(GetUserDataDir() / NW_PATH_SSL) : std::string();
+
+    // Keep hook, LocalRcc, and injector logs out of the engine folder (and install dir) so
+    // multiple launches don't clobber each other and shared engine zips don't leak local logs.
+    const std::filesystem::path hookLogDir = GetUserDataDir() / NW_PATH_LOGS_HOOK;
+    {
+        std::error_code logDirEc;
+        std::filesystem::create_directories(hookLogDir, logDirEc);
+    }
+    const std::string logStamp = Date::GetCurrentTimeAsString(false) + "-" + sideStr + "-" + AuthUtil::RandomHex(2);
+    const std::filesystem::path hookLogPath = hookLogDir / ("noobhook-" + logStamp + ".log");
+    const std::filesystem::path localRccLogPath = hookLogDir / ("localrcc-" + logStamp + ".log");
+    const std::filesystem::path injectorLogPath = hookLogDir / "noobhook_injector.log";
+
     Out("Inject", "Launching process \"{}\"", argsStr);
 #if defined(_WIN32)
     PROCESS_INFORMATION pi {};
@@ -2208,12 +2576,21 @@ EngineLaunchResponse Core::LaunchProcessThroughInjector(EngineArchitecture arch,
     {
         static std::mutex sLaunchEnvMutex;
         std::lock_guard lock(sLaunchEnvMutex);
+        const std::wstring hookLogWide = std::filesystem::absolute(hookLogPath).wstring();
+        const std::wstring localRccLogWide = std::filesystem::absolute(localRccLogPath).wstring();
+        const std::wstring injectorLogWide = std::filesystem::absolute(injectorLogPath).wstring();
         SetEnvironmentVariableA("NOOBHOOK_SCRIPT_KEY", scriptKey.empty() ? nullptr : scriptKey.c_str());
+        SetEnvironmentVariableW(L"NOOBHOOK_LOG_PATH", hookLogWide.c_str());
+        SetEnvironmentVariableW(L"NOOBHOOK_LOCALRCC_LOG_PATH", localRccLogWide.c_str());
+        SetEnvironmentVariableW(L"NOOBHOOK_INJECTOR_LOG_PATH", injectorLogWide.c_str());
         created = CreateProcessA(nullptr, const_cast<char*>(argsStr.c_str()), nullptr, nullptr, FALSE, 0,
                                  nullptr, nullptr, &si, &pi);
         if (!created)
             err = GetLastError();
         SetEnvironmentVariableA("NOOBHOOK_SCRIPT_KEY", nullptr);
+        SetEnvironmentVariableW(L"NOOBHOOK_LOG_PATH", nullptr);
+        SetEnvironmentVariableW(L"NOOBHOOK_LOCALRCC_LOG_PATH", nullptr);
+        SetEnvironmentVariableW(L"NOOBHOOK_INJECTOR_LOG_PATH", nullptr);
     }
     if (!created) {
         Out("Inject", "Failed to create injector process: {} ({})", err, LastErrorStr(err));
@@ -2263,11 +2640,19 @@ EngineLaunchResponse Core::LaunchProcessThroughInjector(EngineArchitecture arch,
     for (char** ep = environ; ep && *ep; ep++) {
         if (strncmp(*ep, "WINEPREFIX=", 11) == 0)
             continue;
+        if (strncmp(*ep, "NOOBHOOK_SCRIPT_KEY=", 20) == 0 ||
+            strncmp(*ep, "NOOBHOOK_LOG_PATH=", 18) == 0 ||
+            strncmp(*ep, "NOOBHOOK_LOCALRCC_LOG_PATH=", 27) == 0 ||
+            strncmp(*ep, "NOOBHOOK_INJECTOR_LOG_PATH=", 27) == 0)
+            continue;
         if (useQtFreeType && strncmp(*ep, "QT_QPA_PLATFORM=", 16) == 0)
             continue;
         env_strings.push_back(*ep);
     }
     env_strings.push_back(wineprefix_env);
+    env_strings.push_back("NOOBHOOK_LOG_PATH=" + GetWinePath(hookLogPath));
+    env_strings.push_back("NOOBHOOK_LOCALRCC_LOG_PATH=" + GetWinePath(localRccLogPath));
+    env_strings.push_back("NOOBHOOK_INJECTOR_LOG_PATH=" + GetWinePath(injectorLogPath));
     if (!scriptKey.empty())
         env_strings.push_back("NOOBHOOK_SCRIPT_KEY=" + scriptKey);
     if (useQtFreeType)

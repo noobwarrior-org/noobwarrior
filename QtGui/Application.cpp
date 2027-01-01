@@ -555,32 +555,12 @@ void Application::DownloadAndInstallEngine(const Engine &client, std::function<v
         }
     }
 
-    mCore->Out("Application", "Downloading {} {}", EngineSideAsString(client.Side), client.Version);
-    auto *dialog = new LoadingDialog(nullptr);
-    dialog->setAttribute(Qt::WA_DeleteOnClose);
-    dialog->setModal(false);
-    const QString downloadingText = QString("Downloading Roblox %1 %2...").arg(
-        QString::fromStdString(EngineSideAsString(client.Side)),
-        QString::fromStdString(client.Version));
-    dialog->SetText(downloadingText);
-    dialog->SetProgress(-1);
-    dialog->DisableCancel(false);
-    dialog->show();
-
-    QPointer<LoadingDialog> dialogPtr(dialog);
-    QPointer<Application> self(this);
-    auto cancelled = std::make_shared<std::atomic<bool>>(false);
-    auto finished = std::make_shared<std::atomic<bool>>(false);
-
+    static std::atomic<uint64_t> nextEmptyKey { 1 };
     const std::string mapKey = !downloadKey.empty()
         ? downloadKey
-        : ("__empty_" + std::to_string(reinterpret_cast<uintptr_t>(dialog)));
+        : ("__empty_" + std::to_string(nextEmptyKey.fetch_add(1, std::memory_order_relaxed)));
 
-    auto &entry = mEngineDownloads[mapKey];
-    entry.Dialog = dialogPtr;
-    if (callback)
-        entry.Waiters.push_back(std::move(callback));
-
+    QPointer<Application> self(this);
     auto takeWaiters = [self, mapKey]() {
         std::vector<std::function<void(std::optional<Engine>)>> waiters;
         if (!self)
@@ -591,6 +571,74 @@ void Application::DownloadAndInstallEngine(const Engine &client, std::function<v
         }
         return waiters;
     };
+
+    // Reserve the slot before any modal confirmation so concurrent clicks queue onto it
+    // instead of opening duplicate warning dialogs and racing downloads.
+    {
+        auto &entry = mEngineDownloads[mapKey];
+        if (callback)
+            entry.Waiters.push_back(std::move(callback));
+    }
+
+    const QString sideLabel = QString::fromStdString(EngineSideAsString(client.Side));
+    const QString engineLabel = client.Version.empty()
+        ? QString("Roblox %1").arg(sideLabel)
+        : QString("Roblox %1 %2").arg(sideLabel, QString::fromStdString(client.Version));
+
+    bool allowUnverified = false;
+    if (!IsSupportedEngineDownload(client)) {
+        QString source = "the host server";
+        if (!client.RemoteUrl.IsBlank()) {
+            const QUrl url(QString::fromStdString(std::string(client.RemoteUrl)));
+            if (!url.host().isEmpty()) {
+                const bool isTunnel = (url.host() == "127.0.0.1" || url.host() == "localhost") &&
+                    url.port() > 0 &&
+                    mCore->GetServerEmulator() != nullptr &&
+                    mCore->GetServerEmulator()->GetActiveTunnelUdpPort(static_cast<uint16_t>(url.port())).has_value();
+                if (isTunnel) {
+                    source = "the remote host (via tunnel)";
+                } else {
+                    source = url.host();
+                    if (url.port() > 0) {
+                        source = source.contains(':')
+                            ? QString("[%1]:%2").arg(source).arg(url.port())
+                            : QString("%1:%2").arg(source).arg(url.port());
+                    }
+                }
+            }
+        }
+        const auto answer = QMessageBox::warning(nullptr, "Download Unsupported Engine?",
+            QString("%1 is not one of the builds noobWarrior has been tested with.\n\n"
+                    "Downloading it automatically from %2 means trusting that server's copy of the engine. "
+                    "Unsupported builds may crash or fail to connect, and noobWarrior cannot verify that they are safe.\n\n"
+                    "Download it anyway?")
+                .arg(engineLabel, source),
+            QMessageBox::Yes | QMessageBox::No, QMessageBox::No);
+        if (!self || answer != QMessageBox::Yes) {
+            for (auto &waiter : takeWaiters())
+                if (waiter)
+                    waiter(std::nullopt);
+            return;
+        }
+        allowUnverified = true;
+    }
+
+    mCore->Out("Application", "Downloading {} {}", EngineSideAsString(client.Side), client.Version);
+    auto *dialog = new LoadingDialog(nullptr);
+    dialog->setAttribute(Qt::WA_DeleteOnClose);
+    dialog->setModal(false);
+    const QString downloadingText = QString("Downloading %1...").arg(engineLabel);
+    dialog->SetText(downloadingText);
+    dialog->SetProgress(-1);
+    dialog->DisableCancel(false);
+    dialog->show();
+
+    QPointer<LoadingDialog> dialogPtr(dialog);
+    auto cancelled = std::make_shared<std::atomic<bool>>(false);
+    auto finished = std::make_shared<std::atomic<bool>>(false);
+
+    if (auto it = mEngineDownloads.find(mapKey); it != mEngineDownloads.end())
+        it->second.Dialog = dialogPtr;
 
     connect(dialog, &QObject::destroyed, this, [cancelled, finished, takeWaiters]() {
         cancelled->store(true, std::memory_order_relaxed);
@@ -603,10 +651,10 @@ void Application::DownloadAndInstallEngine(const Engine &client, std::function<v
 
     mCore->DownloadAndInstallEngine(
         client,
-        [self, dialogPtr, cancelled, finished, takeWaiters, client](const EngineDownloadResult &res) {
+        [self, dialogPtr, cancelled, finished, takeWaiters, engineLabel](const EngineDownloadResult &res) {
             if (!qApp)
                 return;
-            QMetaObject::invokeMethod(qApp, [self, dialogPtr, cancelled, finished, takeWaiters, client, res]() {
+            QMetaObject::invokeMethod(qApp, [self, dialogPtr, cancelled, finished, takeWaiters, engineLabel, res]() {
                 if (finished->exchange(true))
                     return;
                 auto waiters = takeWaiters();
@@ -614,10 +662,8 @@ void Application::DownloadAndInstallEngine(const Engine &client, std::function<v
                     dialogPtr->close();
                 if (!res.Ok && !res.Cancelled && !cancelled->load(std::memory_order_relaxed) && self) {
                     QMessageBox::critical(nullptr, "Could Not Download Engine",
-                        QString("Could not download Roblox %1 %2.\n\n%3")
-                            .arg(QString::fromStdString(EngineSideAsString(client.Side)),
-                                 QString::fromStdString(client.Version),
-                                 QString::fromStdString(res.Error)));
+                        QString("Could not download %1.\n\n%2")
+                            .arg(engineLabel, QString::fromStdString(res.Error)));
                 }
                 if (!self)
                     return;
@@ -644,7 +690,8 @@ void Application::DownloadAndInstallEngine(const Engine &client, std::function<v
                 }
             }, Qt::QueuedConnection);
             return !cancelled->load(std::memory_order_relaxed);
-        });
+        },
+        allowUnverified);
 }
 
 void Application::LaunchEngine(EngineStartParameters params) {

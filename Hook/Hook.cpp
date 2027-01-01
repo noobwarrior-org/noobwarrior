@@ -1088,7 +1088,7 @@ BOOL APIENTRY DllMain(HINSTANCE hModule, DWORD reason, LPVOID lpReserved) {
     case DLL_PROCESS_ATTACH:
         gSelfModule = hModule;
         {
-            wchar_t configuredLog[MAX_PATH] = {};
+            wchar_t configuredLog[4096] = {};
             DWORD configuredLogLength = GetEnvironmentVariableW(
                 L"NOOBHOOK_LOG_PATH", configuredLog, _countof(configuredLog));
             if (configuredLogLength > 0 && configuredLogLength < _countof(configuredLog))

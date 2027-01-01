@@ -81,6 +81,7 @@ endif()
 
 if (NOOBWARRIOR_TARGET_CORE)
     add_subdirectory(RenderTool)
+    add_subdirectory(EngineDigestTool)
 endif()
 
 if (NOOBWARRIOR_TARGET_UNITTEST)

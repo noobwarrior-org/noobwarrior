@@ -109,6 +109,29 @@ std::optional<EngineSide> ParseEngineSideQueryValue(const std::string &value) {
     return std::nullopt;
 }
 
+std::string AsciiLower(std::string text) {
+    for (char &c : text) {
+        if (c >= 'A' && c <= 'Z')
+            c = static_cast<char>(c - 'A' + 'a');
+    }
+    return text;
+}
+
+bool ShouldSkipInEngineArchive(const std::string &lowerNameInZip) {
+    // Exclude host-local runtime artifacts (hook/injector logs, RCC server config,
+    // user fast-flag overrides, and CA backup files) from shared engine zips.
+    if (lowerNameInZip == "gameserver.json" ||
+        lowerNameInZip == "ssl/cacert.pem.noobwarrior.bak")
+        return true;
+    if (lowerNameInZip.find('/') == std::string::npos && lowerNameInZip.ends_with(".log"))
+        return true;
+    const size_t slash = lowerNameInZip.rfind('/');
+    const std::string_view base = slash == std::string::npos
+        ? std::string_view(lowerNameInZip)
+        : std::string_view(lowerNameInZip).substr(slash + 1);
+    return base == "clientappsettings.json";
+}
+
 bool BuildEngineZip(const std::filesystem::path &engineDir, const std::filesystem::path &zipPath,
                     const std::atomic<bool> &shuttingDown, std::string &error) {
     namespace fs = std::filesystem;
@@ -134,6 +157,10 @@ bool BuildEngineZip(const std::filesystem::path &engineDir, const std::filesyste
         fs::remove(tempPath, removeEc);
     };
 
+    const fs::path cleanCaBackup = engineDir / "ssl" / "cacert.pem.noobwarrior.bak";
+    std::error_code backupEc;
+    const bool hasCleanCaBackup = fs::is_regular_file(cleanCaBackup, backupEc) && !backupEc;
+
     for (fs::recursive_directory_iterator it(engineDir, fs::directory_options::skip_permission_denied, ec), end;
          !ec && it != end; it.increment(ec)) {
         if (shuttingDown.load())
@@ -158,7 +185,13 @@ bool BuildEngineZip(const std::filesystem::path &engineDir, const std::filesyste
         }
         if (!it->is_regular_file(ec) || ec)
             continue;
-        zip_source_t *source = zip_source_file(archive, PathToUtf8(it->path()).c_str(), 0, ZIP_LENGTH_TO_END);
+        const std::string lowerName = AsciiLower(nameInZip);
+        if (ShouldSkipInEngineArchive(lowerName))
+            continue;
+        const fs::path &sourcePath = (lowerName == "ssl/cacert.pem" && hasCleanCaBackup)
+            ? cleanCaBackup
+            : it->path();
+        zip_source_t *source = zip_source_file(archive, PathToUtf8(sourcePath).c_str(), 0, ZIP_LENGTH_TO_END);
         if (source == nullptr) {
             error = "Could not add a file to the engine archive.";
             discard();

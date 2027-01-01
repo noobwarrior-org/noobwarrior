@@ -53,6 +53,28 @@ When `emu.auto_download_engines` is on (the default), a server emulator lets pla
 
 If the app is joining a server and doesn't have a compatible client for that era, `Application::LaunchEngine` opens a `LoadingDialog` with a Cancel button and calls `Core::DownloadAndInstallEngine()`. The zip is unpacked under `.engine-import/`, checked to make sure it matches the expected build, and moved straight into `engines/`. Turning `emu.auto_download_engines` off makes the endpoint answer 403 and stops the host advertising engines.
 
+For supported builds, the downloaded copy is also checked against a compiled-in SHA-256 digest of its executable code. `ComputeEngineCodeDigest()` hashes every executable, script, loader/redirection, and critical config file in sorted order (exe, dll, so, wasm, js, lua, Roblox plugins, `AppSettings.xml`, `qt.conf`, `.manifest`, `.html`, and similar), while ignoring normal content files and `ssl/cacert.pem`, so clients from different archives still pass when their data files differ. Host-supplied `ClientAppSettings.json` overrides are stripped from verified downloads so a host cannot inject fast flags. The trusted digest for each side, OS, architecture and version lives in `kSupportedEngineCodeDigests` in `Engine.cpp`. If the executable code does not match, the download is deleted and the client is not installed.
+
+Unsupported builds have no trusted digest, so the app asks for confirmation before downloading one and names the host it is taking it from (or notes when it is over a tunnel). The default answer is No. `Core::DownloadAndInstallEngine()` refuses any build that has no trusted digest unless the caller explicitly sets `allowUnverified`, which the GUI only enables after the user confirms that prompt — so a host cannot bypass verification by substituting an unsupported build when a supported one was requested.
+
+## Updating an executable code digest
+`EngineDigestTool/` builds `noobwarrior-engine-digest`, which computes the same digest as `ComputeEngineCodeDigest()`:
+
+```bash
+cmake --build build --target NoobWarrior.EngineDigestTool
+```
+
+Run it on a clean engine folder. You can pass several folders in one call:
+
+```bash
+./build/EngineDigestTool/noobwarrior-engine-digest \
+    ~/.local/share/noobWarrior/engines/version-08c4cfa3d43c47ef
+```
+
+For each folder it prints the detected side, OS, architecture and version, the code digest, and a `kSupportedEngineCodeDigests` entry ready to paste into `Core/Source/Engine.cpp`. When the build already has a trusted digest, it also says whether the new one matches.
+
+Use an unmodified local installation for this, not a copy downloaded from a host. Each architecture needs its own entry, so Android has separate digests for x86_64 and arm64.
+
 # Picking an engine
 Callers describe the engine they want with an `Engine` struct, and `PickBestMatch()` chooses among the installed ones. If the request has a hash, only engines in a folder with that name are considered. Among engines on the same side, it takes the first match it finds in this order:
 
@@ -113,7 +135,7 @@ The hook has an older mechanism too: when `NOOBHOOK_EMU_CERT` is set, it redirec
 4. Loads the hook DLL into it with `CreateRemoteThread` calling `LoadLibraryW`.
 5. Resumes the engine.
 
-The injector writes its log to `noobhook_injector.log` next to itself.
+The injector writes its log to `<userdata>/logs/hook/noobhook_injector.log` when `NOOBHOOK_INJECTOR_LOG_PATH` is set by `Core` (or `noobhook_injector.log` next to itself when started by hand). Likewise, `noobhook` and `LocalRcc` write per-launch logs under `<userdata>/logs/hook/` via `NOOBHOOK_LOG_PATH` and `NOOBHOOK_LOCALRCC_LOG_PATH`.
 
 # The hook
 `Hook/Hook.cpp` builds `noobhook.dll`, which runs inside the engine. It is Windows only and builds only with MSVC: under any other compiler, `Hook/CMakeLists.txt` returns without defining the target. Packaging renames the build outputs to the arch-suffixed names the injector looks for.

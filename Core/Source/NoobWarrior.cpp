@@ -490,6 +490,7 @@ void Core::CreateStandardUserDataDirectories() {
     NW_CREATE(NW_PATH_CACHE_DOWNLOADS)
     NW_CREATE(NW_PATH_CACHE_DOWNLOADS_ENGINES)
     NW_CREATE(NW_PATH_LOGS)
+    NW_CREATE(NW_PATH_LOGS_HOOK)
     NW_CREATE(NW_PATH_SSL)
 #if (defined(__unix__) || defined(__APPLE__)) && !defined(__ANDROID__)
     NW_CREATE(NW_PATH_WINE)

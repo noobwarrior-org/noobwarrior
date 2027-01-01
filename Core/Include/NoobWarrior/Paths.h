@@ -35,6 +35,7 @@
 #define NW_PATH_CACHE_DOWNLOADS_ENGINES NW_PATH_CACHE_DOWNLOADS / "engines"
 
 #define NW_PATH_LOGS "logs"
+#define NW_PATH_LOGS_HOOK NW_PATH_LOGS / "hook"
 
 #define NW_PATH_SSL "ssl"
 

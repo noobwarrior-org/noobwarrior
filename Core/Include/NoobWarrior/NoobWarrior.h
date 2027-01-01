@@ -301,7 +301,8 @@ public:
      * indeterminate). */
     void DownloadAndInstallEngine(const Engine &client,
                                   std::function<void(const EngineDownloadResult &)> callback,
-                                  std::function<bool(EngineInstallState, double)> progress = {});
+                                  std::function<bool(EngineInstallState, double)> progress = {},
+                                  bool allowUnverified = false);
     void DownloadAndInstallEngine(const Engine &client, std::function<void()> callback) {
         DownloadAndInstallEngine(client, [callback = std::move(callback)](const EngineDownloadResult &res) {
             if (res.Ok && callback)

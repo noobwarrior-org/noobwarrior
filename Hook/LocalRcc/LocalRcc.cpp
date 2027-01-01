@@ -1196,7 +1196,16 @@ static bool IsTeamTestMode() {
 }
 
 static DWORD InitializeLocalRcc() {
-    gLog = freopen("noobhook_x86-64_localrcc.log", "w", stderr);
+    {
+        wchar_t configuredLog[4096] = {};
+        constexpr DWORD kConfiguredLogCap = static_cast<DWORD>(sizeof(configuredLog) / sizeof(configuredLog[0]));
+        DWORD configuredLogLength = GetEnvironmentVariableW(
+            L"NOOBHOOK_LOCALRCC_LOG_PATH", configuredLog, kConfiguredLogCap);
+        if (configuredLogLength > 0 && configuredLogLength < kConfiguredLogCap)
+            gLog = _wfreopen(configuredLog, L"w", stderr);
+        else
+            gLog = freopen("noobhook_x86-64_localrcc.log", "w", stderr);
+    }
     Log("main", "LocalRcc starting (rsblox/local_rcc port, Luau %s)",
         NOOBWARRIOR_LOCALRCC_LUAU_VERSION);
 

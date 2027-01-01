@@ -205,8 +205,15 @@ cleanup:
 int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine, int showCmd) {
     std::filesystem::path exeDir = GetExeDirectory();
 
-    std::filesystem::path logDir = exeDir / "noobhook_injector.log";
-    std::string logDirStr = logDir.string();
+    std::filesystem::path logPath = exeDir / "noobhook_injector.log";
+    {
+        wchar_t configuredLog[4096] = {};
+        constexpr DWORD kConfiguredLogCap = static_cast<DWORD>(sizeof(configuredLog) / sizeof(configuredLog[0]));
+        DWORD configuredLogLength = GetEnvironmentVariableW(
+            L"NOOBHOOK_INJECTOR_LOG_PATH", configuredLog, kConfiguredLogCap);
+        if (configuredLogLength > 0 && configuredLogLength < kConfiguredLogCap)
+            logPath = configuredLog;
+    }
 
     std::filesystem::path dllx86Dir = exeDir / "noobhook_x86.dll";
     std::wstring dllx86DirStr = dllx86Dir.wstring();
@@ -217,7 +224,7 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine
     // Keep consecutive Player and Studio launches in one trace. Studio may be
     // launched immediately after Player and previously erased the only record
     // of an early Player exit by reopening this file with "w".
-    FILE* file = freopen(logDirStr.c_str(), "a", stdout);
+    FILE* file = _wfreopen(logPath.wstring().c_str(), L"a", stdout);
     if (file != nullptr) {
         setvbuf(file, nullptr, _IONBF, 0);
         printf("\n=== noobHook Injector pid=%lu ===\n", GetCurrentProcessId());

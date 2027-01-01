@@ -198,6 +198,12 @@ extern const SupportedEngine kSupportedEngines[];
 extern const size_t kSupportedEngineCount;
 
 const SupportedEngine *FindSupportedEngine(const Engine &engine);
+bool IsSupportedEngineDownload(const Engine &engine);
+const char *FindSupportedEngineCodeDigest(const Engine &engine);
+std::optional<std::string> ComputeEngineCodeDigest(const std::filesystem::path &dir, std::string &error);
+bool VerifyDownloadedEngine(const std::filesystem::path &dir, const Engine &detected,
+                            bool allowUnverified, std::string &error,
+                            std::string *actualDigestOut = nullptr);
 std::optional<Engine> InspectEngineDirectory(const std::filesystem::path &dir);
 
 struct EngineDownloadResult {

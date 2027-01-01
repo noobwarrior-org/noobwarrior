@@ -1,0 +1,4 @@
+add_executable(NoobWarrior.EngineDigestTool EXCLUDE_FROM_ALL main.cpp)
+set_target_properties(NoobWarrior.EngineDigestTool PROPERTIES OUTPUT_NAME "noobwarrior-engine-digest")
+target_link_libraries(NoobWarrior.EngineDigestTool PRIVATE NoobWarrior.Core)
+target_compile_features(NoobWarrior.EngineDigestTool PRIVATE cxx_std_23)

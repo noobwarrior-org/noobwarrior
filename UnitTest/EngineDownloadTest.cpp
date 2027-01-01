@@ -97,7 +97,68 @@ private:
     std::deque<std::string> mBlobs;
 };
 
+class TempDir {
+public:
+    explicit TempDir(const std::string &suffix) {
+        const ::testing::TestInfo *info = ::testing::UnitTest::GetInstance()->current_test_info();
+        const std::string name = info != nullptr ? info->name() : "unknown";
+        mPath = std::filesystem::temp_directory_path() / ("nw_enginedl_dir_" + name + "_" + suffix);
+        std::error_code ec;
+        std::filesystem::remove_all(mPath, ec);
+        std::filesystem::create_directories(mPath, ec);
+    }
+    ~TempDir() {
+        std::error_code ec;
+        std::filesystem::remove_all(mPath, ec);
+    }
+    const std::filesystem::path &Path() const { return mPath; }
+
+private:
+    std::filesystem::path mPath;
+};
+
 } // namespace
+
+TEST(EngineDownload, SupportedDownloadRequests) {
+    Engine win574 = MakeEngine(EngineSide::Client, EngineOs::Windows, EngineArchitecture::x86,
+                               "0.574.0.5740446", "");
+    EXPECT_TRUE(IsSupportedEngineDownload(win574));
+    win574.Version = "0.574.0";
+    EXPECT_TRUE(IsSupportedEngineDownload(win574));
+    // A full unsupported build inside a supported era must still prompt.
+    win574.Version = "0.574.0.9999999";
+    EXPECT_FALSE(IsSupportedEngineDownload(win574));
+    win574.Version = "0.719.0.7191339";
+    EXPECT_FALSE(IsSupportedEngineDownload(win574));
+    // A non-empty hash that does not match a supported build must not fall back to version.
+    win574.Version = "0.574.0.5740446";
+    win574.Hash = "version-custom-modded";
+    EXPECT_FALSE(IsSupportedEngineDownload(win574));
+
+    // Windows offers omit architecture; supported 64-bit Studio builds still resolve.
+    Engine winStudio = MakeEngine(EngineSide::Studio, EngineOs::Windows, EngineArchitecture::x86,
+                                  "0.749.0.7491426", "");
+    EXPECT_TRUE(IsSupportedEngineDownload(winStudio));
+
+    Engine android = MakeEngine(EngineSide::Client, EngineOs::Android, EngineArchitecture::x86_64,
+                                "0.749.0.7491426", "");
+    EXPECT_TRUE(IsSupportedEngineDownload(android));
+    android.Version = "0.749.0";
+    EXPECT_TRUE(IsSupportedEngineDownload(android));
+    android.Version = "2.748.1527";
+    EXPECT_TRUE(IsSupportedEngineDownload(android));
+    android.Version = "0.747.0.123456";
+    EXPECT_FALSE(IsSupportedEngineDownload(android));
+    android.Version = "0.749.0.9999999";
+    EXPECT_FALSE(IsSupportedEngineDownload(android));
+
+    // Architectures without a compiled-in digest must not be treated as verified.
+    Engine androidArm = MakeEngine(EngineSide::Client, EngineOs::Android, EngineArchitecture::arm64,
+                                   "0.749.0.7491426", "");
+    EXPECT_EQ(IsSupportedEngineDownload(androidArm),
+              FindSupportedEngineCodeDigest(MakeEngine(EngineSide::Client, EngineOs::Android,
+                                                       EngineArchitecture::arm64, "2.748.1527", "")) != nullptr);
+}
 
 TEST(EngineDownload, PickWindowsExactAndSameEraOnly) {
     const std::vector<Engine> installed = {
@@ -176,6 +237,100 @@ TEST(EngineDownload, ListDownloadableEnginesLegacyVsModern) {
     EXPECT_EQ(modernOffers[1].Side, EngineSide::Client);
     EXPECT_EQ(modernOffers[1].Os, EngineOs::Android);
     EXPECT_EQ(modernOffers[1].Architecture, EngineArchitecture::arm64);
+}
+
+TEST(EngineDownload, ComputeCodeDigestIgnoresDataChanges) {
+    TempDir temp("digest");
+    const std::filesystem::path &dir = temp.Path();
+    std::error_code ec;
+    std::filesystem::create_directories(dir / "content", ec);
+    {
+        std::ofstream(dir / "content" / "readme.txt") << "data";
+        std::ofstream(dir / "RobloxPlayerBeta.exe") << "code";
+    }
+    std::string error;
+    auto first = ComputeEngineCodeDigest(dir, error);
+    ASSERT_TRUE(first.has_value()) << error;
+
+    // Plain content files and non-ASCII data files do not affect the digest or throw.
+    std::ofstream(dir / "content" / "extra.png") << "different data";
+    std::ofstream(dir / "content" / std::filesystem::path(u8"日本語.txt")) << "unicode data";
+    auto second = ComputeEngineCodeDigest(dir, error);
+    ASSERT_TRUE(second.has_value()) << error;
+    EXPECT_EQ(*first, *second);
+
+    // Executable, config, and loader-redirection files must change the digest.
+    std::ofstream(dir / "AppSettings.xml") << "<Settings />";
+    auto withAppSettings = ComputeEngineCodeDigest(dir, error);
+    ASSERT_TRUE(withAppSettings.has_value()) << error;
+    EXPECT_NE(*first, *withAppSettings);
+
+    std::ofstream(dir / "RobloxPlayerBeta.exe.manifest") << "<assembly />";
+    auto withManifest = ComputeEngineCodeDigest(dir, error);
+    ASSERT_TRUE(withManifest.has_value()) << error;
+    EXPECT_NE(*withAppSettings, *withManifest);
+
+    std::ofstream(dir / "injected.dll") << "code";
+    auto third = ComputeEngineCodeDigest(dir, error);
+    ASSERT_TRUE(third.has_value()) << error;
+    EXPECT_NE(*withManifest, *third);
+
+    {
+        std::ofstream(dir / "RobloxPlayerBeta.exe") << "changed";
+    }
+    auto fourth = ComputeEngineCodeDigest(dir, error);
+    ASSERT_TRUE(fourth.has_value()) << error;
+    EXPECT_NE(*third, *fourth);
+}
+
+TEST(EngineDownload, ComputeCodeDigestRejectsEmptyAndSymlinks) {
+    TempDir emptyDir("empty");
+    std::ofstream(emptyDir.Path() / "readme.txt") << "no code";
+    std::string error;
+    EXPECT_FALSE(ComputeEngineCodeDigest(emptyDir.Path(), error).has_value());
+    EXPECT_FALSE(error.empty());
+
+    TempDir linkDir("symlink");
+    std::ofstream(linkDir.Path() / "RobloxPlayerBeta.exe") << "code";
+    std::error_code ec;
+    std::filesystem::create_symlink(linkDir.Path() / "RobloxPlayerBeta.exe", linkDir.Path() / "alias.txt", ec);
+    if (!ec) {
+        error.clear();
+        EXPECT_FALSE(ComputeEngineCodeDigest(linkDir.Path(), error).has_value());
+        EXPECT_NE(error.find("symbolic link"), std::string::npos);
+    }
+}
+
+TEST(EngineDownload, VerifyDownloadedEnginePolicy) {
+    TempDir temp("verify");
+    std::ofstream(temp.Path() / "RobloxPlayerBeta.exe") << "tampered";
+
+    // A build claiming a supported version with non-matching files must always be rejected.
+    Engine supported = MakeEngine(EngineSide::Client, EngineOs::Windows, EngineArchitecture::x86,
+                                  "0.574.0.5740446", "");
+    std::string error;
+    EXPECT_FALSE(VerifyDownloadedEngine(temp.Path(), supported, false, error));
+    EXPECT_NE(error.find("do not match"), std::string::npos);
+    error.clear();
+    EXPECT_FALSE(VerifyDownloadedEngine(temp.Path(), supported, true, error));
+    EXPECT_NE(error.find("do not match"), std::string::npos);
+
+    // An unverified build (e.g., same era with a bumped version or wrong architecture) must be
+    // refused unless the caller explicitly allowed unverified downloads.
+    Engine bumpedVersion = MakeEngine(EngineSide::Client, EngineOs::Windows, EngineArchitecture::x86,
+                                      "0.574.0.5740447", "");
+    error.clear();
+    EXPECT_FALSE(VerifyDownloadedEngine(temp.Path(), bumpedVersion, false, error));
+    EXPECT_NE(error.find("verified"), std::string::npos);
+    error.clear();
+    EXPECT_TRUE(VerifyDownloadedEngine(temp.Path(), bumpedVersion, true, error)) << error;
+
+    Engine wrongArch = MakeEngine(EngineSide::Client, EngineOs::Windows, EngineArchitecture::x86_64,
+                                  "0.574.0.5740446", "");
+    error.clear();
+    EXPECT_FALSE(VerifyDownloadedEngine(temp.Path(), wrongArch, false, error));
+    error.clear();
+    EXPECT_TRUE(VerifyDownloadedEngine(temp.Path(), wrongArch, true, error)) << error;
 }
 
 TEST(EngineDownload, ExtractValidArchive) {

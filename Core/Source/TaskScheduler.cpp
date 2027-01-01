@@ -748,7 +748,7 @@ bool TaskScheduler::RunBuiltin(Task &task, std::string &output) {
         std::error_code ec;
         const fs::path current = fs::weakly_canonical(mCore->GetLogPath(), ec);
         int removed = 0;
-        for (fs::directory_iterator it(mCore->GetUserDataDir() / NW_PATH_LOGS, ec), end; !ec && it != end; it.increment(ec)) {
+        for (fs::recursive_directory_iterator it(mCore->GetUserDataDir() / NW_PATH_LOGS, ec), end; !ec && it != end; it.increment(ec)) {
             std::error_code itemEc;
             if (!it->is_regular_file(itemEc) || it->path().extension() != ".log")
                 continue;
